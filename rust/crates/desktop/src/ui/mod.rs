@@ -1,0 +1,19 @@
+//! Small building blocks shared by every part of the window.
+
+mod button;
+mod drag_area;
+mod drawings;
+mod icon;
+mod progress_bar;
+mod segmented;
+mod switch;
+mod vertical_label;
+
+pub use button::{button, primary_button};
+pub use drag_area::window_drag_area;
+pub use drawings::{laptop_drawing, phone_drawing};
+pub use icon::{artwork, icon};
+pub use progress_bar::progress_bar;
+pub use segmented::segmented;
+pub use switch::switch;
+pub use vertical_label::vertical_label;

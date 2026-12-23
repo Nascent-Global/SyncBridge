@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Keeps the mark inside the 66dp adaptive-icon safe zone. -->
+    <group
+        android:scaleX="0.78"
+        android:scaleY="0.78"
+        android:translateX="15"
+        android:translateY="15">
+        <path
+            android:pathData="M78,26H44L30,40L50,60"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="11" />
+        <path
+            android:pathData="M22,74H56L70,60L50,40"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="11" />
+    </group>
+</vector>

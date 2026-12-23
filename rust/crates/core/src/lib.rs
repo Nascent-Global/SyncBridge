@@ -1,14 +1,11 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! What SyncBridge knows and does, with no user interface.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+mod clip;
+pub mod format;
+mod phone;
+mod transfer;
+pub mod user;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use clip::Clip;
+pub use phone::Phone;
+pub use transfer::{Direction, Status, Transfer};

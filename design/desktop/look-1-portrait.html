@@ -1,0 +1,24 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Look 1: Portrait</title><link rel="stylesheet" href="shared.css"><style>
+body{background:var(--ink);color:var(--paper);font-family:system-ui;font-stretch:expanded}
+.phone{--w:350px;left:424px;top:58px;position:absolute;transform:rotate(12deg);box-shadow:-40px 50px 90px #000}
+h1{position:absolute;left:44px;top:92px;font-size:66px;line-height:.98;font-weight:600;letter-spacing:-.035em}
+.state{left:46px;top:240px;display:flex;gap:20px;color:var(--slate-light);font-size:14px}.state span{display:flex;gap:7px;align-items:center}
+.send{left:46px;top:334px;width:290px}.send p{font-size:21px;line-height:1.3;font-weight:500;letter-spacing:-.01em}
+.btn{display:inline-block;margin-top:16px;background:var(--paper);color:var(--ink);font-weight:600;padding:10px 18px;border-radius:8px}
+.tools{left:46px;bottom:36px;display:flex;gap:20px;color:var(--slate-light);font-size:13px}.tools span{display:flex;gap:8px;align-items:center}
+.card{position:absolute;z-index:3}
+.move{right:36px;top:372px;width:236px;background:var(--violet);color:var(--ink);padding:14px 16px 16px;border-radius:14px}
+.move b{font-size:15px;font-weight:650}.row{display:flex;justify-content:space-between;align-items:baseline}
+.bar{height:5px;background:#0b0d1038;margin-top:11px}.bar i{display:block;height:5px;width:64%;background:var(--ink)}
+.msg{right:36px;top:474px;width:236px;background:#22262E;padding:13px 16px;border-radius:14px;font-size:13.500px}.msg b{font-weight:600}
+h1 .ico{width:26px;height:26px;margin-left:10px;color:var(--slate-light)}
+</style><body>
+<div class="phone"></div>
+<h1>Maya’s<br>phone<i data-i="chev"></i></h1>
+<div class="abs state"><span><i data-i="battery"></i>82%</span><span><i data-i="wifi"></i>Connected on Home Wi-Fi</span></div>
+<div class="abs send"><p>Drop anything in this window to send it.</p><span class="btn">Choose files</span></div>
+<div class="card move"><div class="row"><b>Lisbon trip.mov</b><span>64%</span></div>Sending, 12 seconds left<div class="bar"><i></i></div></div>
+<div class="card msg"><div class="row"><b>Ines</b><span style="color:var(--slate-light)">16:12</span></div>Landed! Can you send the photos?</div>
+<div class="abs tools"><span><i data-i="clipboard"></i>Clipboard</span><span><i data-i="trackpad"></i>Trackpad</span><span><i data-i="slides"></i>Slides</span></div>
+<div class="abs" style="right:22px;top:18px;color:var(--slate-light)"><i data-i="gear"></i></div>
+<script src="shared.js"></script></body></html>

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SyncBridge
+Comment=Connect your phone and desktop
+Exec=syncbridge-desktop
+Icon=com.nascent.syncbridge
+StartupWMClass=com.nascent.syncbridge
+Categories=Network;Utility;
+Terminal=false

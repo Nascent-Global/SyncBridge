@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 627 100" fill="none">
+  <title>SyncBridge</title>
+  <g transform="translate(-21 -20) scale(1.4)" stroke-width="11">
+    <path d="M78 26H44L30 40L50 60" stroke="#0B0D10"/>
+    <path d="M22 74H56L70 60L50 40" stroke="#6242D6"/>
+  </g>
+  <g transform="translate(118 25)" stroke="#0B0D10" stroke-width="9">
+    <path d="M38 0H9L0 9V16L9 25H25L34 34V41L25 50H-4"/>
+    <path transform="translate(55)" d="M0 -4.5V13L17 28L34 13V-4.5M17 26V54.5"/>
+    <path transform="translate(110)" d="M0 -4.5V54.5M34 -4.5V54.5M0 2L34 48"/>
+    <path transform="translate(165)" d="M38 0H9L0 9V41L9 50H38"/>
+    <path transform="translate(220)" d="M0 -4.5V54.5M0 0H24L32 8V17L24 25H0M24 25L34 35V41L25 50H0"/>
+    <path transform="translate(275)" d="M0 -4.5V54.5M0 0H25L34 9V18L25 27H0M17 27L34 44V54.5"/>
+    <path transform="translate(330)" d="M0 -4.5V54.5"/>
+    <path transform="translate(351)" d="M0 -4.5V54.5M0 0H25L34 9V41L25 50H0"/>
+    <path transform="translate(406)" d="M38 0H9L0 9V41L9 50H34V27H18"/>
+    <path transform="translate(461)" d="M38 0H0V50H38M0 25H31"/>
+  </g>
+</svg>

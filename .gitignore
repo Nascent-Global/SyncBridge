@@ -1,0 +1,50 @@
+# Results of build.sh
+/output/
+
+# Rust (Cargo.lock is committed on purpose)
+/rust/target/
+**/*.rs.bk
+
+# Android / Gradle
+.gradle/
+.kotlin/
+/android/build/
+/android/*/build/
+/android/captures/
+.externalNativeBuild/
+.cxx/
+local.properties
+*.apk
+*.aab
+*.hprof
+
+# Android signing secrets
+*.jks
+*.keystore
+keystore.properties
+
+# Editors
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# AI tools
+.claude/
+.agents/
+.codex/
+.cursor/
+.gemini/
+.windsurf/
+.continue/
+.aider*
+.superdesign/
+.impeccable/
+graphify-out/

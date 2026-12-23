@@ -1,0 +1,16 @@
+:root{--ink:#0B0D10;--paper:#F4F6F8;--violet:#9B7BFF;--violet-deep:#6242D6;--violet-pale:#E6DEFF;--violet-dark:#3A2494;--mist:#E3E7EC;--slate:#4A5260;--slate-light:#B4BCC8}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:900px;height:600px;overflow:hidden;position:relative;font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
+.abs{position:absolute}
+.lights{position:absolute;left:14px;top:14px;display:flex;gap:8px;z-index:9}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57}.lights i+i{background:#FEBC2E}.lights i+i+i{background:#28C840}
+.ico{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:miter;flex:none}
+/* Generic phone. Size it with --w; everything inside scales. */
+.phone{--w:200px;width:var(--w);height:calc(var(--w)*2.08);border-radius:calc(var(--w)*.15);background:#1b1e24;padding:calc(var(--w)*.032);position:relative}
+.phone:before{content:"";position:absolute;inset:0;border-radius:inherit;border:calc(var(--w)*.008) solid #59606c;z-index:2}
+.phone:after{content:"";position:absolute;right:calc(var(--w)*-.012);top:27%;width:calc(var(--w)*.014);height:12%;background:#59606c;border-radius:0 2px 2px 0}
+.screen{width:100%;height:100%;border-radius:calc(var(--w)*.12);overflow:hidden;position:relative;background:#3A2494;color:#fff}
+.screen>svg{position:absolute;inset:0;width:100%;height:100%}
+.cam{position:absolute;left:50%;top:2.2%;width:calc(var(--w)*.05);height:calc(var(--w)*.05);margin-left:calc(var(--w)*-.025);border-radius:50%;background:#08090b}
+.clock{position:absolute;left:9%;top:9%;font-size:calc(var(--w)*.27);line-height:.88;font-weight:500;letter-spacing:-.04em}
+.date{position:absolute;left:10%;top:36%;font-size:calc(var(--w)*.062)}

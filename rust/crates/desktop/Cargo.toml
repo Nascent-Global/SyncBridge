@@ -1,0 +1,7 @@
+[package]
+name = "syncbridge-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+syncbridge-core = { version = "0.1.0", path = "../core" }

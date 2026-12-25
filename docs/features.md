@@ -1,0 +1,199 @@
+# Features
+
+This page lists what a person can do with SyncBridge today. For each feature it says how it behaves on the phone and on the computer, which switches and limits it has, and how far it is.
+
+The status words mean:
+
+- **Works and tried**: the notes in `design/desktop/BUILD.md` or `design/android/BUILD.md` record that it was tried, and say on what.
+- **Built**: the code is there. The notes either say it was not tried on a device, or do not say.
+- **Not built**: there is no working code for it.
+
+"The computer" is a Mac or a Linux computer. Windows is not supported.
+
+## Overview
+
+| Feature | Status |
+|---|---|
+| Pairing with a code | Works and tried, on an emulator against a stand-in computer |
+| Pairing by comparing a number | Built. The notes do not record a test |
+| Files, both ways | Works and tried, on an emulator and over Wi-Fi with a real phone |
+| A folder from the computer to the phone | Works and tried, with a real phone running Android 16 |
+| A folder from the phone to the computer | Not built |
+| Clipboard text, both ways | Built. The notes do not record a test on a device |
+| Pictures on the clipboard | Not built |
+| The phone's notifications on the computer | Built, not tried on a phone |
+| Details each device tells about itself | Built. The Linux half was never run |
+| Sending from outside the phone app | Built. Sharing from a cold start was tried on an emulator |
+| Sending from outside the desktop app | Built. The notes say none of it had been seen on a screen when it was written |
+| Staying connected in the background | Built. Coming back after a restart was tried on an emulator. Not tried on a real phone with a battery saver |
+| Trackpad and slide remote | Not built. The phone has screens for them in the debug app only, and they send nothing |
+
+## Pairing
+
+Pairing makes one phone and one computer trust each other. Each device keeps one partner. Pairing again replaces it.
+
+**On the computer.** Without a phone, the desktop app shows only the Connect screen (`rust/crates/desktop/src/screens/connect/`). While its window is open it does three things at once:
+
+- It shows a QR code. The code is a link, and "Copy link" copies it as text. A code works once and for five minutes, and a fresh one replaces it. A new code is also made when the computer's address changes.
+- It lets phones on the network find it. When a phone asks to pair, the screen shows "Does (the phone's name) show (number)?" with "Yes, connect" and "Cancel".
+- It looks for phones on the network and lists up to three. Clicking one asks it to pair. Today only the CLI's "Be a phone nearby" answers this search, because the Android app never offers itself to be found.
+
+Closing the window stops all three.
+
+**On the phone.** Until there is a computer, the app is all about connecting (`Stage.kt` and `connect/`). On Android 17 and later it first explains and asks for access to the local network. Then it looks for computers. One computer nearby gets the whole screen with a "Connect" button. Several are a plain list. Tapping one asks it to pair, and both show a number to compare. The round button opens the camera to scan the computer's code instead. The code is a `syncbridge://` link, so the phone's own camera app can open it too.
+
+When pairing fails, the phone has a screen for each reason: the computer said no, it took too long, the code is spent, or it cannot be reached (`Failed` in `connect/ConnectScreens.kt`).
+
+After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Ask me first" does not.
+
+**Disconnecting.** On the computer: "Disconnect" under the phone in the sidebar, or in Settings. On the phone: on Home. Both ask first. Disconnecting forgets the other device on this device only. The protocol has no message that tells the other device, so the other one keeps its record and shows its partner as away until it is disconnected there too. This follows from the code and is not stated in the notes.
+
+Details of both ways of pairing are in [protocol.md](protocol.md#pairing).
+
+## Files and folders
+
+**Sending from the computer.** On the Files screen, drop files or folders anywhere on the window, or use "Choose files". The desktop sends one at a time, oldest first (`send_next` in `screens/files/transfers.rs`). Each one is offered to the phone and waits for a yes. A folder goes as one thing: the row shows how many files are in it and their size together, and the phone is asked once.
+
+**Receiving on the phone.** The app goes to the Files tab when something is offered. The question is in a bubble under the slot, with "No" and "Take it", then the progress with a cross to stop it. A single file is saved through Android's MediaStore into `Download/SyncBridge`. It is hidden from other apps until it is complete. A folder is written by the engine straight into `Download/SyncBridge`, and Android is then told to look at the folder so the gallery finds new pictures.
+
+With the app closed, the offer arrives as a notification with "No thanks" and "Take it". Tapping the notification opens a small sheet with bigger buttons (`link/OfferActivity.kt`). That sheet opens by itself if "Ask over other apps" was allowed.
+
+**Sending from the phone.** On the Files tab, tap the send button to open Android's file picker, or flick a paper up. Each picked file is opened and handed to the engine as an open file. The phone cannot send a folder.
+
+**Receiving on the computer.** If the big window is in front and showing Files, the question is there. Otherwise, on a Mac, a bubble opens under the menu bar icon with the question, then the progress, then where the file went. Where there is no bubble, the big window opens on Files to ask. Received files go to `Downloads/SyncBridge` in the home folder. Several files can arrive at once.
+
+**Switches.**
+
+| Switch | Where | Default | What it does |
+|---|---|---|---|
+| Take files without asking | Settings, on each device | Off | Answers yes to everything the paired device offers. It belongs to the device it was switched on for: after disconnecting, or with another device, it is off again. On the phone, with the app closed, a notification says what was saved |
+
+**Limits and behaviour.**
+
+- Nothing is queued while the other device is away. A file sent then fails right away with the reason, and can be tried again by hand.
+- The computer says the phone is away only after 2 seconds without it, so short drops are not mentioned (`SAY_AWAY_AFTER`). The phone shows "reconnecting" first and "away" after 12 seconds (`GIVE_UP` in `link/EngineBridge.kt`).
+- A file shared into the phone app right after it opened waits up to 8 seconds for the computer before it gives up.
+- Existing files are never replaced. A second `photo.jpg` becomes `photo (2).jpg`.
+- A folder arrives whole or not at all. A folder can hold at most 100,000 files, and symbolic links, empty folders and `.DS_Store` files are left out.
+- Every file is checked against a BLAKE3 checksum before it is kept.
+- Either side can stop a transfer halfway.
+- While its background service runs, the phone stays awake while a file is moving, and never longer than an hour.
+
+**Tried.** According to the notes: a file each way on an emulator against a stand-in computer, files over real Wi-Fi with a real phone, and a folder from the computer to a real phone running Android 16, where a second one became "Trip (2)". The notes also record that speed depends on the Wi-Fi band. With the phone on 2.4 GHz and the computer on 5 GHz of the same router, 2.5 MB took about 20 seconds to the phone and 1 second back. With both on 5 GHz it took under a second each way. Not tried: the phone's hotspot, and Linux.
+
+## Clipboard
+
+Only text is synced. Pictures are not sent.
+
+**On the computer.** The Clipboard screen is one list of cards. Lighter cards came from the phone and have a copy button. Darker ones were copied on the computer and have a button that sends them again. While "Sync the clipboard" is on:
+
+- What is copied on the computer goes to the phone. The app looks for a new copy every half second. On macOS it asks how often the clipboard has changed, which does not read it, and only reads when that number moved. Anything a password manager marked as concealed or transient is skipped. On Linux there is no such number and no such mark, so the text itself is compared.
+- What the phone sends lands on the computer's clipboard, ready to paste. It is not sent back.
+- Text that is copied while the phone is away is not listed and not sent. When the phone comes back, the last text that was sent is sent once more, in case the phone missed it.
+
+With the switch off, the phone's text is only listed, and its copy button puts it on the clipboard.
+
+**On the phone.** The Clipboard tab is the same list. Darker cards are from the computer. With sync on:
+
+- What the computer copies is put on the phone's clipboard by itself, also while the app is not on screen, because writing the clipboard is allowed in the background.
+- What the phone copies goes up only while the app is in front. Android 10 and later lets nobody read the clipboard otherwise. What the phone holds and has not sent is the top card, with a send button.
+- Text that a password manager marked as sensitive is shown as "Something private" and is not sent by itself. It is sent if the person taps send.
+
+With sync off and the app not on screen, text from the computer arrives as a notification with "Copy here". The background service posts it, so this needs "Connect by itself" to be on.
+
+**Switches.**
+
+| Switch | Where | Default | Remembered as |
+|---|---|---|---|
+| Sync the clipboard | Clipboard screen and Settings on the computer | On | `sync-clipboard` in the settings file |
+| Sync | Clipboard tab on the phone | On | `syncs_clipboard` in the phone's preferences |
+
+**Limits.**
+
+- One clip can be at most 1 MiB of text (`MAX_CLIP`).
+- Each device lists at most 50 clips, and forgets a clip three hours after it was copied.
+- The lists live in memory only. They are gone when the app quits, and on the phone they are never written to storage.
+- There is no question before a clip arrives.
+
+**Not built.** Pictures, and a Quick Settings tile on the phone for sending what is copied without opening the app.
+
+## Notifications from the phone
+
+A notification that arrives on the phone is shown on the computer as one of the computer's own.
+
+**On the phone.** "Show notifications on the computer" in Settings is off until someone switches it on. Switching it on opens Android's page for notification access, because the phone has to allow that too. The switch shows as on only when both are true. `link/AlertListener.kt` then hears every notification and skips:
+
+- SyncBridge's own notifications.
+- Ongoing ones, such as music, a download, or a call in progress.
+- The header of a group.
+- Anything the posting app marked as secret.
+- A notification that says the same as last time.
+
+What is sent: a key, the app's name, the title and the text. While the computer is away, a notification is dropped, not kept for later.
+
+**On the computer.** `alerts.rs` shows it through the system: the notification centre on a Mac, the desktop's notification service on Linux. The headline is the app and the title, like "Messages: Zoë". A newer notification with the same key replaces the older one. The Notifications screen lists what arrived, newest first, at most 100, until SyncBridge quits. A number beside "Notifications" in the sidebar counts what came since someone last looked.
+
+**Switches.**
+
+| Switch | Where | Default | What it does |
+|---|---|---|---|
+| Show notifications on the computer | Settings on the phone | Off | Nothing leaves the phone while it is off |
+| Show on this computer | Notifications screen and Settings on the computer | On | Off, nothing from the phone is shown or listed |
+
+**Limits.** A notification is cut to 4096 bytes. macOS asks once whether SyncBridge may show notifications. On a Mac, nothing is shown when the app runs outside an app bundle, as with `cargo run`.
+
+**Not built.** Choosing which apps may pass (the phone's Alerts tab only looks right and is in the debug app only), taking a notification away on the computer when it is read on the phone, and answering from the computer.
+
+**Tried.** No. The notes say it was written while the phone was not connected for testing.
+
+## Details each device tells about itself
+
+**The computer tells the phone** its system, model, chip, memory, disk, battery, uptime and the version of SyncBridge. It does so when the phone arrives and every minute after (`tell_about_this_computer` in `rust/crates/desktop/src/app.rs`). The phone's Home tab shows these as lines, with thin bars for memory, disk and battery. Home also shows how fast the last file went, which the phone measures itself.
+
+`about.rs` finds the details out by running the system's own tools and reading its files: `sw_vers`, `system_profiler`, `sysctl`, `vm_stat`, `pmset` and `df` on a Mac; `/etc/os-release`, `/proc`, `/sys` and `df` on Linux. The notes say the Linux half is written but was never run.
+
+**The phone tells the computer** which Android version it runs and its battery, when the computer arrives and every minute after (`tellAboutThisPhone` in `link/EngineBridge.kt`). The computer shows only the battery, under the phone's name in the sidebar, like "82%, charging". The line is empty while the phone is away.
+
+There is no switch for this. Nothing else about either device is sent.
+
+## Sending from outside the apps
+
+**On the phone.** These lead to a small sheet over the other app (`share/SendActivity.kt`). The main app does not open, and the sheet closes by itself.
+
+| Entry | What it sends |
+|---|---|
+| "Send to my computer" in any app's share menu | Files. Text that is not a file, like a link from the browser, goes as copied text |
+| "Send to Mac" or "Send to computer" in the menu over selected text | The selected text, as copied text. It never touches the phone's clipboard |
+
+Only `content://` addresses are taken from other apps. Without a paired computer, the sheet says so and nothing is kept.
+
+**On the computer.** Files handed in from outside go to a small window, 340 points wide, that shows them on their way and closes 1.5 seconds after everything has arrived (`small/sending.rs`). The big window does not open, also when the app is started this way. If the phone has not connected yet, the window waits ("Looking for it") until the phone is here or has clearly been away for 2 seconds.
+
+| Entry | Platform | How it reaches the app |
+|---|---|---|
+| "Open With" in the Finder, or dropping on the Dock icon | macOS | `CFBundleDocumentTypes` in the bundle's `Info.plist` |
+| "Send to phone" in the right-click menu | macOS | A macOS Service, `outside/service.rs` |
+| "SyncBridge" in the Share menu | macOS | A share extension that opens a `syncbridge-send:` address |
+| "Open With" in a file manager | Linux | `assets/linux/com.nascent.syncbridge.desktop` passes the files as arguments |
+| Files named on the command line | Both | `outside::from_arguments` |
+
+The macOS entries exist only for the bundled app, not for `cargo run`. The Share menu entry has to be switched on once in System Settings. More in [desktop.md](desktop.md#files-from-outside).
+
+**Tried.** The notes record sharing from a cold start on an emulator for the phone. For the desktop they say none of it had been seen on a screen when it was written. A known gap on Linux: "Open With" starts a second SyncBridge if one is already running, and that one cannot reach the phone.
+
+## Running in the background
+
+**On the computer.** Closing the window keeps SyncBridge running, as long as there is an icon in the menu bar or the system tray to bring it back. The link stays up without a window, and files keep arriving. On a Mac the app is in the Dock while its big window is open, and only in the menu bar once that is closed. Quitting with the keyboard needs two presses within 2 seconds while the window is open. "Open when the Mac starts" (or "the computer") starts SyncBridge at login without a window. More in [desktop.md](desktop.md#running-in-the-background).
+
+**On the phone.** With "Connect by itself" on, a foreground service keeps the app alive with one quiet notification that says how things stand. It starts again after the phone restarts or the app is updated. When the network changes, the phone calls the computer again. With "Ask me first", nothing runs once the app is closed. The "Keep SyncBridge running" page in Settings lists what a phone needs so the service is not stopped. More in [android.md](android.md#the-foreground-service).
+
+**Tried.** Coming back after a restart and the computer going away were tried on an emulator. Starting at login on a Mac with the LaunchAgent in place was not tried. Real phones with battery savers were not tried.
+
+## Not built
+
+- Phone as trackpad, and phone as slide remote. The desktop has no screen for them. The phone has a Remote tab in the debug app that shows where the finger is and has Next, Back and a timer, and sends nothing.
+- Sending a folder from the phone.
+- Pictures on the clipboard.
+- The Quick Settings tile on the phone.
+- Choosing which apps' notifications pass, dismissing them across devices, and answering from the computer.
+- Windows, iPhone, transfers over the internet, linking without Wi-Fi, screen mirroring, calls and SMS. `design/GOAL.md` leaves these out on purpose.

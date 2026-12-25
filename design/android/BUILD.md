@@ -2,6 +2,25 @@
 
 What SyncBridge is for: [GOAL.md](../GOAL.md). The pictures are in `images/`, drawn by `build.py` and `states.py`. `motion.py` makes the clip.
 
+## The default layout (being tweaked)
+
+On 2026-12-25 the connected part of the app was rebuilt plainer, as a default to tweak from. `default.py` draws it as pictures in `default.html`. Much of what's written further down about Home, the pill and the two halves of Files describes the layout before this one.
+
+- **One bar at the bottom,** always there and always the same: Home, Files, Clipboard, and in the debug app also Alerts and Remote. `Shell.kt` holds it. `Stage.kt` is now only for connecting
+- **Home** (`home/HomeTab.kt`) is a page about the computer, in the manner of fastfetch: its drawing on one side, its name, how things stand and Disconnect on the other, then what it says about itself in two columns with thin bars for memory, disk and battery, and the app's colours in a row at the end. The header is the one big shape, with the slanted edge: violet while the computer is there, grey when it's away
+- **What the computer says about itself is `Bridge.facts`.** Today the real bridge only knows how fast the last file went. The rest needs the computer to report it over the link, which isn't built. The pretend computer in the debug app has a full, made-up list, to see the screen
+- **Files** (`files/FilesList.kt`) is one screen with no halves and no labels. On top the slot, where a file from the computer comes out like paper from a printer as it arrives. In the middle everything that moved, newest first, with an arrow for the direction. At the bottom three papers tucked behind the send button: flick one up, or tap the button. What the computer sends is in a speech bubble under the slot, a rounded rectangle whose tail points up at it, in the darker shade that belongs to the computer. The bubble holds the question, "No" and "Take it", and then the progress with a cross to stop it. Once the file is here the bubble goes and the file joins the list. The app goes to Files when something is offered
+- **"Take files without asking"** in Settings skips the question for files from this computer. It's off at first, and off again after disconnecting or pairing with another computer, because the yes was given to one computer. A file can still be stopped with the cross. With the app closed, a notification says what was saved
+- **Clipboard** is one list of cards for both devices. Darker cards are from the computer and have a copy icon. Lighter ones are from this phone and have a send icon. What this phone holds and hasn't sent is the top card. Sync and Clear are two icons in the top row
+- **Clipboard sync** is on by default. With it on, what the computer copies lands on this phone's clipboard by itself, and what this phone copies goes up whenever the app is in front, because Android lets nobody read the clipboard otherwise (`SendWhatWasCopied`). What a password manager marked as private isn't sent by itself. With sync on there's no notification about copied text
+- **Copied text is forgotten after 3 hours,** and all of it when the app closes. It's never written to the phone's storage. The desktop app still keeps its list until it quits
+- **Settings** has a "Look" choice: system, light or dark. It's remembered with the other settings
+- **The pictures these were built from** are `round4.html` (Files and Clipboard), `round6.html` (Home) and `round7.html` (the bubble and taking files without asking), drawn by the `round*.py` scripts next to `default.py`. Each change to the look gets a picture and a yes before the app changes
+- **Every feature** has the computer small at the top (`ComputerChip` in `ui/Rows.kt`), with its state in words and the way to Settings (`settings/SettingsPage.kt`)
+- **Alerts, Trackpad and Slides only look right so far.** Nothing is sent. Alerts lists the real apps on the phone and remembers the choices. Trackpad shows where the finger is. Slides has Next, Back and a timer. Trackpad and Slides share the Remote tab, because six tabs don't fit
+- **Unfinished screens are in the debug app only:** `SHOW_UNFINISHED` is true in `src/debug` and false in `src/release`
+- **Still in the code but no longer shown:** the Home, Settings and feature scenes in `Stage.kt`, and `files/FilesScreen.kt`, `files/Papers.kt`, `home/HomeScreen.kt` and `settings/SettingsScreen.kt`. They stay until the new look is settled, in case parts of them come back, and should be deleted then
+
 ## Main decisions
 - **One shared engine.** The phone runs the same Rust `core` as the desktop, so pairing and security exist only once. Kotlin does the screens and anything Android-specific. UniFFI generates the bridge between them.
 - **One lasting connection.** Today every file opens a new connection, and "connected" only means "paired". A new `Link` stays open, carries files both ways, and knows whether the other device is really there. Clipboard, alerts and trackpad will use it later.

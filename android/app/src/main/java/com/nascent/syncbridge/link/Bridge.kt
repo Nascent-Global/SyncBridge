@@ -83,6 +83,12 @@ interface Bridge {
    */
   val takesWithoutAsking: Boolean
 
+  /**
+   * Whether this phone's notifications also show on the computer. That takes two things: it's
+   * switched on here, and the phone lets SyncBridge read notifications.
+   */
+  val showsAlerts: Boolean
+
   /** Since when the computer has been connected, or null while it isn't. */
   val hereSince: Long?
 
@@ -146,6 +152,8 @@ interface Bridge {
 
   fun takeWithoutAsking(on: Boolean)
 
+  fun showAlerts(on: Boolean)
+
   fun answerOffer(id: Long, accept: Boolean)
 
   /** Stops a file, or takes it off the list when it's done. */
@@ -163,6 +171,7 @@ object NoBridge : Bridge {
   override val reach = Reach.Away
   override val connectsByItself = null
   override val takesWithoutAsking = false
+  override val showsAlerts = false
   override val hereSince = null
   override val lastHere = null
   override val facts = emptyList<Fact>()
@@ -184,6 +193,7 @@ object NoBridge : Bridge {
   override fun clearClips() = Unit
   override fun syncClipboard(on: Boolean) = Unit
   override fun takeWithoutAsking(on: Boolean) = Unit
+  override fun showAlerts(on: Boolean) = Unit
   override fun answerOffer(id: Long, accept: Boolean) = Unit
   override fun cancel(id: Long) = Unit
   override fun resend(id: Long) = Unit

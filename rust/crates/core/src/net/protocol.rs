@@ -32,6 +32,10 @@
 //! 1. Computer: length of the text (4 bytes), then a few lines of text (see `details.rs`)
 //! 2. Phone:    YES
 //!
+//! ALERT, from the phone, when a notification shows up there:
+//! 1. Phone:    length of the text (4 bytes), then the text (see `alert.rs`)
+//! 2. Computer: YES
+//!
 //! PICKED, from the computer, always the first stream on a connection:
 //! 1. Computer: nothing more. It means "let's use this connection from now on"
 //! 2. Phone:    YES
@@ -57,6 +61,8 @@ pub(super) const CHUNK: usize = 64 * 1024;
 pub(super) const MAX_TEXT: usize = 1024;
 /// The most text that fits in one clip. Whole chapters fit, a film doesn't.
 pub const MAX_CLIP: usize = 1024 * 1024;
+/// A notification is short, and a long one is cut off.
+pub(super) const MAX_ALERT: usize = 4096;
 /// What a computer says about itself is a few short lines.
 const MAX_DETAILS: usize = 4096;
 
@@ -72,6 +78,7 @@ pub(super) enum About {
     Folder = 4,
     Clip = 5,
     Details = 6,
+    Alert = 7,
 }
 
 pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result<()> {
@@ -88,6 +95,7 @@ pub(super) async fn read_about(stream: &mut RecvStream) -> Result<About> {
         About::Folder,
         About::Clip,
         About::Details,
+        About::Alert,
     ];
     all.into_iter()
         .find(|known| *known as u8 == about[0])
@@ -215,6 +223,21 @@ pub(super) async fn write_details(stream: &mut SendStream, text: &str) -> Result
 /// What comes after the first byte.
 pub(super) async fn read_details(stream: &mut RecvStream) -> Result<String> {
     read_long_text(stream, MAX_DETAILS).await
+}
+
+/// A notification from the phone: the same shape as a clip, but short.
+pub(super) async fn write_alert(stream: &mut SendStream, text: &str) -> Result<()> {
+    if text.is_empty() || text.len() > MAX_ALERT {
+        return Err(Error::BadMessage);
+    }
+    write_about(stream, About::Alert).await?;
+    stream.write_all(&(text.len() as u32).to_be_bytes()).await?;
+    Ok(stream.write_all(text.as_bytes()).await?)
+}
+
+/// What comes after the first byte.
+pub(super) async fn read_alert(stream: &mut RecvStream) -> Result<String> {
+    read_long_text(stream, MAX_ALERT).await
 }
 
 /// Text that can be long: its length (4 bytes), then the text.

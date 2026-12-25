@@ -23,6 +23,7 @@ use tokio::sync::oneshot;
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
+use super::alert::{self, Alert};
 use super::background::Background;
 use super::clip;
 use super::details::{self, Details};
@@ -78,6 +79,8 @@ pub enum LinkEvent {
     Sent { id: u64 },
     /// The other device copied this text, and offers it for pasting here.
     Clip { text: String },
+    /// A notification showed up on the phone.
+    Alert { alert: Alert },
     /// The computer said this about itself. It says so again now and then, with newer numbers.
     Details { details: Details },
     /// The other device has the text that was sent with `Link::send_clip`.
@@ -109,6 +112,7 @@ enum Command {
     Send(u64, Source),
     Clip(u64, String),
     Details(Details),
+    Alert(Alert),
     /// `None` says no.
     Answer(u64, Option<Save>),
     Cancel(u64),
@@ -206,6 +210,12 @@ impl Link {
         id
     }
 
+    /// Shows a notification from this phone on the computer. Nothing follows, and while the
+    /// computer is away it's dropped: a notification that's hours old is no use there.
+    pub fn send_alert(&self, alert: Alert) {
+        self.command(Command::Alert(alert));
+    }
+
     /// Tells the other device about this computer. Nothing follows: if it doesn't arrive, the
     /// next time will do.
     pub fn send_details(&self, details: Details) {
@@ -277,6 +287,8 @@ enum Note {
     Clip(String),
     /// What the computer said about itself.
     Details(Details),
+    /// A notification from the phone.
+    Alert(Alert),
     /// A file is done, one way or the other.
     Over(u64),
 }
@@ -359,6 +371,7 @@ impl Hub {
             Command::Send(id, source) => self.send(id, source),
             Command::Clip(id, text) => self.send_clip(id, text),
             Command::Details(details) => self.send_details(details),
+            Command::Alert(alert) => self.send_alert(alert),
             Command::Answer(id, save) => {
                 let transfer = self.transfers.get_mut(&id);
                 if let Some(answer) = transfer.and_then(|transfer| transfer.answer.take()) {
@@ -392,6 +405,7 @@ impl Hub {
             Note::Offered(line, offer) => self.offered(line, offer),
             Note::Clip(text) => self.event(LinkEvent::Clip { text }),
             Note::Details(details) => self.event(LinkEvent::Details { details }),
+            Note::Alert(alert) => self.event(LinkEvent::Alert { alert }),
             Note::Over(id) => {
                 self.transfers.remove(&id);
             }
@@ -580,6 +594,17 @@ impl Hub {
         });
     }
 
+    /// Nobody waits for this one either.
+    fn send_alert(&self, alert: Alert) {
+        let Some(line) = self.lines.last() else {
+            return;
+        };
+        let connection = line.connection.clone();
+        tokio::spawn(async move {
+            let _ = timeout(ROUND, connection.send_alert(&alert)).await;
+        });
+    }
+
     fn offered(&mut self, line: u64, mut offer: Offer) {
         let id = self.new_id();
         let (name, size, folder) = (offer.name.clone(), offer.size, offer.folder);
@@ -713,6 +738,10 @@ async fn serve(line: u64, connection: &Connection, notes: &UnboundedSender<Note>
                 About::Clip => {
                     let text = clip::receive(to, from).await?;
                     let _ = notes.send(Note::Clip(text));
+                }
+                About::Alert => {
+                    let alert = alert::receive(to, from).await?;
+                    let _ = notes.send(Note::Alert(alert));
                 }
                 About::Details => {
                     let details = details::receive(to, from).await?;

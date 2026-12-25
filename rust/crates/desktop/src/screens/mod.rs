@@ -14,7 +14,8 @@ use crate::ui::{between, during, window_drag_area};
 pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, PhoneChanged};
 pub use files::{
-    ClipArrived, FileOffered, FilesScreen, PhoneSeen, file_art, how_much, waiting_text,
+    AlertArrived, ClipArrived, FileOffered, FilesScreen, PhoneSeen, file_art, how_much,
+    waiting_text,
 };
 pub use settings::SettingsScreen;
 

@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use syncbridge_core::net::{
-    Code, Device, FileToSend, Found, Identity, Link, Me, Paired, Save, Search, Session, Side,
+    Alert, Code, Device, FileToSend, Found, Identity, Link, Me, Paired, Save, Search, Session, Side,
 };
 
 pub use events::{Computer, EngineError, EngineEvent, Problem};
@@ -177,6 +177,19 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| EngineError::new("No computer is paired"))?;
         Ok(link.send_clip(text) as i64)
+    }
+
+    /// Shows a notification from this phone on the computer. `key` is the same for a notification
+    /// and what replaces it later. Nothing follows, and while the computer is away it's dropped.
+    pub fn send_alert(&self, key: String, app: String, title: String, text: String) {
+        if let Some(link) = &self.lock().link {
+            link.send_alert(Alert {
+                key,
+                app,
+                title,
+                text,
+            });
+        }
     }
 
     /// Says yes to a file that was offered. It's written into `fd`, an open and empty file, which

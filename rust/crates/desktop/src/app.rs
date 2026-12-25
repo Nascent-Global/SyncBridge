@@ -7,14 +7,14 @@ use gpui::{
 };
 use syncbridge_core::{Direction, Phone, user};
 
-use crate::about;
 use crate::screens::{
-    CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipboardScreen, ConnectScreen,
-    FilesScreen, PhoneChanged, PhoneSeen, Screen, SettingsScreen,
+    AlertArrived, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipboardScreen,
+    ConnectScreen, FilesScreen, PhoneChanged, PhoneSeen, Screen, SettingsScreen,
 };
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED};
 use crate::ui::{Motion, Spring, between, button, card_to_phone, during, primary_button};
+use crate::{about, alerts};
 
 // Nothing triggers this for now: the button and the shortcuts are gone, but collapsing still works.
 actions!(syncbridge, [ToggleSidebar]);
@@ -87,6 +87,10 @@ impl SyncBridge {
             let text = arrived.0.clone();
             this.clipboard
                 .update(cx, |clips, cx| clips.arrived(text, cx));
+        })
+        .detach();
+        cx.subscribe(&files, |_, _, arrived: &AlertArrived, cx| {
+            alerts::show(&arrived.0, cx)
         })
         .detach();
         cx.subscribe(&clipboard, |this, _, copied: &ClipCopied, cx| {

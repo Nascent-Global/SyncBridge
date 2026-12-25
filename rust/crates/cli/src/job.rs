@@ -277,6 +277,10 @@ impl Job {
                 self.log.push(format!("Copied on the other device: {text}"))
             }
             LinkEvent::ClipSent { .. } => self.log.push("The copied text arrived".into()),
+            LinkEvent::Alert { alert } => self.log.push(format!(
+                "On the phone, from {}: {} {}",
+                alert.app, alert.title, alert.text
+            )),
             LinkEvent::Details { details } => {
                 self.log.push(format!("About the computer: {details:?}"))
             }

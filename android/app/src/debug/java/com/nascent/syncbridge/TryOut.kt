@@ -114,6 +114,7 @@ private class Pretend(
   override val lastHere = System.currentTimeMillis() - 12 * 60_000
   override var syncsClipboard by mutableStateOf(true)
   override var takesWithoutAsking by mutableStateOf(false)
+  override var showsAlerts by mutableStateOf(false)
 
   /** Made up, to see the whole list. The real bridge only has what the computer really said. */
   override val facts = listOf(
@@ -208,6 +209,10 @@ private class Pretend(
 
   override fun takeWithoutAsking(on: Boolean) {
     takesWithoutAsking = on
+  }
+
+  override fun showAlerts(on: Boolean) {
+    showsAlerts = on
   }
 
   fun copyThere() {

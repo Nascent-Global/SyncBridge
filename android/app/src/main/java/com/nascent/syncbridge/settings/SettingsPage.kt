@@ -1,5 +1,6 @@
 package com.nascent.syncbridge.settings
 
+import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -101,6 +102,19 @@ fun SettingsPage(
         height = 76.dp,
         onClick = { bridge.takeWithoutAsking(!bridge.takesWithoutAsking) },
       ) { Toggle(bridge.takesWithoutAsking) }
+      Line(
+        stringResource(R.string.setting_alerts),
+        stringResource(R.string.setting_alerts_detail, name),
+        height = 76.dp,
+        onClick = {
+          val on = !bridge.showsAlerts
+          bridge.showAlerts(on)
+          // The phone has to allow it too, on a page of its own settings.
+          if (on && !bridge.showsAlerts) {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          }
+        },
+      ) { Toggle(bridge.showsAlerts) }
       Line(stringResource(R.string.keep_running), stringResource(R.string.keep_running_detail), height = 70.dp, onClick = onKeepRunning) {
         Icon(Icons.Caret, null, Modifier.size(18.dp), look.text.copy(alpha = .6f))
       }

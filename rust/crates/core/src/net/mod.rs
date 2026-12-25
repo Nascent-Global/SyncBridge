@@ -4,6 +4,7 @@
 //! both sides must already trust each other's fingerprint before they can connect. Pairing is how
 //! they get to know it. After that, a `Link` keeps them connected.
 
+mod alert;
 mod background;
 mod clip;
 mod details;
@@ -23,6 +24,7 @@ mod session;
 mod text;
 mod trust;
 
+pub use alert::Alert;
 pub use details::Details;
 pub use error::{Error, Result};
 pub use identity::{Fingerprint, Identity};

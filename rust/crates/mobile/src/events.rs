@@ -235,6 +235,8 @@ impl Engine {
                 LinkEvent::Saved { id, .. } => EngineEvent::Saved { id: id as i64 },
                 LinkEvent::Sent { id } => EngineEvent::Sent { id: id as i64 },
                 LinkEvent::Clip { text } => EngineEvent::Clip { text },
+                // Only a phone sends these, and the computer isn't one.
+                LinkEvent::Alert { .. } => continue,
                 LinkEvent::Details { details } => EngineEvent::Details {
                     os: details.os,
                     model: details.model,

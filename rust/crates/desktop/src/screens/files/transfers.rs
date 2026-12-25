@@ -8,7 +8,7 @@ use gpui::Context;
 use syncbridge_core::net::{Details, Device, Error, Link, LinkEvent, Save, Side};
 use syncbridge_core::{Direction, Status, folders};
 
-use super::{ClipArrived, FileOffered, FilesScreen, Moving, PhoneSeen};
+use super::{AlertArrived, ClipArrived, FileOffered, FilesScreen, Moving, PhoneSeen};
 use crate::screens::connect::{drop_later, me};
 
 /// How often to look for news, while something moves and otherwise.
@@ -197,6 +197,7 @@ impl FilesScreen {
             LinkEvent::ClipSent { .. } | LinkEvent::ClipFailed { .. } => {}
             // Only a computer says this, and the phone isn't one.
             LinkEvent::Details { .. } => {}
+            LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
             LinkEvent::Saved { id, path } => {
                 if let Some(id) = self.end(id, finished(), cx)
                     && let Some(transfer) = self.find(id)

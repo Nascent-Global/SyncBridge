@@ -1,4 +1,5 @@
 mod about;
+mod alerts;
 mod app;
 mod assets;
 mod background;

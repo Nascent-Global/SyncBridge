@@ -60,6 +60,7 @@ const val SETTINGS = "settings"
 const val BY_ITSELF = "connects_by_itself"
 private const val SYNCS_CLIPBOARD = "syncs_clipboard"
 private const val TAKES_WITHOUT_ASKING = "takes_without_asking"
+private const val SHOWS_ALERTS = "shows_alerts"
 
 /** After this long without the computer, say that it's away. The engine keeps trying anyway. */
 private const val GIVE_UP = 12_000L
@@ -95,6 +96,13 @@ class EngineBridge(private val context: Context) : Bridge {
     private set
   override var takesWithoutAsking by mutableStateOf(false)
     private set
+
+  /** Switched on in Settings. It only does something while the phone allows it, too. */
+  private var wantsAlerts by mutableStateOf(false)
+
+  /** Whether the phone lets SyncBridge read notifications. [AlertListener] says when that changes. */
+  var canReadAlerts by mutableStateOf(false)
+  override val showsAlerts get() = wantsAlerts && canReadAlerts
 
   /** How fast the last file went, in bytes a second. */
   private var speed by mutableStateOf<Long?>(null)
@@ -184,6 +192,10 @@ class EngineBridge(private val context: Context) : Bridge {
     if (settings.contains(BY_ITSELF)) connectsByItself = settings.getBoolean(BY_ITSELF, true)
     syncsClipboard = settings.getBoolean(SYNCS_CLIPBOARD, true)
     takesWithoutAsking = settings.getBoolean(TAKES_WITHOUT_ASKING, false)
+    wantsAlerts = settings.getBoolean(SHOWS_ALERTS, false)
+    // Until the listener says so itself. The phone keeps the apps it allows in one list.
+    canReadAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+      ?.contains(context.packageName + "/") == true
     main.launch {
       val started = withContext(work) {
         runCatching {
@@ -364,6 +376,23 @@ class EngineBridge(private val context: Context) : Bridge {
   override fun takeWithoutAsking(on: Boolean) {
     takesWithoutAsking = on
     settings.edit().putBoolean(TAKES_WITHOUT_ASKING, on).apply()
+  }
+
+  override fun showAlerts(on: Boolean) {
+    wantsAlerts = on
+    settings.edit().putBoolean(SHOWS_ALERTS, on).apply()
+  }
+
+  /**
+   * Passes a notification from this phone to the computer. While the computer is away it's
+   * dropped: hours later it would be no use there.
+   */
+  fun sendAlert(key: String, app: String, title: String, text: String) {
+    if (computer == null || reach != Reach.Here) return
+    main.launch {
+      val engine = running.await() ?: return@launch
+      withContext(work) { runCatching { engine.sendAlert(key, app, title, text) } }
+    }
   }
 
   override fun disconnect() {

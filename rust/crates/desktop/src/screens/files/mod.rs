@@ -19,7 +19,7 @@ use gpui::{
     Bounds, Context, Corners, EventEmitter, PathBuilder, PathPromptOptions, Pixels, Task, Window,
     canvas, div, fill, point, prelude::*, px, size,
 };
-use syncbridge_core::net::{Device, FolderToSend, Link};
+use syncbridge_core::net::{Alert, Device, FolderToSend, Link};
 use syncbridge_core::{Direction, Status, Transfer};
 
 use crate::theme;
@@ -38,6 +38,9 @@ pub struct FileOffered;
 
 /// The phone copied this text, and offers it for pasting here.
 pub struct ClipArrived(pub String);
+
+/// A notification showed up on the phone.
+pub struct AlertArrived(pub Alert);
 
 /// The phone is connected at this address, or it has been away for a while.
 pub struct PhoneSeen(pub Option<IpAddr>);
@@ -90,6 +93,7 @@ struct Moving {
 impl EventEmitter<FileOffered> for FilesScreen {}
 impl EventEmitter<PhoneSeen> for FilesScreen {}
 impl EventEmitter<ClipArrived> for FilesScreen {}
+impl EventEmitter<AlertArrived> for FilesScreen {}
 
 impl FilesScreen {
     pub fn new() -> Self {

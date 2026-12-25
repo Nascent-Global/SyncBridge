@@ -181,6 +181,27 @@ fn pairs_connects_and_moves_files() {
         })
     });
 
+    // A notification on the phone shows up at the computer.
+    engine.send_alert(
+        "chat|42".into(),
+        "Messages".into(),
+        "Zoë".into(),
+        "See you at six?".into(),
+    );
+    wait_for(|| {
+        link.events().find_map(|event| match event {
+            LinkEvent::Alert { alert } => {
+                assert_eq!(
+                    (alert.app.as_str(), alert.title.as_str()),
+                    ("Messages", "Zoë")
+                );
+                assert_eq!(alert.text, "See you at six?");
+                Some(())
+            }
+            _ => None,
+        })
+    });
+
     // Copied text, each way.
     link.send_clip("Dinner at 7".into());
     wait_for(|| {

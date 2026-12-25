@@ -211,8 +211,6 @@
     <string name="keep_autostart_detail">On some phones this is called Autostart, in the phone’s own settings.</string>
     <string name="keep_open">Open</string>
 
-    <string name="setting_alerts">Show notifications on the computer</string>
-    <string name="setting_alerts_detail">What arrives here also shows on %1$s</string>
     <string name="setting_take">Take files without asking</string>
     <string name="setting_take_detail">Only from %1$s</string>
     <string name="setting_theme">Look</string>

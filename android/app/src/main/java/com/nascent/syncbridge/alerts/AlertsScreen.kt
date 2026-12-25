@@ -2,6 +2,7 @@ package com.nascent.syncbridge.alerts
 
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.link.AlertChoices
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.ComputerChip
@@ -41,23 +43,17 @@ import kotlinx.coroutines.withContext
 /** An app on this phone that could have its alerts shown on the computer. */
 private class App(val id: String, val name: String, val icon: ImageBitmap)
 
-private const val CHOICES = "alerts"
-private const val ON = "on"
-private const val ONLY_LOCKED = "only_locked"
-private const val QUIET = "quiet"
-
 /**
- * Which of this phone's alerts go to the computer. So far this is only how it looks: the choices
- * are remembered, but nothing is sent yet. The apps are the real ones on this phone.
+ * Which of this phone's alerts go to the computer: all of them or none, only while the phone is
+ * locked, and app by app. The apps are the ones with an icon on the phone's home screen.
  */
 @Composable
 fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   val context = LocalContext.current
-  val choices = remember { context.getSharedPreferences(CHOICES, Context.MODE_PRIVATE) }
-  var isOn by remember { mutableStateOf(choices.getBoolean(ON, false)) }
-  var onlyLocked by remember { mutableStateOf(choices.getBoolean(ONLY_LOCKED, true)) }
-  // The apps that were told to keep quiet. Everything else may ring.
-  var quiet by remember { mutableStateOf(choices.getStringSet(QUIET, emptySet()).orEmpty().toSet()) }
+  val choices = remember { AlertChoices(context) }
+  val isOn = bridge.showsAlerts
+  var onlyLocked by remember { mutableStateOf(choices.onlyLocked) }
+  var quiet by remember { mutableStateOf(choices.quiet) }
   val apps by produceState(emptyList<App>()) { value = withContext(Dispatchers.IO) { appsOn(context) } }
   val computer = bridge.computer
 
@@ -75,8 +71,12 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
           stringResource(R.string.alerts_show, computer.inWords()),
           stringResource(R.string.alerts_show_detail),
           onClick = {
-            isOn = !isOn
-            choices.edit().putBoolean(ON, isOn).apply()
+            val on = !isOn
+            bridge.showAlerts(on)
+            // The phone has to allow it too, on a page of its own settings.
+            if (on && !bridge.showsAlerts) {
+              context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
           },
         ) { Toggle(isOn) }
         Line(
@@ -85,7 +85,7 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
           Modifier.alpha(if (isOn) 1f else .45f),
           onClick = {
             onlyLocked = !onlyLocked
-            choices.edit().putBoolean(ONLY_LOCKED, onlyLocked).apply()
+            choices.onlyLocked = onlyLocked
           }.takeIf { isOn },
         ) { Toggle(onlyLocked) }
         Label(stringResource(R.string.alerts_apps), Modifier.padding(top = 22.dp, bottom = 2.dp))
@@ -99,7 +99,7 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
           height = 64.dp,
           onClick = {
             quiet = if (rings) quiet + app.id else quiet - app.id
-            choices.edit().putStringSet(QUIET, quiet).apply()
+            choices.quiet = quiet
           }.takeIf { isOn },
           front = { Image(app.icon, null, Modifier.size(40.dp)) },
         ) { Toggle(rings) }

@@ -20,12 +20,19 @@ data class Standing(
   val offers: List<Transfer>,
   /** Text copied on the computer that nobody has seen yet, because the app isn't on screen. */
   val clip: String? = null,
+  /** Files from the computer that are here. */
+  val saved: List<Transfer> = emptyList(),
+  /** Whether to say so: they came without a question, and the app isn't on screen. */
+  val tellsWhatWasSaved: Boolean = false,
 )
 
 /** The notifications: a quiet one while connected, and one for each file that's offered. */
 class Notices(private val context: Context) {
   private val manager = context.getSystemService(NotificationManager::class.java)
   private var shown = emptySet<Long>()
+
+  /** The files that were already here the last time. Null before the first look. */
+  private var known: Set<Long>? = null
 
   /** The last text there was a notification about. It isn't offered a second time. */
   private var offeredClip: String? = null
@@ -114,6 +121,24 @@ class Notices(private val context: Context) {
     runCatching { manager.notify(CLIP_ID, notice) }
   }
 
+  /** Says that a file arrived, when nobody was asked about it and nobody was looking. */
+  fun saved(now: Standing) {
+    val before = known
+    known = now.saved.map { it.id }.toSet()
+    // What was here before this started watching is old news.
+    if (before == null || !now.tellsWhatWasSaved) return
+    for (file in now.saved.filter { it.id !in before }) {
+      val notice = Notification.Builder(context, OFFERS)
+        .setSmallIcon(R.drawable.ic_notice)
+        .setContentTitle(file.name)
+        .setContentText(context.getString(R.string.file_saved))
+        .setContentIntent(openApp())
+        .setAutoCancel(true)
+        .build()
+      runCatching { manager.notify(SAVED, file.id.toInt(), notice) }
+    }
+  }
+
   fun forgetOffers() {
     offers(Standing(null, Reach.Away, null, emptyList()))
     manager.cancel(CLIP_ID)
@@ -135,5 +160,6 @@ class Notices(private val context: Context) {
     private const val LINK = "link"
     private const val OFFERS = "offers"
     private const val OFFER = "offer"
+    private const val SAVED = "saved"
   }
 }

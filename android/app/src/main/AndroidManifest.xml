@@ -24,6 +24,14 @@
     <!-- Keeps the phone awake while a file is moving, and only then. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- To list the apps on this phone, for choosing whose alerts go to the computer. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".SyncBridgeApp"
         android:allowBackup="true"

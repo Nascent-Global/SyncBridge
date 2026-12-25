@@ -11,6 +11,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -19,11 +24,14 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import com.nascent.syncbridge.link.SETTINGS
 import com.nascent.syncbridge.share.sharedFiles
+import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.share.sharedText
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
+import com.nascent.syncbridge.ui.theme.ThemeChoice
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 private const val ASKED_TO_NOTIFY = "asked_to_notify"
+private const val THEME = "theme"
 
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
@@ -31,6 +39,9 @@ class MainActivity : ComponentActivity() {
   /** When something was last shared into the app, or 0, and which feature shows it. */
   private var sharedAt by mutableLongStateOf(0)
   private var sharedTo by mutableStateOf(Feature.Files)
+
+  /** Chosen in Settings. It's remembered with the other settings. */
+  private var theme by mutableStateOf(ThemeChoice.System)
 
   private val askAccess = registerForActivityResult(RequestPermission()) { granted ->
     access = if (granted) Access.Allowed else Access.Refused
@@ -46,25 +57,57 @@ class MainActivity : ComponentActivity() {
     // Not again when Android rebuilds the screen: it hands over the same intent then.
     if (savedInstanceState == null) sendWhatWasShared(intent)
     window.isNavigationBarContrastEnforced = false
+    val settings = getSharedPreferences(SETTINGS, MODE_PRIVATE)
+    theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME, 0)) { ThemeChoice.System }
     setContent {
-      SyncbridgeTheme {
+      val isDark = when (theme) {
+        ThemeChoice.System -> isSystemInDarkTheme()
+        ThemeChoice.Light -> false
+        ThemeChoice.Dark -> true
+      }
+      SyncbridgeTheme(isDark) {
         TryOut((application as SyncBridgeApp).bridge) { bridge ->
           val mayLook = access == Access.Allowed && bridge.computer == null
           LaunchedEffect(bridge, mayLook) { bridge.setLooking(mayLook) }
           // Staying connected by itself comes with a notification, and with one for each file.
           LaunchedEffect(bridge.connectsByItself == true) { if (bridge.connectsByItself == true) askToNotifyOnce() }
-          Stage(
-            bridge,
-            access,
-            sharedAt,
-            sharedTo,
-            onLeave = ::finish,
-            onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
-            onOpenSettings = ::openSettings,
-            onDark = { isDark ->
-              WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
-            },
-          )
+          // Until there's a computer, and the question about connecting by itself is answered,
+          // the app is all about connecting. After that it's the tabs.
+          val isHome = bridge.computer != null && bridge.connectsByItself != null
+          val setDark = { isDark: Boolean ->
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
+          }
+          AnimatedContent(
+            isHome,
+            transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
+            label = "app",
+          ) { home ->
+            if (home) {
+              Shell(
+                bridge,
+                sharedAt,
+                sharedTo,
+                theme,
+                onTheme = {
+                  theme = it
+                  settings.edit().putInt(THEME, it.ordinal).apply()
+                },
+                onLeave = ::finish,
+                onDark = setDark,
+              )
+            } else {
+              Stage(
+                bridge,
+                access,
+                sharedAt,
+                sharedTo,
+                onLeave = ::finish,
+                onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
+                onOpenSettings = ::openSettings,
+                onDark = setDark,
+              )
+            }
+          }
         }
       }
     }

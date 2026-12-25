@@ -47,6 +47,9 @@ private val LightColorScheme = lightColorScheme(
   onSurfaceVariant = SlateDark
                                                )
 
+/** Light, dark, or whatever the phone is set to. */
+enum class ThemeChoice { System, Light, Dark }
+
 /** Wallpaper colours stay off, so SyncBridge always looks like itself. */
 @Composable
 fun SyncbridgeTheme(

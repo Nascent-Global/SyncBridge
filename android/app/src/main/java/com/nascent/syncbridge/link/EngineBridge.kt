@@ -1,5 +1,7 @@
 package com.nascent.syncbridge.link
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
@@ -12,10 +14,12 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.format.Formatter
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.nascent.syncbridge.R
 import com.nascent.syncbridge.engine.Engine
 import com.nascent.syncbridge.engine.EngineEvent
 import com.nascent.syncbridge.engine.EngineException
@@ -46,8 +50,14 @@ private const val UNSEEN = 1000L
 /** How long a file waits for the computer to answer, when the app has only just opened. */
 private const val A_MOMENT = 8_000L
 
+/** How long something that was copied is kept, and how many of them at most. */
+private const val CLIP_LASTS = 3 * 60 * 60 * 1000L
+private const val MOST_CLIPS = 50
+
 const val SETTINGS = "settings"
 const val BY_ITSELF = "connects_by_itself"
+private const val SYNCS_CLIPBOARD = "syncs_clipboard"
+private const val TAKES_WITHOUT_ASKING = "takes_without_asking"
 
 /** After this long without the computer, say that it's away. The engine keeps trying anyway. */
 private const val GIVE_UP = 12_000L
@@ -73,10 +83,26 @@ class EngineBridge(private val context: Context) : Bridge {
     private set
   override var transfers by mutableStateOf(emptyList<Transfer>())
     private set
-  override var clip by mutableStateOf<String?>(null)
+  override var clips by mutableStateOf(emptyList<Clip>())
     private set
-  override var sentClip by mutableStateOf<String?>(null)
+  override var hereSince by mutableStateOf<Long?>(null)
     private set
+  override var lastHere by mutableStateOf<Long?>(null)
+    private set
+  override var syncsClipboard by mutableStateOf(true)
+    private set
+  override var takesWithoutAsking by mutableStateOf(false)
+    private set
+
+  /** How fast the last file went, in bytes a second. The computer hasn't told more about itself yet. */
+  private var speed by mutableStateOf<Long?>(null)
+  override val facts: List<Fact>
+    get() = listOfNotNull(
+      speed?.let { Fact(FactKind.Link, context.getString(R.string.fact_link_value, Formatter.formatShortFileSize(context, it))) },
+    )
+
+  /** When each file started to move, to work out how fast it went. */
+  private val movingSince = mutableMapOf<Long, Long>()
   override var clipProblem by mutableStateOf<String?>(null)
     private set
 
@@ -105,7 +131,8 @@ class EngineBridge(private val context: Context) : Bridge {
   private val files = mutableMapOf<Long, Uri>()
 
   /** Texts on their way to the computer, by the number the engine gave them. */
-  private val clips = mutableMapOf<Long, String>()
+  private val sending = mutableMapOf<Long, String>()
+  private var nextClip = 1L
 
   /** For files that failed before the engine gave them a number. */
   private var ownIds = -1L
@@ -116,6 +143,8 @@ class EngineBridge(private val context: Context) : Bridge {
 
   init {
     if (settings.contains(BY_ITSELF)) connectsByItself = settings.getBoolean(BY_ITSELF, true)
+    syncsClipboard = settings.getBoolean(SYNCS_CLIPBOARD, true)
+    takesWithoutAsking = settings.getBoolean(TAKES_WITHOUT_ASKING, false)
     main.launch {
       val started = withContext(work) {
         runCatching {
@@ -138,6 +167,7 @@ class EngineBridge(private val context: Context) : Bridge {
       running.complete(engine)
       if (isLooking) ask { it.look() }
       watchNetwork()
+      main.launch { forgetOldClips() }
       listen(engine)
     }
   }
@@ -166,6 +196,8 @@ class EngineBridge(private val context: Context) : Bridge {
       is EngineEvent.Paired -> {
         number = null
         problem = null
+        // A new computer has to earn this again.
+        takeWithoutAsking(false)
         belongTo(computerOf(event.computer))
       }
       is EngineEvent.PairingFailed -> {
@@ -184,6 +216,7 @@ class EngineBridge(private val context: Context) : Bridge {
         givingUp?.cancel()
         reach = Reach.Here
         isHere.value = true
+        if (hereSince == null) hereSince = System.currentTimeMillis()
       }
       EngineEvent.Away -> waitForComputer()
       is EngineEvent.Stopped -> {
@@ -191,14 +224,25 @@ class EngineBridge(private val context: Context) : Bridge {
         givingUp?.cancel()
         reach = Reach.Away
         isHere.value = false
+        left()
       }
-      is EngineEvent.Offered ->
+      is EngineEvent.Offered -> {
         transfers = listOf(
           Transfer(event.id, event.name, event.size.toLong(), Direction.ToPhone, Status.Offered, files = event.files?.toInt()),
         ) + transfers
-      is EngineEvent.Progress -> set(event.id, Status.Moving(event.bytes.toLong()))
-      is EngineEvent.Sent -> set(event.id, Status.Finished)
+        // The yes was given once, for everything from this computer.
+        if (takesWithoutAsking) answerOffer(event.id, true)
+      }
+      is EngineEvent.Progress -> {
+        movingSince.getOrPut(event.id) { System.currentTimeMillis() }
+        set(event.id, Status.Moving(event.bytes.toLong()))
+      }
+      is EngineEvent.Sent -> {
+        measure(event.id)
+        set(event.id, Status.Finished)
+      }
       is EngineEvent.Saved -> {
+        measure(event.id)
         // Other apps can see it from now on.
         files.remove(event.id)?.let { saved ->
           val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
@@ -210,10 +254,20 @@ class EngineBridge(private val context: Context) : Bridge {
         }
         set(event.id, Status.Finished)
       }
-      is EngineEvent.Clip -> clip = event.text
-      is EngineEvent.ClipSent -> clips.remove(event.id)?.let { sentClip = it }
+      is EngineEvent.Clip -> {
+        remember(event.text, isFromComputer = true)
+        // With sync on it's ready to paste right away. Writing the clipboard is allowed in the
+        // background, only reading it isn't.
+        if (syncsClipboard) {
+          runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.app_name), event.text))
+          }
+        }
+      }
+      is EngineEvent.ClipSent -> sending.remove(event.id)?.let { remember(it, isFromComputer = false) }
       is EngineEvent.ClipFailed -> {
-        clips.remove(event.id)
+        sending.remove(event.id)
         clipProblem = event.reason
       }
       is EngineEvent.Failed -> {
@@ -267,7 +321,13 @@ class EngineBridge(private val context: Context) : Bridge {
     settings.edit().putBoolean(BY_ITSELF, always).apply()
   }
 
+  override fun takeWithoutAsking(on: Boolean) {
+    takesWithoutAsking = on
+    settings.edit().putBoolean(TAKES_WITHOUT_ASKING, on).apply()
+  }
+
   override fun disconnect() {
+    takeWithoutAsking(false)
     belongTo(null)
     problem = null
     connectsByItself = null
@@ -277,9 +337,12 @@ class EngineBridge(private val context: Context) : Bridge {
     files.clear()
     offering.values.forEach { it.cancel() }
     offering.clear()
-    clips.clear()
-    clip = null
-    sentClip = null
+    sending.clear()
+    movingSince.clear()
+    speed = null
+    hereSince = null
+    lastHere = null
+    clips = emptyList()
     clipProblem = null
     ask { it.disconnect() }
   }
@@ -331,8 +394,40 @@ class EngineBridge(private val context: Context) : Bridge {
       // Like a file: shared from another app, SyncBridge may have only just opened.
       if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
       withContext(work) { runCatching { engine.sendClip(text) } }
-        .onSuccess { clips[it] = text }
+        .onSuccess { sending[it] = text }
         .onFailure { clipProblem = it.message ?: "It couldn't be sent" }
+    }
+  }
+
+  override fun clearClips() {
+    clips = emptyList()
+  }
+
+  override fun syncClipboard(on: Boolean) {
+    syncsClipboard = on
+    settings.edit().putBoolean(SYNCS_CLIPBOARD, on).apply()
+  }
+
+  /** Works out how fast a file went, once it's done. Small ones are over too soon to tell. */
+  private fun measure(id: Long) {
+    val since = movingSince.remove(id) ?: return
+    val file = transfers.firstOrNull { it.id == id } ?: return
+    val took = System.currentTimeMillis() - since
+    if (took >= 300 && file.size > 0) speed = file.size * 1000 / took
+  }
+
+  /** Puts a text at the top of the history. The same text from the same device only moves up. */
+  private fun remember(text: String, isFromComputer: Boolean) {
+    val others = clips.filterNot { it.text == text && it.isFromComputer == isFromComputer }
+    clips = (listOf(Clip(nextClip++, text, isFromComputer)) + others).take(MOST_CLIPS)
+  }
+
+  /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */
+  private suspend fun forgetOldClips() {
+    while (true) {
+      delay(60_000)
+      val oldest = System.currentTimeMillis() - CLIP_LASTS
+      if (clips.any { it.time < oldest }) clips = clips.filter { it.time >= oldest }
     }
   }
 
@@ -429,6 +524,7 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /** Shows "reconnecting" for a while, then "away". */
   private fun waitForComputer() {
+    left()
     isHere.value = false
     reach = Reach.Reconnecting
     givingUp?.cancel()
@@ -436,6 +532,12 @@ class EngineBridge(private val context: Context) : Bridge {
       delay(GIVE_UP)
       reach = Reach.Away
     }
+  }
+
+  /** The computer is gone for now. Remembers when it was last here. */
+  private fun left() {
+    if (hereSince != null) lastHere = System.currentTimeMillis()
+    hereSince = null
   }
 
   /** Throws away what arrived of a file that didn't make it. */

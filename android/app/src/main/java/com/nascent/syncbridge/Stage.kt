@@ -77,7 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.nascent.syncbridge.clipboard.ClipboardScreen
 import com.nascent.syncbridge.connect.ByItself
 import com.nascent.syncbridge.connect.CannotLook
 import com.nascent.syncbridge.connect.Choose
@@ -373,7 +372,6 @@ fun Stage(
           { open.value },
           onReached = { hit += 1 },
         )
-        Feature.Clipboard -> ClipboardScreen(bridge, reach, 96.dp) { open.value }
         else -> Unit
       }
     }

@@ -87,6 +87,10 @@
     <string name="ready_to_receive">Ready to receive</string>
     <string name="ready_to_receive_detail">Send a file from %1$s and it lands here</string>
     <string name="size_from">%1$s from %2$s</string>
+    <plurals name="files_size">
+        <item quantity="one">%1$d file, %2$s</item>
+        <item quantity="other">%1$d files, %2$s</item>
+    </plurals>
     <!-- A folder that's offered: how many files, their size together, and "your Mac" -->
     <plurals name="files_size_from">
         <item quantity="one">%1$d file, %2$s from %3$s</item>
@@ -120,17 +124,66 @@
     <!-- Clipboard. %1$s is "your Mac" -->
     <string name="clip_copied_on">Copied on %1$s</string>
     <string name="clip_copy_here">Copy here</string>
-    <string name="clip_copied_here">Copied here</string>
-    <string name="clip_none_yet">Nothing from %1$s yet</string>
-    <string name="clip_none_yet_detail">Turn on “Send what I copy” in SyncBridge on %1$s, and what you copy there shows up here.</string>
-    <string name="clip_on_this_phone">On this phone</string>
-    <string name="clip_send_up">Send up to %1$s</string>
-    <string name="clip_is_there">It’s on %1$s, ready to paste</string>
-    <string name="clip_nothing_here">Nothing copied on this phone</string>
-    <string name="clip_nothing_here_detail">Copy some text, and it waits here to go up.</string>
     <string name="clip_private">Something private</string>
     <string name="notice_clips">Copied on your computer</string>
     <string name="notice_clips_detail">Offers what you copied on your computer, to copy on this phone</string>
+
+    <!-- The bar at the bottom, and Home -->
+    <string name="home">Home</string>
+    <string name="remote">Remote</string>
+    <string name="settings">Settings</string>
+    <string name="files_none_detail">What moves between this phone and %1$s is listed here</string>
+    <string name="file_saved">Saved in Download</string>
+    <!-- Home: what the computer says about itself -->
+    <string name="fact_os">OS</string>
+    <string name="fact_model">Model</string>
+    <string name="fact_chip">Chip</string>
+    <string name="fact_memory">Memory</string>
+    <string name="fact_disk">Disk</string>
+    <string name="fact_battery">Battery</string>
+    <string name="fact_uptime">Uptime</string>
+    <string name="fact_network">Wi‑Fi</string>
+    <string name="fact_address">Address</string>
+    <string name="fact_link">Link</string>
+    <string name="fact_link_value">%1$s a second last time</string>
+    <string name="home_no_facts">%1$s hasn’t said more about itself yet.</string>
+    <string name="home_for_now">just connected</string>
+    <string name="home_for_m">for %1$d min</string>
+    <string name="home_for_hm">for %1$d h %2$d min</string>
+    <string name="home_last_now">here a moment ago</string>
+    <string name="home_last_m">last here %1$d min ago</string>
+    <string name="home_last_hm">last here %1$d h %2$d min ago</string>
+    <string name="clip_sync">Sync the clipboard</string>
+    <string name="setting_take">Take files without asking</string>
+    <string name="setting_take_detail">Only from %1$s</string>
+    <string name="setting_theme">Look</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="clip_from_computer">From %1$s</string>
+    <string name="clip_from_phone">From this phone</string>
+    <string name="clip_not_sent">On this phone, not sent</string>
+    <string name="clip_copy">Copy</string>
+    <string name="clip_send">Send to %1$s</string>
+    <string name="clip_clear">Clear history</string>
+    <string name="clip_empty">Nothing copied yet</string>
+    <string name="clip_empty_detail">Copy text on this phone and it waits here to go up. What you copy on %1$s arrives here once “Send what I copy” is on there.</string>
+
+    <!-- Alerts. Only how it looks so far -->
+    <string name="alerts_question">Who gets to ring on %1$s?</string>
+    <string name="alerts_show">Show this phone’s alerts on %1$s</string>
+    <string name="alerts_show_detail">Android will ask for access to notifications</string>
+    <string name="alerts_locked">Only while this phone is locked</string>
+    <string name="alerts_locked_detail">No doubles when you’re using it</string>
+    <string name="alerts_apps">Apps on this phone</string>
+
+    <!-- Trackpad and Slides. Only how they look so far -->
+    <string name="pad_hint">Move one finger to move the pointer</string>
+    <string name="pad_click">Click</string>
+    <string name="pad_right_click">Right click</string>
+    <string name="slides_next">Next</string>
+    <string name="slides_back">Back</string>
+    <string name="slides_time">Time since you opened this. Tap to start over</string>
 
     <string name="back">Back</string>
     <string name="setting_by_itself">Connect by itself</string>

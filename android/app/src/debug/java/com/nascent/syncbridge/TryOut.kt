@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,8 +25,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.link.Bridge
+import com.nascent.syncbridge.link.Clip
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Direction
+import com.nascent.syncbridge.link.Fact
+import com.nascent.syncbridge.link.FactKind
 import com.nascent.syncbridge.link.Problem
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.link.Status
@@ -50,8 +52,8 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
   Box(Modifier.fillMaxSize()) {
     content(pretend ?: real)
     Column(
-      // In the one corner that no screen uses.
-      Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(12.dp),
+      // At the side, clear of the bar at the bottom.
+      Modifier.align(Alignment.CenterStart).padding(12.dp),
       Arrangement.spacedBy(6.dp),
     ) {
       if (isOpen) {
@@ -107,8 +109,19 @@ private class Pretend(
   override var reach by mutableStateOf(Reach.Here)
   override var connectsByItself by mutableStateOf<Boolean?>(null)
   override var transfers by mutableStateOf(emptyList<Transfer>())
-  override var clip by mutableStateOf<String?>(null)
-  override var sentClip by mutableStateOf<String?>(null)
+  override var clips by mutableStateOf(emptyList<Clip>())
+  override val hereSince = System.currentTimeMillis() - 134 * 60_000
+  override val lastHere = System.currentTimeMillis() - 12 * 60_000
+  override var syncsClipboard by mutableStateOf(true)
+  override var takesWithoutAsking by mutableStateOf(false)
+
+  /** Made up, to see the whole list. The real bridge only has what the computer really said. */
+  override val facts = listOf(
+    Fact(FactKind.Os, "macOS 27.3"), Fact(FactKind.Model, "MacBook Air, 13-inch"), Fact(FactKind.Chip, "Apple M3"),
+    Fact(FactKind.Memory, "9.2 of 16 GB", .58f), Fact(FactKind.Disk, "212 GB free of 494", .57f), Fact(FactKind.Battery, "84%, charging", .84f),
+    Fact(FactKind.Uptime, "3 days, 4 hours"), Fact(FactKind.Network, "Same Wi‑Fi"), Fact(FactKind.Address, "192.168.1.9"),
+    Fact(FactKind.Link, "3.4 MB a second"), Fact(FactKind.Version, "1.0"),
+  )
   override val clipProblem = null
 
   private var asked: Computer? = null
@@ -165,7 +178,9 @@ private class Pretend(
 
   fun offer() {
     if (computer == null) return
-    transfers = listOf(Transfer(nextId++, "Pretend film.mov", 430_000_000, Direction.ToPhone, Status.Offered)) + transfers
+    val film = Transfer(nextId++, "Pretend film.mov", 430_000_000, Direction.ToPhone, Status.Offered)
+    transfers = listOf(film) + transfers
+    if (takesWithoutAsking) answerOffer(film.id, true)
   }
 
   fun leave() {
@@ -179,12 +194,26 @@ private class Pretend(
   override fun sendClip(text: String) {
     scope.launch {
       delay(400)
-      sentClip = text
+      clips = listOf(Clip(nextId++, text, isFromComputer = false)) + clips
     }
   }
 
+  override fun clearClips() {
+    clips = emptyList()
+  }
+
+  override fun syncClipboard(on: Boolean) {
+    syncsClipboard = on
+  }
+
+  override fun takeWithoutAsking(on: Boolean) {
+    takesWithoutAsking = on
+  }
+
   fun copyThere() {
-    if (computer != null) clip = "Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"
+    if (computer == null) return
+    val text = "Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"
+    clips = listOf(Clip(nextId++, text, isFromComputer = true)) + clips
   }
 
   override fun send(files: List<Uri>) {

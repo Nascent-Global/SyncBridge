@@ -1,3 +1,134 @@
 <resources>
-    <string name="app_name">syncbridge</string>
+    <string name="app_name">SyncBridge</string>
+
+    <string name="files">Files</string>
+    <string name="clipboard">Clipboard</string>
+    <string name="alerts">Alerts</string>
+    <string name="trackpad">Trackpad</string>
+    <string name="slides">Slides</string>
+
+    <!-- What the computer is called in a sentence -->
+    <string name="your_mac">your Mac</string>
+    <string name="your_computer">your computer</string>
+
+    <string name="looking">Looking for your computer</string>
+    <string name="looking_detail">Open SyncBridge on it</string>
+    <string name="right_here">Right here, on this Wi‑Fi</string>
+    <string name="connect">Connect</string>
+    <string name="which_one">Which one is yours?</string>
+    <plurals name="computers_here">
+        <item quantity="one">%d computer on this Wi‑Fi</item>
+        <item quantity="other">%d computers on this Wi‑Fi</item>
+    </plurals>
+    <string name="kind_mac">Mac</string>
+    <string name="kind_linux">Linux computer</string>
+    <string name="asking">Asking it to connect</string>
+    <string name="scan">Scan the code on your computer</string>
+    <string name="nothing_here">Nothing here yet</string>
+    <string name="nothing_here_detail">Still looking. It helps to check these:</string>
+    <string name="check_open">SyncBridge is open on your computer</string>
+    <string name="check_wifi">Both are on the same Wi‑Fi, not a guest network</string>
+    <string name="or_scan">Or scan the code on its screen</string>
+
+    <!-- Connecting didn't work. %1$s is "Your Mac" in the headings and "your Mac" in the details -->
+    <string name="failed_declined">%1$s said no</string>
+    <string name="failed_declined_detail">Someone answered No there, or the numbers were different. Nothing was connected.</string>
+    <string name="failed_no_answer">%1$s took too long</string>
+    <string name="failed_no_answer_detail">Keep SyncBridge open on %1$s, then try again.</string>
+    <string name="failed_code">That code doesn’t work any more</string>
+    <string name="failed_code_detail">Each code works once, for five minutes. Scan the one that’s on %1$s now.</string>
+    <string name="failed_unreachable">%1$s can’t be reached</string>
+    <string name="failed_unreachable_detail">Check that both are on the same Wi‑Fi, and that SyncBridge is open on %1$s.</string>
+    <string name="failed_other">That didn’t work</string>
+    <string name="failed_other_detail">Nothing was connected. Try once more, or scan the code on %1$s.</string>
+    <string name="look_again">Look again</string>
+
+    <string name="may_look">May SyncBridge look for your computer?</string>
+    <string name="may_look_detail">Android will ask about nearby devices. SyncBridge only uses this to reach your computer on the same network.</string>
+    <string name="go_on">Continue</string>
+    <string name="cannot_look">SyncBridge can’t look around</string>
+    <string name="cannot_look_detail">Nothing can connect without access to nearby devices. You can turn it on in Android’s settings.</string>
+    <string name="open_settings">Open settings</string>
+
+    <string name="same_number">Does %1$s show the same number?</string>
+    <string name="same_number_detail">A match means nobody is in between.</string>
+    <string name="they_match">Yes, they match</string>
+    <string name="no">No</string>
+
+    <string name="by_itself">Connect by itself from now on?</string>
+    <string name="by_itself_detail">Come home, sit down, and your phone and %1$s already know each other.</string>
+    <string name="every_time_yes">Yes, every time</string>
+    <string name="ask_first">Ask me first</string>
+    <string name="change_later">You can change this in Settings</string>
+
+    <string name="point">Point at the code</string>
+    <string name="point_detail">It’s on your computer, in SyncBridge</string>
+    <string name="close">Close</string>
+    <string name="cannot_see">SyncBridge can’t see</string>
+    <string name="cannot_see_detail">The camera is off for this app. You can turn it on in Android’s settings.</string>
+    <string name="look_nearby">Look nearby instead</string>
+
+    <string name="connected">Connected</string>
+    <string name="reconnecting">Reconnecting</string>
+    <string name="is_away">%1$s is away</string>
+    <string name="away_detail">It’s asleep, or on another network</string>
+    <string name="try_again">Try again</string>
+    <string name="latest">Latest</string>
+    <string name="nothing_shared">Nothing shared yet</string>
+    <string name="nothing_shared_detail">What you send and receive shows up here</string>
+    <string name="just_now">Just now</string>
+    <string name="sent_to">Sent to %1$s</string>
+    <string name="received_from">Received from %1$s</string>
+    <string name="to_home">%1$s, back to the start</string>
+    <string name="to_settings">Settings for %1$s</string>
+
+    <string name="from">From %1$s</string>
+    <string name="send_to">Send to %1$s</string>
+    <string name="ready_to_receive">Ready to receive</string>
+    <string name="ready_to_receive_detail">Send a file from %1$s and it lands here</string>
+    <string name="size_from">%1$s from %2$s</string>
+    <!-- A folder that's offered: how many files, their size together, and "your Mac" -->
+    <plurals name="files_size_from">
+        <item quantity="one">%1$d file, %2$s from %3$s</item>
+        <item quantity="other">%1$d files, %2$s from %3$s</item>
+    </plurals>
+    <string name="take_it">Take it</string>
+    <string name="no_thanks">No thanks</string>
+    <string name="choose_files">Choose files</string>
+    <string name="or_flick">or flick a paper up</string>
+    <string name="opens_up">This opens up when %1$s is back</string>
+    <string name="its_away">%1$s is away</string>
+    <string name="file_next">Next</string>
+    <string name="file_moving">%1$s of %2$s</string>
+    <string name="file_sent">Arrived on %1$s</string>
+    <string name="file_received">Saved in Download, %1$s</string>
+    <string name="file_stop">Stop %1$s</string>
+    <string name="file_forget">Take %1$s off the list</string>
+
+    <!-- In other apps' share menus -->
+    <string name="share_label">Send to my computer</string>
+    <!-- The file name for shared text that has no title -->
+    <string name="shared_text">Shared text</string>
+
+    <!-- Notifications -->
+    <string name="notice_link">Connection</string>
+    <string name="notice_link_detail">Shows that SyncBridge stays connected to your computer</string>
+    <string name="notice_offers">Files from your computer</string>
+    <string name="notice_offers_detail">Asks before a file from your computer is saved</string>
+    <string name="notice_away">Away. Connects by itself when it’s back</string>
+    <string name="notice_receiving">Receiving %1$s</string>
+    <string name="notice_sending">Sending %1$s</string>
+
+    <string name="back">Back</string>
+    <string name="setting_by_itself">Connect by itself</string>
+    <string name="every_time">Every time</string>
+    <string name="setting_received">Received files</string>
+    <string name="setting_received_detail">Download, in the SyncBridge folder</string>
+    <string name="setting_phone_name">This phone’s name</string>
+    <string name="setting_about">About SyncBridge</string>
+    <string name="setting_about_detail">Version %1$s, free and open source</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="disconnect_question">Disconnect from %1$s?</string>
+    <string name="disconnect_detail">They’ll forget each other. Files you’ve received stay where they are.</string>
+    <string name="stay">Stay connected</string>
 </resources>

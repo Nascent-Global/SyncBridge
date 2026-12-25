@@ -18,6 +18,10 @@ local.properties
 *.aab
 *.hprof
 
+# The engine, built by rust/crates/mobile/build-android.sh
+/android/app/src/main/jniLibs/
+/android/app/src/main/java/com/nascent/syncbridge/engine/
+
 # Android signing secrets
 *.jks
 *.keystore

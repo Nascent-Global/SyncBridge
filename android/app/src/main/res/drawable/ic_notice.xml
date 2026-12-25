@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The SyncBridge mark, for the status bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M78,26H44L30,40L50,60"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="11" />
+    <path
+        android:pathData="M22,74H56L70,60L50,40"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="11" />
+</vector>

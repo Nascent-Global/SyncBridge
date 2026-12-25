@@ -1,0 +1,104 @@
+package com.nascent.syncbridge.link
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.text.format.Formatter
+import com.nascent.syncbridge.MainActivity
+import com.nascent.syncbridge.R
+
+/** What the background service has to tell. Only things a notification shows are in here. */
+data class Standing(
+  val computer: Computer?,
+  val reach: Reach,
+  /** The file that's moving right now, if one is. */
+  val moving: Transfer?,
+  /** Files the computer wants to send, which nobody has answered yet. */
+  val offers: List<Transfer>,
+)
+
+/** The notifications: a quiet one while connected, and one for each file that's offered. */
+class Notices(private val context: Context) {
+  private val manager = context.getSystemService(NotificationManager::class.java)
+  private var shown = emptySet<Long>()
+
+  init {
+    val link = NotificationChannel(LINK, context.getString(R.string.notice_link), NotificationManager.IMPORTANCE_LOW)
+    link.description = context.getString(R.string.notice_link_detail)
+    link.setShowBadge(false)
+    val offers = NotificationChannel(OFFERS, context.getString(R.string.notice_offers), NotificationManager.IMPORTANCE_HIGH)
+    offers.description = context.getString(R.string.notice_offers_detail)
+    manager.createNotificationChannels(listOf(link, offers))
+  }
+
+  /** The quiet one. It says how things stand with the computer. */
+  fun link(now: Standing): Notification {
+    val words = when {
+      now.moving?.direction == Direction.ToPhone -> context.getString(R.string.notice_receiving, now.moving.name)
+      now.moving != null -> context.getString(R.string.notice_sending, now.moving.name)
+      now.reach == Reach.Here -> context.getString(R.string.connected)
+      now.reach == Reach.Reconnecting -> context.getString(R.string.reconnecting)
+      else -> context.getString(R.string.notice_away)
+    }
+    return Notification.Builder(context, LINK)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(now.computer?.name ?: context.getString(R.string.app_name))
+      .setContentText(words)
+      .setContentIntent(openApp())
+      .setOngoing(true)
+      .setShowWhen(false)
+      .setOnlyAlertOnce(true)
+      .setCategory(Notification.CATEGORY_SERVICE)
+      .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+      .build()
+  }
+
+  /** Shows the offers that are open, and takes away the ones that aren't any more. */
+  fun offers(now: Standing) {
+    val open = now.offers.associateBy { it.id }
+    for (gone in shown - open.keys) manager.cancel(OFFER, gone.toInt())
+    for ((id, offer) in open) {
+      if (id in shown) continue
+      val size = Formatter.formatShortFileSize(context, offer.size)
+      val from = context.getString(if (now.computer?.isMac == true) R.string.your_mac else R.string.your_computer)
+      val words = when (val files = offer.files) {
+        null -> context.getString(R.string.size_from, size, from)
+        else -> context.resources.getQuantityString(R.plurals.files_size_from, files, files, size, from)
+      }
+      val notice = Notification.Builder(context, OFFERS)
+        .setSmallIcon(R.drawable.ic_notice)
+        .setContentTitle(offer.name)
+        .setContentText(words)
+        .setContentIntent(openApp())
+        .setCategory(Notification.CATEGORY_MESSAGE)
+        .setAutoCancel(true)
+        .addAction(action(R.string.no_thanks, Answer.to(context, id, accept = false)))
+        .addAction(action(R.string.take_it, Answer.to(context, id, accept = true)))
+        .build()
+      // Without permission to notify, the offer still waits in the app.
+      runCatching { manager.notify(OFFER, id.toInt(), notice) }
+    }
+    shown = open.keys
+  }
+
+  fun forgetOffers() = offers(Standing(null, Reach.Away, null, emptyList()))
+
+  private fun action(label: Int, tap: PendingIntent) =
+    Notification.Action.Builder(null, context.getString(label), tap).build()
+
+  private fun openApp(): PendingIntent {
+    val app = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return PendingIntent.getActivity(context, 0, app, PendingIntent.FLAG_IMMUTABLE)
+  }
+
+  companion object {
+    /** The number of the quiet notification. Offers use their file's number, under [OFFER]. */
+    const val LINK_ID = 1
+    private const val LINK = "link"
+    private const val OFFERS = "offers"
+    private const val OFFER = "offer"
+  }
+}

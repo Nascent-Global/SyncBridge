@@ -25,7 +25,9 @@ The code is in `rust/crates/desktop/src/`:
 
 ```text
 main.rs          starts the app and opens the window
-app.rs           app state, shortcuts, window layout
+app.rs           app state and window layout
+background.rs    the window, shortcuts, and running without a window
+tray/            the menu bar icon
 assets.rs        builds the icons and artwork into the app
 theme.rs         colours and sizes
 screens/
@@ -46,21 +48,36 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - **Its content is laid out at the final width straight away**, and only the edge animates. Otherwise everything would shift about during the collapse.
 - **To add an icon:** put the `.svg` in `assets/icons/` and add its path to the list in `assets.rs`.
 
-## Step 2: Files screen (done)
+## Step 2: Files screen (done, and connected)
 
-- **No made-up data in the app.** With nothing to show, a screen gets a helpful empty state instead.
-- `core/src/`: `transfer.rs`, `phone.rs`, `user.rs` (the person's first name) and `format.rs` (sizes and times as text).
-- `screens/files/mod.rs`: the screen and its state. `row.rs`: the rows. `empty.rs`: the interactive empty screen.
-- Files you choose or drop are added as "Waiting for phone". Nothing is sent yet.
-- **`FilesScreen` is its own `Entity`**, so it keeps its state when you open another screen. Build the other screens the same way.
-- `SyncBridge.phone` is `None` until pairing sets it. The sidebar shows an empty outline until then.
-- `assets/art/` comes from Phosphor Icons (MIT). Keep its `LICENSE` file, and include it when you ship the app.
-- Still to do: the real phone drawing in the sidebar.
+- **One living picture:** Send and Receive share the screen, with a slanted edge between them. Whichever side something happens on grows. `screens/files/mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, and `item.rs` draws a file.
+- `transfers.rs` holds the `Link` to the phone (see step 5), also without a window. It sends one file at a time, and several can arrive at once. A file that's offered opens the window.
+- **When the phone is away** for more than 2 seconds, the sidebar dims it and both sides say so. Files dropped anyway fail right away with the reason, and can be tried again. Nothing is kept for later.
+- `surroundings.rs` notices when the computer changed networks or woke up, and tells the link.
+- **To try it without a phone:** in debug builds, connect the pretend phone (`pretend.rs`). It takes everything you send, and "Debug: send me something" makes it send. The test CLI can play the phone too.
+- Movement that can change its mind halfway uses `Spring` in `ui/motion.rs`.
+- **A folder goes as one thing.** Drop it or pick it like a file. The row shows how many files are in it and their size together, and the phone is asked once.
 
-## Step 3: Connect screen (done)
+## Step 3: one phone at a time (done)
 
-- `screens/connect/mod.rs`: the text. `radar.rs`: the signal animation, and the cards for phones that are found.
-- **It doesn't search yet.** `ConnectScreen.phones` is always empty. Fill it once networking exists, and the cards appear by themselves.
+- **Without a phone there's only one screen**, in `screens/connect/`: `mod.rs` (searching and pairing), `code.rs` (the QR code), `nearby.rs` (phones on the Wi-Fi) and `radar.rs` (the signal).
+- While it's open, phones can find this computer too. When one asks to pair, its number appears just like when you click a phone.
+- With a phone, everything else appears. "Disconnect" in the sidebar forgets it, and only then can another one be added.
+- The mockups are `images/pair-*.png`. The `connect-*` ones are older.
+- **Collapsing the sidebar is switched off**, but the code is still there. See `collapse_row` in `sidebar/nav.rs`.
+
+### Keeping motion smooth
+
+- For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.
+- For going between two states, use `Motion` in `ui/motion.rs`. It can turn around halfway without jumping.
+- Libraries are optimised in debug builds too (see `rust/Cargo.toml`), because slow drawing makes animations stutter.
+
+## Running in the background (done)
+
+- Closing the window (Cmd+W) keeps the app running. The menu bar icon and the Dock bring it back, with everything as it was, because the app's state lives in `background.rs` and not in the window.
+- Cmd+Q has to be pressed twice, or held.
+- On Linux the icon uses `ksni` (`tray/linux.rs`). If the desktop has nowhere to show it, as on GNOME without an extension, closing the window quits the app.
+- Files keep arriving in the background.
 
 ## Step 4: Clipboard screen (done)
 
@@ -70,12 +87,55 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - `core/src/clip.rs` only holds text for now. Pictures need adding when syncing is built.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
 
-## Step 5: networking, for later
+## Step 5: networking (the computer's side is done)
 
-- QUIC for everything between the computer and the phone. It includes TLS, so remember each device's certificate when pairing.
-- Transfer: write to a temporary file, check a hash, then rename it.
-- Build it in `core` and drive it from the CLI first. Connect the interface once that works.
-- macOS asks before an app may use the local network. Add `NSLocalNetworkUsageDescription` in `bundle-mac.sh`, and design a screen for when it's refused.
+Everything is in `core/src/net/`, on top of QUIC. QUIC includes TLS, so each device has its own certificate, and pairing is how they get to know each other's fingerprint. `protocol.rs` describes what is said, step by step.
+
+### The lasting connection
+- **`Link` (`link.rs`) stays connected to the paired device** and carries files both ways. Later the clipboard, alerts and trackpad will use it too. It runs in its own thread: start it, read its events, drop it to stop.
+- Its events are Here, Away, Offered, Progress, Saved, Sent, Failed and Stopped. Several files can move at once, so events and answers carry an id.
+- **Both devices call.** If both calls succeed, the phone's is kept. The computer decides, so they can't disagree, and files that already started on the other one can finish.
+- **When nobody answers**, it calls again after 1, 2, 4 seconds and so on, up to a minute. `Link::wake` checks right away. Call it when the network changed or the device woke up.
+- A device that vanishes without a goodbye is noticed after 15 seconds, or 4 after `wake`.
+- While the other device is away, sending fails right away.
+- **On `Here`, save the address** with `Paired::moved`, on the same thread that changes the list otherwise. The link doesn't save it itself, so it can't bring back a device that was just disconnected.
+- Files can also be sent from and saved to a file that's already open (`FileToSend::new`, `Save::To`), because Android gives those instead of paths.
+
+### Folders
+- A folder is one question and one answer, on one stream: its name, the size of everything and the number of files, then each file with its path inside the folder. `protocol.rs` has the steps.
+- `FolderToSend` (`send.rs`) lists the files before anything is sent. Shortcuts to other places, empty folders and `.DS_Store` are left out.
+- The receiver writes into a folder with a hidden name, and gives it its real name once every file is there and checked. So there's never half a folder, and "name (2)" is used if the name is taken (`PartialFolder` in `receive.rs`).
+- Every part of a path is cleaned like a file name, and a path with ".." is refused (`safe_place`). A sender can't put anything outside the folder.
+- `Link::send` takes a file or a folder. `LinkEvent::Offered` says how many files when it's a folder, and a folder can only be saved with `Save::In`.
+- Not yet: sending a folder from the phone.
+
+### Finding each other
+- **Pairing** works with a one-time code (`pairing.rs`), a link like `syncbridge://address/fingerprint/secret`, or with a number to compare (`number.rs`). Either device can ask.
+- **Devices nearby** are found with a question over UDP multicast (`nearby.rs`, `239.255.83.66`). Phones listen on port 48369 and computers on 48368.
+- **A paired device that moved** is asked with a random value and a hash, which only that device recognises. It names nobody. Someone who already knows both fingerprints could recognise it too, but can't get in with it.
+- Questions go out on every network the device is on, which a phone's own hotspot needs. Rust can't list networks by itself, so `networks.rs` asks the system directly. The crates `if-addrs` and `socket2` could replace it.
+
+### Ports
+
+| Port | For |
+|---|---|
+| 48371, 48372 | `Link`, on the computer and on the phone |
+| 48368, 48369 | Questions, to computers and to phones |
+| 48370 | Pairing by code in the test CLI. The app uses any free port |
+
+Phone and computer differ everywhere, so that both can run on one computer.
+
+### Trying it without a phone
+- In debug builds, connect the pretend phone. It has a real `Link`.
+- The test CLI can be the phone: pair with "Enter pairing code", "Be a phone nearby" or "Find a computer", then choose "Phone: connect" and drag files in. "Computer: connect" plays the other side, if the desktop app isn't running.
+- macOS can hold back a new program's questions for the first 10 seconds or so, without an error. If nothing is found right after building, wait a moment.
+
+### Still to do
+- Trying it on a real phone, real Wi-Fi, a hotspot and Linux. The Android side is built: see `design/android/BUILD.md`.
+- **Speed depends on the Wi-Fi band.** With the phone on 2.4 GHz and the computer on 5 GHz of the same router, 2.5 MB took about 20 seconds to the phone and 1 second back. With both on 5 GHz it took under a second each way. So that was the network, not the app. Still worth trying on a crowded 2.4 GHz network, to see if anything can be done.
+- **Other networks.** Both bands of one router are one network, and the app found the phone again when its address changed with the band. A guest network, another router, or mobile data are different networks, and those are left out on purpose: see `design/GOAL.md`. The phone's hotspot is meant to work and hasn't been tried.
+- A connection that's quiet still says hello every 5 seconds. That's fine for a computer, but has to be measured on a phone's battery.
+- macOS asks before an app may use the local network. If it's refused, the Connect screen says so.
 
 ## Things that affect the design
 

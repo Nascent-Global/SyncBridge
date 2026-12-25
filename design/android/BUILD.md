@@ -192,6 +192,14 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - Compose only announces changed state while a screen is showing. `SyncBridgeApp.announceChanges` does it without one, so the service can follow the bridge with `snapshotFlow`
 - Not yet: the quick settings tile, for sending what's copied without opening the app
 
+## Notifications on the computer
+
+- "Show notifications on the computer" in Settings sends what arrives on the phone to the computer, which shows it as one of its own notifications. It's off until someone switches it on, and then the phone asks on its own settings page whether SyncBridge may read notifications. The switch only shows as on once both are true.
+- `link/AlertListener.kt` is the phone's notification listener. It skips SyncBridge's own notifications, the ones that just sit there (music, downloads, calls in progress), group headers, anything the app marked as secret, and a notification that says the same as last time.
+- What leaves goes only to the paired computer, over the link, as an ALERT stream (`core/src/net/alert.rs`): a key, the app's name, the title and the text. While the computer is away it's dropped, not kept for later.
+- Not built: taking a notification away on the computer when it's read on the phone, choosing which apps may pass (the Alerts tab only looks right so far), and answering from the computer.
+- Not tried on a phone yet: it was written while the phone was off USB.
+
 ## Android code layout
 `android/app/src/main/java/com/nascent/syncbridge/`
 - `link/`: the bridge, service, start-up, network changes, notifications

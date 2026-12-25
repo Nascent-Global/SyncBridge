@@ -205,6 +205,13 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - It travels as a DETAILS stream (`core/src/net/details.rs`): a few lines of text like `os macOS 27.3`. Lines the phone doesn't know are skipped, and an older phone app ignores the whole stream.
 - The Linux half is written but was never run.
 
+## Notifications from the phone
+
+- A notification that arrives on the phone is shown as one of this computer's own (`alerts.rs`): in the notification centre on a Mac, through the desktop's notification service (D-Bus) on Linux. GPUI's `show_system_notification` does both, so nothing is added to what SyncBridge is built from.
+- The headline is the app and who it's from, like "Messages: Zoë". A newer notification about the same thing replaces the older one.
+- macOS asks once whether SyncBridge may show notifications. Outside an app bundle (`cargo run`) nothing is shown.
+- The Notifications screen in the sidebar is still empty: nothing is listed in the app yet.
+
 ## Things that affect the design
 
 - **Clipboard from the phone can't be fully automatic.** Android 10 and later stops apps reading the clipboard in the background. Computer to phone can sync by itself; phone to computer needs a tap, such as a Quick Settings tile or the share menu. That's why the switch says "Send what I copy".

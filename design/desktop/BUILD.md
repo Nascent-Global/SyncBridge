@@ -9,7 +9,7 @@ The interface comes first. Networking comes after, using QUIC.
 1. **Window and sidebar** (done)
 2. **Files screen** (done)
 3. **Connect screen**, the first screen (done)
-4. **Clipboard screen** (done), then **Notifications, Trackpad, Slides and Settings**
+4. **Clipboard screen** and **Settings** (done), then **Notifications, Trackpad and Slides**
 5. **Finding, pairing and sending over QUIC**, desktop and Android together
 6. **Menu bar, dark mode, packaging**
 
@@ -24,10 +24,14 @@ The interface comes first. Networking comes after, using QUIC.
 The code is in `rust/crates/desktop/src/`:
 
 ```text
-main.rs          starts the app and opens the window
+main.rs          starts the app
 app.rs           app state and window layout
 background.rs    the window, shortcuts, and running without a window
 tray/            the menu bar icon
+small/           the two small windows: the bubble under the icon, and sending from the Finder
+outside/         files handed in from outside the app
+settings.rs      the choices remembered between runs
+startup.rs       opening when the computer starts
 assets.rs        builds the icons and artwork into the app
 theme.rs         colours and sizes
 screens/
@@ -35,6 +39,7 @@ screens/
   connect/       the first screen: looking for a phone
   files/         the Files screen
   clipboard/     the Clipboard screen
+  settings/      the Settings screen
 sidebar/
   mod.rs         the column and its collapse animation
   header.rs      room for the window buttons, and a place to drag from
@@ -51,7 +56,7 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 ## Step 2: Files screen (done, and connected)
 
 - **One living picture:** Send and Receive share the screen, with a slanted edge between them. Whichever side something happens on grows. `screens/files/mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, and `item.rs` draws a file.
-- `transfers.rs` holds the `Link` to the phone (see step 5), also without a window. It sends one file at a time, and several can arrive at once. A file that's offered opens the window.
+- `transfers.rs` holds the `Link` to the phone (see step 5), also without a window. It sends one file at a time, and several can arrive at once. A file that's offered is asked about in a bubble under the menu bar icon: see "The small windows".
 - **When the phone is away** for more than 2 seconds, the sidebar dims it and both sides say so. Files dropped anyway fail right away with the reason, and can be tried again. Nothing is kept for later.
 - `surroundings.rs` notices when the computer changed networks or woke up, and tells the link.
 - **To try it without a phone:** in debug builds, connect the pretend phone (`pretend.rs`). It takes everything you send, and "Debug: send me something" makes it send. The test CLI can play the phone too.
@@ -78,6 +83,53 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - Cmd+Q has to be pressed twice, or held.
 - On Linux the icon uses `ksni` (`tray/linux.rs`). If the desktop has nowhere to show it, as on GNOME without an extension, closing the window quits the app.
 - Files keep arriving in the background.
+- **The app has more than one window now**, so nothing asks "is any window open?" any more. `SyncBridge::window` is the big one, and each small window knows its own. `background.rs` tells all three when a window closed, and Cmd+W closes only the one in front.
+
+## Settings screen (done)
+
+- `screens/settings/mod.rs` draws two switches. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
+- **"Show in the Dock"** (Mac only). Off makes SyncBridge a menu bar app: `background::show_in_dock` changes it while running, with GPUI's `set_activation_policy`. `main.rs` does it before the app starts, with `with_windowing(Headless)`, so the Dock icon never shows up for a moment. GPUI calls that headless, but on a Mac the app still opens windows.
+- It's remembered in `settings.rs`: a text file called `settings` beside the identity, one choice per line, like `show-in-dock no`. Lines it doesn't know are skipped.
+- **"Open when the Mac starts"** isn't remembered anywhere. The system's own file is what counts, and the switch shows whether that file is there (`startup.rs`). On a Mac it's a LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist`. On Linux it's `~/.config/autostart/syncbridge.desktop`.
+- Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway, or nobody could reach the app.
+- The file names the program where it is right now. If the app is moved, switch it off and on again.
+- Not tried yet: what the Dock switch looks like while it changes, and logging in with the LaunchAgent in place.
+
+## The small windows (built, not looked at yet)
+
+Both are in `small/`. Like the app, they live outside their windows: `background.rs` keeps a `Bubble` and a `Sending`, and each opens and closes its own window. They show files that the Files screen keeps. `screens/files/small.rs` is what they may ask of it.
+
+### A bubble under the menu bar icon
+- When the phone offers a file, `background::file_offered` decides where to ask. If the big window is in front and showing Files, the question is already there. Otherwise `small/bubble.rs` opens a bubble under the icon, and the big window stays as it is.
+- `Tray::icon_place` (`tray/mac.rs`) says where the icon is. Linux panels don't say, and macOS hides the icon when the menu bar is full. Then the question opens the big window, as it used to.
+- The bubble follows one file: the question, then "2.4 MB of 3.8 MB" with a line that fills up, then "Saved in SyncBridge" with "Show". A new question goes first, because the phone is waiting.
+- It closes 4 seconds after there's nothing left to do, and at once after "No thanks".
+- The window is a GPUI `PopUp` with no title bar and a see-through background, so it doesn't take the keyboard away from what you're doing. It's resized to fit what it says, and macOS keeps its top where it is.
+
+### Sending from the Finder
+- Files reach the app from outside in five ways: "Open With", dropping them on the Dock icon, "Send to phone" in the right-click menu, "SyncBridge" in the Share menu, and as arguments on the command line (a Linux file manager's "Open With"). `outside/mod.rs` turns them all into paths in one channel.
+- `small/sending.rs` queues them with `FilesScreen::add` and shows a window 340 wide: the phone, one line about how it's going, each file, and "Stop". It closes 1.5 seconds after everything has arrived. The big window doesn't open, also when the app is started this way.
+- **Right after starting, the phone hasn't connected yet**, and sending would fail right away. So the window waits ("Looking for it") until the phone is here, or has been away for 2 seconds. Then the files fail like any other, and the window says "Away right now. Nothing is kept for later" and offers "Close".
+- "Send to phone" is a macOS Service. `Info.plist` names it (`NSServices` in `bundle-mac.sh`), and `outside/service.rs` registers the object that macOS calls with the files on a pasteboard.
+- `CFBundleDocumentTypes` in `Info.plist` is what lets files be dropped on the Dock icon and puts SyncBridge under "Open With". "Open With" only lists an app for the kinds of file it names, so common kinds are named. A file of a kind macOS doesn't know can still be sent with "Send to phone".
+- `bundle-mac.sh` tells macOS about the app after building it. The menu entries only exist for the bundled app, not for `cargo run`.
+
+### "SyncBridge" in the Share menu
+- The Share menu only lists extensions: small programs inside an app, which macOS runs by themselves. Ours is `crates/desktop/share-extension/`: `Share.swift`, its `Info.plist`, and `sandbox.entitlements`. `bundle-mac.sh` builds it with `swiftc` into `SyncBridge.app/Contents/PlugIns/SyncBridgeShare.appex`. There's no Xcode project.
+- It's offered when everything that's shared is a file or a folder, and not for links or text.
+- **It shows nothing.** macOS wants something with a view, so there is one with no size, and the extension says it's done before that could be shown. It was first written with no view at all. The files still went through, but macOS told the app that shared them that it had gone wrong.
+- **It hands the files to the app as one address**, like `syncbridge-send:?file=%2FUsers%2Fme%2FBeach%2Ejpg&file=...`, opened with the app the extension is inside. `Info.plist` says such addresses are for SyncBridge (`CFBundleURLTypes`), and `outside/mod.rs` reads them. They arrive the same way as "Open With", so the app also starts without its big window. The extension never opens the files. It's shut in a sandbox, and needs no permission for that.
+- Any app or web page can open such an address. All it can do is offer a file to your own phone, in a window you see.
+- **Extensions must be signed.** `bundle-mac.sh` signs the extension and then the app, with no certificate (`codesign --sign -`). That works on the computer it was built on. Giving the app to someone else needs a real certificate.
+- **It has to be switched on once**: System Settings, General, Login Items & Extensions, and there under Extensions. "Edit Extensions…" at the end of the Finder's Share menu leads to the same place. `pluginkit -e use -i com.nascent.syncbridge.share` does it from a terminal. `pluginkit -m -v -p com.apple.share-services` lists it with a `+` once it's on.
+- The first time it's used after a build, macOS can report that it went wrong and flash an empty sheet. The files still go, and the next time it's fine.
+- The script now swaps the program in under its final name instead of writing over it, so a copy of the app that's running isn't disturbed. It still has to be quit and opened again to run the new one.
+- On Linux, `assets/linux/com.nascent.syncbridge.desktop` takes files with `%F`.
+
+### Still to do
+- Looking at all of it. None of this was seen on a screen when it was written.
+- macOS decides where "Send to phone" goes: at the bottom of the right-click menu, or under "Services". It can be switched off in System Settings, under Keyboard, Keyboard Shortcuts, Services.
+- On Linux, "Open With" starts a second SyncBridge if one is already running, and that one can't reach the phone. The first one should be handed the files instead.
 
 ## Step 4: Clipboard screen (done)
 

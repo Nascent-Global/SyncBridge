@@ -82,9 +82,13 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 ## Step 4: Clipboard screen (done)
 
 - `screens/clipboard/mod.rs`: the list, the open item and the "Send what I copy" switch. `empty.rs`: the interactive empty screen.
-- **Nothing is synced yet.** `ClipboardScreen.clips` is always empty, and the switch only remembers its position while the app is open.
+- **Text is synced.** What the phone sends appears in the list, and "Copy" puts it on this computer's clipboard. While "Send what I copy" is on, what's copied here goes to the phone. Nothing lands on a clipboard by itself, on either device.
+- `watch.rs` notices new copies. On macOS it asks how often the clipboard has changed, which doesn't read it, and only reads when that number moved. Anything a password manager marked as secret is skipped. Linux has no such number, so the text is compared.
+- What this app puts on the clipboard itself isn't sent back.
+- The connection belongs to the Files screen. The Clipboard screen says `ClipCopied`, the Files screen says `ClipArrived`, and `app.rs` passes them on.
+- The switch still only remembers its position while the app is open, and the list is forgotten on quitting.
 - The switch is off by default, because people copy passwords.
-- `core/src/clip.rs` only holds text for now. Pictures need adding when syncing is built.
+- Only text for now. Pictures aren't sent yet.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
 
 ## Step 5: networking (the computer's side is done)
@@ -100,6 +104,11 @@ Everything is in `core/src/net/`, on top of QUIC. QUIC includes TLS, so each dev
 - While the other device is away, sending fails right away.
 - **On `Here`, save the address** with `Paired::moved`, on the same thread that changes the list otherwise. The link doesn't save it itself, so it can't bring back a device that was just disconnected.
 - Files can also be sent from and saved to a file that's already open (`FileToSend::new`, `Save::To`), because Android gives those instead of paths.
+
+### Copied text
+- `Link::send_clip` sends text, up to 1 MB, on a stream of its own: its length, then the text. The other side answers YES. `LinkEvent::Clip` is text that arrived, and `ClipSent` or `ClipFailed` says how sending went.
+- There's no question first, because a clip is only shown. Someone has to tap to put it on a clipboard.
+- While the other device is away, it fails right away, like a file.
 
 ### Folders
 - A folder is one question and one answer, on one stream: its name, the size of everything and the number of files, then each file with its path inside the folder. `protocol.rs` has the steps.

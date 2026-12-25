@@ -137,10 +137,18 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 ## The share menu
 - "Share" in any app lists SyncBridge as "Send to my computer". `share/Shared.kt` reads what was shared, and `MainActivity` hands it to the bridge
 - It opens straight in Files, and going back leads to the app the sharing started in
-- Text that isn't a file, like a link from the browser, is sent as a small text file named after its title. That changes when the clipboard is built
+- Text that isn't a file, like a link from the browser, goes up as copied text and opens in Clipboard
 - The app may have only just opened, so a file waits up to 8 seconds for the computer to answer before it gives up. Until the engine has numbered it, it has a number of its own, below zero
 - Without a computer, what was shared is dropped. Nothing is kept for later
 - Only `content://` addresses are taken from other apps. A path could point at this app's own files
+
+## Clipboard
+- `clipboard/ClipboardScreen.kt`, like the picture: above the slanted edge the last text copied on the computer with "Copy here", below it what this phone has copied with "Send up"
+- Android only lets an app read the clipboard while it's on screen and in front. So the phone's half is read on this screen only, and never in the background. Android shows its own small note the first time each copy is read
+- Text marked as private, as password managers do, shows as "Something private". It's still sent if you tap
+- With the app closed and "Connect by itself" on, text from the computer arrives as a notification with "Copy here" (`link/CopyHere.kt`). Writing to the clipboard is allowed in the background
+- Clipboard is the second feature, so the row on Home has two buttons and they turn into tabs
+- Not yet: pictures, and the quick settings tile for sending without opening the app
 
 ## Folders
 - A folder from the computer is offered as one thing: "Trip, 3 files, 2.5 MB". `Transfer.files` says how many
@@ -158,7 +166,7 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - Keeps the phone awake only while a file is moving, and never longer than an hour
 - The engine is asked what happened once a second while no screen is showing, instead of seven times
 - Compose only announces changed state while a screen is showing. `SyncBridgeApp.announceChanges` does it without one, so the service can follow the bridge with `snapshotFlow`
-- Not yet: the quick settings tile. It's for sending the clipboard, so it comes with that
+- Not yet: the quick settings tile, for sending what's copied without opening the app
 
 ## Android code layout
 `android/app/src/main/java/com/nascent/syncbridge/`

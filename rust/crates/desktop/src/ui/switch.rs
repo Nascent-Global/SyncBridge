@@ -15,17 +15,23 @@ pub fn switch(label: &'static str, on: bool) -> Stateful<Div> {
         .text_size(px(12.))
         .text_color(theme.muted)
         .child(label)
-        .child(
-            div()
-                .w(px(30.))
-                .h(px(18.))
-                .p(px(2.))
-                .flex()
-                .rounded_full()
-                .bg(if on { theme.accent } else { theme.track })
-                .when(on, |track| track.justify_end())
-                .child(div().size(px(14.)).rounded_full().bg(theme.pane)),
-        )
+        .child(toggle(on))
         // Keep a press here from dragging the window.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// Only the switch itself, for a row that has words of its own.
+pub fn toggle(on: bool) -> Div {
+    let theme = theme::light();
+
+    div()
+        .flex_none()
+        .w(px(30.))
+        .h(px(18.))
+        .p(px(2.))
+        .flex()
+        .rounded_full()
+        .bg(if on { theme.accent } else { theme.track })
+        .when(on, |track| track.justify_end())
+        .child(div().size(px(14.)).rounded_full().bg(theme.pane))
 }

@@ -1,0 +1,263 @@
+package com.nascent.syncbridge
+
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.nascent.syncbridge.link.Bridge
+import com.nascent.syncbridge.link.Clip
+import com.nascent.syncbridge.link.Computer
+import com.nascent.syncbridge.link.Direction
+import com.nascent.syncbridge.link.Fact
+import com.nascent.syncbridge.link.FactKind
+import com.nascent.syncbridge.link.Problem
+import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.link.Status
+import com.nascent.syncbridge.link.Transfer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Debug app only: a pretend computer, to see the screens and movements before there's a real one.
+ * Nothing leaves the phone. Tap "Try" in the corner.
+ */
+@Composable
+fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
+  val scope = rememberCoroutineScope()
+  val context = LocalContext.current
+  var pretend by remember { mutableStateOf<Pretend?>(null) }
+  var isOpen by remember { mutableStateOf(false) }
+  Box(Modifier.fillMaxSize()) {
+    content(pretend ?: real)
+    Column(
+      // At the side, clear of the bar at the bottom.
+      Modifier.align(Alignment.CenterStart).padding(12.dp),
+      Arrangement.spacedBy(6.dp),
+    ) {
+      if (isOpen) {
+        val now = pretend
+        if (now == null) {
+          for (count in listOf(1, 3)) Chip("$count nearby") {
+            isOpen = false
+            pretend = Pretend(scope, count) { uri ->
+              context.contentResolver.query(uri, null, null, null, null)?.use { row ->
+                row.moveToFirst()
+                val size = row.getColumnIndex(OpenableColumns.SIZE)
+                row.getString(row.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) to
+                  if (size < 0 || row.isNull(size)) 0L else row.getLong(size)
+              } ?: ("File" to 0L)
+            }
+          }
+        } else {
+          Chip("Fail to connect") { now.fail(); isOpen = false }
+          Chip("Offer a file") { now.offer(); isOpen = false }
+          Chip("Copy on the computer") { now.copyThere(); isOpen = false }
+          Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
+          Chip("Away") { now.leave(); isOpen = false }
+          Chip("Here") { now.reach = Reach.Here; isOpen = false }
+          Chip("Stop pretending") { pretend = null; isOpen = false }
+        }
+      }
+      Chip(if (isOpen) "Hide" else "Try") { isOpen = !isOpen }
+    }
+  }
+}
+
+@Composable
+private fun Chip(text: String, onClick: () -> Unit) {
+  Text(
+    text,
+    Modifier.clip(CircleShape).background(Color(0x99000000)).clickable(onClick = onClick).padding(12.dp, 6.dp),
+    Color.White,
+    style = MaterialTheme.typography.bodySmall,
+  )
+}
+
+private class Pretend(
+  private val scope: CoroutineScope,
+  count: Int,
+  private val about: (Uri) -> Pair<String, Long>,
+) : Bridge {
+  override var nearby by mutableStateOf(
+    listOf(Computer("1", "Pretend Mac", true), Computer("2", "Pretend Linux", false), Computer("3", "Another Mac", true)).take(count),
+  )
+  override var number by mutableStateOf<String?>(null)
+  override var problem by mutableStateOf<Problem?>(null)
+  override var computer by mutableStateOf<Computer?>(null)
+  override var reach by mutableStateOf(Reach.Here)
+  override var connectsByItself by mutableStateOf<Boolean?>(null)
+  override var transfers by mutableStateOf(emptyList<Transfer>())
+  override var clips by mutableStateOf(emptyList<Clip>())
+  override val hereSince = System.currentTimeMillis() - 134 * 60_000
+  override val lastHere = System.currentTimeMillis() - 12 * 60_000
+  override var syncsClipboard by mutableStateOf(true)
+  override var takesWithoutAsking by mutableStateOf(false)
+  override var showsAlerts by mutableStateOf(false)
+
+  /** Made up, to see the whole list. The real bridge only has what the computer really said. */
+  override val facts = listOf(
+    Fact(FactKind.Os, "macOS 27.3"), Fact(FactKind.Model, "MacBook Air, 13-inch"), Fact(FactKind.Chip, "Apple M3"),
+    Fact(FactKind.Memory, "9.2 of 16 GB", .58f), Fact(FactKind.Disk, "212 GB free of 494", .57f), Fact(FactKind.Battery, "84%, charging", .84f),
+    Fact(FactKind.Uptime, "3 days, 4 hours"), Fact(FactKind.Network, "Same Wi‑Fi"), Fact(FactKind.Address, "192.168.1.9"),
+    Fact(FactKind.Link, "3.4 MB a second"), Fact(FactKind.Version, "1.0"),
+  )
+  override val clipProblem = null
+
+  private var asked: Computer? = null
+  private var nextId = 1L
+  private var sending: Job? = null
+
+  override fun setLooking(on: Boolean) = Unit
+
+  override fun useCode(code: String) = Unit
+
+  override fun forgetProblem() {
+    problem = null
+  }
+
+  fun fail() {
+    if (computer == null) problem = Problem.entries[(problem?.ordinal ?: -1).plus(1) % Problem.entries.size]
+  }
+
+  override fun connect(to: Computer) {
+    problem = null
+    asked = to
+    scope.launch {
+      delay(500)
+      number = "482915"
+    }
+  }
+
+  override fun answerNumber(matches: Boolean) {
+    if (matches) {
+      reach = Reach.Here
+      computer = asked
+    }
+    number = null
+  }
+
+  override fun setConnectsByItself(always: Boolean) {
+    connectsByItself = always
+  }
+
+  override fun disconnect() {
+    sending?.cancel()
+    computer = null
+    connectsByItself = null
+    transfers = emptyList()
+  }
+
+  override fun tryAgain() {
+    reach = Reach.Reconnecting
+    scope.launch {
+      delay(3500)
+      if (reach == Reach.Reconnecting) reach = Reach.Here
+    }
+  }
+
+  fun offer() {
+    if (computer == null) return
+    val film = Transfer(nextId++, "Pretend film.mov", 430_000_000, Direction.ToPhone, Status.Offered)
+    transfers = listOf(film) + transfers
+    if (takesWithoutAsking) answerOffer(film.id, true)
+  }
+
+  fun leave() {
+    reach = Reach.Away
+    sending?.cancel()
+    transfers = transfers.filter { it.status != Status.Offered }.map {
+      if (it.status is Status.Moving || it.status == Status.Waiting) it.copy(status = Status.Stopped("Stopped. The computer left")) else it
+    }
+  }
+
+  override fun sendClip(text: String) {
+    scope.launch {
+      delay(400)
+      clips = listOf(Clip(nextId++, text, isFromComputer = false)) + clips
+    }
+  }
+
+  override fun clearClips() {
+    clips = emptyList()
+  }
+
+  override fun syncClipboard(on: Boolean) {
+    syncsClipboard = on
+  }
+
+  override fun takeWithoutAsking(on: Boolean) {
+    takesWithoutAsking = on
+  }
+
+  override fun showAlerts(on: Boolean) {
+    showsAlerts = on
+  }
+
+  fun copyThere() {
+    if (computer == null) return
+    val text = "Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"
+    clips = listOf(Clip(nextId++, text, isFromComputer = true)) + clips
+  }
+
+  override fun send(files: List<Uri>) {
+    transfers = files.map { about(it) }.map { (name, size) ->
+      Transfer(nextId++, name, size, Direction.ToComputer, Status.Waiting)
+    }.reversed() + transfers
+    work()
+  }
+
+  override fun resend(id: Long) {
+    set(id, Status.Waiting)
+    work()
+  }
+
+  override fun cancel(id: Long) {
+    transfers = transfers.filter { it.id != id }
+  }
+
+  override fun answerOffer(id: Long, accept: Boolean) {
+    if (accept) scope.launch { move(id) } else cancel(id)
+  }
+
+  private fun work() {
+    if (sending?.isActive == true) return
+    sending = scope.launch {
+      while (true) move(transfers.lastOrNull { it.status == Status.Waiting }?.id ?: break)
+    }
+  }
+
+  private suspend fun move(id: Long) {
+    val size = transfers.firstOrNull { it.id == id }?.size ?: return
+    for (step in 0..60) {
+      set(id, Status.Moving(size * step / 60))
+      delay(50)
+    }
+    set(id, Status.Finished)
+  }
+
+  private fun set(id: Long, status: Status) {
+    transfers = transfers.map { if (it.id == id) it.copy(status = status) else it }
+  }
+}

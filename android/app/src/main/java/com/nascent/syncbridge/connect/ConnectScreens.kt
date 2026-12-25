@@ -1,0 +1,234 @@
+package com.nascent.syncbridge.connect
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import com.nascent.syncbridge.ui.Laptop
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nascent.syncbridge.R
+import com.nascent.syncbridge.link.Computer
+import com.nascent.syncbridge.link.Problem
+import com.nascent.syncbridge.ui.Detail
+import com.nascent.syncbridge.ui.Drawings
+import com.nascent.syncbridge.ui.Heading
+import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.PillButton
+import com.nascent.syncbridge.ui.Sheet
+import com.nascent.syncbridge.ui.atStart
+import com.nascent.syncbridge.ui.SoftButton
+import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.theme.LocalLook
+
+/**
+ * The part of a screen under the computer. It starts [from] this share of the height, and scrolls
+ * when large text doesn't fit. [bottom] is what must stay free under it.
+ */
+@Composable
+fun Under(from: Float, bottom: Dp = 24.dp, content: @Composable ColumnScope.() -> Unit) {
+  Column(Modifier.fillMaxSize()) {
+    Spacer(Modifier.fillMaxHeight(from))
+    Column(
+      Modifier
+        .fillMaxSize()
+        .navigationBarsPadding()
+        .padding(bottom = bottom)
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 26.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      content = content,
+    )
+  }
+}
+
+/** Room for the round scan button. */
+val SCAN_ROOM = 160.dp
+
+@Composable
+fun Looking() = Under(.575f, SCAN_ROOM) {
+  Heading(stringResource(R.string.looking))
+  Detail(stringResource(R.string.looking_detail), Modifier.padding(top = 6.dp))
+}
+
+/** One computer nearby gets the whole screen. [nameHeight] keeps room for its name, which is drawn elsewhere because it travels. */
+@Composable
+fun Found(nameHeight: Dp, onConnect: () -> Unit) = Under(.575f, SCAN_ROOM) {
+  Spacer(Modifier.height(nameHeight + 4.dp))
+  Detail(stringResource(R.string.right_here))
+  PillButton(
+    stringResource(R.string.connect),
+    Modifier.padding(top = 20.dp).widthIn(min = 142.dp),
+    colour = LocalLook.current.let { if (it.isDark) it.accent else it.body },
+    textColour = LocalLook.current.front,
+    onClick = onConnect,
+  )
+}
+
+/**
+ * Several computers nearby: a plain list. Tapping one asks it to connect, and both then show a
+ * number to compare. [asked] is the one that was tapped.
+ */
+@Composable
+fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) = Under(.3f, SCAN_ROOM) {
+  val look = LocalLook.current
+  Heading(stringResource(R.string.which_one))
+  Detail(pluralStringResource(R.plurals.computers_here, nearby.size, nearby.size), Modifier.padding(top = 6.dp, bottom = 18.dp))
+  for ((i, computer) in nearby.withIndex()) {
+    if (i > 0) Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.text.copy(alpha = .12f)))
+    Row(
+      Modifier.fillMaxWidth().clickable(role = Role.Button) { onPick(computer) }.heightIn(min = 88.dp).padding(vertical = 10.dp),
+      Arrangement.spacedBy(18.dp),
+      Alignment.CenterVertically,
+    ) {
+      Laptop(Modifier.size(84.dp, 52.dp), lit = { 0f })
+      Column(Modifier.weight(1f)) {
+        Text(computer.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.copy(fontSize = 18.sp))
+        Text(
+          stringResource(
+            when {
+              computer.id == asked -> R.string.asking
+              computer.isMac -> R.string.kind_mac
+              else -> R.string.kind_linux
+            },
+          ),
+          color = look.text.copy(alpha = .7f),
+          style = MaterialTheme.typography.bodySmall,
+        )
+      }
+      Icon(Icons.Back, null, Modifier.size(20.dp).graphicsLayer { rotationZ = 180f }, look.text)
+    }
+  }
+}
+
+@Composable
+fun NothingHere() = Under(.32f, SCAN_ROOM) {
+  Heading(stringResource(R.string.nothing_here))
+  Detail(stringResource(R.string.nothing_here_detail), Modifier.padding(top = 6.dp, bottom = 26.dp))
+  Column(Modifier.widthIn(max = 330.dp), Arrangement.spacedBy(20.dp)) {
+    Check(Drawings.Laptop, stringResource(R.string.check_open))
+    Check(Icons.WiFi, stringResource(R.string.check_wifi))
+  }
+  Detail(stringResource(R.string.or_scan), Modifier.padding(top = 40.dp))
+}
+
+/** Connecting didn't work: what happened, and what to do next. */
+@Composable
+fun Failed(problem: Problem, computer: Computer?, onAgain: () -> Unit) = Under(.32f, SCAN_ROOM) {
+  val (heading, detail) = when (problem) {
+    Problem.Declined -> R.string.failed_declined to R.string.failed_declined_detail
+    Problem.NoAnswer -> R.string.failed_no_answer to R.string.failed_no_answer_detail
+    Problem.BadCode -> R.string.failed_code to R.string.failed_code_detail
+    Problem.Unreachable -> R.string.failed_unreachable to R.string.failed_unreachable_detail
+    Problem.Other -> R.string.failed_other to R.string.failed_other_detail
+  }
+  Heading(stringResource(heading, computer.atStart()), Modifier.widthIn(max = 300.dp))
+  Detail(stringResource(detail, computer.inWords()), Modifier.padding(top = 8.dp, bottom = 24.dp).widthIn(max = 320.dp))
+  PillButton(stringResource(R.string.look_again), Modifier.widthIn(min = 142.dp), onClick = onAgain)
+}
+
+@Composable
+private fun Check(icon: ImageVector, text: String) {
+  val look = LocalLook.current
+  Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.size(44.dp).background(look.circle, CircleShape), Alignment.Center) {
+      Icon(icon, null, Modifier.size(24.dp), look.accent)
+    }
+    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+  }
+}
+
+@Composable
+fun MayLook(onContinue: () -> Unit) = Question {
+  Heading(stringResource(R.string.may_look))
+  Detail(stringResource(R.string.may_look_detail), Modifier.padding(top = 12.dp, bottom = 28.dp))
+  PillButton(stringResource(R.string.go_on), Modifier.fillMaxWidth(), onClick = onContinue)
+}
+
+@Composable
+fun CannotLook(onSettings: () -> Unit) = Question {
+  Heading(stringResource(R.string.cannot_look))
+  Detail(stringResource(R.string.cannot_look_detail), Modifier.padding(top = 12.dp, bottom = 28.dp))
+  PillButton(stringResource(R.string.open_settings), Modifier.fillMaxWidth(), onClick = onSettings)
+}
+
+@Composable
+private fun Question(content: @Composable ColumnScope.() -> Unit) {
+  Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { Sheet(content = content) }
+}
+
+@Composable
+fun SameNumber(number: String, computer: Computer?, onAnswer: (Boolean) -> Unit) = Under(.385f) {
+  Text(
+    "${number.take(3)} ${number.drop(3)}",
+    // Read one digit at a time, so it can be compared by ear.
+    Modifier.clearAndSetSemantics { contentDescription = number.toList().joinToString(" ") },
+    fontSize = 66.sp,
+    lineHeight = 78.sp,
+    fontWeight = FontWeight.Light,
+    maxLines = 1,
+    style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+  )
+  Heading(stringResource(R.string.same_number, computer.inWords()), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
+  Detail(stringResource(R.string.same_number_detail), Modifier.padding(top = 6.dp, bottom = 44.dp))
+  PillButton(stringResource(R.string.they_match), Modifier.fillMaxWidth()) { onAnswer(true) }
+  val look = LocalLook.current
+  PillButton(
+    stringResource(R.string.no),
+    Modifier.padding(top = 10.dp).fillMaxWidth(),
+    look.circle,
+    look.text,
+  ) { onAnswer(false) }
+}
+
+@Composable
+fun ByItself(computer: Computer?, onAnswer: (Boolean) -> Unit) = Question {
+  Heading(stringResource(R.string.by_itself), Modifier.widthIn(max = 260.dp))
+  Detail(
+    stringResource(R.string.by_itself_detail, computer.inWords()),
+    Modifier.padding(16.dp, 10.dp, 16.dp, 28.dp),
+  )
+  PillButton(stringResource(R.string.every_time_yes), Modifier.fillMaxWidth()) { onAnswer(true) }
+  SoftButton(stringResource(R.string.ask_first), Modifier.padding(top = 10.dp).fillMaxWidth()) { onAnswer(false) }
+  Text(
+    stringResource(R.string.change_later),
+    Modifier.padding(top = 16.dp),
+    color = LocalLook.current.text.copy(alpha = .7f),
+    style = MaterialTheme.typography.bodySmall,
+    textAlign = TextAlign.Center,
+  )
+}

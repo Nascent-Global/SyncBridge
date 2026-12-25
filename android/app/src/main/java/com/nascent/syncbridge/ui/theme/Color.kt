@@ -16,3 +16,8 @@ val GraphiteRaised = Color(0xFF22262E)
 val Mist = Color(0xFFE3E7EC)
 val SlateLight = Color(0xFFB4BCC8)
 val SlateDark = Color(0xFF4A5260)
+
+// The ground colours of the phone app, see design/android/
+val Night = Color(0xFF1D1833)
+val Dusk = Color(0xFF2A2350)
+val Lilac = Color(0xFFDDD6F3)

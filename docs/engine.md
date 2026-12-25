@@ -1,0 +1,153 @@
+# The engine
+
+"The engine" is what the Android notes call the Rust code the phone runs. It is the crate `rust/crates/mobile`, which wraps `core` for one phone and one computer and makes it callable from Kotlin.
+
+Kotlin cannot call Rust by itself. Everything marked `uniffi` in this crate gets a Kotlin twin, written by the `uniffi-bindgen` tool, and that twin calls into the compiled library through JNA.
+
+| File | What it holds |
+|---|---|
+| `rust/crates/mobile/src/lib.rs` | `Engine`, with everything the app may ask for |
+| `rust/crates/mobile/src/events.rs` | `EngineEvent`, `Computer`, `Problem`, `EngineError`: what the engine answers |
+| `rust/crates/mobile/src/bindgen.rs` | The small program that writes the Kotlin half |
+| `rust/crates/mobile/src/tests.rs` | Tests that go the whole way as the app does |
+| `rust/crates/mobile/uniffi.toml` | The Kotlin package name and the library name |
+| `rust/crates/mobile/build-android.sh` | Builds the library for Android and writes the Kotlin half into the app |
+
+## How it works
+
+There is one `Engine` per app. It remembers who this phone is (its identity) and which computer it belongs to (its one paired device), in the folder it is given.
+
+The app asks for things with the functions of `Engine`. It reads what happened with `Engine::events`, a few times a second. There are no callbacks from Rust into Kotlin.
+
+Nothing in the engine waits for the network, with one exception: ending a pairing or a connection says goodbye first, which can take half a second. So the app calls every function from a background thread.
+
+Inside, `Engine` holds a `Search`, a pairing `Session`, a `Link` and the paired `Device` behind one lock (`State` in `lib.rs`). These are the same `core` types the desktop app uses. See [architecture.md](architecture.md#core).
+
+## Functions
+
+Rust names are given here. In Kotlin they are in camel case: `stop_looking` is `stopLooking`. Functions marked "can fail" throw `EngineException` in Kotlin.
+
+### Starting
+
+| Function | What it does |
+|---|---|
+| `Engine::new(folder, name, model)` | Creates the engine. `folder` is the app's own folder, `name` is what the phone is called, `model` is what it is. It makes the identity on the first start, loads the paired computer, and starts the link if there is one. Can fail |
+| `fingerprint()` | This phone's fingerprint, as 64 hexadecimal characters. Can fail |
+| `computer()` | The computer this phone belongs to, if any |
+
+### Finding and pairing
+
+| Function | What it does |
+|---|---|
+| `look()` | Starts looking for computers on the network. Android must have allowed that. Can fail |
+| `stop_looking()` | Stops looking |
+| `nearby()` | The computers that answered lately, in the order they were found |
+| `is_blocked()` | True when the network cannot be searched: no connection, or no permission. The Kotlin app does not call it today |
+| `connect(id)` | Asks a computer from `nearby` to pair. Both then show a number. Can fail |
+| `use_code(code)` | Pairs with the computer whose QR code said `code`. Can fail |
+| `answer_number(matches)` | Says whether the computer shows the same number |
+| `stop_pairing()` | Drops the pairing that is under way |
+| `disconnect()` | Forgets the computer. It has to be paired again afterwards. Can fail |
+
+### The connection
+
+| Function | What it does |
+|---|---|
+| `wake()` | Call this when the network changed, the phone woke up, or someone tapped "Try again". If the link had given up or never started, it starts a new one. Can fail |
+
+### Files
+
+| Function | What it does |
+|---|---|
+| `send(fd, name, size)` | Offers a file to the computer. `fd` is an open file, which now belongs to the engine. Returns the id that later events carry. Can fail |
+| `accept(id, fd)` | Says yes to a file. It is written into `fd`, an open and empty file, which now belongs to the engine |
+| `accept_folder(id, place)` | Says yes to a folder. It is saved in `place`, a folder the app may write to, under its own name, or "name (2)" if that is taken |
+| `decline(id)` | Says no to an offer |
+| `cancel(id)` | Stops one file, in either direction |
+
+The file descriptors are how Android's rules are met. Android hands apps open files instead of paths. The Kotlin side opens the file, detaches the descriptor, and passes the number. From then on the engine owns it and closes it when done (`owned` in `lib.rs`).
+
+There is no function for sending a folder from the phone.
+
+### Text, notifications, details
+
+| Function | What it does |
+|---|---|
+| `send_clip(text)` | Sends copied text to the computer. `ClipSent` or `ClipFailed` follows, with the id this returns. Can fail |
+| `send_alert(key, app, title, text)` | Shows a notification from this phone on the computer. Nothing follows. While the computer is away it is dropped |
+| `send_details(os, battery, is_charging)` | Tells the computer about this phone: the system, like "Android 16", and the battery from 0 to 100. Nothing follows |
+
+### Reading what happened
+
+| Function | What it does |
+|---|---|
+| `events()` | Everything that happened since the last call, oldest first. Pairing events come before link events |
+
+## Events
+
+`EngineEvent` in `rust/crates/mobile/src/events.rs`. Ids are signed 64-bit numbers here, because that is what Kotlin has.
+
+| Event | Fields | Meaning |
+|---|---|---|
+| `Number` | `number` | Ask the person whether the computer shows the same number. Answer with `answer_number` |
+| `Paired` | `computer` | Both trust each other from now on. The engine has replaced any earlier computer and started connecting |
+| `PairingFailed` | `why`, `reason` | Pairing did not work. `why` is a `Problem`. `reason` is English text for the log |
+| `Here` | | The computer is connected. The engine has saved its address, so next time it calls there first |
+| `Away` | | The connection is gone. The engine keeps trying. Nothing can be sent until `Here` |
+| `Offered` | `id`, `name`, `size`, `files` | The computer wants to send this. `files` is the number of files when it is a folder, and then `size` is all of them together. Answer with `accept`, `accept_folder` or `decline` |
+| `Progress` | `id`, `bytes`, `size` | How far a file is, in either direction |
+| `Saved` | `id` | A file or folder from the computer is complete |
+| `Sent` | `id` | The computer has the file |
+| `Failed` | `id`, `reason` | One file did not make it |
+| `Clip` | `text` | The computer copied this text |
+| `ClipSent` | `id` | The computer has the text that was sent |
+| `ClipFailed` | `id`, `reason` | It does not have it |
+| `Details` | `os`, `model`, `chip`, `memory_used`, `memory_all`, `disk_free`, `disk_all`, `battery`, `is_charging`, `uptime`, `version` | What the computer said about itself. Each field is missing when the computer could not find it out |
+| `Stopped` | `reason` | The engine gave up on the connection. `wake` starts again |
+
+`Problem`, the reason pairing failed, so the app can say it in its own words:
+
+| Value | Meaning |
+|---|---|
+| `Declined` | The computer said no, or the numbers were different |
+| `NoAnswer` | The computer took too long to answer |
+| `BadCode` | The code was already used, is too old, or is not one of SyncBridge's |
+| `Unreachable` | The computer could not be reached at all |
+| `Other` | Anything else |
+
+`Computer` is a record with `id` (the fingerprint as text), `name`, and `is_mac`. `is_mac` is true when the computer's model is exactly "Mac", which is what the desktop app sends on macOS.
+
+Two things `core` reports never reach Kotlin. A `LinkEvent::Alert` is dropped, because only a phone sends those. The pairing events `Waiting` and `Code` are dropped, because the phone never waits to be found and never shows a code.
+
+## How Kotlin polls it
+
+Source: `android/app/src/main/java/com/nascent/syncbridge/link/EngineBridge.kt`.
+
+`EngineBridge` creates the engine once, on a background thread, with the folder `engine/` inside the app's private files.
+
+All calls into the engine go through one single-threaded dispatcher, so they keep their order. A loop (`listen`) calls `events()` and, while the app is looking for computers, `nearby()`. It then handles each event on the main thread, where it becomes Compose state. Then it pauses:
+
+| When | Pause |
+|---|---|
+| A file is moving | 33 milliseconds |
+| A screen of the app is showing | 150 milliseconds |
+| No screen is showing | 1 second |
+
+A request that arrives before the engine is running waits for it. That matters for a pairing link that opened the app.
+
+## How it is built into the app
+
+The crate builds a library named `syncbridge`, so Android loads it as `libsyncbridge.so` (`rust/crates/mobile/Cargo.toml`). `rust/crates/mobile/build-android.sh` builds it for Android and runs `uniffi-bindgen` to write the Kotlin half. Both land in the Android app:
+
+| What | Where |
+|---|---|
+| The compiled library, one per processor type | `android/app/src/main/jniLibs/` |
+| The Kotlin half, in the package `com.nascent.syncbridge.engine` | `android/app/src/main/java/com/nascent/syncbridge/engine/` |
+
+Git ignores both, so they have to be built before the Android app can be. The script has to run again whenever something in `rust/crates/core` or `rust/crates/mobile` changed. The app depends on the JNA library to load the engine (`android/app/build.gradle.kts`).
+
+For the tools this needs and the exact steps, see the [README at the top of the repository](../README.md).
+
+## Tests
+
+`rust/crates/mobile/src/tests.rs` has two tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.

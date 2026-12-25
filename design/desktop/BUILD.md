@@ -9,7 +9,7 @@ The interface comes first. Networking comes after, using QUIC.
 1. **Window and sidebar** (done)
 2. **Files screen** (done)
 3. **Connect screen**, the first screen (done)
-4. **Clipboard screen** (done), then **Notifications, Trackpad, Slides and Settings**
+4. **Clipboard screen**, **Settings** and **Notifications** (done), then **Trackpad and Slides**, which are out of the sidebar until they do something
 5. **Finding, pairing and sending over QUIC**, desktop and Android together
 6. **Menu bar, dark mode, packaging**
 
@@ -24,8 +24,14 @@ The interface comes first. Networking comes after, using QUIC.
 The code is in `rust/crates/desktop/src/`:
 
 ```text
-main.rs          starts the app and opens the window
-app.rs           app state, shortcuts, window layout
+main.rs          starts the app
+app.rs           app state and window layout
+background.rs    the window, shortcuts, and running without a window
+tray/            the menu bar icon
+small/           the two small windows: the bubble under the icon, and sending from the Finder
+outside/         files handed in from outside the app
+settings.rs      the choices remembered between runs
+startup.rs       opening when the computer starts
 assets.rs        builds the icons and artwork into the app
 theme.rs         colours and sizes
 screens/
@@ -33,6 +39,7 @@ screens/
   connect/       the first screen: looking for a phone
   files/         the Files screen
   clipboard/     the Clipboard screen
+  settings/      the Settings screen
 sidebar/
   mod.rs         the column and its collapse animation
   header.rs      room for the window buttons, and a place to drag from
@@ -46,36 +53,170 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - **Its content is laid out at the final width straight away**, and only the edge animates. Otherwise everything would shift about during the collapse.
 - **To add an icon:** put the `.svg` in `assets/icons/` and add its path to the list in `assets.rs`.
 
-## Step 2: Files screen (done)
+## Step 2: Files screen (done, and connected)
 
-- **No made-up data in the app.** With nothing to show, a screen gets a helpful empty state instead.
-- `core/src/`: `transfer.rs`, `phone.rs`, `user.rs` (the person's first name) and `format.rs` (sizes and times as text).
-- `screens/files/mod.rs`: the screen and its state. `row.rs`: the rows. `empty.rs`: the interactive empty screen.
-- Files you choose or drop are added as "Waiting for phone". Nothing is sent yet.
-- **`FilesScreen` is its own `Entity`**, so it keeps its state when you open another screen. Build the other screens the same way.
-- `SyncBridge.phone` is `None` until pairing sets it. The sidebar shows an empty outline until then.
-- `assets/art/` comes from Phosphor Icons (MIT). Keep its `LICENSE` file, and include it when you ship the app.
-- Still to do: the real phone drawing in the sidebar.
+- **One living picture:** Send and Receive share the screen, with a slanted edge between them. Whichever side something happens on grows. `screens/files/mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, and `item.rs` draws a file.
+- `transfers.rs` holds the `Link` to the phone (see step 5), also without a window. It sends one file at a time, and several can arrive at once. A file that's offered is asked about in a bubble under the menu bar icon: see "The small windows".
+- **When the phone is away** for more than 2 seconds, the sidebar dims it and both sides say so. Files dropped anyway fail right away with the reason, and can be tried again. Nothing is kept for later.
+- `surroundings.rs` notices when the computer changed networks or woke up, and tells the link.
+- **To try it without a phone:** in debug builds, connect the pretend phone (`pretend.rs`). It takes everything you send, and "Debug: send me something" makes it send. The test CLI can play the phone too.
+- Movement that can change its mind halfway uses `Spring` in `ui/motion.rs`.
+- **A folder goes as one thing.** Drop it or pick it like a file. The row shows how many files are in it and their size together, and the phone is asked once.
 
-## Step 3: Connect screen (done)
+## Step 3: one phone at a time (done)
 
-- `screens/connect/mod.rs`: the text. `radar.rs`: the signal animation, and the cards for phones that are found.
-- **It doesn't search yet.** `ConnectScreen.phones` is always empty. Fill it once networking exists, and the cards appear by themselves.
+- **Without a phone there's only one screen**, in `screens/connect/`: `mod.rs` (searching and pairing), `code.rs` (the QR code), `nearby.rs` (phones on the Wi-Fi) and `radar.rs` (the signal).
+- While it's open, phones can find this computer too. When one asks to pair, its number appears just like when you click a phone.
+- With a phone, everything else appears. "Disconnect" in the sidebar forgets it, and only then can another one be added.
+- The mockups are `images/pair-*.png`. The `connect-*` ones are older.
+- **Collapsing the sidebar is switched off**, but the code is still there. See `collapse_row` in `sidebar/nav.rs`.
+
+### Keeping motion smooth
+
+- For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.
+- For going between two states, use `Motion` in `ui/motion.rs`. It can turn around halfway without jumping.
+- Libraries are optimised in debug builds too (see `rust/Cargo.toml`), because slow drawing makes animations stutter.
+
+## Running in the background (done)
+
+- Closing the window (Cmd+W) keeps the app running. The menu bar icon and the Dock bring it back, with everything as it was, because the app's state lives in `background.rs` and not in the window.
+- Cmd+Q has to be pressed twice, or held.
+- On Linux the icon uses `ksni` (`tray/linux.rs`). If the desktop has nowhere to show it, as on GNOME without an extension, closing the window quits the app.
+- Files keep arriving in the background.
+- **The app has more than one window now**, so nothing asks "is any window open?" any more. `SyncBridge::window` is the big one, and each small window knows its own. `background.rs` tells all three when a window closed, and Cmd+W closes only the one in front.
+
+## Settings screen (done)
+
+- `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show the phone's notifications", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Notifications and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
+- **"Take files without asking"** answers yes to what the phone offers (`transfers.rs`). It belongs to the phone it was switched on for: after disconnecting, or with another phone, it's off again. The bubble still shows the file arriving.
+- **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. Without a menu bar icon it stays in the Dock, or there'd be no way back.
+- `settings.rs` remembers choices in a text file called `settings` beside the identity, one per line, like `sync-clipboard no`. Lines it doesn't know are skipped, which is also what happens to `show-in-dock` from when that was a switch.
+- **"Open when the Mac starts"** isn't remembered anywhere. The system's own file is what counts, and the switch shows whether that file is there (`startup.rs`). On a Mac it's a LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist`. On Linux it's `~/.config/autostart/syncbridge.desktop`.
+- Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway, or nobody could reach the app.
+- The file names the program where it is right now. If the app is moved, switch it off and on again.
+- Not tried yet: logging in with the LaunchAgent in place.
+
+## The small windows (built, not looked at yet)
+
+Both are in `small/`. Like the app, they live outside their windows: `background.rs` keeps a `Bubble` and a `Sending`, and each opens and closes its own window. They show files that the Files screen keeps. `screens/files/small.rs` is what they may ask of it.
+
+### A bubble under the menu bar icon
+- When the phone offers a file, `background::file_offered` decides where to ask. If the big window is in front and showing Files, the question is already there. Otherwise `small/bubble.rs` opens a bubble under the icon, and the big window stays as it is.
+- `Tray::icon_place` (`tray/mac.rs`) says where the icon is. Linux panels don't say, and macOS hides the icon when the menu bar is full. Then the question opens the big window, as it used to.
+- The bubble follows one file: the question, then "2.4 MB of 3.8 MB" with a line that fills up, then "Saved in SyncBridge" with "Show". A new question goes first, because the phone is waiting.
+- It closes 4 seconds after there's nothing left to do, and at once after "No thanks".
+- The window is a GPUI `PopUp` with no title bar and a see-through background, so it doesn't take the keyboard away from what you're doing. It's resized to fit what it says, and macOS keeps its top where it is.
+
+### Sending from the Finder
+- Files reach the app from outside in five ways: "Open With", dropping them on the Dock icon, "Send to phone" in the right-click menu, "SyncBridge" in the Share menu, and as arguments on the command line (a Linux file manager's "Open With"). `outside/mod.rs` turns them all into paths in one channel.
+- `small/sending.rs` queues them with `FilesScreen::add` and shows a window 340 wide: the phone, one line about how it's going, each file, and "Stop". It closes 1.5 seconds after everything has arrived. The big window doesn't open, also when the app is started this way.
+- **Right after starting, the phone hasn't connected yet**, and sending would fail right away. So the window waits ("Looking for it") until the phone is here, or has been away for 2 seconds. Then the files fail like any other, and the window says "Away right now. Nothing is kept for later" and offers "Close".
+- "Send to phone" is a macOS Service. `Info.plist` names it (`NSServices` in `bundle-mac.sh`), and `outside/service.rs` registers the object that macOS calls with the files on a pasteboard.
+- `CFBundleDocumentTypes` in `Info.plist` is what lets files be dropped on the Dock icon and puts SyncBridge under "Open With". "Open With" only lists an app for the kinds of file it names, so common kinds are named. A file of a kind macOS doesn't know can still be sent with "Send to phone".
+- `bundle-mac.sh` tells macOS about the app after building it. The menu entries only exist for the bundled app, not for `cargo run`.
+
+### "SyncBridge" in the Share menu
+- The Share menu only lists extensions: small programs inside an app, which macOS runs by themselves. Ours is `crates/desktop/share-extension/`: `Share.swift`, its `Info.plist`, and `sandbox.entitlements`. `bundle-mac.sh` builds it with `swiftc` into `SyncBridge.app/Contents/PlugIns/SyncBridgeShare.appex`. There's no Xcode project.
+- It's offered when everything that's shared is a file or a folder, and not for links or text.
+- **It shows nothing.** macOS wants something with a view, so there is one with no size, and the extension says it's done before that could be shown. It was first written with no view at all. The files still went through, but macOS told the app that shared them that it had gone wrong.
+- **It hands the files to the app as one address**, like `syncbridge-send:?file=%2FUsers%2Fme%2FBeach%2Ejpg&file=...`, opened with the app the extension is inside. `Info.plist` says such addresses are for SyncBridge (`CFBundleURLTypes`), and `outside/mod.rs` reads them. They arrive the same way as "Open With", so the app also starts without its big window. The extension never opens the files. It's shut in a sandbox, and needs no permission for that.
+- Any app or web page can open such an address. All it can do is offer a file to your own phone, in a window you see.
+- **Extensions must be signed.** `bundle-mac.sh` signs the extension and then the app, with no certificate (`codesign --sign -`). That works on the computer it was built on. Giving the app to someone else needs a real certificate.
+- **It has to be switched on once**: System Settings, General, Login Items & Extensions, and there under Extensions. "Edit Extensions…" at the end of the Finder's Share menu leads to the same place. `pluginkit -e use -i com.nascent.syncbridge.share` does it from a terminal. `pluginkit -m -v -p com.apple.share-services` lists it with a `+` once it's on.
+- The first time it's used after a build, macOS can report that it went wrong and flash an empty sheet. The files still go, and the next time it's fine.
+- The script now swaps the program in under its final name instead of writing over it, so a copy of the app that's running isn't disturbed. It still has to be quit and opened again to run the new one.
+- On Linux, `assets/linux/com.nascent.syncbridge.desktop` takes files with `%F`.
+
+### Still to do
+- Looking at all of it. None of this was seen on a screen when it was written.
+- macOS decides where "Send to phone" goes: at the bottom of the right-click menu, or under "Services". It can be switched off in System Settings, under Keyboard, Keyboard Shortcuts, Services.
+- On Linux, "Open With" starts a second SyncBridge if one is already running, and that one can't reach the phone. The first one should be handed the files instead.
 
 ## Step 4: Clipboard screen (done)
 
-- `screens/clipboard/mod.rs`: the list, the open item and the "Send what I copy" switch. `empty.rs`: the interactive empty screen.
-- **Nothing is synced yet.** `ClipboardScreen.clips` is always empty, and the switch only remembers its position while the app is open.
-- The switch is off by default, because people copy passwords.
-- `core/src/clip.rs` only holds text for now. Pictures need adding when syncing is built.
+- `screens/clipboard/mod.rs`: one list of cards, as on the phone. Lighter cards came from the phone and have a copy button; darker ones were copied here and have a button that sends them again. The sync switch and a bin for the whole list are in the top row. `empty.rs`: the interactive empty screen.
+- **Text is synced.** While "Sync the clipboard" is on, what's copied here goes to the phone, and what the phone sends lands on this computer's clipboard. Off, the phone's text is only listed, and its copy button puts it on the clipboard.
+- `watch.rs` notices new copies. On macOS it asks how often the clipboard has changed, which doesn't read it, and only reads when that number moved. Anything a password manager marked as secret is skipped. Linux has no such number, so the text is compared.
+- What this app puts on the clipboard itself isn't sent back.
+- The connection belongs to the Files screen. The Clipboard screen says `ClipCopied`, the Files screen says `ClipArrived`, and `app.rs` passes them on.
+- Copied text is forgotten after three hours, as on the phone, and when SyncBridge quits.
+- The switch is on until someone turns it off, and that's remembered (`sync-clipboard` in the settings file). What a password manager copies is skipped either way.
+- Only text for now. Pictures aren't sent yet.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
 
-## Step 5: networking, for later
+## Step 5: networking (the computer's side is done)
 
-- QUIC for everything between the computer and the phone. It includes TLS, so remember each device's certificate when pairing.
-- Transfer: write to a temporary file, check a hash, then rename it.
-- Build it in `core` and drive it from the CLI first. Connect the interface once that works.
-- macOS asks before an app may use the local network. Add `NSLocalNetworkUsageDescription` in `bundle-mac.sh`, and design a screen for when it's refused.
+Everything is in `core/src/net/`, on top of QUIC. QUIC includes TLS, so each device has its own certificate, and pairing is how they get to know each other's fingerprint. `protocol.rs` describes what is said, step by step.
+
+### The lasting connection
+- **`Link` (`link.rs`) stays connected to the paired device** and carries files both ways. Later the clipboard, alerts and trackpad will use it too. It runs in its own thread: start it, read its events, drop it to stop.
+- Its events are Here, Away, Offered, Progress, Saved, Sent, Failed and Stopped. Several files can move at once, so events and answers carry an id.
+- **Both devices call.** If both calls succeed, the phone's is kept. The computer decides, so they can't disagree, and files that already started on the other one can finish.
+- **When nobody answers**, it calls again after 1, 2, 4 seconds and so on, up to a minute. `Link::wake` checks right away. Call it when the network changed or the device woke up.
+- A device that vanishes without a goodbye is noticed after 15 seconds, or 4 after `wake`.
+- While the other device is away, sending fails right away.
+- **On `Here`, save the address** with `Paired::moved`, on the same thread that changes the list otherwise. The link doesn't save it itself, so it can't bring back a device that was just disconnected.
+- Files can also be sent from and saved to a file that's already open (`FileToSend::new`, `Save::To`), because Android gives those instead of paths.
+
+### Copied text
+- `Link::send_clip` sends text, up to 1 MB, on a stream of its own: its length, then the text. The other side answers YES. `LinkEvent::Clip` is text that arrived, and `ClipSent` or `ClipFailed` says how sending went.
+- There's no question first, because a clip is only shown. Someone has to tap to put it on a clipboard.
+- While the other device is away, it fails right away, like a file.
+
+### Folders
+- A folder is one question and one answer, on one stream: its name, the size of everything and the number of files, then each file with its path inside the folder. `protocol.rs` has the steps.
+- `FolderToSend` (`send.rs`) lists the files before anything is sent. Shortcuts to other places, empty folders and `.DS_Store` are left out.
+- The receiver writes into a folder with a hidden name, and gives it its real name once every file is there and checked. So there's never half a folder, and "name (2)" is used if the name is taken (`PartialFolder` in `receive.rs`).
+- Every part of a path is cleaned like a file name, and a path with ".." is refused (`safe_place`). A sender can't put anything outside the folder.
+- `Link::send` takes a file or a folder. `LinkEvent::Offered` says how many files when it's a folder, and a folder can only be saved with `Save::In`.
+- Not yet: sending a folder from the phone.
+
+### Finding each other
+- **Pairing** works with a one-time code (`pairing.rs`), a link like `syncbridge://address/fingerprint/secret`, or with a number to compare (`number.rs`). Either device can ask.
+- **Devices nearby** are found with a question over UDP multicast (`nearby.rs`, `239.255.83.66`). Phones listen on port 48369 and computers on 48368.
+- **A paired device that moved** is asked with a random value and a hash, which only that device recognises. It names nobody. Someone who already knows both fingerprints could recognise it too, but can't get in with it.
+- Questions go out on every network the device is on, which a phone's own hotspot needs. Rust can't list networks by itself, so `networks.rs` asks the system directly. The crates `if-addrs` and `socket2` could replace it.
+
+### Ports
+
+| Port | For |
+|---|---|
+| 48371, 48372 | `Link`, on the computer and on the phone |
+| 48368, 48369 | Questions, to computers and to phones |
+| 48370 | Pairing by code in the test CLI. The app uses any free port |
+
+Phone and computer differ everywhere, so that both can run on one computer.
+
+### Trying it without a phone
+- In debug builds, connect the pretend phone. It has a real `Link`.
+- The test CLI can be the phone: pair with "Enter pairing code", "Be a phone nearby" or "Find a computer", then choose "Phone: connect" and drag files in. "Computer: connect" plays the other side, if the desktop app isn't running.
+- macOS can hold back a new program's questions for the first 10 seconds or so, without an error. If nothing is found right after building, wait a moment.
+
+### Still to do
+- Trying it on a real phone, real Wi-Fi, a hotspot and Linux. The Android side is built: see `design/android/BUILD.md`.
+- **Speed depends on the Wi-Fi band.** With the phone on 2.4 GHz and the computer on 5 GHz of the same router, 2.5 MB took about 20 seconds to the phone and 1 second back. With both on 5 GHz it took under a second each way. So that was the network, not the app. Still worth trying on a crowded 2.4 GHz network, to see if anything can be done.
+- **Other networks.** Both bands of one router are one network, and the app found the phone again when its address changed with the band. A guest network, another router, or mobile data are different networks, and those are left out on purpose: see `design/GOAL.md`. The phone's hotspot is meant to work and hasn't been tried.
+- A connection that's quiet still says hello every 5 seconds. That's fine for a computer, but has to be measured on a phone's battery.
+- macOS asks before an app may use the local network. If it's refused, the Connect screen says so.
+
+## What the computer says about itself
+
+- The phone's Home screen shows the computer's system, model, chip, memory, disk, battery and how long it's been on. The computer sends that when the phone arrives and every minute after (`app.rs`, `tell_about_this_computer`).
+- `about.rs` finds it out by asking the system's own small programs and files, so no library is added: `sw_vers`, `system_profiler`, `sysctl`, `vm_stat`, `pmset` and `df` on a Mac; `/etc/os-release`, `/proc` and `/sys` on Linux. What never changes is asked once. It runs away from the screen, because `system_profiler` takes a moment.
+- It travels as a DETAILS stream (`core/src/net/details.rs`): a few lines of text like `os macOS 27.3`. Lines the phone doesn't know are skipped, and an older phone app ignores the whole stream.
+- The Linux half is written but was never run.
+
+## The phone's battery in the sidebar
+
+- Under the phone's name, a small battery and a number, like "82%, charging". The phone says so when it connects and every minute after, with the same DETAILS stream the computer uses for the phone's Home, the other way round. While the phone is away the line is empty.
+
+## Notifications from the phone
+
+- A notification that arrives on the phone is shown as one of this computer's own (`alerts.rs`): in the notification centre on a Mac, through the desktop's notification service (D-Bus) on Linux. GPUI's `show_system_notification` does both, so nothing is added to what SyncBridge is built from.
+- The headline is the app and who it's from, like "Messages: Zoë". A newer notification about the same thing replaces the older one.
+- macOS asks once whether SyncBridge may show notifications. Outside an app bundle (`cargo run`) nothing is shown.
+- `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Notifications" in the sidebar counts what came since someone last looked.
+- Not built: choosing which apps may pass, and taking one away when it's read on the phone.
 
 ## Things that affect the design
 

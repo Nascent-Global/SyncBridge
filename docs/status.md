@@ -1,0 +1,136 @@
+# Status
+
+This page says how far SyncBridge is: what is done and was tried, what is built but untested, what is not built, and the known gaps and risks. The sources are the code and the notes in `design/desktop/BUILD.md` and `design/android/BUILD.md`. "Tried" always means the notes say so.
+
+For how each feature behaves, see [features.md](features.md).
+
+## Platforms
+
+| Platform | State |
+|---|---|
+| Android | Supported. Minimum SDK 31. Tried on an emulator, and partly with a real phone |
+| macOS | Supported. The notes say the desktop app was tested with GPUI 0.3.0 on macOS |
+| Linux | The code is written. The notes list trying it as still to do, and say the Linux half of `about.rs` was never run |
+| Windows | Not supported. `core`'s network code is Unix-only, and the desktop app has no tray for it. `design/GOAL.md` leaves Windows out |
+| iPhone | Not supported. `design/GOAL.md` leaves it out |
+
+## The stages
+
+From `design/GOAL.md`:
+
+1. **Connected**: pairing, files, share menu, reconnecting in the background. The goal marks this stage as "being built".
+2. **Shared**: clipboard and alerts, on both apps.
+3. **In control**: trackpad and slides, on both apps.
+4. **Public**: licence, Play Store and F-Droid, setup help for phone brands that stop background apps.
+
+Where the code is:
+
+| Stage | State |
+|---|---|
+| 1. Connected | Built on both apps. Still open: trying it on real phones with battery savers, on the phone's hotspot and on Linux, and the items under "Known gaps" |
+| 2. Shared | Clipboard text is built on both apps. The phone's notifications are built on both apps and were not tried on a phone. Pictures on the clipboard, choosing apps and dismissing notifications are not built |
+| 3. In control | Not built. The phone has screens that only look right, in the debug app |
+| 4. Public | Not started. There is no licence file at the top of the repository |
+
+The goal also makes promises: one phone with one computer, pair once, works while closed, nothing arrives without your yes, no account, no server, nothing leaves the network. [privacy-and-security.md](privacy-and-security.md) says how the code stands against them.
+
+## Done and tried
+
+| What | Tried on |
+|---|---|
+| Pairing with a code | An emulator, against a stand-in computer |
+| A file each way | An emulator against a stand-in computer, and a real phone over Wi-Fi |
+| Finding the phone again after its address changed | A real phone that moved between the two bands of one router |
+| A folder from the computer to the phone, and a second one becoming "Trip (2)" | A real phone running Android 16, over Wi-Fi |
+| Sharing into the phone app from a cold start | An emulator |
+| "Take it" on the phone's notification | An emulator |
+| Coming back after the phone restarted | An emulator |
+| The computer going away | An emulator |
+| Reading the desktop's stylised QR code, also tilted and noisy | Unit tests of the code reader |
+| Pairing a real phone with a real Mac | Done by the owner. Whether by code or by number isn't recorded |
+| Copied text from the computer to the phone | A real phone and a Mac |
+| The bubble under the menu bar icon asking about a file from the phone | A real phone and a Mac. A faint frame around it was fixed afterwards, and the fix has not been seen |
+| "SyncBridge" in the Mac's Share menu | Reported working on a Mac, once switched on in System Settings |
+
+## Built, and not tried or not recorded as tried
+
+| What | What the notes say |
+|---|---|
+| Pairing by comparing a number | No test recorded |
+| Copied text from the phone landing on the computer's clipboard | It didn't at first. That was fixed, and no test is recorded since |
+| The phone's notifications on the computer | "Not tried on a phone yet" |
+| Details each device tells about itself | No test recorded. The Linux half was never run |
+| The phone's battery in the computer's sidebar | No test recorded |
+| The small sending window, "Send to phone" and "Open With" on a Mac | "Built, not looked at yet" |
+| The desktop's Clipboard cards, Notifications list, grouped Settings and shorter sidebar | Built from an approved picture. Nobody has seen them on a screen |
+| The Dock icon coming and going with the window | Not seen |
+| On the phone: the computer's details on Home, "Show notifications on the computer", telling the computer its battery | Built and compiled. The phone app with them had not been installed on a phone when this was written |
+| Building on Linux with `build.sh`, and its `install.sh` | The installer was tried in a pretend home folder on a Mac, never on Linux |
+| Starting at login on a Mac | "Not tried yet: logging in with the LaunchAgent in place" |
+| Everything on Linux: tray, autostart, notifications, clipboard watching, "Open With" | Trying it on Linux is still to do |
+| The phone's own hotspot as the network | Meant to work, not tried |
+| Real phones with battery savers | Not tried |
+| "Keep SyncBridge running" and the offer sheet over other apps | No test recorded |
+| "Send to Mac" over selected text | No test recorded |
+
+## Not built
+
+- Phone as trackpad, and phone as slide remote (stage 3).
+- Sending a folder from the phone.
+- Pictures on the clipboard.
+- The Quick Settings tile on the phone, for sending what is copied without opening the app. Its picture exists and it is set aside.
+- Choosing which apps' notifications pass. The phone's Alerts tab remembers choices and does nothing with them.
+- Taking a notification away on the computer when it is read on the phone, and answering from the computer.
+- Dark mode on the desktop. The phone has light and dark.
+- A title bar of SyncBridge's own for GNOME on Wayland, which the notes expect to be needed.
+- Windows, iPhone, transfers over the internet, linking without any Wi-Fi, screen mirroring, calls and SMS. The goal leaves these out.
+
+## Known gaps
+
+From the notes:
+
+- **Linux "Open With" starts a second SyncBridge** if one is already running, and that one cannot reach the phone. The first one should be handed the files instead.
+- **The Share menu extension can report a failure the first time** it is used after a build, and flash an empty sheet. The files still go.
+- **The macOS app is signed without a certificate.** It works on the computer it was built on. Giving it to someone else needs a real certificate.
+- **The login item names the program where it was** when the switch was flipped. If the app is moved, the switch has to be turned off and on again.
+- **Without a tray icon on Linux**, as on GNOME without an extension, closing the window quits the app.
+- **macOS can hold back a new program's network questions** for the first 10 seconds or so after building, without an error.
+- **Older screens are still in the Android code** and no longer shown: parts of `Stage.kt`, `files/FilesScreen.kt`, `files/Papers.kt`, `home/HomeScreen.kt` and `settings/SettingsScreen.kt`. They are meant to be deleted once the new look is settled.
+- **Collapsing the desktop sidebar is switched off**, with the code still there.
+- **Play Store restricts asking for the battery exemption**, so that needs a second look before publishing there.
+
+From reading the code, not stated in the notes:
+
+- **The desktop cannot find the Android app on the network.** The desktop's Connect screen looks for phones, but the Android engine never offers itself to be found (`Session::be_found` is not called in `rust/crates/mobile`). Pairing by number works when the phone picks the computer. Only the CLI's "Be a phone nearby" shows up in the desktop's list.
+- **Disconnecting is one-sided.** No message tells the other device. The other device keeps its record and shows its partner as away until someone disconnects there too.
+- **The phone's Alerts tab is not connected to the real switch.** Notifications are sent according to "Show notifications on the computer" in Settings. The Alerts tab in the debug app has a switch of its own that does nothing.
+
+## Risks
+
+From the notes:
+
+- **Some phone brands stop background apps** whatever an app does. The app explains the setting to change.
+- **Battery.** The connection checks in every 5 seconds. It needs to be slower when idle, tuned by measuring on a phone.
+- **Some Wi-Fi networks stop devices from finding each other.** Scanning the code can still work, unless the network blocks all traffic between devices.
+- **Speed depends on the Wi-Fi band.** A transfer that took under a second with both devices on 5 GHz took about 20 seconds towards a phone on 2.4 GHz. The notes conclude this was the network, and suggest trying a crowded 2.4 GHz network to see if anything can be done.
+- **Other networks are left out on purpose.** Both bands of one router are one network. A guest network, another router or mobile data are different networks, and the goal leaves those out.
+- **Trackpad and slides will need Accessibility permission on macOS**, and on Linux with Wayland each desktop handles this differently.
+
+## To decide before stage 4
+
+From `design/android/BUILD.md`: the licence, and whether `com.nascent.syncbridge` is the final application ID, since it cannot change after publishing.
+
+## Automated tests
+
+Tests live next to the code they test.
+
+| Where | What they cover |
+|---|---|
+| `rust/crates/core/src/net/` | Identity, the paired list, pairing with a code and by number, finding devices, listing networks, the link (connecting, both calling, reconnecting, files both ways), sending and receiving files and folders, clips, details, alerts, the text encoding |
+| `rust/crates/core/src/` | `format`, `clip`, `transfer`, `user` |
+| `rust/crates/mobile/src/tests.rs` | The whole way through the engine, on one computer |
+| `rust/crates/desktop/src/` | The settings file, the login item, files from outside, the macOS Service, the wording of notifications, reading the system's details, the clipboard watch, and parts of the small windows and the tray |
+| `rust/crates/cli/src/job.rs` | Reading a path that was dragged into the terminal |
+| `android/app/src/test/` | The QR code reader |
+
+The link and engine tests use real network ports on the local computer. The engine test cannot run while SyncBridge itself is open on the same computer.

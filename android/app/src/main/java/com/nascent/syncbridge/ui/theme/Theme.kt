@@ -1,16 +1,15 @@
 package com.nascent.syncbridge.ui.theme
 
-import android.app.Activity
-import android.os.Build
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
   primary = Violet,
@@ -50,26 +49,35 @@ private val LightColorScheme = lightColorScheme(
   onSurfaceVariant = SlateDark
                                                )
 
+/** Where the chosen look is remembered, among the other settings. */
+const val THEME_SETTING = "theme"
+
+/** Whether the look that was chosen in Settings is the dark one. For screens that aren't inside the main one. */
+@Composable
+fun chosenIsDark(): Boolean {
+  val settings = LocalContext.current.getSharedPreferences("settings", Context.MODE_PRIVATE)
+  return when (ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }) {
+    ThemeChoice.System -> isSystemInDarkTheme()
+    ThemeChoice.Light -> false
+    ThemeChoice.Dark -> true
+  }
+}
+
+/** Light, dark, or whatever the phone is set to. */
+enum class ThemeChoice { System, Light, Dark }
+
+/** Wallpaper colours stay off, so SyncBridge always looks like itself. */
 @Composable
 fun SyncbridgeTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),
-  // Wallpaper-based colors; off so the SyncBridge palette is used
-  dynamicColor: Boolean = false,
   content: @Composable () -> Unit
                    ) {
-  val colorScheme = when {
-    dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-      val context = LocalContext.current
-      if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    }
-
-    darkTheme -> DarkColorScheme
-    else -> LightColorScheme
+  val look = if (darkTheme) DarkLook else LightLook
+  CompositionLocalProvider(LocalLook provides look, LocalContentColor provides look.text) {
+    MaterialTheme(
+      colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+      typography = Typography,
+      content = content
+                 )
   }
-
-  MaterialTheme(
-    colorScheme = colorScheme,
-    typography = Typography,
-    content = content
-               )
 }

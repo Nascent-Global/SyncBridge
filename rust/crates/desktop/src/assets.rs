@@ -12,8 +12,8 @@ macro_rules! files {
 }
 
 files![
+    // From Phosphor Icons, see assets/icons/LICENSE.
     "icons/panel.svg",
-    "icons/connect.svg",
     "icons/files.svg",
     "icons/clipboard.svg",
     "icons/notifications.svg",
@@ -21,12 +21,21 @@ files![
     "icons/slides.svg",
     "icons/settings.svg",
     "icons/image.svg",
+    "icons/check.svg",
+    "icons/close.svg",
+    "icons/retry.svg",
     "icons/plus.svg",
+    "icons/up.svg",
+    "icons/down.svg",
+    "icons/copy.svg",
+    "icons/send.svg",
+    "icons/trash.svg",
     // From Phosphor Icons, see assets/art/LICENSE.
     "art/device-mobile.svg",
     "art/file-text.svg",
     "art/file-zip.svg",
     "art/film-strip.svg",
+    "art/folder.svg",
     "art/image.svg",
     "art/laptop.svg",
     "art/link.svg",

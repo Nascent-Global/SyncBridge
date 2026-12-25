@@ -1,70 +1,432 @@
-//! The first screen: looking for a phone.
-//! Only the interface for now. `phones` stays empty until searching is built.
+//! The only screen until a phone is connected: a QR code to scan, and phones on this network.
 
+mod code;
+mod nearby;
 mod radar;
 
-use gpui::{Context, Window, div, prelude::*, px};
-use syncbridge_core::Phone;
+use std::io;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use super::pane_header;
+use gpui::{Context, EventEmitter, MouseButton, Task, Window, div, prelude::*, px};
+use syncbridge_core::net::{
+    Device, Error, Event, Found, Identity, Me, Paired, Search, Session, Side,
+};
+use syncbridge_core::{folders, user};
+
 use crate::theme;
+use crate::ui::window_drag_area;
+use code::{Drawing, Showing};
+
+/// How often to look for news from the background.
+const CHECK_EVERY: Duration = Duration::from_millis(150);
+
+/// How often to see if this computer is still on the same network.
+const CHECK_NETWORK_EVERY: Duration = Duration::from_secs(2);
+
+/// The white card behind the QR code. It becomes the phone, so the window draws it.
+pub const CARD: f32 = 224.;
+/// From the top of this screen to the middle of the card.
+pub const CARD_MIDDLE: f32 = 258.;
+/// How tall everything on this screen is together.
+pub const CONTENT: f32 = 640.;
+
+/// A phone was connected or disconnected.
+pub struct PhoneChanged;
 
 pub struct ConnectScreen {
     title: String,
-    phones: Vec<Phone>,
+    /// Only while the window is open and no phone is connected.
+    search: Option<Search>,
+    found: Vec<Found>,
+    /// Lets phones find this computer, just as long.
+    findable: Option<Session>,
+    /// The network can't be searched.
+    is_blocked: bool,
+    asking: Option<Asking>,
+    showing: Option<Showing>,
+    drawing: Option<Drawing>,
+    has_network: bool,
+    network_checked: Instant,
+    /// What went wrong last time.
+    problem: Option<String>,
+    pub phone: Option<Device>,
+    checking: Option<Task<()>>,
 }
+
+/// Pairing with a phone by comparing a number.
+struct Asking {
+    name: String,
+    /// `None` when the phone found us and asked. Then `ConnectScreen::findable` does the talking.
+    session: Option<Session>,
+    /// To compare with the phone.
+    number: Option<String>,
+    /// We said yes, and now it's up to the phone.
+    we_agree: bool,
+}
+
+impl EventEmitter<PhoneChanged> for ConnectScreen {}
 
 impl ConnectScreen {
     pub fn new(first_name: Option<&str>) -> Self {
+        let (phone, problem) = match list().and_then(|path| Paired::load(&path)) {
+            Ok(paired) => (paired.devices().last().cloned(), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
         Self {
             title: match first_name {
-                Some(name) => format!("Looking for your phone, {name}"),
-                None => "Looking for your phone".into(),
+                Some(name) => format!("Scan to connect your phone, {name}"),
+                None => "Scan to connect your phone".into(),
             },
-            phones: Vec::new(),
+            search: None,
+            found: Vec::new(),
+            findable: None,
+            is_blocked: false,
+            asking: None,
+            showing: None,
+            drawing: None,
+            has_network: true,
+            network_checked: Instant::now(),
+            problem,
+            phone,
+            checking: None,
         }
     }
 
-    fn message(&self) -> (String, &'static str) {
-        match &self.phones[..] {
-            [] => (
-                self.title.clone(),
-                "Open SyncBridge on your phone, on the same Wi-Fi",
-            ),
-            [phone] => (format!("Found {}", phone.name), "Still looking for others"),
-            many => (
-                format!("Found {} phones", many.len()),
-                "Still looking for others",
-            ),
+    /// Shows a code and starts searching. Called when the window opens.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        if self.phone.is_some() || self.search.is_some() {
+            return;
         }
+        match Search::start(Side::Phone) {
+            Ok(search) => self.search = Some(search),
+            Err(_) => self.is_blocked = true,
+        }
+        self.be_findable(cx);
+        self.show_code(cx);
+        self.checking = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CHECK_EVERY).await;
+                if this.update(cx, |this, cx| this.check(cx)).is_err() {
+                    return;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    /// Stops everything. Called when the window closes, or when a phone is connected.
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.search = None;
+        self.checking = None;
+        self.found.clear();
+        let asking = self.asking.take().and_then(|asking| asking.session);
+        for session in asking.into_iter().chain(self.findable.take()) {
+            drop_later(session, cx);
+        }
+        self.hide_code(cx);
+    }
+
+    /// Lets phones on this network find this computer. Also starts over if it already did.
+    fn be_findable(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.findable.take() {
+            drop_later(old, cx);
+        }
+        // Any free port will do, because the answer says which one it is.
+        let anywhere = ([0, 0, 0, 0], 0).into();
+        let session = me().and_then(|me| Session::be_found(me, Side::Computer, anywhere, list()?));
+        match session {
+            Ok(session) => self.findable = Some(session),
+            Err(error) => self.problem = Some(error.to_string()),
+        }
+    }
+
+    /// Catches up with what happened in the background.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        if let Some(search) = &self.search {
+            let (found, is_blocked) = (search.devices(), search.is_blocked());
+            if (&found, is_blocked) != (&self.found, self.is_blocked) {
+                (self.found, self.is_blocked) = (found, is_blocked);
+                cx.notify();
+            }
+        }
+        if self.network_checked.elapsed() > CHECK_NETWORK_EVERY {
+            self.network_checked = Instant::now();
+            self.check_address(cx);
+        }
+
+        let asking = self
+            .asking
+            .iter()
+            .filter_map(|asking| asking.session.as_ref())
+            .flat_map(Session::events);
+        let asking: Vec<_> = asking.collect();
+        for event in asking {
+            match event {
+                Event::Number { number, .. } => {
+                    if let Some(asking) = &mut self.asking {
+                        asking.number = Some(number);
+                    }
+                }
+                Event::Paired(phone) => self.set_phone(phone, cx),
+                Event::Failed(error) => {
+                    self.cancel(cx);
+                    self.problem = Some(error.to_string());
+                }
+                _ => {}
+            }
+            cx.notify();
+        }
+
+        let findable: Vec<_> = self.findable.iter().flat_map(Session::events).collect();
+        for event in findable {
+            let is_theirs = |asking: &Asking| asking.session.is_none();
+            match event {
+                Event::Number { number, name } => {
+                    if self.asking.is_none() {
+                        self.problem = None;
+                        self.asking = Some(Asking {
+                            name,
+                            session: None,
+                            number: Some(number),
+                            we_agree: false,
+                        });
+                    } else if let Some(findable) = &self.findable {
+                        // Busy with another phone.
+                        findable.answer(false);
+                    }
+                }
+                Event::Paired(phone) => self.set_phone(phone, cx),
+                // Someone can knock and leave again before there was anything to see.
+                Event::Failed(error) if self.asking.as_ref().is_some_and(is_theirs) => {
+                    self.asking = None;
+                    self.problem = Some(error.to_string());
+                }
+                _ => continue,
+            }
+            cx.notify();
+        }
+
+        let showing = self
+            .showing
+            .iter()
+            .flat_map(|showing| showing.session.events());
+        let showing: Vec<_> = showing.collect();
+        for event in showing {
+            match event {
+                Event::Code(code) => self.draw_code(code),
+                Event::Paired(phone) => self.set_phone(phone, cx),
+                Event::Failed(Error::CodeExpired) => self.show_code(cx),
+                Event::Failed(error) => {
+                    self.show_code(cx);
+                    self.problem = Some(error.to_string());
+                }
+                _ => {}
+            }
+            cx.notify();
+        }
+    }
+
+    fn set_phone(&mut self, phone: Device, cx: &mut Context<Self>) {
+        self.stop(cx);
+        // Only one phone at a time, even if two of them were quick.
+        let saved = remember(Some(phone.clone()));
+        self.problem = saved.err().map(|error| error.to_string());
+        self.phone = Some(phone);
+        cx.emit(PhoneChanged);
+    }
+
+    fn ask(&mut self, phone: &Found, cx: &mut Context<Self>) {
+        self.cancel(cx);
+        self.problem = None;
+        let session = me().and_then(|me| Session::ask(me, phone.clone(), list()?));
+        match session {
+            Ok(session) => {
+                self.asking = Some(Asking {
+                    name: phone.name.clone(),
+                    session: Some(session),
+                    number: None,
+                    we_agree: false,
+                });
+            }
+            Err(error) => self.problem = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn agree(&mut self, cx: &mut Context<Self>) {
+        if let Some(asking) = &mut self.asking {
+            if let Some(session) = asking.session.as_ref().or(self.findable.as_ref()) {
+                session.answer(true);
+            }
+            asking.we_agree = true;
+            cx.notify();
+        }
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        match self.asking.take() {
+            Some(Asking {
+                session: Some(session),
+                ..
+            }) => drop_later(session, cx),
+            // A yes can't be taken back, except by hanging up.
+            Some(asking) if asking.we_agree => self.be_findable(cx),
+            Some(_) => {
+                if let Some(findable) = &self.findable {
+                    findable.answer(false);
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Remembers where the phone is now.
+    pub fn phone_moved(&mut self, address: IpAddr) {
+        let Some(phone) = &mut self.phone else { return };
+        if phone.address != address {
+            phone.address = address;
+            // If this fails, the phone is searched for again next time.
+            let _ = list()
+                .and_then(|path| Paired::load(&path))
+                .and_then(|mut paired| paired.moved(phone.fingerprint, address));
+        }
+    }
+
+    /// Forgets the phone, and starts looking for another one.
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        match remember(None) {
+            Ok(()) => {
+                self.phone = None;
+                self.problem = None;
+                self.drawing = None;
+                cx.emit(PhoneChanged);
+                self.start(cx);
+            }
+            Err(error) => self.problem = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// Connects a phone that doesn't exist, to try the interface without one. Nothing is saved, so
+    /// it's gone after a restart.
+    #[cfg(debug_assertions)]
+    fn connect_pretend_phone(&mut self, cx: &mut Context<Self>) {
+        match crate::pretend::device() {
+            Ok(phone) => {
+                self.stop(cx);
+                self.phone = Some(phone);
+                cx.emit(PhoneChanged);
+            }
+            Err(error) => self.problem = Some(error.to_string()),
+        }
+    }
+
+    /// Only in debug builds.
+    #[cfg(debug_assertions)]
+    fn pretend_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div().absolute().left(px(14.)).bottom(px(10.)).child(
+            crate::ui::button("Debug: connect a pretend phone")
+                .on_click(cx.listener(|this, _, _, cx| this.connect_pretend_phone(cx))),
+        )
+    }
+
+    fn text(&self) -> (String, String) {
+        if let Some(phone) = &self.phone {
+            return (format!("Connected to {}", phone.name), String::new());
+        }
+        if let Some(asking) = &self.asking {
+            let name = &asking.name;
+            return match &asking.number {
+                None => (format!("Connecting to {name}"), String::new()),
+                Some(number) if asking.we_agree => (
+                    "Now say yes on your phone".into(),
+                    format!("It should show {number}"),
+                ),
+                Some(number) => (
+                    format!("Does {name} show {number}?"),
+                    "If it shows another number, cancel".into(),
+                ),
+            };
+        }
+        let caption = if !self.has_network {
+            "Connect this computer to Wi-Fi first".into()
+        } else if let Some(problem) = &self.problem {
+            problem.clone()
+        } else if self.is_blocked && cfg!(target_os = "macos") {
+            "SyncBridge isn’t allowed to use the local network yet".into()
+        } else {
+            "Open SyncBridge on your phone, on the same Wi-Fi".into()
+        };
+        (self.title.clone(), caption)
     }
 }
 
 impl Render for ConnectScreen {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, caption) = self.message();
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::light();
+        let (title, caption) = self.text();
+        let is_copied = self.drawing.as_ref().is_some_and(|drawing| drawing.copied);
 
-        div()
+        let screen = window_drag_area();
+        #[cfg(debug_assertions)]
+        let screen = screen.when(self.phone.is_none(), |screen| {
+            screen.child(self.pretend_button(cx))
+        });
+
+        screen
             .size_full()
             .flex()
             .flex_col()
-            .child(pane_header("Connect"))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .child(radar::radar(&self.phones))
-                    .child(div().mt(px(20.)).text_size(px(20.)).child(title))
-                    .child(
-                        div()
-                            .mt(px(4.))
-                            .text_color(theme::light().muted)
-                            .child(caption),
-                    ),
-            )
+            .items_center()
+            .pt(px(CARD_MIDDLE - radar::REACH / 2.))
+            .child(radar::radar())
+            .child(div().mt(px(14.)).text_size(px(20.)).child(title))
+            .child(div().h(px(21.)).text_color(theme.frame_text).child(caption))
+            .child(self.below(cx))
+            .when(self.showing.is_some() && self.drawing.is_some(), |screen| {
+                screen.child(
+                    div()
+                        .id("copy-link")
+                        .absolute()
+                        .right(px(18.))
+                        .bottom(px(14.))
+                        .text_size(px(12.))
+                        .text_color(theme.frame_text)
+                        .hover(|link| link.text_color(theme.accent))
+                        .cursor_pointer()
+                        .child(if is_copied { "Copied" } else { "Copy link" })
+                        // Keep a press here from dragging the window.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))),
+                )
+            })
     }
+}
+
+/// Saying goodbye to a phone can take a moment, so don't hold up the window for it.
+pub(in crate::screens) fn drop_later(session: impl Send + 'static, cx: &gpui::App) {
+    let goodbye = async move { drop(session) };
+    cx.background_executor().spawn(goodbye).detach();
+}
+
+/// This computer, as the phone sees it.
+pub(in crate::screens) fn me() -> io::Result<Me> {
+    Ok(Me {
+        identity: Identity::load_or_create(&folders::data()?.join("identity"))?,
+        name: user::computer_name(),
+        model: user::computer_model().into(),
+    })
+}
+
+/// Where paired phones are remembered.
+fn list() -> io::Result<PathBuf> {
+    Ok(folders::data()?.join("paired"))
+}
+
+/// Remembers this phone and no other.
+fn remember(phone: Option<Device>) -> io::Result<()> {
+    Paired::load(&list()?)?.replace(phone)
 }

@@ -45,6 +45,13 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
+  // The camera, and reading QR codes from its pictures.
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.compose)
+  implementation(libs.zxing.core)
+  // Lets the Kotlin half of the bridge call into the engine (libsyncbridge.so).
+  implementation(variantOf(libs.jna) { artifactType("aar") })
   testImplementation(libs.junit)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)

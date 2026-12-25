@@ -1,0 +1,220 @@
+# SyncBridge for Android
+
+What SyncBridge is for: [GOAL.md](../GOAL.md). The pictures are in `images/`, drawn by `build.py` and `states.py`. `motion.py` makes the clip.
+
+## The default layout (being tweaked)
+
+On 2026-12-25 the connected part of the app was rebuilt plainer, as a default to tweak from. `default.py` draws it as pictures in `default.html`. Much of what's written further down about Home, the pill and the two halves of Files describes the layout before this one.
+
+- **One bar at the bottom,** always there and always the same: Home, Files, Clipboard, and in the debug app also Alerts and Remote. `Shell.kt` holds it. `Stage.kt` is now only for connecting
+- **Home** (`home/HomeTab.kt`) is a page about the computer, in the manner of fastfetch: its drawing on one side, its name, how things stand and Disconnect on the other, then what it says about itself in two columns with thin bars for memory, disk and battery, and the app's colours in a row at the end. The header is the one big shape, with the slanted edge: violet while the computer is there, grey when it's away
+- **What the computer says about itself is `Bridge.facts`.** The computer sends its system, model, chip, memory, disk, battery and uptime over the link when the phone arrives and every minute after (`EngineEvent.Details`), and `EngineBridge` turns that into the lines, with a bar for memory, disk and battery. How fast the last file went is measured on the phone. The Wi‑Fi and address lines only exist for the pretend computer in the debug app.
+- **Files** (`files/FilesList.kt`) is one screen with no halves and no labels. On top the slot, where a file from the computer comes out like paper from a printer as it arrives. In the middle everything that moved, newest first, with an arrow for the direction. At the bottom three papers tucked behind the send button: flick one up, or tap the button. What the computer sends is in a speech bubble under the slot, a rounded rectangle whose tail points up at it, in the darker shade that belongs to the computer. The bubble holds the question, "No" and "Take it", and then the progress with a cross to stop it. Once the file is here the bubble goes and the file joins the list. The app goes to Files when something is offered
+- **"Take files without asking"** in Settings skips the question for files from this computer. It's off at first, and off again after disconnecting or pairing with another computer, because the yes was given to one computer. A file can still be stopped with the cross. With the app closed, a notification says what was saved
+- **Clipboard** is one list of cards for both devices. Darker cards are from the computer and have a copy icon. Lighter ones are from this phone and have a send icon. What this phone holds and hasn't sent is the top card. Sync and Clear are two icons in the top row
+- **Clipboard sync** is on by default. With it on, what the computer copies lands on this phone's clipboard by itself, and what this phone copies goes up whenever the app is in front, because Android lets nobody read the clipboard otherwise (`SendWhatWasCopied`). What a password manager marked as private isn't sent by itself. With sync on there's no notification about copied text
+- **Copied text is forgotten after 3 hours,** and all of it when the app closes. It's never written to the phone's storage. The desktop app still keeps its list until it quits
+- **Settings** has a "Look" choice: system, light or dark. It's remembered with the other settings
+- **Sending from outside the app** has its own small screen, `share/SendActivity.kt`. "Share" in another app, and "Send to Mac" over selected text, lead there: what was handed over goes to the computer, a small sheet over the other app shows it on its way, and it closes by itself. The main app doesn't open
+- **"Send to Mac" over selected text** is two entries in the manifest, because Android only takes such names from there. The bridge turns on "Send to Mac" or "Send to computer", whichever fits the paired computer. Selected text goes straight up and never touches this phone's clipboard
+- **A file's question with big buttons** is `link/OfferActivity.kt`, the same kind of small sheet. It opens when the notification about the file is tapped, and by itself if "Ask over other apps" was allowed, which Android needs before a closed app may show anything
+- **"Keep SyncBridge running"** is a page in Settings (`settings/KeepRunningPage.kt`) with what a phone needs so the helper isn't stopped: run in the background, don't put it to sleep (Android's battery exemption), ask over other apps, and the phone maker's own "start by itself" page. Each line shows whether it's done, except the last, which can't be checked
+- **The helper is the foreground service from "In the background".** It runs while "Connect by itself" is on, starts again after a restart or an update, and with sync on puts what the computer copies straight onto this phone's clipboard. It can't read this phone's clipboard: Android allows that only to the app in front. Play Store restricts asking for the battery exemption, so that needs a second look before publishing there
+- **The pictures these were built from** are `round4.html` (Files and Clipboard), `round6.html` (Home), `round7.html` (the bubble and taking files without asking), `round9.html` (sending from outside, keeping it running) and `round10.html` (the big-button question, and the desktop's bubble, Finder entry and Dock switch). `round8.html` is the quick settings tile, which is set aside, drawn by the `round*.py` scripts next to `default.py`. Each change to the look gets a picture and a yes before the app changes
+- **Every feature** has the computer small at the top (`ComputerChip` in `ui/Rows.kt`), with its state in words and the way to Settings (`settings/SettingsPage.kt`)
+- **Alerts, Trackpad and Slides only look right so far.** Nothing is sent. Alerts lists the real apps on the phone and remembers the choices. Trackpad shows where the finger is. Slides has Next, Back and a timer. Trackpad and Slides share the Remote tab, because six tabs don't fit
+- **Unfinished screens are in the debug app only:** `SHOW_UNFINISHED` is true in `src/debug` and false in `src/release`
+- **Still in the code but no longer shown:** the Home, Settings and feature scenes in `Stage.kt`, and `files/FilesScreen.kt`, `files/Papers.kt`, `home/HomeScreen.kt` and `settings/SettingsScreen.kt`. They stay until the new look is settled, in case parts of them come back, and should be deleted then
+
+## Main decisions
+- **One shared engine.** The phone runs the same Rust `core` as the desktop, so pairing and security exist only once. Kotlin does the screens and anything Android-specific. UniFFI generates the bridge between them.
+- **One lasting connection.** Today every file opens a new connection, and "connected" only means "paired". A new `Link` stays open, carries files both ways, and knows whether the other device is really there. Clipboard, alerts and trackpad will use it later.
+- **Both sides call.** The phone calls when it joins a network. The computer calls when it starts or wakes. If both succeed, the phone's call is kept.
+- **Finding a device that moved:** try the last address, then ask the network. The question carries a one-time value that only the paired device recognises, so it gives away no name. The saved fingerprint is always checked.
+- **Open source parts only:** CameraX with ZXing for scanning, not Google's ML Kit, so F-Droid stays possible.
+- **Features appear when they work.** Version one shows Files only, with no empty tabs.
+
+## UX: how it works
+**Your computer is the home of the app.** Everything starts from it and returns to it.
+
+### Moving around
+```
+Connect ──> Home (large laptop) ──> a feature
+                 ^                      │
+                 └── tap the pill, or go back
+```
+- **Home:** the laptop in the middle, its name and state below. The features sit in a row near the thumb, all the same size. The row has to look right with one, three or five of them
+- **Opening a feature:** the laptop shrinks into the pill at the top left, and the row settles into the bottom tabs. Going back plays it in reverse
+- **Between features:** the bottom tabs switch directly, without going through Home
+- **The settings button on Home,** or tapping the laptop: Settings, with auto-connect at the top and Disconnect at the bottom
+- **Saving taps:** offers can be answered on Home. Notifications and the share menu skip Home completely
+
+### First time
+1. The app opens on Connect and explains local network access in one sentence, then Android asks
+2. The nearest computer appears. Tap Connect and compare the number, or scan the code
+3. Both devices join on screen, then "Connect by itself from now on?"
+4. Notifications are asked for, then Home
+
+There are no welcome pages and no account.
+
+### Every state has a screen
+| State | What you see | What you can do |
+|---|---|---|
+| Looking | Rings spreading, an outlined laptop | Scan the code |
+| Nothing found | "Open SyncBridge on your computer" | Scan, or check the Wi-Fi |
+| Camera refused | What stopped working, and why | Open Android's settings, or look nearby |
+| Nearby devices refused | Nothing can connect without it, not even by scanning | Open Android's settings |
+| Connected | Laptop lit in violet | Everything |
+| Reconnecting | Laptop dims, one ring moves | Wait. Shown only after 2 seconds, so short drops don't flicker |
+| Away | Laptop unlit, "Manish's Mac is away" | Try again, Settings, Disconnect. **Sending is off** |
+| File offered | It slides out of the slot, on Home and in Files | Take it, No thanks |
+| Transfer broken off | The item stays, with the reason | Try again, once your computer is back |
+
+Nothing is queued while away: the send area turns grey and says why. A file picked just before the computer left fails clearly instead of waiting.
+
+### One computer nearby, or several
+- **One** is the usual case, so it gets the whole screen: large, in the middle of the signal, with Connect under it
+- **Several** are a plain list under a small signal. Tapping one asks it to connect. A carousel was tried and dropped: it hid the others off screen
+
+### Home
+- This phone stands in front of its computer, and dots travel between them while they're connected
+- The state is plain words under the name. The lit screen already says "connected", so there's no status dot
+- "Disconnect" is always visible, and asks first. Settings has its own button at the top right
+- "Latest" lists the last files of this session. It only ever shows real ones
+
+### Icons
+All small icons come from the Phosphor family, like the drawings, in both apps. Hand-drawn ones looked generic. To add one, take the "regular" weight from phosphoricons.com.
+
+### Send and Receive must explain themselves
+Beginners didn't see where to send from, so both apps show the same four signs:
+- A label with an arrow on each half: "Send to your Mac" and "From your Mac"
+- A real "Choose files" button. Flicking and dropping are shortcuts, not the only way
+- Arrowheads that drift the way files travel
+- On the desktop only, a dashed frame for dropping. A phone can't be dropped onto, so it has none
+
+### Words
+Short, and about your things: "Take it", "Send up to your Mac". Use the computer's real name wherever it fits, and say "computer" when it isn't a Mac. Errors say what happened and what to do next.
+
+## UI: how it looks and feels
+### Look
+- **Colours:** the desktop palette in `ui/theme/Color.kt`. Violet means live or yours to press. Wallpaper colours stay off, so SyncBridge always looks like itself
+- **Light and dark:** Connect, Home, Files, Clipboard and Alerts follow the phone. Scanning, Trackpad and Slides are always dark. In dark, white becomes ink `#1D1833`, the lilac becomes a deep violet, and the laptop screen glows
+- **Shape:** the slanted edge appears where things pass between the two devices. It isn't decoration for every screen
+- **Type:** Android's own font in four sizes: title, heading, body, small
+
+### Motion
+Springs that follow the finger and can be interrupted, never fixed clips that must finish.
+- **Connecting:** the rings close in on the laptop and it lights up, about 0.9 s like the desktop
+- **Laptop to pill:** one drawing that moves and shrinks, about 0.4 s. It never fades out and in
+- **QR button to camera:** the circle grows until it fills the screen
+- **Sending:** the paper follows your thumb and leaves at the speed you flicked it. Let go too soon and it springs back
+- **Receiving:** the paper slides out of the slot as the bytes arrive
+- **At rest:** only the rings move, and only while looking. Nothing animates in the background
+
+### Touch
+No sounds. Vibration has four meanings, and follows the phone's own setting:
+
+| Moment | Feels like |
+|---|---|
+| Connected | Two soft taps, the second stronger |
+| Paper past the point of no return | One light tick |
+| File landed on either side | One firm tap |
+| Failed | Two short, dull taps |
+
+### For everyone
+- Every gesture also has a button: flick up or tap to pick, swipe between computers or tap one
+- TalkBack reads every state, touch targets are at least 48 dp, and text contrast is at least 4.5:1
+- Text at twice the size still fits. Screens scroll rather than cut off
+- With Android's "Remove animations" on, movements become short fades
+
+## Order of work
+
+1. Draw every screen (done)
+2. The lasting connection, in `core` and the desktop (done)
+3. The bridge to Android (done)
+4. Connect and Home (done)
+5. Files and sharing (done)
+6. In the background (done, except the quick settings tile)
+
+The screens only know `link/Bridge.kt`. `link/EngineBridge.kt` is the real one: it passes requests to the engine and turns its events into what the screens show. The debug app has a pretend computer behind the "Try" button in the corner (`app/src/debug/`); the release app doesn't contain it.
+
+Tried on an emulator against a stand-in computer: pairing by code, a file each way, sharing from a cold start, "Take it" on the notification, coming back after a restart, and the computer going away. Not yet tried on a real phone, where battery savers and real Wi-Fi come in.
+
+Phones stay upright for now, because sideways there's no room for the words under the computer.
+
+## The bridge
+
+Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
+
+- `src/lib.rs` has `Engine`, with everything the app may ask for. `src/events.rs` has what it answers
+- `build-android.sh` builds it into `libsyncbridge.so` and lets UniFFI write the Kotlin twin of `Engine`. Both land in the Android app, and Git ignores them
+- The app needs the JNA library to load it
+- Scanning: `connect/Camera.kt` shows the back camera with CameraX and hands each picture's brightness to `connect/CodeReader.kt`, which finds the code with ZXing. Its tests read the desktop's stylised code, also tilted and noisy
+- The computer's pairing code is a link, `syncbridge://...`, and the app opens for it. So the phone's own camera app can scan the QR code too
+- Its test pairs, connects and moves a file each way on one computer. It uses the real ports, so close SyncBridge first
+
+## When pairing fails
+- The engine says why with a kind (`Problem` in `events.rs`), and the app has its own words for each: the computer said no, it took too long, the code is spent, or it can't be reached
+- It gets a screen of its own, `Failed` in `connect/ConnectScreens.kt`, with "Look again" and the scan button. Starting a new try clears it
+- A code that opened the app waits for the engine to start. Before, it was dropped
+
+## The share menu
+- "Share" in any app lists SyncBridge as "Send to my computer". `share/Shared.kt` reads what was shared, and `MainActivity` hands it to the bridge
+- It opens straight in Files, and going back leads to the app the sharing started in
+- Text that isn't a file, like a link from the browser, goes up as copied text and opens in Clipboard
+- The app may have only just opened, so a file waits up to 8 seconds for the computer to answer before it gives up. Until the engine has numbered it, it has a number of its own, below zero
+- Without a computer, what was shared is dropped. Nothing is kept for later
+- Only `content://` addresses are taken from other apps. A path could point at this app's own files
+
+## Clipboard
+- `clipboard/ClipboardScreen.kt`, like the picture: above the slanted edge the last text copied on the computer with "Copy here", below it what this phone has copied with "Send up"
+- Android only lets an app read the clipboard while it's on screen and in front. So the phone's half is read on this screen only, and never in the background. Android shows its own small note the first time each copy is read
+- Text marked as private, as password managers do, shows as "Something private". It's still sent if you tap
+- With the app closed and "Connect by itself" on, text from the computer arrives as a notification with "Copy here" (`link/CopyHere.kt`). Writing to the clipboard is allowed in the background
+- Clipboard is the second feature, so the row on Home has two buttons and they turn into tabs
+- Not yet: pictures, and the quick settings tile for sending without opening the app
+
+## Folders
+- A folder from the computer is offered as one thing: "Trip, 3 files, 2.5 MB". `Transfer.files` says how many
+- The engine writes it straight into Download/SyncBridge (`Engine.acceptFolder`), because a folder is many files and Android's MediaStore hands out one open file at a time. Apps may write their own files there by path since Android 11
+- Afterwards Android is told to look at the folder, so the gallery finds new pictures
+- Tried on a real phone (vivo, Android 16) over Wi-Fi: the folders and files inside arrived unchanged, and a second one became "Trip (2)"
+- Not yet: sending a folder from the phone
+
+## In the background
+- A foreground service of the "connected device" type, `link/LinkService.kt`, keeps the app alive. The connection itself lives in the bridge. The service only watches it
+- `SyncBridgeApp` starts it when there's a computer and "Connect by itself" is on, and stops it otherwise. With "Ask me first", nothing runs once the app is closed
+- `link/Starter.kt` starts it after the phone restarted or the app was updated. The network watcher in the bridge calls the computer again when the network changes
+- `link/Notices.kt`: one quiet notification that says how things stand, and one for each file that's offered while the app isn't on screen, with "Take it" and "No thanks" (`link/Answer.kt`)
+- Notifications are asked for once, after "Yes, every time". Without them files still arrive, they just wait in the app
+- Keeps the phone awake only while a file is moving, and never longer than an hour
+- The engine is asked what happened once a second while no screen is showing, instead of seven times
+- Compose only announces changed state while a screen is showing. `SyncBridgeApp.announceChanges` does it without one, so the service can follow the bridge with `snapshotFlow`
+- Not yet: the quick settings tile, for sending what's copied without opening the app
+
+## What the phone says about itself
+
+- The computer's sidebar shows the phone's battery. `EngineBridge.tellAboutThisPhone` sends which Android it runs and the battery, when the computer arrives and every minute after. Nothing else about the phone is sent.
+
+## Notifications on the computer
+
+- "Show notifications on the computer" in Settings sends what arrives on the phone to the computer, which shows it as one of its own notifications. It's off until someone switches it on, and then the phone asks on its own settings page whether SyncBridge may read notifications. The switch only shows as on once both are true.
+- `link/AlertListener.kt` is the phone's notification listener. It skips SyncBridge's own notifications, the ones that just sit there (music, downloads, calls in progress), group headers, anything the app marked as secret, and a notification that says the same as last time.
+- What leaves goes only to the paired computer, over the link, as an ALERT stream (`core/src/net/alert.rs`): a key, the app's name, the title and the text. While the computer is away it's dropped, not kept for later.
+- Not built: taking a notification away on the computer when it's read on the phone, choosing which apps may pass (the Alerts tab only looks right so far), and answering from the computer.
+- Not tried on a phone yet: it was written while the phone was off USB.
+
+## Android code layout
+`android/app/src/main/java/com/nascent/syncbridge/`
+- `link/`: the bridge, service, start-up, network changes, notifications
+- `connect/`, `home/`, `files/`, `share/`, `settings/`: one folder per screen
+- `Stage.kt`: what is where. The computer, its name and the features are drawn once and travel between the screens
+- `ui/`: colours, motion, slanted edge, laptop drawing, buttons
+
+## Risks
+- **Some phone brands stop background apps** whatever we do. The app explains the setting to change
+- **Battery:** the connection currently checks in every 5 seconds. It needs to be slower when idle, tuned by measuring
+- **Some Wi-Fi networks stop devices finding each other.** Scanning the code can still work, unless the network blocks all device-to-device traffic
+
+## Decide before stage 4
+The licence, and whether `com.nascent.syncbridge` is the final app ID, since it can't change after publishing.

@@ -1,3 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+
+# Optimise the libraries in debug builds too. Without this, drawing is slow enough to make
+# animations stutter. Our own code still builds quickly.
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,309 @@
+//! The violet side: a place to drop files, with papers that fan out when you come near.
+
+use std::time::Duration;
+
+use gpui::{
+    Context, Div, Easing, Hsla, SharedString, Svg, TimedTransformation, Transformation, Window,
+    div, point, prelude::*, px, radians, size, svg,
+};
+use syncbridge_core::{Direction, Status, Transfer};
+
+use super::FilesScreen;
+use crate::theme;
+use crate::ui::{artwork, between, icon, window_drag_area};
+
+/// Includes a little empty space around it, which keeps the edges smooth when it turns.
+const PAPER: (f32, f32) = (84., 102.);
+
+impl FilesScreen {
+    pub(super) fn send_side(
+        &mut self,
+        width: f32,
+        height: f32,
+        is_dragging: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = theme::light();
+        let has_files = self.all(Direction::ToPhone).next().is_some();
+        let busy = if has_files { 1. } else { 0. };
+        let busy = self.send_busy.pull(busy, window, cx);
+        let spread = if is_dragging {
+            1.35
+        } else if self.is_away {
+            0.3
+        } else if self.is_send_hovered {
+            1.
+        } else {
+            0.6
+        };
+        let spread = self.fan.pull(spread, window, cx);
+
+        let (title, hint) = if is_dragging {
+            ("Let go to send".to_owned(), String::new())
+        } else if let Some(problem) = &self.send_problem {
+            ("Not that one".into(), problem.clone())
+        } else if self.is_away {
+            (
+                "Can’t send right now".into(),
+                format!("{} is away", self.phone_name()),
+            )
+        } else {
+            ("Drop files here".into(), "or".into())
+        };
+        let (title, hint) = if self.sending.is_some() && !is_dragging {
+            ("On its way".into(), "Drop more any time".into())
+        } else {
+            (title, hint)
+        };
+        let can_clear = self
+            .all(Direction::ToPhone)
+            .any(|transfer| transfer.is_over());
+        let items: Vec<_> = self
+            .all(Direction::ToPhone)
+            .map(|transfer| self.item(transfer, cx))
+            .collect();
+
+        div()
+            .w(px(width))
+            .h(px(height))
+            .flex()
+            .flex_col()
+            .text_color(theme.on_accent)
+            .child(
+                side_title("Send to your phone", "up", theme.on_accent).when(can_clear, |row| {
+                    row.child(
+                        clear_link("clear-sent", theme.on_accent).on_click(
+                            cx.listener(|this, _, _, cx| this.clear(Direction::ToPhone, cx)),
+                        ),
+                    )
+                }),
+            )
+            .child(
+                div()
+                    .id("choose")
+                    .flex_none()
+                    .w_full()
+                    // In the middle with nothing below it, at the top otherwise.
+                    .pt(px(between((height - 330.) / 2. - 30., 0., busy).max(0.)))
+                    .px(px(14.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        // The dashed frame is the sign for "drop it here". It lights up when
+                        // files are held over it.
+                        div()
+                            .id("drop-here")
+                            .w_full()
+                            .max_w(px(320.))
+                            .py(px(between(18., 10., busy)))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .rounded(px(22.))
+                            .border_2()
+                            .border_dashed()
+                            .border_color(theme.on_accent.opacity(if is_dragging {
+                                1.
+                            } else if self.is_away {
+                                0.2
+                            } else {
+                                0.45
+                            }))
+                            .bg(theme
+                                .on_accent
+                                .opacity(if is_dragging { 0.18 } else { 0.06 }))
+                            .when(!self.is_away, |area| area.cursor_pointer())
+                            .on_hover(cx.listener(|this, hovered, _, cx| {
+                                this.is_send_hovered = *hovered;
+                                cx.notify();
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.is_away {
+                                    this.choose(cx);
+                                }
+                            }))
+                            .when(!self.is_away && !has_files, |area| {
+                                area.child(trail(true, theme.on_accent))
+                            })
+                            .child(
+                                div()
+                                    .when(self.is_away, |papers| papers.opacity(0.5))
+                                    .child(papers(spread, between(1., 0.62, busy))),
+                            )
+                            .child(div().text_size(px(20.)).child(title))
+                            .when(!hint.is_empty(), |area| {
+                                area.child(
+                                    div()
+                                        .max_w_full()
+                                        .px(px(18.))
+                                        .truncate()
+                                        .text_color(theme.on_accent.opacity(0.78))
+                                        .child(hint),
+                                )
+                            })
+                            .when(!self.is_away && !is_dragging, |area| {
+                                area.child(choose_button())
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("sent")
+                    .flex_1()
+                    .min_h_0()
+                    .mt(px(18.))
+                    .px(px(16.))
+                    .pb(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .overflow_y_scroll()
+                    .children(items),
+            )
+    }
+}
+
+/// Three papers held like cards. `spread` is how far apart they are.
+fn papers(spread: f32, scale: f32) -> impl IntoElement {
+    let theme = theme::light();
+    let stage = (230., 176. * scale);
+    // The outer ones are a shade darker, so they stay apart.
+    let tint = theme.frame;
+    let paper = |art: &str, side: f32, color: Hsla| {
+        // The outer ones sit lower, as if held at the bottom.
+        let turn = radians(side * spread * 0.26);
+        let x = side * spread * 50. * scale;
+        let y = side.abs() * spread * 11. * scale;
+        let place = |drawing: Svg, width: f32, height: f32, dy: f32| {
+            drawing
+                .absolute()
+                .left(px((stage.0 - width) / 2.))
+                .top(px((stage.1 - height) / 2.))
+                .w(px(width))
+                .h(px(height))
+                .with_transformation(
+                    Transformation::rotate(turn)
+                        .with_translation(point(px(x), px(y + dy)))
+                        .with_scaling(size(scale, scale)),
+                )
+        };
+        let sheet = || {
+            svg().data(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 84 102"><path d="M13 0H54L78 24V83A13 13 0 0 1 65 96H13A13 13 0 0 1 0 83V13A13 13 0 0 1 13 0Z"/></svg>"##)
+        };
+        [
+            place(sheet(), PAPER.0, PAPER.1, 5.).text_color(theme.ink.opacity(0.22)),
+            place(sheet(), PAPER.0, PAPER.1, 0.).text_color(color),
+            place(artwork(art, 38., theme.accent), 38., 38., 0.),
+        ]
+    };
+
+    div()
+        .relative()
+        .w(px(stage.0))
+        .h(px(stage.1))
+        .children(paper("music-notes", -1., tint))
+        .children(paper("film-strip", 1., tint))
+        .children(paper("image", 0., theme.pane))
+}
+
+/// A button that looks like one, for people who don't think of dropping. The frame around it
+/// handles the click.
+fn choose_button() -> impl IntoElement {
+    let theme = theme::light();
+    div()
+        .id("choose-files")
+        .mt(px(10.))
+        .h(px(36.))
+        .pl(px(12.))
+        .pr(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .rounded_full()
+        .bg(theme.pane)
+        .text_size(px(13.))
+        .text_color(theme.accent)
+        .hover(|button| button.opacity(0.92))
+        .child(icon("plus", theme.accent).size(px(16.)))
+        .child("Choose files")
+}
+
+/// Arrowheads that drift towards the other device, so it's plain which way files travel.
+pub(super) fn trail(is_up: bool, color: Hsla) -> impl IntoElement {
+    // The one in front is the clearest.
+    let heads: &[u8] = if is_up {
+        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 34" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l7-6 7 6"/><path d="M3 20l7-6 7 6" opacity=".55"/><path d="M3 31l7-6 7 6" opacity=".25"/></svg>"##
+    } else {
+        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 34" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 25l7 6 7-6"/><path d="M3 14l7 6 7-6" opacity=".55"/><path d="M3 3l7 6 7-6" opacity=".25"/></svg>"##
+    };
+    let step = if is_up { -5. } else { 5. };
+    svg()
+        .data(heads)
+        .flex_none()
+        .w(px(20.))
+        .h(px(34.))
+        .text_color(color)
+        .with_timed_transformation(
+            TimedTransformation::new(Duration::from_millis(1100))
+                .from(Transformation::translate(point(px(0.), px(-step))).with_alpha(0.3))
+                .to(Transformation::translate(point(px(0.), px(step))).with_alpha(1.))
+                .with_easing(Easing::EaseInOut)
+                .alternate()
+                // It's always there, so keep it cheap.
+                .with_max_fps(30.),
+        )
+}
+
+/// The top of a side, which also moves the window. It says which way things go here.
+pub(super) fn side_title(title: &'static str, arrow: &'static str, color: Hsla) -> Div {
+    window_drag_area()
+        .flex_none()
+        .h(px(52.))
+        .px(px(20.))
+        .pt(px(6.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .h(px(30.))
+                .pl(px(9.))
+                .pr(px(13.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .rounded_full()
+                .bg(color.opacity(0.1))
+                .text_size(px(13.))
+                .text_color(color)
+                .child(icon(arrow, color).size(px(16.)))
+                .child(title),
+        )
+}
+
+pub(super) fn clear_link(id: &'static str, color: Hsla) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(9.))
+        .py(px(3.))
+        .rounded_full()
+        .text_size(px(12.))
+        .text_color(color.opacity(0.75))
+        .hover(|link| link.bg(color.opacity(0.12)))
+        .cursor_pointer()
+        .child(SharedString::from("Clear"))
+        // Keep a press here from dragging the window.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// What a file that isn't moving yet is waiting for.
+pub fn waiting_text(transfer: &Transfer) -> Option<&'static str> {
+    match (&transfer.status, transfer.direction) {
+        (Status::Waiting, _) => Some("Up next"),
+        (Status::Asking, Direction::ToPhone) => Some("Say yes on your phone"),
+        (Status::Asking, Direction::FromPhone) => Some("Waiting for your answer"),
+        _ => None,
+    }
+}

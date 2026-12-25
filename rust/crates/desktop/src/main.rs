@@ -1,48 +1,47 @@
+mod about;
+mod alerts;
 mod app;
 mod assets;
+mod background;
+mod outside;
+#[cfg(debug_assertions)]
+mod pretend;
 mod screens;
+mod settings;
 mod sidebar;
+mod small;
+mod startup;
 mod theme;
+mod tray;
 mod ui;
 
-use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point,
-    prelude::*, px, size,
-};
-
-use app::SyncBridge;
 use assets::Assets;
 
 fn main() {
-    gpui_platform::application()
-        .with_assets(Assets)
-        .run(|cx: &mut App| {
-            app::bind_keys(cx);
+    let (handed, arrivals) = outside::channel();
+    // A file manager's "Open With" names the files when it starts the app.
+    let named = outside::from_arguments(std::env::args_os().skip(1));
+    if !named.is_empty() {
+        let _ = handed.unbounded_send(named);
+    }
+    // The system adds this when it starts the app by itself.
+    let quietly = std::env::args_os().any(|argument| argument == startup::QUIETLY);
 
-            let bounds = Bounds::centered(None, size(px(900.), px(680.)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(760.), px(640.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("SyncBridge".into()),
-                    appears_transparent: cfg!(target_os = "macos"),
-                    traffic_light_position: Some(point(px(10.), px(12.))),
-                }),
-                // We move the window ourselves (see `ui::window_drag_area`). Otherwise macOS
-                // delays clicks on buttons near the top of the window.
-                app_owns_titlebar_drag: true,
-                window_decorations: Some(WindowDecorations::Server),
-                app_id: Some("com.nascent.syncbridge".into()),
-                ..Default::default()
-            };
-
-            let window = cx.open_window(options, |window, cx| {
-                cx.new(|cx| SyncBridge::new(window, cx))
-            });
-            cx.spawn(async move |cx| {
-                window.await.expect("failed to open window");
-                cx.update(|cx| cx.activate(true));
-            })
-            .detach();
-        });
+    let app = gpui_platform::application().with_assets(Assets);
+    // Out of the Dock at first: the icon is only there while the window is open, and opening the
+    // window puts it there (`background::open_window`). GPUI calls an app without one headless,
+    // but on a Mac it can still open windows.
+    #[cfg(target_os = "macos")]
+    let app = app.with_windowing(gpui::WindowingRequest::Headless);
+    // Clicking the Dock icon.
+    app.on_reopen(background::open_window);
+    // "Open With" in the Finder, files dropped on the Dock icon, and the Share menu.
+    let opened = handed.clone();
+    app.on_open_urls(move |urls| {
+        let files = outside::from_urls(&urls);
+        if !files.is_empty() {
+            let _ = opened.unbounded_send(files);
+        }
+    });
+    app.run(move |cx| background::start(cx, handed, arrivals, quietly));
 }

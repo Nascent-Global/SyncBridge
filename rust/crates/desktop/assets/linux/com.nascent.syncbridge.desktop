@@ -2,8 +2,11 @@
 Type=Application
 Name=SyncBridge
 Comment=Connect your phone and desktop
-Exec=syncbridge-desktop
+# %F is where the file manager puts the files, when SyncBridge is picked under "Open With".
+Exec=syncbridge-desktop %F
 Icon=com.nascent.syncbridge
 StartupWMClass=com.nascent.syncbridge
 Categories=Network;Utility;
 Terminal=false
+# Any file. Folders are left out, or SyncBridge would be offered as a file manager.
+MimeType=application/octet-stream;text/plain;

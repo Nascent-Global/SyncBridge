@@ -1,0 +1,28 @@
+package com.nascent.syncbridge.link
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.nascent.syncbridge.SyncBridgeApp
+
+/** "Take it" or "No thanks", tapped on the notification about a file. */
+class Answer : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val answer = intent.data ?: return
+    val id = answer.host?.toLongOrNull() ?: return
+    (context.applicationContext as SyncBridgeApp).bridge.answerOffer(id, accept = answer.path == YES)
+  }
+
+  companion object {
+    private const val YES = "/yes"
+
+    /** What Android does when the button is tapped. Each file and each answer gets its own. */
+    fun to(context: Context, id: Long, accept: Boolean): PendingIntent {
+      val answer = Uri.parse("syncbridge-offer://$id${if (accept) YES else "/no"}")
+      val intent = Intent(context, Answer::class.java).setData(answer)
+      return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+    }
+  }
+}

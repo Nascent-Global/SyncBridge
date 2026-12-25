@@ -1,0 +1,1406 @@
+//! The lasting connection between this device and the one it's paired with.
+//!
+//! A `Link` runs in the background until it's dropped. Whenever the other device can be reached,
+//! they're connected, and files go both ways over that one connection. When it's lost, the link
+//! calls again by itself, with growing pauses. An interface reads the events whenever it likes.
+//!
+//! Both devices call, because either one can be the first to come back. `protocol.rs` describes
+//! how they agree on one connection when both calls succeed.
+//!
+//! Inside, one task (`Hub`) makes every decision. The others only wait for something slow, and
+//! then leave it a `Note`.
+
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+use tokio::task::{AbortHandle, JoinSet};
+use tokio::time::{sleep, timeout};
+
+use super::alert::{self, Alert};
+use super::background::Background;
+use super::clip;
+use super::details::{self, Details};
+use super::nearby::{AskPaired, Beacon};
+use super::protocol::{self, About, Outgoing};
+use super::receive::Offer;
+use super::{
+    Connection, Device, Error, FileToSend, Fingerprint, FolderToSend, Identity, Node, Result, Side,
+};
+
+/// How long one round of calling takes, at most.
+const ROUND: Duration = Duration::from_secs(5);
+/// The pause after the first round. Every next one is twice as long.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// After losing a connection. If the other device left on purpose, calling at once is pointless.
+const BREATH: Duration = Duration::from_millis(500);
+
+/// How long to wait when checking if the other device is still there.
+const PING_PATIENCE: Duration = Duration::from_secs(4);
+/// How long an extra connection stays, for files that were just about to use it.
+const SPARE_LASTS: Duration = Duration::from_secs(2);
+/// How long the port may still be in use, by a link that was just dropped.
+const PORT_PATIENCE: Duration = Duration::from_secs(2);
+/// Often enough to look smooth.
+const PROGRESS_EVERY: Duration = Duration::from_millis(30);
+/// Addresses to try in one round. More would only come from someone playing tricks.
+const MAX_TRIES: usize = 8;
+
+#[derive(Debug)]
+pub enum LinkEvent {
+    /// The other device is connected. Also when it turns up at another address, so remember that
+    /// with `Paired::moved`.
+    Here { address: IpAddr },
+    /// The connection is gone. The link keeps trying, and nothing can be sent until `Here`. A link
+    /// starts out like this, without an event.
+    Away,
+    /// The other device wants to send this. Reply with `Link::accept` or `Link::decline`.
+    Offered {
+        id: u64,
+        name: String,
+        /// For a folder, all its files together.
+        size: u64,
+        /// How many files, when it's a folder. A folder can only be saved with `Save::In`.
+        folder: Option<u32>,
+    },
+    /// How far a file is, in either direction.
+    Progress { id: u64, bytes_done: u64, size: u64 },
+    /// It arrived. The path is `None` if it went into a file that was already open. For a folder,
+    /// it's the folder.
+    Saved { id: u64, path: Option<PathBuf> },
+    /// The other device has it.
+    Sent { id: u64 },
+    /// The other device copied this text, and offers it for pasting here.
+    Clip { text: String },
+    /// A notification showed up on the phone.
+    Alert { alert: Alert },
+    /// The other device said this about itself. It says so again now and then, with newer numbers.
+    Details { details: Details },
+    /// The other device has the text that was sent with `Link::send_clip`.
+    ClipSent { id: u64 },
+    /// It doesn't have it.
+    ClipFailed { id: u64, error: Error },
+    /// One file didn't make it. The link keeps going.
+    Failed { id: u64, error: Error },
+    /// The link itself can't work, and has given up. Start a new one to try again.
+    Stopped(Error),
+}
+
+/// Where to put a file that's offered.
+#[derive(Debug)]
+pub enum Save {
+    /// Under its own name, or "name (2)" and so on if that's taken.
+    In(PathBuf),
+    /// In a file that's already open and empty. Android gives those instead of folders.
+    To(std::fs::File),
+}
+
+pub struct Link {
+    background: Background<LinkEvent>,
+    commands: UnboundedSender<Command>,
+    ids: Arc<AtomicU64>,
+}
+
+enum Command {
+    Send(u64, Source),
+    Clip(u64, String),
+    Details(Details),
+    Alert(Alert),
+    /// `None` says no.
+    Answer(u64, Option<Save>),
+    Cancel(u64),
+    Wake,
+}
+
+enum Source {
+    Path(PathBuf),
+    Open(FileToSend),
+}
+
+impl Link {
+    /// Stays connected to `other`, whenever that's possible. `side` is what this device is.
+    pub fn start(me: Identity, side: Side, other: &Device) -> io::Result<Self> {
+        let places = Places {
+            listen: (Ipv4Addr::UNSPECIFIED, side.port()).into(),
+            other: SocketAddr::new(other.address, side.other().port()),
+            ask: side.other().everyone(),
+        };
+        let (mine, paired) = (me.fingerprint(), other.fingerprint);
+        let beacon = move |port| Beacon::for_paired(side, mine, paired, port);
+        Self::start_at(places, me, side, other.fingerprint, beacon)
+    }
+
+    fn start_at(
+        places: Places,
+        me: Identity,
+        side: Side,
+        other: Fingerprint,
+        beacon: impl FnOnce(u16) -> io::Result<Beacon> + Send + 'static,
+    ) -> io::Result<Self> {
+        let (commands, commanded) = unbounded_channel();
+        let ids = Arc::<AtomicU64>::default();
+        let hub_ids = ids.clone();
+        let my_fingerprint = me.fingerprint();
+        let background = Background::start(
+            "link",
+            LinkEvent::Stopped,
+            async move || open(places.listen, &me, other).await,
+            async move |node, events| {
+                let _beacon = beacon(node.address()?.port())?;
+                let (notes, noted) = unbounded_channel();
+                let hub = Hub {
+                    side,
+                    me: my_fingerprint,
+                    other,
+                    node,
+                    places,
+                    events,
+                    notes,
+                    ids: hub_ids,
+                    lines: Vec::new(),
+                    announced: None,
+                    transfers: HashMap::new(),
+                    calling: None,
+                };
+                hub.run(commanded, noted).await
+            },
+        )?;
+        Ok(Self {
+            background,
+            commands,
+            ids,
+        })
+    }
+
+    /// Everything that has happened since last time.
+    pub fn events(&self) -> impl Iterator<Item = LinkEvent> + '_ {
+        self.background.events()
+    }
+
+    /// Offers a file, or a folder with everything in it, to the other device. Events about it have
+    /// the id that this returns. While the other device is away it fails right away, with
+    /// `Error::Away`.
+    pub fn send(&self, path: PathBuf) -> u64 {
+        self.send_from(Source::Path(path))
+    }
+
+    /// Like `send`, for a file that's already open.
+    pub fn send_open(&self, file: FileToSend) -> u64 {
+        self.send_from(Source::Open(file))
+    }
+
+    fn send_from(&self, source: Source) -> u64 {
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        self.command(Command::Send(id, source));
+        id
+    }
+
+    /// Sends copied text, for pasting on the other device. `ClipSent` or `ClipFailed` follows,
+    /// with the id that this returns. While the other device is away it fails right away.
+    pub fn send_clip(&self, text: String) -> u64 {
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        self.command(Command::Clip(id, text));
+        id
+    }
+
+    /// Shows a notification from this phone on the computer. Nothing follows, and while the
+    /// computer is away it's dropped: a notification that's hours old is no use there.
+    pub fn send_alert(&self, alert: Alert) {
+        self.command(Command::Alert(alert));
+    }
+
+    /// Tells the other device about this one. Nothing follows: if it doesn't arrive, the
+    /// next time will do.
+    pub fn send_details(&self, details: Details) {
+        self.command(Command::Details(details));
+    }
+
+    /// Says yes to a file that was offered.
+    pub fn accept(&self, id: u64, save: Save) {
+        self.command(Command::Answer(id, Some(save)));
+    }
+
+    /// Says no to a file that was offered. There are no more events about it.
+    pub fn decline(&self, id: u64) {
+        self.command(Command::Answer(id, None));
+    }
+
+    /// Stops one file, in either direction, and tells the other device. Events about it that were
+    /// already on their way can still come in.
+    pub fn cancel(&self, id: u64) {
+        self.command(Command::Cancel(id));
+    }
+
+    /// Call this when the network changed or the device woke up. The link checks if the other
+    /// device is still there, or calls it right now instead of waiting for the next try.
+    pub fn wake(&self) {
+        self.command(Command::Wake);
+    }
+
+    fn command(&self, command: Command) {
+        // It only fails after `Stopped`, which the interface has heard about.
+        let _ = self.commands.send(command);
+    }
+}
+
+/// Opens the port. The link before this one can take a moment to let go of it.
+async fn open(address: SocketAddr, me: &Identity, other: Fingerprint) -> Result<Node> {
+    let start = Instant::now();
+    loop {
+        match Node::open(address, me, vec![other]) {
+            Err(Error::Io(error))
+                if error.kind() == io::ErrorKind::AddrInUse && start.elapsed() < PORT_PATIENCE =>
+            {
+                sleep(Duration::from_millis(100)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Places {
+    listen: SocketAddr,
+    /// Where the other device was last seen.
+    other: SocketAddr,
+    /// Where to ask if it has moved.
+    ask: SocketAddr,
+}
+
+/// What a task tells the hub.
+enum Note {
+    /// Both devices agreed to use this connection.
+    Ready(Connection, Caller),
+    /// A line was lost.
+    Ended(u64),
+    /// Time to see if an extra line can go.
+    CheckSpare(u64),
+    Offered(u64, Offer),
+    /// Text that the other device copied.
+    Clip(String),
+    /// What the computer said about itself.
+    Details(Details),
+    /// A notification from the phone.
+    Alert(Alert),
+    /// A file is done, one way or the other.
+    Over(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Caller {
+    Us,
+    Them,
+}
+
+/// A connection that both devices agreed on.
+struct Line {
+    id: u64,
+    connection: Connection,
+    caller: Caller,
+}
+
+struct Transfer {
+    line: u64,
+    task: AbortHandle,
+    /// Only while the file waits for a yes or no.
+    answer: Option<oneshot::Sender<Option<Save>>>,
+}
+
+/// Stops the task when it's dropped.
+struct Calling(AbortHandle);
+
+impl Drop for Calling {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct Hub {
+    side: Side,
+    me: Fingerprint,
+    other: Fingerprint,
+    node: Arc<Node>,
+    places: Places,
+    events: mpsc::Sender<LinkEvent>,
+    notes: UnboundedSender<Note>,
+    /// For files and lines. Nothing ever gets the same one.
+    ids: Arc<AtomicU64>,
+    /// The last one is in use. Others are left over, and close when nothing uses them.
+    lines: Vec<Line>,
+    /// What the interface knows: where the other device is, or `None` when it's away.
+    announced: Option<IpAddr>,
+    transfers: HashMap<u64, Transfer>,
+    /// Only while the other device is away.
+    calling: Option<Calling>,
+}
+
+impl Hub {
+    async fn run(
+        mut self,
+        mut commands: UnboundedReceiver<Command>,
+        mut notes: UnboundedReceiver<Note>,
+    ) -> Result<()> {
+        self.call(Duration::ZERO);
+        let node = self.node.clone();
+        loop {
+            tokio::select! {
+                Some(command) = commands.recv() => self.obey(command),
+                Some(note) = notes.recv() => self.read(note),
+                connection = node.accept() => {
+                    let connection = connection.ok_or(Error::Connection("stopped".into()))?;
+                    let (side, notes) = (self.side, self.notes.clone());
+                    tokio::spawn(async move {
+                        if agree(side, &connection).await.is_ok() {
+                            let _ = notes.send(Note::Ready(connection, Caller::Them));
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn obey(&mut self, command: Command) {
+        match command {
+            Command::Send(id, source) => self.send(id, source),
+            Command::Clip(id, text) => self.send_clip(id, text),
+            Command::Details(details) => self.send_details(details),
+            Command::Alert(alert) => self.send_alert(alert),
+            Command::Answer(id, save) => {
+                let transfer = self.transfers.get_mut(&id);
+                if let Some(answer) = transfer.and_then(|transfer| transfer.answer.take()) {
+                    let _ = answer.send(save);
+                }
+            }
+            Command::Cancel(id) => {
+                if let Some(transfer) = self.transfers.remove(&id) {
+                    transfer.task.abort();
+                }
+            }
+            Command::Wake if self.lines.is_empty() => self.call(Duration::ZERO),
+            Command::Wake => {
+                for line in &self.lines {
+                    let connection = line.connection.clone();
+                    tokio::spawn(async move {
+                        if !is_there(&connection).await {
+                            connection.0.close(0u32.into(), b"no answer");
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn read(&mut self, note: Note) {
+        match note {
+            Note::Ready(connection, caller) => self.add_line(connection, caller),
+            Note::Ended(id) => self.remove_line(id),
+            Note::CheckSpare(id) => self.check_spare(id),
+            Note::Offered(line, offer) => self.offered(line, offer),
+            Note::Clip(text) => self.event(LinkEvent::Clip { text }),
+            Note::Details(details) => self.event(LinkEvent::Details { details }),
+            Note::Alert(alert) => self.event(LinkEvent::Alert { alert }),
+            Note::Over(id) => {
+                self.transfers.remove(&id);
+            }
+        }
+    }
+
+    fn event(&self, event: LinkEvent) {
+        let _ = self.events.send(event);
+    }
+
+    fn new_id(&self) -> u64 {
+        self.ids.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Calls the other device until one of the calls works.
+    fn call(&mut self, first_pause: Duration) {
+        let dialer = Dialer {
+            side: self.side,
+            me: self.me,
+            other: self.other,
+            node: self.node.clone(),
+            places: self.places,
+        };
+        let notes = self.notes.clone();
+        let task = tokio::spawn(async move {
+            sleep(first_pause).await;
+            let mut pause = FIRST_PAUSE;
+            loop {
+                if let Some(connection) = dialer.try_once().await {
+                    let _ = notes.send(Note::Ready(connection, Caller::Us));
+                    return;
+                }
+                sleep(pause).await;
+                pause = (pause * 2).min(LONGEST_PAUSE);
+            }
+        });
+        // This also stops the previous one.
+        self.calling = Some(Calling(task.abort_handle()));
+    }
+
+    fn add_line(&mut self, connection: Connection, caller: Caller) {
+        let id = self.new_id();
+        let line = Line {
+            id,
+            connection: connection.clone(),
+            caller,
+        };
+        // Both calls worked. The phone's is kept, whichever came first. The phone doesn't have to
+        // decide anything: it follows what the computer picked last.
+        let keep_current = self.side == Side::Computer
+            && caller == Caller::Us
+            && self
+                .lines
+                .last()
+                .is_some_and(|line| line.caller == Caller::Them);
+        if keep_current {
+            self.lines.insert(self.lines.len() - 1, line);
+        } else {
+            self.lines.push(line);
+        }
+        self.calling = None;
+
+        let notes = self.notes.clone();
+        tokio::spawn(async move {
+            serve(id, &connection, &notes).await;
+            let _ = notes.send(Note::Ended(id));
+        });
+        if self.side == Side::Computer {
+            let spares = &self.lines[..self.lines.len() - 1];
+            for spare in spares {
+                self.check_spare_later(spare.id);
+            }
+        }
+        self.announce();
+    }
+
+    fn remove_line(&mut self, id: u64) {
+        if let Some(index) = self.lines.iter().position(|line| line.id == id) {
+            let line = self.lines.remove(index);
+            // It can move without losing the connection, so this may be newer than what we had.
+            self.places.other = line.connection.address();
+        }
+        if self.lines.is_empty() && self.calling.is_none() {
+            self.call(BREATH);
+        }
+        self.announce();
+    }
+
+    /// Tells the interface, if something changed for it.
+    fn announce(&mut self) {
+        let address = self.lines.last().map(|line| line.connection.address());
+        if let Some(address) = address {
+            self.places.other = address;
+        }
+        let now = address.map(|address| address.ip());
+        if now != self.announced {
+            self.announced = now;
+            self.event(match now {
+                Some(address) => LinkEvent::Here { address },
+                None => LinkEvent::Away,
+            });
+        }
+    }
+
+    fn check_spare_later(&self, id: u64) {
+        let notes = self.notes.clone();
+        tokio::spawn(async move {
+            sleep(SPARE_LASTS).await;
+            let _ = notes.send(Note::CheckSpare(id));
+        });
+    }
+
+    fn check_spare(&self, id: u64) {
+        let Some(index) = self.lines.iter().position(|line| line.id == id) else {
+            return;
+        };
+        if index == self.lines.len() - 1 {
+            // The better one was lost, so this one is in use after all.
+        } else if self.transfers.values().any(|transfer| transfer.line == id) {
+            self.check_spare_later(id);
+        } else {
+            let line = &self.lines[index].connection;
+            line.0.close(0u32.into(), b"not needed");
+        }
+    }
+
+    fn send(&mut self, id: u64, source: Source) {
+        let Some(line) = self.lines.last() else {
+            let error = Error::Away;
+            return self.event(LinkEvent::Failed { id, error });
+        };
+        let (line, connection) = (line.id, line.connection.clone());
+        let (events, notes) = (self.events.clone(), self.notes.clone());
+        let task = tokio::spawn(async move {
+            let send = async {
+                let file = match source {
+                    Source::Path(path) if tokio::fs::metadata(&path).await?.is_dir() => {
+                        let folder = FolderToSend::open(&path).await?;
+                        let progress = report_progress(id, folder.size(), events.clone());
+                        return connection.send_folder(folder, progress).await;
+                    }
+                    Source::Path(path) => FileToSend::open(&path).await?,
+                    Source::Open(file) => file,
+                };
+                let progress = report_progress(id, file.size(), events.clone());
+                connection.send(file, progress).await
+            };
+            let _ = events.send(match send.await {
+                Ok(()) => LinkEvent::Sent { id },
+                Err(error) => LinkEvent::Failed { id, error },
+            });
+            let _ = notes.send(Note::Over(id));
+        });
+        let transfer = Transfer {
+            line,
+            task: task.abort_handle(),
+            answer: None,
+        };
+        self.transfers.insert(id, transfer);
+    }
+
+    /// A clip is small and quick, so unlike a file it can't be stopped halfway.
+    fn send_clip(&self, id: u64, text: String) {
+        let Some(line) = self.lines.last() else {
+            let error = Error::Away;
+            return self.event(LinkEvent::ClipFailed { id, error });
+        };
+        let (connection, events) = (line.connection.clone(), self.events.clone());
+        tokio::spawn(async move {
+            let sent = timeout(ROUND, connection.send_clip(&text)).await;
+            let _ = events.send(match sent.unwrap_or(Err(Error::NoAnswer)) {
+                Ok(()) => LinkEvent::ClipSent { id },
+                Err(error) => LinkEvent::ClipFailed { id, error },
+            });
+        });
+    }
+
+    /// Nobody waits for this one, so nothing is said if it doesn't arrive.
+    fn send_details(&self, details: Details) {
+        let Some(line) = self.lines.last() else {
+            return;
+        };
+        let connection = line.connection.clone();
+        tokio::spawn(async move {
+            let _ = timeout(ROUND, connection.send_details(&details)).await;
+        });
+    }
+
+    /// Nobody waits for this one either.
+    fn send_alert(&self, alert: Alert) {
+        let Some(line) = self.lines.last() else {
+            return;
+        };
+        let connection = line.connection.clone();
+        tokio::spawn(async move {
+            let _ = timeout(ROUND, connection.send_alert(&alert)).await;
+        });
+    }
+
+    fn offered(&mut self, line: u64, mut offer: Offer) {
+        let id = self.new_id();
+        let (name, size, folder) = (offer.name.clone(), offer.size, offer.folder);
+        let (answer, answered) = oneshot::channel();
+        let (events, notes) = (self.events.clone(), self.notes.clone());
+        let task = tokio::spawn(async move {
+            let answer = tokio::select! {
+                answer = answered => Ok(answer.unwrap_or(None)),
+                error = offer.withdrawn() => Err(error),
+            };
+            let progress = report_progress(id, size, events.clone());
+            let saved = match answer {
+                Ok(Some(Save::In(folder))) => offer.accept(&folder, progress).await.map(Some),
+                Ok(Some(Save::To(file))) => offer.accept_into(file, progress).await.map(|()| None),
+                Ok(None) => {
+                    let _ = offer.decline().await;
+                    let _ = notes.send(Note::Over(id));
+                    return;
+                }
+                Err(error) => Err(error),
+            };
+            let _ = events.send(match saved {
+                Ok(path) => LinkEvent::Saved { id, path },
+                Err(error) => LinkEvent::Failed { id, error },
+            });
+            let _ = notes.send(Note::Over(id));
+        });
+        let transfer = Transfer {
+            line,
+            task: task.abort_handle(),
+            answer: Some(answer),
+        };
+        self.transfers.insert(id, transfer);
+        self.event(LinkEvent::Offered {
+            id,
+            name,
+            size,
+            folder,
+        });
+    }
+}
+
+/// Everything it takes to call the other device.
+struct Dialer {
+    side: Side,
+    me: Fingerprint,
+    other: Fingerprint,
+    node: Arc<Node>,
+    places: Places,
+}
+
+impl Dialer {
+    /// Tries the last address, and meanwhile asks the network for a newer one.
+    async fn try_once(&self) -> Option<Connection> {
+        let (found, mut addresses) = unbounded_channel();
+        let _asking = AskPaired::start(self.places.ask, self.me, self.other, move |address| {
+            let _ = found.send(address);
+        });
+
+        let mut tried = HashSet::from([self.places.other]);
+        let mut tries = JoinSet::new();
+        tries.spawn(dial(self.node.clone(), self.side, self.places.other));
+        let round = async {
+            loop {
+                tokio::select! {
+                    Some(address) = addresses.recv() => {
+                        if tried.len() < MAX_TRIES && tried.insert(address) {
+                            tries.spawn(dial(self.node.clone(), self.side, address));
+                        }
+                    }
+                    Some(result) = tries.join_next() => {
+                        if let Ok(Ok(connection)) = result {
+                            return connection;
+                        }
+                    }
+                    // Nobody left to hear from. Wait for the end of the round.
+                    else => std::future::pending().await,
+                }
+            }
+        };
+        timeout(ROUND, round).await.ok()
+    }
+}
+
+async fn dial(node: Arc<Node>, side: Side, address: SocketAddr) -> Result<Connection> {
+    let connection = node.connect(address).await?;
+    agree(side, &connection).await?;
+    Ok(connection)
+}
+
+/// Makes sure that both devices want this connection. Until then it proves little: when we call,
+/// the other device can still refuse us after we think we're connected.
+async fn agree(side: Side, connection: &Connection) -> Result<()> {
+    let talk = async {
+        match side {
+            Side::Computer => {
+                let (mut to, mut from) = connection.0.open_bi().await?;
+                protocol::write_about(&mut to, About::Picked).await?;
+                if !protocol::read_answer(&mut from).await? {
+                    return Err(Error::Declined);
+                }
+            }
+            Side::Phone => {
+                let (mut to, mut from) = connection.0.accept_bi().await?;
+                if protocol::read_about(&mut from).await? != About::Picked {
+                    return Err(Error::BadMessage);
+                }
+                protocol::write_answer(&mut to, true).await?;
+            }
+        }
+        Ok(())
+    };
+    timeout(ROUND, talk).await.map_err(|_| Error::NoAnswer)?
+}
+
+/// Handles everything the other device starts, until the connection ends.
+async fn serve(line: u64, connection: &Connection, notes: &UnboundedSender<Note>) {
+    while let Ok((mut to, mut from)) = connection.0.accept_bi().await {
+        let notes = notes.clone();
+        // On its own, so a slow start can't hold up the next one.
+        tokio::spawn(async move {
+            match protocol::read_about(&mut from).await? {
+                About::File => {
+                    let offer = Offer::read(to, from).await?;
+                    let _ = notes.send(Note::Offered(line, offer));
+                }
+                About::Folder => {
+                    let offer = Offer::read_folder(to, from).await?;
+                    let _ = notes.send(Note::Offered(line, offer));
+                }
+                About::Clip => {
+                    let text = clip::receive(to, from).await?;
+                    let _ = notes.send(Note::Clip(text));
+                }
+                About::Alert => {
+                    let alert = alert::receive(to, from).await?;
+                    let _ = notes.send(Note::Alert(alert));
+                }
+                About::Details => {
+                    let details = details::receive(to, from).await?;
+                    let _ = notes.send(Note::Details(details));
+                }
+                About::Ping => protocol::write_answer(&mut to, true).await?,
+                About::Picked => return Err(Error::BadMessage),
+            }
+            Ok(())
+        });
+    }
+}
+
+async fn is_there(connection: &Connection) -> bool {
+    let ping = async {
+        let (to, mut from) = connection.0.open_bi().await?;
+        let mut to = Outgoing::new(to);
+        protocol::write_about(&mut to, About::Ping).await?;
+        let answer = protocol::read_answer(&mut from).await;
+        to.finish().await;
+        answer
+    };
+    matches!(timeout(PING_PATIENCE, ping).await, Ok(Ok(true)))
+}
+
+/// Not for every little piece, because nobody can look that fast.
+fn report_progress(id: u64, size: u64, events: mpsc::Sender<LinkEvent>) -> impl FnMut(u64) {
+    let mut last: Option<Instant> = None;
+    move |bytes_done| {
+        if bytes_done == size || last.is_none_or(|last| last.elapsed() >= PROGRESS_EVERY) {
+            last = Some(Instant::now());
+            let _ = events.send(LinkEvent::Progress {
+                id,
+                bytes_done,
+                size,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::UdpSocket;
+    use std::sync::atomic::AtomicBool;
+    use std::{fs, thread};
+
+    use super::super::nearby::reply_to_paired;
+    use super::super::node::tests::HERE;
+    use super::*;
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let name = format!("syncbridge-link-{name}-{}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn file(&self, name: &str, size: usize) -> PathBuf {
+            let path = self.0.join(name);
+            fs::write(&path, vec![7; size]).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A phone or computer that only exists in a test, on this computer.
+    struct TestDevice {
+        side: Side,
+        folder: PathBuf,
+        /// Where it waits for connections.
+        address: SocketAddr,
+        questions: UdpSocket,
+    }
+
+    impl TestDevice {
+        fn pair(folder: &Folder) -> (Self, Self) {
+            let new = |side, name: &str| Self {
+                side,
+                folder: folder.0.join(name),
+                address: free_address(),
+                questions: UdpSocket::bind(HERE).unwrap(),
+            };
+            (new(Side::Computer, "computer"), new(Side::Phone, "phone"))
+        }
+
+        fn identity(&self) -> Identity {
+            Identity::load_or_create(&self.folder.join("identity")).unwrap()
+        }
+
+        fn inbox(&self) -> PathBuf {
+            self.folder.join("inbox")
+        }
+
+        /// How many files it received, whole or not.
+        fn received(&self) -> usize {
+            fs::read_dir(self.inbox()).map_or(0, Iterator::count)
+        }
+
+        /// Starts a link that thinks `other` is at `address`.
+        fn link(&self, other: &TestDevice, address: SocketAddr) -> Link {
+            let places = Places {
+                listen: self.address,
+                other: address,
+                ask: other.questions.local_addr().unwrap(),
+            };
+            let me = self.identity();
+            let (mine, theirs) = (me.fingerprint(), other.identity().fingerprint());
+            let questions = self.questions.try_clone().unwrap();
+            Link::start_at(places, me, self.side, theirs, move |port| {
+                Beacon::on(questions, reply_to_paired(mine, theirs, port))
+            })
+            .unwrap()
+        }
+
+        fn save(&self) -> Save {
+            Save::In(self.inbox())
+        }
+    }
+
+    /// A free port. Something else could take it, but that's very unlikely during a test.
+    fn free_address() -> SocketAddr {
+        UdpSocket::bind(HERE).unwrap().local_addr().unwrap()
+    }
+
+    fn wait_for<T>(link: &Link, mut wanted: impl FnMut(LinkEvent) -> Option<T>) -> T {
+        let start = Instant::now();
+        loop {
+            if let Some(found) = link.events().find_map(&mut wanted) {
+                return found;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "waited too long");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn here(link: &Link) {
+        wait_for(link, |event| {
+            matches!(event, LinkEvent::Here { .. }).then_some(())
+        });
+    }
+
+    fn away(link: &Link) {
+        wait_for(link, |event| matches!(event, LinkEvent::Away).then_some(()));
+    }
+
+    fn offered(link: &Link) -> u64 {
+        wait_for(link, |event| match event {
+            LinkEvent::Offered { id, .. } => Some(id),
+            _ => None,
+        })
+    }
+
+    fn failed(link: &Link, wanted: u64) -> Error {
+        wait_for(link, |event| match event {
+            LinkEvent::Failed { id, error } if id == wanted => Some(error),
+            _ => None,
+        })
+    }
+
+    /// Sends one small file, to see if it works.
+    fn try_out(from: &Link, to: &Link, receiver: &TestDevice, file: PathBuf) {
+        let sent = from.send(file);
+        to.accept(offered(to), receiver.save());
+        wait_for(from, |event| match event {
+            LinkEvent::Sent { id } => (id == sent).then_some(()),
+            LinkEvent::Failed { error, .. } => panic!("{error}"),
+            _ => None,
+        });
+    }
+
+    #[test]
+    fn files_go_both_ways_at_once() {
+        const SIZE: usize = 3_000_000;
+        let folder = Folder::new("both-ways");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let links = [
+            (computer.link(&phone, phone.address), &computer),
+            (phone.link(&computer, computer.address), &phone),
+        ];
+        for (link, device) in &links {
+            here(link);
+            for name in ["a", "b", "c"] {
+                let name = format!("{name} from {:?}", device.side);
+                link.send(folder.file(&name, SIZE));
+            }
+        }
+        // Nobody says yes until everything was offered, so all six are waiting together.
+        let mut done = [(0, 0), (0, 0)];
+        let offers = links
+            .each_ref()
+            .map(|(link, _)| [offered(link), offered(link), offered(link)]);
+        for ((link, device), offers) in links.iter().zip(offers) {
+            for id in offers {
+                link.accept(id, device.save());
+            }
+        }
+        let start = Instant::now();
+        while done != [(3, 3), (3, 3)] {
+            assert!(start.elapsed() < Duration::from_secs(20), "{done:?}");
+            for ((link, _), done) in links.iter().zip(&mut done) {
+                for event in link.events() {
+                    match event {
+                        LinkEvent::Sent { .. } => done.0 += 1,
+                        LinkEvent::Saved { path, .. } => {
+                            assert!(fs::read(path.unwrap()).unwrap() == vec![7; SIZE]);
+                            done.1 += 1;
+                        }
+                        LinkEvent::Progress { .. } => {}
+                        other => panic!("{other:?}"),
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn copied_text_goes_both_ways() {
+        let folder = Folder::new("clips");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+
+        for (from, to, text) in [
+            (&at_computer, &at_phone, "Dinner at 7"),
+            (&at_phone, &at_computer, "See you at six"),
+        ] {
+            let sent = from.send_clip(text.into());
+            let arrived = wait_for(to, |event| match event {
+                LinkEvent::Clip { text } => Some(text),
+                _ => None,
+            });
+            assert_eq!(arrived, text);
+            wait_for(from, |event| match event {
+                LinkEvent::ClipSent { id } => (id == sent).then_some(()),
+                LinkEvent::ClipFailed { error, .. } => panic!("{error}"),
+                _ => None,
+            });
+        }
+
+        // Nothing is kept for later: with the phone gone, it fails right away.
+        drop(at_phone);
+        away(&at_computer);
+        let sent = at_computer.send_clip("Too late".into());
+        let error = wait_for(&at_computer, |event| match event {
+            LinkEvent::ClipFailed { id, error } if id == sent => Some(error),
+            _ => None,
+        });
+        assert!(matches!(error, Error::Away), "{error:?}");
+    }
+
+    #[test]
+    fn a_folder_arrives_as_a_folder() {
+        let folder = Folder::new("a-folder");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+        let album = folder.0.join("Album");
+        fs::create_dir_all(album.join("Day 1")).unwrap();
+        fs::write(album.join("cover.jpg"), vec![7; 200_000]).unwrap();
+        fs::write(album.join("Day 1/first.jpg"), vec![8; 300_000]).unwrap();
+
+        // The same call as for a file. The phone hears about one thing, not two.
+        let sent = at_computer.send(album);
+        let (id, name, size, files) = wait_for(&at_phone, |event| match event {
+            LinkEvent::Offered {
+                id,
+                name,
+                size,
+                folder,
+            } => Some((id, name, size, folder)),
+            _ => None,
+        });
+        assert_eq!((&*name, size, files), ("Album", 500_000, Some(2)));
+        at_phone.accept(id, phone.save());
+        let saved = wait_for(&at_phone, |event| match event {
+            LinkEvent::Saved { path, .. } => path,
+            LinkEvent::Failed { error, .. } => panic!("{error}"),
+            _ => None,
+        });
+        assert_eq!(saved.file_name().unwrap(), "Album");
+        assert!(fs::read(saved.join("Day 1/first.jpg")).unwrap() == vec![8; 300_000]);
+        wait_for(&at_computer, |event| match event {
+            LinkEvent::Sent { id } => (id == sent).then_some(()),
+            LinkEvent::Failed { error, .. } => panic!("{error}"),
+            _ => None,
+        });
+
+        // A folder with nothing to send fails here, before the phone is asked anything.
+        let nothing = folder.0.join("Nothing");
+        fs::create_dir_all(nothing.join("Still nothing")).unwrap();
+        let sent = at_computer.send(nothing);
+        assert!(matches!(failed(&at_computer, sent), Error::Io(_)));
+    }
+
+    #[test]
+    fn saying_no_and_stopping_halfway() {
+        let folder = Folder::new("stopping");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+        let small = folder.file("small", 10);
+        let big = folder.0.join("big");
+        fs::File::create(&big).unwrap().set_len(1 << 40).unwrap();
+
+        // The receiver says no.
+        let sent = at_phone.send(small.clone());
+        at_computer.decline(offered(&at_computer));
+        assert!(matches!(failed(&at_phone, sent), Error::Declined));
+
+        // The sender changes its mind before there's an answer.
+        let sent = at_phone.send(small.clone());
+        let offer = offered(&at_computer);
+        at_phone.cancel(sent);
+        assert!(matches!(failed(&at_computer, offer), Error::Cancelled));
+
+        // Either side stops halfway.
+        for receiver_stops in [true, false] {
+            let sent = at_phone.send(big.clone());
+            let offer = offered(&at_computer);
+            at_computer.accept(offer, computer.save());
+            wait_for(&at_computer, |event| {
+                matches!(event, LinkEvent::Progress { .. }).then_some(())
+            });
+            let error = if receiver_stops {
+                at_computer.cancel(offer);
+                failed(&at_phone, sent)
+            } else {
+                at_phone.cancel(sent);
+                failed(&at_computer, offer)
+            };
+            assert!(matches!(error, Error::Cancelled), "{error:?}");
+        }
+
+        // A file that isn't there.
+        let sent = at_phone.send(folder.0.join("missing"));
+        assert!(matches!(failed(&at_phone, sent), Error::Io(_)));
+
+        // The connection survived all of that, and no half files are left.
+        try_out(&at_phone, &at_computer, &computer, small);
+        assert_eq!(computer.received(), 1);
+    }
+
+    #[test]
+    fn files_that_are_already_open() {
+        let folder = Folder::new("open");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_phone);
+
+        let file = fs::File::open(folder.file("source", 100_000)).unwrap();
+        at_phone.send_open(FileToSend::new(file, "Photo.jpg".into(), 100_000));
+        let (id, name) = wait_for(&at_computer, |event| match event {
+            LinkEvent::Offered { id, name, .. } => Some((id, name)),
+            _ => None,
+        });
+        assert_eq!(name, "Photo.jpg");
+        let target = folder.0.join("target");
+        at_computer.accept(id, Save::To(fs::File::create(&target).unwrap()));
+        let path = wait_for(&at_computer, |event| match event {
+            LinkEvent::Saved { path, .. } => Some(path),
+            _ => None,
+        });
+        assert_eq!(path, None);
+        assert_eq!(fs::read(target).unwrap(), vec![7; 100_000]);
+    }
+
+    #[test]
+    fn reconnects_after_the_other_device_left() {
+        let folder = Folder::new("left");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+
+        // It leaves in the middle of a file.
+        let sent = at_computer.send(folder.file("lost", 10));
+        offered(&at_phone);
+        drop(at_phone);
+        assert!(matches!(
+            failed(&at_computer, sent),
+            Error::Connection(_) | Error::Cancelled
+        ));
+        away(&at_computer);
+
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+        try_out(&at_computer, &at_phone, &phone, folder.file("found", 10));
+        assert_eq!(phone.received(), 1);
+    }
+
+    /// Passes everything on between two addresses, until it's cut. Nobody is told about that.
+    struct Relay {
+        /// Leads to the computer.
+        address: SocketAddr,
+        is_cut: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Relay {
+        fn start(phone: SocketAddr, computer: SocketAddr) -> Self {
+            let sockets = [(); 2].map(|()| {
+                let socket = UdpSocket::bind(HERE).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_millis(50)))
+                    .unwrap();
+                socket
+            });
+            let relay = Self {
+                address: sockets[0].local_addr().unwrap(),
+                is_cut: Arc::default(),
+                stop: Arc::default(),
+            };
+            for (from, to, target) in [(0, 1, computer), (1, 0, phone)] {
+                let (from, to) = (&sockets[from], &sockets[to]);
+                let (from, to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
+                let (is_cut, stop) = (relay.is_cut.clone(), relay.stop.clone());
+                thread::spawn(move || {
+                    let mut buffer = [0; 65536];
+                    while !stop.load(Ordering::Relaxed) {
+                        if let Ok((length, _)) = from.recv_from(&mut buffer)
+                            && !is_cut.load(Ordering::Relaxed)
+                        {
+                            let _ = to.send_to(&buffer[..length], target);
+                        }
+                    }
+                });
+            }
+            relay
+        }
+    }
+
+    impl Drop for Relay {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn notices_a_silent_network_and_recovers() {
+        let folder = Folder::new("silent");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let relay = Relay::start(phone.address, computer.address);
+        // They only know each other through the relay. Nobody answers questions at that address.
+        let nowhere = TestDevice {
+            side: Side::Phone,
+            folder: phone.folder.clone(),
+            address: phone.address,
+            questions: UdpSocket::bind(HERE).unwrap(),
+        };
+        let no_computer = TestDevice {
+            side: Side::Computer,
+            folder: computer.folder.clone(),
+            address: computer.address,
+            questions: UdpSocket::bind(HERE).unwrap(),
+        };
+        let at_computer = computer.link(&nowhere, free_address());
+        let at_phone = phone.link(&no_computer, relay.address);
+        here(&at_computer);
+        here(&at_phone);
+
+        // Waking up while everything works changes nothing.
+        at_computer.wake();
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(at_computer.events().count(), 0);
+
+        relay.is_cut.store(true, Ordering::Relaxed);
+        let start = Instant::now();
+        at_computer.wake();
+        at_phone.wake();
+        away(&at_computer);
+        away(&at_phone);
+        // Sooner than the connection would have noticed by itself.
+        assert!(start.elapsed() < Duration::from_secs(8));
+
+        relay.is_cut.store(false, Ordering::Relaxed);
+        at_phone.wake();
+        here(&at_computer);
+        here(&at_phone);
+        try_out(&at_phone, &at_computer, &computer, folder.file("a", 10));
+    }
+
+    #[test]
+    fn finds_a_device_that_moved() {
+        let folder = Folder::new("moved");
+        // Each of them has to be able to find the other.
+        for computer_searches in [true, false] {
+            let (computer, phone) = TestDevice::pair(&folder);
+            let (searching, moved) = if computer_searches {
+                (&computer, &phone)
+            } else {
+                (&phone, &computer)
+            };
+            // The one that moved has no idea where the other one is, and nobody will tell it.
+            let nobody = TestDevice {
+                side: searching.side,
+                folder: searching.folder.clone(),
+                address: free_address(),
+                questions: UdpSocket::bind(HERE).unwrap(),
+            };
+            let at_moved = moved.link(&nobody, free_address());
+            let old_address = free_address();
+            let at_searching = searching.link(moved, old_address);
+            let address = wait_for(&at_searching, |event| match event {
+                LinkEvent::Here { address } => Some(address),
+                _ => None,
+            });
+            assert_eq!(address, moved.address.ip());
+            here(&at_moved);
+        }
+    }
+
+    #[test]
+    fn both_calling_at_once_ends_in_one_connection() {
+        let folder = Folder::new("both-call");
+        for round in 0..8 {
+            let (computer, phone) = TestDevice::pair(&folder);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_computer);
+            here(&at_phone);
+            let file = folder.file(&format!("{round}"), 10);
+            try_out(&at_phone, &at_computer, &computer, file.clone());
+            try_out(&at_computer, &at_phone, &phone, file);
+            if round == 0 {
+                // Long enough for the extra connection to go. The interface never hears about it.
+                thread::sleep(SPARE_LASTS + Duration::from_secs(1));
+                try_out(&at_phone, &at_computer, &computer, folder.file("late", 10));
+            }
+            for link in [&at_computer, &at_phone] {
+                for event in link.events() {
+                    assert!(
+                        !matches!(event, LinkEvent::Away | LinkEvent::Here { .. }),
+                        "{event:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_phones_call_wins() {
+        let folder = Folder::new("phone-wins");
+        let (computer, phone) = TestDevice::pair(&folder);
+        // A phone that's played by hand, so that both calls surely succeed.
+        let trusted = vec![computer.identity().fingerprint()];
+        let node = Node::open(phone.address, &phone.identity(), trusted).unwrap();
+        let link = computer.link(&phone, phone.address);
+        let next_stream = async |connection: &Connection| {
+            let (to, mut from) = connection.0.accept_bi().await.unwrap();
+            let about = protocol::read_about(&mut from).await.unwrap();
+            assert_eq!(about, About::File);
+            Offer::read(to, from).await.unwrap()
+        };
+
+        let computers_call = node.accept().await.unwrap();
+        agree(Side::Phone, &computers_call).await.unwrap();
+        let early = folder.file("early", 100_000);
+        // Until the link has heard our yes, it's still away.
+        while !link
+            .events()
+            .any(|event| matches!(event, LinkEvent::Here { .. }))
+        {
+            sleep(Duration::from_millis(5)).await;
+        }
+        link.send(early);
+        let early = next_stream(&computers_call).await;
+
+        let phones_call = node.connect(computer.address).await.unwrap();
+        agree(Side::Phone, &phones_call).await.unwrap();
+        sleep(Duration::from_millis(200)).await;
+        link.send(folder.file("late", 10));
+        let late = next_stream(&phones_call).await;
+        assert_eq!(late.name, "late");
+        late.accept(&phone.inbox(), |_| {}).await.unwrap();
+
+        // The extra connection waits for its file, even if that takes longer than usual.
+        sleep(SPARE_LASTS + Duration::from_millis(500)).await;
+        early.accept(&phone.inbox(), |_| {}).await.unwrap();
+        timeout(SPARE_LASTS * 3, computers_call.closed())
+            .await
+            .expect("the extra connection stayed");
+        assert!(phones_call.0.close_reason().is_none());
+        assert_eq!(phone.received(), 2);
+    }
+
+    #[tokio::test]
+    async fn strangers_are_refused() {
+        let folder = Folder::new("strangers");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let stranger = Identity::create().unwrap();
+        let trusted = vec![computer.identity().fingerprint()];
+
+        // One waits at the phone's address, and calls the computer too.
+        let node = Node::open(phone.address, &stranger, trusted).unwrap();
+        let link = computer.link(&phone, phone.address);
+        let call = async {
+            let connection = node.connect(computer.address).await?;
+            agree(Side::Phone, &connection).await
+        };
+        let refused = call.await;
+        assert!(matches!(refused, Err(Error::NotTrusted)), "{refused:?}");
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(link.events().count(), 0);
+
+        // The real phone still gets in.
+        drop(node);
+        sleep(Duration::from_millis(100)).await;
+        let trusted = vec![computer.identity().fingerprint()];
+        let node = Node::open(HERE, &phone.identity(), trusted).unwrap();
+        let connection = node.connect(computer.address).await.unwrap();
+        agree(Side::Phone, &connection).await.unwrap();
+    }
+
+    #[test]
+    fn sending_while_away_fails_and_is_not_kept() {
+        let folder = Folder::new("away");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let start = Instant::now();
+        let ids = [(); 2].map(|()| at_computer.send(folder.file("a", 10)));
+        for id in ids {
+            assert!(matches!(failed(&at_computer, id), Error::Away));
+        }
+        assert!(start.elapsed() < Duration::from_secs(1));
+
+        // It doesn't arrive after all once the phone is back.
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_phone);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(at_phone.events().count(), 0);
+    }
+
+    #[test]
+    fn says_so_when_the_port_is_taken() {
+        let folder = Folder::new("port");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let _taken = UdpSocket::bind(computer.address).unwrap();
+        let link = computer.link(&phone, phone.address);
+        wait_for(&link, |event| {
+            matches!(event, LinkEvent::Stopped(Error::Io(_))).then_some(())
+        });
+    }
+}

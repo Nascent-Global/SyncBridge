@@ -1,126 +1,50 @@
-//! This computer sending out a signal, with the phones it finds around it.
+//! The signal: rings that spread out from the QR code.
+//!
+//! Each ring grows exactly until where the next one started, and then starts over. That looks like
+//! rings that keep going, without a visible restart. The window moves them by itself, in steps
+//! smaller than a pixel, so nothing else has to be drawn again.
 
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, Div, div, ease_out_quint, prelude::*, px};
-use syncbridge_core::Phone;
+use gpui::{TimedTransformation, Transformation, div, prelude::*, px, size, svg};
 
 use crate::theme;
-use crate::ui::artwork;
 
-const STAGE: (f32, f32) = (480., 310.);
-const COMPUTER: f32 = 84.;
-const REACH: f32 = 310.;
+/// How wide the signal gets.
+pub const REACH: f32 = 486.;
+/// Hidden behind the card, so new rings appear from under it.
+const START: f32 = super::CARD - 6.;
 const RINGS: usize = 3;
-const CARD: (f32, f32) = (156., 46.);
+/// How long a ring takes to become the next one.
+const STEP: Duration = Duration::from_millis(1700);
+const STRONGEST: f32 = 0.8;
 
-/// Where phones appear, from the middle. Any more than this are only counted in the title.
-const PLACES: [(f32, f32); 6] = [
-    (150., -78.),
-    (-154., -54.),
-    (146., 82.),
-    (-142., 96.),
-    (0., -128.),
-    (0., 128.),
-];
-
-pub fn radar(phones: &[Phone]) -> impl IntoElement {
+pub fn radar() -> impl IntoElement {
     div()
         .relative()
         .flex_none()
-        .w(px(STAGE.0))
-        .h(px(STAGE.1))
+        .size(px(REACH))
         .children((0..RINGS).map(ring))
-        .child(computer())
-        .children(
-            phones
-                .iter()
-                .zip(PLACES)
-                .enumerate()
-                .map(|(index, (phone, place))| phone_card(index, phone, place)),
-        )
 }
 
-/// One wave of the signal, growing and fading out. The rings are evenly spread in time.
 fn ring(index: usize) -> impl IntoElement {
-    let theme = theme::light();
-    let offset = index as f32 / RINGS as f32;
+    let pose = |step: usize| {
+        let along = step as f32 / RINGS as f32;
+        let scale = (START + (REACH - START) * along) / REACH;
+        Transformation::scale(size(scale, scale)).with_alpha(STRONGEST * (1. - along))
+    };
 
-    div()
-        .absolute()
-        .rounded_full()
-        .border_2()
-        .border_color(theme.accent)
-        .bg(theme.accent.opacity(0.06))
-        .with_animation(
-            ("ring", index),
-            Animation::new(Duration::from_millis(3600)).repeat(),
-            move |ring, progress| {
-                let age = (progress + offset).fract();
-                let size = COMPUTER + (REACH - COMPUTER) * age;
-                centred(ring, (0., 0.), (size, size)).opacity((1. - age) * 0.75)
-            },
+    svg()
+        .data(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 486 486"><circle cx="243" cy="243" r="241" fill="#000" fill-opacity=".05" stroke="#000" stroke-width="2.6"/></svg>"##,
         )
-}
-
-fn computer() -> impl IntoElement {
-    let theme = theme::light();
-
-    centred(div(), (0., 0.), (COMPUTER, COMPUTER))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(theme.accent)
-        .child(artwork("laptop", 42., theme.on_accent))
-}
-
-fn phone_card(index: usize, phone: &Phone, (x, y): (f32, f32)) -> impl IntoElement {
-    let theme = theme::light();
-
-    div()
         .absolute()
-        .pl(px(8.))
-        .pr(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(13.))
-        .bg(theme.pane)
-        .border_1()
-        .border_color(theme.line)
-        .shadow_md()
-        .child(artwork("device-mobile", 28., theme.accent))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .line_height(px(16.))
-                .child(div().truncate().child(phone.name.clone()))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(theme.muted)
-                        .child(phone.model.clone()),
-                ),
+        .inset_0()
+        .size(px(REACH))
+        .text_color(theme::light().accent)
+        .with_timed_transformation(
+            TimedTransformation::new(STEP)
+                .from(pose(index))
+                .to(pose(index + 1)),
         )
-        // Comes out from the computer to its place.
-        .with_animation(
-            ("phone", index),
-            Animation::new(Duration::from_millis(600)).with_easing(ease_out_quint()),
-            move |card, progress| {
-                centred(card, (x * progress, y * progress), CARD).opacity(progress)
-            },
-        )
-}
-
-/// Places something by its middle, measured from the middle of the stage.
-fn centred(element: Div, (x, y): (f32, f32), (width, height): (f32, f32)) -> Div {
-    element
-        .absolute()
-        .left(px((STAGE.0 - width) / 2. + x))
-        .top(px((STAGE.1 - height) / 2. + y))
-        .w(px(width))
-        .h(px(height))
 }

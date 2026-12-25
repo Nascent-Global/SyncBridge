@@ -1,0 +1,23 @@
+[package]
+name = "syncbridge-mobile"
+version = "0.1.0"
+edition = "2024"
+
+# Android loads this as libsyncbridge.so. The plain "lib" is for the tests and for the tool below.
+[lib]
+name = "syncbridge"
+crate-type = ["cdylib", "lib"]
+
+# Writes the Kotlin half of the bridge:
+#   cargo run -p syncbridge-mobile --features bindgen --bin uniffi-bindgen -- generate ...
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+syncbridge-core = { version = "0.1.0", path = "../core" }
+uniffi = "0.33.0"

@@ -2,6 +2,7 @@
 
 use gpui::{Div, Hsla, div, prelude::*, px};
 
+use super::between;
 use crate::theme;
 
 pub fn phone_drawing(width: f32, active: bool) -> Div {
@@ -27,6 +28,33 @@ pub fn phone_drawing(width: f32, active: bool) -> Div {
                 .bg(screen)
                 // The camera.
                 .child(div().size(px(6.)).rounded_full().bg(edge)),
+        )
+}
+
+/// The connected phone at 1, a plain white square of `card` wide at 0, and in between something on
+/// its way from one to the other.
+pub fn card_to_phone(card: f32, progress: f32) -> Div {
+    let theme = theme::light();
+    let move_from = |from, to| px(between(from, to, progress));
+
+    div()
+        .w(move_from(card, 98.))
+        .h(move_from(card, 204.))
+        .p(px(4.))
+        .rounded(move_from(26., 19.))
+        .border_2()
+        .border_color(theme.frame_text.opacity(progress))
+        .bg(theme.pane)
+        .child(
+            div()
+                .size_full()
+                .pt(px(7.))
+                .flex()
+                .justify_center()
+                .rounded(move_from(20., 13.))
+                .bg(theme.device.opacity(progress))
+                // The camera.
+                .child(div().size(px(6.)).rounded_full().bg(theme.pane)),
         )
 }
 

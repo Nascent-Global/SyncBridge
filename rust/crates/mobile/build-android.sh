@@ -7,7 +7,11 @@ set -eu
 
 cd "$(dirname "$0")/../.."
 app="${APP:-../android/app/src/main}"
-sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+# Android Studio puts the SDK in a different place on macOS, Linux and Windows.
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+for folder in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" "${LOCALAPPDATA:-}/Android/Sdk"; do
+  if [ -z "$sdk" ] && [ -d "$folder" ]; then sdk="$folder"; fi
+done
 # The newest NDK that's installed.
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(find "$sdk/ndk" -mindepth 1 -maxdepth 1 | sort | tail -1)}"
 

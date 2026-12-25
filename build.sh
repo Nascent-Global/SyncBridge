@@ -1,38 +1,68 @@
 #!/bin/bash
 # Builds SyncBridge and puts the results in output/.
 # Run it with no arguments for a menu, or see ./build.sh --help.
+#
+# The desktop app and the command line tool are built for the computer this runs on: macOS,
+# Linux, or Windows (in Git Bash). The Android app can be built on any of them.
 # Works with the old bash that comes with macOS.
 set -u
 
 root=$(cd "$(dirname "$0")" && pwd)
 output="$root/output"
 
+case "$(uname -s)" in
+    Darwin) os=mac os_name=macOS ;;
+    Linux) os=linux os_name=Linux ;;
+    MINGW* | MSYS* | CYGWIN*) os=windows os_name=Windows ;;
+    *) os=other os_name=$(uname -s) ;;
+esac
+# What Windows adds to the name of a program.
+exe=''
+[ "$os" = windows ] && exe=.exe
+
 # ---- What can be built ------------------------------------------------------
 # To add something: add it to these four lists, then write a build_<key> function.
 
 keys=(desktop cli android)
 names=("Desktop app" "Command line tool" "Android app")
-notes=("The SyncBridge window" "syncbridge-cli" "An APK to install on a phone")
+notes=("The SyncBridge window, for $os_name" "syncbridge-cli, for $os_name" "An APK to install on a phone")
 picked=(1 0 0) # What the menu starts with
 mode=debug
 
 build_desktop() {
-    if [ "$(uname)" = Darwin ]; then
-        "$root/rust/crates/desktop/bundle-mac.sh" ${flag:+"$flag"} &&
-            place "$root/rust/target/SyncBridge.app" SyncBridge.app
-    else
-        local assets="$root/rust/crates/desktop/assets/linux"
-        cargo build --manifest-path "$root/rust/Cargo.toml" -p syncbridge-desktop ${flag:+"$flag"} || return
-        rm -rf "$output/desktop-linux" && mkdir -p "$output/desktop-linux/icons" || return
-        cp "$root/rust/target/$mode/syncbridge-desktop" "$assets/com.nascent.syncbridge.desktop" \
-            "$output/desktop-linux/" && cp "$assets"/*.png "$output/desktop-linux/icons/" &&
-            made desktop-linux
-    fi
+    check_desktop || return
+    local assets="$root/rust/crates/desktop/assets/linux" folder
+    case "$os" in
+        mac)
+            "$root/rust/crates/desktop/bundle-mac.sh" ${flag:+"$flag"} &&
+                place "$root/rust/target/SyncBridge.app" SyncBridge.app
+            ;;
+        linux)
+            folder=desktop-linux
+            cargo build --manifest-path "$root/rust/Cargo.toml" -p syncbridge-desktop ${flag:+"$flag"} || return
+            fresh "$folder" && mkdir -p "$output/$folder/icons" || return
+            cp "$root/rust/target/$mode/syncbridge-desktop" "$assets/com.nascent.syncbridge.desktop" \
+                "$assets/install.sh" "$output/$folder/" && cp "$assets"/*.png "$output/$folder/icons/" &&
+                chmod +x "$output/$folder/install.sh" && made "$folder"
+            ;;
+        windows)
+            echo "${dim}SyncBridge hasn't been made to work on Windows yet, so expect this to stop in syncbridge-core.${reset}"
+            folder=desktop-windows
+            cargo build --manifest-path "$root/rust/Cargo.toml" -p syncbridge-desktop ${flag:+"$flag"} || return
+            fresh "$folder" || return
+            cp "$root/rust/target/$mode/syncbridge-desktop.exe" "$output/$folder/SyncBridge.exe" && made "$folder"
+            ;;
+        *)
+            echo "${red}There's no desktop app for $os_name.${reset}" >&2
+            return 1
+            ;;
+    esac
 }
 
 build_cli() {
+    check_cli || return
     cargo build --manifest-path "$root/rust/Cargo.toml" -p syncbridge-cli ${flag:+"$flag"} &&
-        place "$root/rust/target/$mode/syncbridge-cli" syncbridge-cli
+        place "$root/rust/target/$mode/syncbridge-cli$exe" "syncbridge-cli$exe"
 }
 
 build_android() {
@@ -41,19 +71,102 @@ build_android() {
         # Nothing signs it yet, so phones will refuse to install it.
         task=assembleRelease apk="app-release-unsigned.apk" name="SyncBridge-release-unsigned.apk"
     fi
-    use_android_studio_java
+    check_android || return
+    # The engine first: the part written in Rust, and its Kotlin half. Neither is in the
+    # repository, so a fresh copy has nothing to build the app from without this.
+    "$root/rust/crates/mobile/build-android.sh" || return
     (cd "$root/android" && ./gradlew ":app:$task" --console=plain) &&
         place "$root/android/app/build/outputs/apk/$mode/$apk" "$name"
+}
+
+# ---- What each one needs ----------------------------------------------------
+# Each check says everything that's missing at once, and how to get it.
+
+missing=()
+need() { missing+=("$1"); }
+has() { command -v "$1" >/dev/null 2>&1; }
+
+# Prints what's missing, if anything. Returns 1 if something is.
+report() {
+    [ ${#missing[@]} -eq 0 ] && return 0
+    echo "${red}${bold}$1 can't be built yet.${reset} Missing:" >&2
+    local item
+    for item in "${missing[@]}"; do echo "  - $item" >&2; done
+    missing=()
+    return 1
+}
+
+need_rust() {
+    has cargo || need "Rust: install it from https://rustup.rs"
+}
+
+check_desktop() {
+    need_rust
+    if [ "$os" = mac ] && ! xcrun --find swiftc >/dev/null 2>&1; then
+        need "Xcode, for the part that puts SyncBridge in the Share menu: install it from the App Store, then run: xcodebuild -downloadComponent MetalToolchain"
+    fi
+    report "The desktop app"
+}
+
+check_cli() {
+    need_rust
+    report "The command line tool"
+}
+
+check_android() {
+    local targets ndk=''
+    need_rust
+    has cargo-ndk || need "cargo-ndk: cargo install cargo-ndk"
+    targets=$(rustup target list --installed 2>/dev/null)
+    if [[ "$targets" != *aarch64-linux-android* || "$targets" != *x86_64-linux-android* ]]; then
+        need "Rust for Android: rustup target add aarch64-linux-android x86_64-linux-android"
+    fi
+    if find_android_sdk; then
+        [ -d "$ANDROID_HOME/ndk" ] && ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 | head -1)
+        [ -n "${ANDROID_NDK_HOME:-}$ndk" ] ||
+            need "The Android NDK: in Android Studio, Settings > Android SDK > SDK Tools > NDK (Side by side)"
+    else
+        need "The Android SDK: install Android Studio from https://developer.android.com/studio, or set ANDROID_HOME"
+    fi
+    use_android_studio_java
+    has java || [ -n "${JAVA_HOME:-}" ] || need "Java 17 or newer: Android Studio brings one, or install a JDK"
+    report "The Android app"
 }
 
 # ---- Helpers ----------------------------------------------------------------
 
 # Gradle needs Java. Android Studio brings its own if there's no other.
 use_android_studio_java() {
-    local bundled="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-    if [ -z "${JAVA_HOME:-}" ] && ! java -version >/dev/null 2>&1 && [ -d "$bundled" ]; then
-        export JAVA_HOME="$bundled"
-    fi
+    local bundled
+    [ -z "${JAVA_HOME:-}" ] || return 0
+    java -version >/dev/null 2>&1 && return 0
+    for bundled in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+        "$HOME/android-studio/jbr" /opt/android-studio/jbr /snap/android-studio/current/jbr \
+        "${PROGRAMFILES:-}/Android/Android Studio/jbr"; do
+        if [ -d "$bundled" ]; then
+            export JAVA_HOME="$bundled"
+            return 0
+        fi
+    done
+}
+
+# Sets ANDROID_HOME to where the Android SDK is, for Gradle and for the engine's build.
+# Android Studio puts it in a different place on each system.
+find_android_sdk() {
+    local folder
+    for folder in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Library/Android/sdk" \
+        "$HOME/Android/Sdk" "${LOCALAPPDATA:-}/Android/Sdk"; do
+        if [ -n "$folder" ] && [ -d "$folder" ]; then
+            export ANDROID_HOME="$folder"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# An empty folder in output/, in place of the one from last time.
+fresh() {
+    mkdir -p "$output" && rm -rf "${output:?}/${1:?}" && mkdir -p "$output/$1"
 }
 
 # Copies a result into output/, replacing the one from last time.
@@ -77,10 +190,15 @@ Builds SyncBridge into output/.
   ./build.sh                     Choose from a menu
   ./build.sh desktop android     Build these, without the menu
   ./build.sh all --release       Build everything, optimised
+  ./build.sh all --check         Only say what's missing to build them
 
 What to build:  ${keys[*]} all
 Options:        --release      Optimised. Slower to build
+                --check        Build nothing, only look for what's needed
                 -h, --help     Show this
+
+The desktop app and the command line tool are built for this computer ($os_name).
+On Windows, run this in Git Bash. The Android app can be built on any of them.
 HELP
 }
 
@@ -206,6 +324,7 @@ menu() {
 
 # ---- Start ------------------------------------------------------------------
 
+only_check=0
 if [ $# -gt 0 ]; then
     pick_all 0
     for argument in "$@"; do
@@ -213,6 +332,7 @@ if [ $# -gt 0 ]; then
         case "$argument" in
             -h | --help) usage; exit 0 ;;
             --release) mode=release known=1 ;;
+            --check) only_check=1 known=1 ;;
             all)
                 pick_all 1
                 known=1
@@ -234,6 +354,19 @@ elif [ -t 0 ] && [ -t 1 ]; then
 else
     usage >&2
     exit 2
+fi
+
+if [ "$only_check" = 1 ]; then
+    ready=0
+    for ((i = 0; i < ${#keys[@]}; i++)); do
+        [ "${picked[i]}" = 1 ] || continue
+        if "check_${keys[i]}"; then
+            echo "${green}Ready:${reset} ${names[i]}"
+        else
+            ready=1
+        fi
+    done
+    exit "$ready"
 fi
 
 flag='' # For cargo

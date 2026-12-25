@@ -9,7 +9,7 @@ The interface comes first. Networking comes after, using QUIC.
 1. **Window and sidebar** (done)
 2. **Files screen** (done)
 3. **Connect screen**, the first screen (done)
-4. **Clipboard screen** and **Settings** (done), then **Notifications, Trackpad and Slides**
+4. **Clipboard screen**, **Settings** and **Notifications** (done), then **Trackpad and Slides**, which are out of the sidebar until they do something
 5. **Finding, pairing and sending over QUIC**, desktop and Android together
 6. **Menu bar, dark mode, packaging**
 
@@ -87,7 +87,8 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 
 ## Settings screen (done)
 
-- `screens/settings/mod.rs` draws two switches. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
+- `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show the phone's notifications", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Notifications and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
+- **"Take files without asking"** answers yes to what the phone offers (`transfers.rs`). It belongs to the phone it was switched on for: after disconnecting, or with another phone, it's off again. The bubble still shows the file arriving.
 - **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. Without a menu bar icon it stays in the Dock, or there'd be no way back.
 - `settings.rs` remembers choices in a text file called `settings` beside the identity, one per line, like `sync-clipboard no`. Lines it doesn't know are skipped, which is also what happens to `show-in-dock` from when that was a switch.
 - **"Open when the Mac starts"** isn't remembered anywhere. The system's own file is what counts, and the switch shows whether that file is there (`startup.rs`). On a Mac it's a LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist`. On Linux it's `~/.config/autostart/syncbridge.desktop`.
@@ -133,12 +134,12 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 
 ## Step 4: Clipboard screen (done)
 
-- `screens/clipboard/mod.rs`: the list, the open item and the "Send what I copy" switch. `empty.rs`: the interactive empty screen.
-- **Text is synced.** What the phone sends appears in the list, and "Copy" puts it on this computer's clipboard. While "Send what I copy" is on, what's copied here goes to the phone. Nothing lands on a clipboard by itself, on either device.
+- `screens/clipboard/mod.rs`: one list of cards, as on the phone. Lighter cards came from the phone and have a copy button; darker ones were copied here and have a button that sends them again. The sync switch and a bin for the whole list are in the top row. `empty.rs`: the interactive empty screen.
+- **Text is synced.** While "Sync the clipboard" is on, what's copied here goes to the phone, and what the phone sends lands on this computer's clipboard. Off, the phone's text is only listed, and its copy button puts it on the clipboard.
 - `watch.rs` notices new copies. On macOS it asks how often the clipboard has changed, which doesn't read it, and only reads when that number moved. Anything a password manager marked as secret is skipped. Linux has no such number, so the text is compared.
 - What this app puts on the clipboard itself isn't sent back.
 - The connection belongs to the Files screen. The Clipboard screen says `ClipCopied`, the Files screen says `ClipArrived`, and `app.rs` passes them on.
-- The switch still only remembers its position while the app is open, and the list is forgotten on quitting.
+- Copied text is forgotten after three hours, as on the phone, and when SyncBridge quits.
 - The switch is on until someone turns it off, and that's remembered (`sync-clipboard` in the settings file). What a password manager copies is skipped either way.
 - Only text for now. Pictures aren't sent yet.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
@@ -205,12 +206,17 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - It travels as a DETAILS stream (`core/src/net/details.rs`): a few lines of text like `os macOS 27.3`. Lines the phone doesn't know are skipped, and an older phone app ignores the whole stream.
 - The Linux half is written but was never run.
 
+## The phone's battery in the sidebar
+
+- Under the phone's name, a small battery and a number, like "82%, charging". The phone says so when it connects and every minute after, with the same DETAILS stream the computer uses for the phone's Home, the other way round. While the phone is away the line is empty.
+
 ## Notifications from the phone
 
 - A notification that arrives on the phone is shown as one of this computer's own (`alerts.rs`): in the notification centre on a Mac, through the desktop's notification service (D-Bus) on Linux. GPUI's `show_system_notification` does both, so nothing is added to what SyncBridge is built from.
 - The headline is the app and who it's from, like "Messages: Zoë". A newer notification about the same thing replaces the older one.
 - macOS asks once whether SyncBridge may show notifications. Outside an app bundle (`cargo run`) nothing is shown.
-- The Notifications screen in the sidebar is still empty: nothing is listed in the app yet.
+- `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Notifications" in the sidebar counts what came since someone last looked.
+- Not built: choosing which apps may pass, and taking one away when it's read on the phone.
 
 ## Things that affect the design
 

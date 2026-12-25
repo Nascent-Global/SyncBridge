@@ -192,6 +192,10 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - Compose only announces changed state while a screen is showing. `SyncBridgeApp.announceChanges` does it without one, so the service can follow the bridge with `snapshotFlow`
 - Not yet: the quick settings tile, for sending what's copied without opening the app
 
+## What the phone says about itself
+
+- The computer's sidebar shows the phone's battery. `EngineBridge.tellAboutThisPhone` sends which Android it runs and the battery, when the computer arrives and every minute after. Nothing else about the phone is sent.
+
 ## Notifications on the computer
 
 - "Show notifications on the computer" in Settings sends what arrives on the phone to the computer, which shows it as one of its own notifications. It's off until someone switches it on, and then the phone asks on its own settings page whether SyncBridge may read notifications. The switch only shows as on once both are true.

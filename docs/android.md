@@ -22,7 +22,7 @@ All paths are under `android/app/src/main/java/com/nascent/syncbridge/` unless t
 | `home/` | `HomeTab.kt`, the Home tab. `HomeScreen.kt` is older and no longer shown |
 | `files/` | `FilesList.kt`, the Files tab. `FilesScreen.kt` and `Papers.kt` are older and no longer shown |
 | `clipboard/` | `ClipboardScreen.kt`, the Clipboard tab, and `SendWhatWasCopied` |
-| `alerts/` | `AlertsScreen.kt`, the Alerts tab. It only looks right so far |
+| `alerts/` | `AlertsScreen.kt`, the Alerts tab: which of the phone's notifications go to the computer |
 | `remote/` | `RemoteScreen.kt`, trackpad and slides. It only looks right so far |
 | `settings/` | `SettingsPage.kt` and `KeepRunningPage.kt`. `SettingsScreen.kt` is older and no longer shown, except for the disconnect question it holds |
 | `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt` |
@@ -189,12 +189,12 @@ There are two aliases because Android only takes the name of the entry over sele
 | Home | `home/HomeTab.kt` | The computer: its drawing, name, how things stand, "Disconnect", and what it says about itself | Yes |
 | Files | `files/FilesList.kt` | A slot where files from the computer come out, the list of everything that moved, and the send button | Yes |
 | Clipboard | `clipboard/ClipboardScreen.kt` | One list of cards for both devices, with sync and clear in the top row | Yes |
-| Alerts | `alerts/AlertsScreen.kt` | A switch, "Only while this phone is locked", and the apps on the phone. The choices are remembered, and nothing is done with them | Debug app only |
+| Alerts | `alerts/AlertsScreen.kt` | The switch for showing notifications on the computer, "Only while this phone is locked", and a switch for each app on the phone | Yes |
 | Remote | `remote/RemoteScreen.kt` | A trackpad surface, and Next, Back and a timer for slides. Nothing reaches the computer | Debug app only |
 
 `SHOW_UNFINISHED` decides the last column. It is true in `src/debug` and false in `src/release`.
 
-**Settings** (`settings/SettingsPage.kt`), reached from the settings icon on any tab: "Connect by itself" (every time, or ask first), "Look" (system, light, dark), "Take files without asking", "Show notifications on the computer", "Keep SyncBridge running", where received files go, this phone's name, and the version.
+**Settings** (`settings/SettingsPage.kt`), reached from the settings icon on any tab: "Connect by itself" (every time, or ask first), "Look" (system, light, dark), "Take files without asking", "Keep SyncBridge running", where received files go, this phone's name, and the version.
 
 **Small sheets over other apps**: the send sheet (`share/SendSheet.kt`) and the offer sheet (`link/OfferActivity.kt`).
 
@@ -213,7 +213,7 @@ The app goes to the Files tab when something is offered. It vibrates when a file
 | `asked_to_notify` | Off | Whether the notification permission was already asked for |
 | `theme` | System | The "Look" choice |
 
-A second file named `alerts` holds the choices of the unfinished Alerts tab.
+A second file named `alerts` holds two choices of the Alerts tab: "Only while this phone is locked" and the apps told to keep quiet. `link/AlertChoices.kt` reads and writes it. The tab's main switch is `shows_alerts` in the first file.
 
 The identity and the paired computer are in `engine/` in the app's private files. The backup rules (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`) leave that folder out of cloud backups and device transfers, because a copy could pretend to be this phone.
 

@@ -72,7 +72,7 @@ enum class Tab(@param:StringRes val title: Int, val isFinished: Boolean, icon: L
   Home(R.string.home, true, lazy { Icons.House }),
   Files(R.string.files, true, lazy { Icons.Files }),
   Clipboard(R.string.clipboard, true, lazy { Icons.Clipboard }),
-  Alerts(R.string.alerts, false, lazy { Icons.Alerts }),
+  Alerts(R.string.alerts, true, lazy { Icons.Alerts }),
   Remote(R.string.remote, false, lazy { Icons.Trackpad });
 
   val icon by icon

@@ -28,7 +28,7 @@ Where the code is:
 | Stage | State |
 |---|---|
 | 1. Connected | Built on both apps. Still open: trying it on real phones with battery savers, on the phone's hotspot and on Linux, and the items under "Known gaps" |
-| 2. Shared | Clipboard text is built on both apps. The phone's notifications are built on both apps and were not tried on a phone. Pictures on the clipboard, choosing apps and dismissing notifications are not built |
+| 2. Shared | Clipboard text is built on both apps. The phone's notifications are built on both apps, with a switch for each app, and reach a Mac from a real phone. Pictures on the clipboard and dismissing notifications are not built |
 | 3. In control | Not built. The phone has screens that only look right, in the debug app |
 | 4. Public | Not started. There is no licence file at the top of the repository |
 
@@ -50,6 +50,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | Pairing a real phone with a real Mac | Done by the owner. Whether by code or by number isn't recorded |
 | Copied text from the computer to the phone | A real phone and a Mac |
 | The bubble under the menu bar icon asking about a file from the phone | A real phone and a Mac. A faint frame around it was fixed afterwards, and the fix has not been seen |
+| The phone's notifications reaching the computer, the Alerts tab's main switch, and "Only while this phone is locked" holding them back while the phone is in use | A real phone and a Mac, with notifications posted over adb. The Mac's log showed each one delivered, without a banner |
 | "SyncBridge" in the Mac's Share menu | Reported working on a Mac, once switched on in System Settings |
 
 ## Built, and not tried or not recorded as tried
@@ -58,13 +59,13 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 |---|---|
 | Pairing by comparing a number | No test recorded |
 | Copied text from the phone landing on the computer's clipboard | It didn't at first. That was fixed, and no test is recorded since |
-| The phone's notifications on the computer | "Not tried on a phone yet" |
+| A switch for one app on the Alerts tab, and notifications passing while the phone is locked | No test recorded |
 | Details each device tells about itself | No test recorded. The Linux half was never run |
 | The phone's battery in the computer's sidebar | No test recorded |
 | The small sending window, "Send to phone" and "Open With" on a Mac | "Built, not looked at yet" |
 | The desktop's Clipboard cards, Notifications list, grouped Settings and shorter sidebar | Built from an approved picture. Nobody has seen them on a screen |
 | The Dock icon coming and going with the window | Not seen |
-| On the phone: the computer's details on Home, "Show notifications on the computer", telling the computer its battery | Built and compiled. The phone app with them had not been installed on a phone when this was written |
+| On the phone: the computer's details on Home, telling the computer its battery | Built and compiled. The phone app with them had not been installed on a phone when this was written |
 | Building on Linux with `build.sh`, and its `install.sh` | The installer was tried in a pretend home folder on a Mac, never on Linux |
 | Starting at login on a Mac | "Not tried yet: logging in with the LaunchAgent in place" |
 | Everything on Linux: tray, autostart, notifications, clipboard watching, "Open With" | Trying it on Linux is still to do |
@@ -79,7 +80,6 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 - Sending a folder from the phone.
 - Pictures on the clipboard.
 - The Quick Settings tile on the phone, for sending what is copied without opening the app. Its picture exists and it is set aside.
-- Choosing which apps' notifications pass. The phone's Alerts tab remembers choices and does nothing with them.
 - Taking a notification away on the computer when it is read on the phone, and answering from the computer.
 - Dark mode on the desktop. The phone has light and dark.
 - A title bar of SyncBridge's own for GNOME on Wayland, which the notes expect to be needed.
@@ -103,7 +103,7 @@ From reading the code, not stated in the notes:
 
 - **The desktop cannot find the Android app on the network.** The desktop's Connect screen looks for phones, but the Android engine never offers itself to be found (`Session::be_found` is not called in `rust/crates/mobile`). Pairing by number works when the phone picks the computer. Only the CLI's "Be a phone nearby" shows up in the desktop's list.
 - **Disconnecting is one-sided.** No message tells the other device. The other device keeps its record and shows its partner as away until someone disconnects there too.
-- **The phone's Alerts tab is not connected to the real switch.** Notifications are sent according to "Show notifications on the computer" in Settings. The Alerts tab in the debug app has a switch of its own that does nothing.
+- **A Mac shows the phone's notifications without a banner until someone allows banners.** macOS asks whether SyncBridge may show notifications when the first one arrives, in a small prompt that leaves after a few seconds. Unanswered, notifications still land in the notification centre and in SyncBridge's list, silently. The fix is in System Settings, under Notifications, SyncBridge. The app doesn't say any of this.
 
 ## Risks
 

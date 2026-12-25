@@ -121,13 +121,15 @@ With sync off and the app not on screen, text from the computer arrives as a not
 
 A notification that arrives on the phone is shown on the computer as one of the computer's own.
 
-**On the phone.** "Show notifications on the computer" in Settings is off until someone switches it on. Switching it on opens Android's page for notification access, because the phone has to allow that too. The switch shows as on only when both are true. `link/AlertListener.kt` then hears every notification and skips:
+**On the phone.** "Show this phone's alerts" on the Alerts tab is off until someone switches it on. Switching it on opens Android's page for notification access, because the phone has to allow that too. The switch shows as on only when both are true. `link/AlertListener.kt` then hears every notification and skips:
 
 - SyncBridge's own notifications.
 - Ongoing ones, such as music, a download, or a call in progress.
 - The header of a group.
 - Anything the posting app marked as secret.
 - A notification that says the same as last time.
+- Anything from an app switched off on the Alerts tab. The tab lists the apps with an icon on the home screen. Other apps always pass.
+- Everything while the phone is in use (screen on and unlocked), if "Only while this phone is locked" is on.
 
 What is sent: a key, the app's name, the title and the text. While the computer is away, a notification is dropped, not kept for later.
 
@@ -137,12 +139,14 @@ What is sent: a key, the app's name, the title and the text. While the computer 
 
 | Switch | Where | Default | What it does |
 |---|---|---|---|
-| Show notifications on the computer | Settings on the phone | Off | Nothing leaves the phone while it is off |
+| Show this phone's alerts | Alerts tab on the phone | Off | Nothing leaves the phone while it is off |
+| Only while this phone is locked | Alerts tab on the phone | On | Nothing is sent while the phone is in use |
+| One for each app | Alerts tab on the phone | On | Off, that app's notifications stay on the phone |
 | Show on this computer | Notifications screen and Settings on the computer | On | Off, nothing from the phone is shown or listed |
 
-**Limits.** A notification is cut to 4096 bytes. macOS asks once whether SyncBridge may show notifications. On a Mac, nothing is shown when the app runs outside an app bundle, as with `cargo run`.
+**Limits.** A notification is cut to 4096 bytes. macOS asks once whether SyncBridge may show notifications, in a prompt that leaves after a few seconds. Until someone allows it, notifications land in the notification centre without a banner. On a Mac, nothing is shown when the app runs outside an app bundle, as with `cargo run`.
 
-**Not built.** Choosing which apps may pass (the phone's Alerts tab only looks right and is in the debug app only), taking a notification away on the computer when it is read on the phone, and answering from the computer.
+**Not built.** Taking a notification away on the computer when it is read on the phone, and answering from the computer.
 
 **Tried.** No. The notes say it was written while the phone was not connected for testing.
 

@@ -118,10 +118,10 @@ SyncBridge does not work on Windows. The parts that find devices on the network 
 
 That is done once. After that they find each other by themselves.
 
-Worth switching on in the phone's Settings:
+Worth switching on, on the phone:
 
-- **Keep SyncBridge running** walks through what your phone needs so that things arrive while the app is closed.
-- **Show notifications on the computer** sends what arrives on the phone to the computer. The phone asks for permission to read notifications.
+- **Keep SyncBridge running**, in Settings, walks through what your phone needs so that things arrive while the app is closed.
+- **Show this phone's alerts**, on the Alerts tab, sends what arrives on the phone to the computer. The phone asks for permission to read notifications. On a Mac, allow banners for SyncBridge in System Settings, under Notifications, or they arrive silently.
 
 ### If they don't find each other
 

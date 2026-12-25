@@ -33,7 +33,7 @@ The computer's name is what the system calls it: the computer name on macOS, the
 | The question "where are you?" | While a computer is paired and not connected | Anyone on the local network can see it. Only the paired computer can tell it is meant for it |
 | Files | When the person picks or shares them | The paired computer, over the link |
 | Copied text | With sync on: what the phone copied, each time the app is in front. Also when the person taps send, shares text, or picks "Send to Mac" over selected text | The paired computer, over the link |
-| Notifications: a key, the app's name, the title and the text | Only when "Show notifications on the computer" is on and Android's notification access was granted. Then every notification that passes the filter | The paired computer, over the link |
+| Notifications: a key, the app's name, the title and the text | Only when the switch on the Alerts tab is on and Android's notification access was granted. Then every notification that passes the filter | The paired computer, over the link |
 | The Android version and the battery | When the computer connects, and every minute while it is connected. There is no switch | The paired computer, over the link |
 
 The phone's name is Android's device name, or the model if there is none. The model is the maker and the model (`link/EngineBridge.kt`). The code comment on `tellAboutThisPhone` says the phone tells nothing more about itself than the system and the battery.

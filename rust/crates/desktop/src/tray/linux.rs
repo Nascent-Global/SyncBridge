@@ -1,0 +1,114 @@
+use ksni::blocking::{Handle, TrayMethods};
+use ksni::menu::StandardItem;
+use ksni::{Category, Icon, MenuItem, OfflineReason, ToolTip};
+
+use super::{Choice, Choices};
+
+/// The size of `tray-linux.argb`.
+const SIZE: i32 = 48;
+
+/// The icon disappears when this is dropped.
+pub struct Tray(Handle<Item>);
+
+impl Tray {
+    /// `None` if this desktop has nowhere to show it. GNOME needs an extension for that.
+    pub fn new(choices: Choices) -> Option<Self> {
+        let item = Item {
+            status: String::new(),
+            choices,
+        };
+        item.spawn().ok().map(Self)
+    }
+
+    /// The first line of the menu.
+    pub fn set_status(&self, status: &str) {
+        // An underscore would mark a shortcut, and two are shown as one.
+        let status = status.replace('_', "__");
+        self.0.update(|item| item.status = status);
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        self.0.shutdown();
+    }
+}
+
+struct Item {
+    status: String,
+    choices: Choices,
+}
+
+impl Item {
+    fn choose(&self, choice: Choice) {
+        let _ = self.choices.unbounded_send(choice);
+    }
+
+    fn entry(label: &str, choice: Choice) -> MenuItem<Self> {
+        StandardItem {
+            label: label.into(),
+            activate: Box::new(move |item: &mut Self| item.choose(choice)),
+            ..Default::default()
+        }
+        .into()
+    }
+}
+
+impl ksni::Tray for Item {
+    fn id(&self) -> String {
+        "com.nascent.syncbridge".into()
+    }
+
+    fn title(&self) -> String {
+        "SyncBridge".into()
+    }
+
+    fn category(&self) -> Category {
+        Category::Communications
+    }
+
+    fn icon_pixmap(&self) -> Vec<Icon> {
+        vec![Icon {
+            width: SIZE,
+            height: SIZE,
+            data: include_bytes!("../../assets/tray-linux.argb").to_vec(),
+        }]
+    }
+
+    fn tool_tip(&self) -> ToolTip {
+        ToolTip {
+            title: "SyncBridge".into(),
+            ..Default::default()
+        }
+    }
+
+    /// A click on the icon itself.
+    fn activate(&mut self, _x: i32, _y: i32) {
+        self.choose(Choice::Open);
+    }
+
+    fn menu(&self) -> Vec<MenuItem<Self>> {
+        let status = StandardItem {
+            label: self.status.clone(),
+            enabled: false,
+            ..Default::default()
+        };
+        vec![
+            status.into(),
+            MenuItem::Separator,
+            Self::entry("Open SyncBridge", Choice::Open),
+            MenuItem::Separator,
+            Self::entry("Quit SyncBridge", Choice::Quit),
+        ]
+    }
+
+    fn watcher_online(&self) {
+        self.choose(Choice::IconIsBack);
+    }
+
+    /// The panel stopped or restarted. Keep going, in case it comes back.
+    fn watcher_offline(&self, _: OfflineReason) -> bool {
+        self.choose(Choice::IconIsGone);
+        true
+    }
+}

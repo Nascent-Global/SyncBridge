@@ -1,101 +1,180 @@
 //! Files moving between this computer and the phone.
+//!
+//! The screen is one living picture: Send and Receive share it, with a slanted edge between them.
+//! Whichever side something happens on grows, and the other makes room.
 
-mod empty;
-mod row;
+mod item;
+mod receive;
+mod send;
+mod surroundings;
+mod transfers;
 
+use std::net::IpAddr;
+use std::ops::Range;
 use std::path::PathBuf;
+use std::time::Instant;
 
-use gpui::{Context, Entity, PathPromptOptions, Window, div, prelude::*, px, uniform_list};
+use gpui::{
+    Bounds, Context, Corners, EventEmitter, PathBuilder, PathPromptOptions, Pixels, Task, Window,
+    canvas, div, fill, point, prelude::*, px, size,
+};
+use syncbridge_core::net::{Device, FolderToSend, Link};
 use syncbridge_core::{Direction, Status, Transfer};
 
-use super::pane_header;
 use crate::theme;
-use crate::ui::{icon, primary_button, segmented};
-use empty::{ChooseFiles, Empty};
+use crate::ui::Spring;
+use surroundings::Surroundings;
 
-const DROP_HINT: &str = "Drop files anywhere in the window to send them";
+/// How far the edge leans to each side of its middle.
+const LEAN: f32 = 34.;
+const ROUND: f32 = 11.;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Filter {
-    All,
-    Sent,
-    Received,
-}
+/// The phone wants to send something, and someone has to say yes.
+pub struct FileOffered;
 
-impl Filter {
-    fn allows(self, transfer: &Transfer) -> bool {
-        match self {
-            Filter::All => true,
-            Filter::Sent => transfer.direction == Direction::ToPhone,
-            Filter::Received => transfer.direction == Direction::FromPhone,
-        }
-    }
-
-    fn empty_message(self) -> &'static str {
-        match self {
-            Filter::All => "Nothing here",
-            Filter::Sent => "You haven’t sent anything yet",
-            Filter::Received => "Nothing from your phone yet",
-        }
-    }
-}
+/// The phone is connected at this address, or it has been away for a while.
+pub struct PhoneSeen(pub Option<IpAddr>);
 
 pub struct FilesScreen {
     /// Newest first.
     transfers: Vec<Transfer>,
-    filter: Filter,
     next_id: u64,
-    /// Something went wrong. Shown in place of the drop hint.
-    problem: Option<&'static str>,
-    empty: Entity<Empty>,
+    phone: Option<Device>,
+
+    /// The connection to the phone. It's there as long as one is paired, also without a window.
+    link: Option<Link>,
+    /// Since when the phone hasn't been connected. `None` while it is.
+    away_since: Option<Instant>,
+    /// Away for long enough to say so.
+    is_away: bool,
+    surroundings: Surroundings,
+    /// One file at a time.
+    sending: Option<Moving>,
+    /// Files that are arriving, or waiting for a yes. Oldest first.
+    arriving: Vec<Moving>,
+    checking: Option<Task<()>>,
+    send_problem: Option<String>,
+    receive_problem: Option<String>,
+
+    /// How much of the width belongs to Send.
+    share: Spring,
+    /// How far the papers on Send are spread out.
+    fan: Spring,
+    /// How far the paper sticks out of the slot on Receive.
+    peek: Spring,
+    /// 0 with nothing below the picture, 1 with files there.
+    send_busy: Spring,
+    receive_busy: Spring,
+    is_send_hovered: bool,
+    is_receive_hovered: bool,
+
+    #[cfg(debug_assertions)]
+    pretend: Option<crate::pretend::Pretend>,
 }
 
+/// A file on its way, to work out how long it still takes.
+struct Moving {
+    id: u64,
+    /// What the link calls it.
+    link_id: u64,
+    since: Option<Instant>,
+}
+
+impl EventEmitter<FileOffered> for FilesScreen {}
+impl EventEmitter<PhoneSeen> for FilesScreen {}
+
 impl FilesScreen {
-    pub fn new(first_name: Option<&str>, cx: &mut Context<Self>) -> Self {
-        let empty = cx.new(|_| Empty::new(first_name));
-        cx.subscribe(&empty, |this, _, _: &ChooseFiles, cx| this.choose(cx))
-            .detach();
+    pub fn new() -> Self {
         Self {
             transfers: Vec::new(),
             next_id: 0,
-            filter: Filter::All,
-            problem: None,
-            empty,
+            phone: None,
+            link: None,
+            away_since: None,
+            is_away: false,
+            surroundings: Surroundings::now(),
+            sending: None,
+            arriving: Vec::new(),
+            checking: None,
+            send_problem: None,
+            receive_problem: None,
+            share: Spring::new(0.5),
+            fan: Spring::new(0.),
+            peek: Spring::new(0.),
+            send_busy: Spring::new(0.),
+            receive_busy: Spring::new(0.),
+            is_send_hovered: false,
+            is_receive_hovered: false,
+            #[cfg(debug_assertions)]
+            pretend: None,
         }
     }
 
-    /// Queues files to send. They stay "Waiting" until sending is built.
+    /// Queues files and folders to send. A folder goes as one thing, with everything in it.
     pub fn add(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        self.problem = None;
+        self.send_problem = None;
         for path in paths {
-            let file = std::fs::metadata(path).ok().filter(|file| file.is_file());
-            let (Some(file), Some(name)) = (file, path.file_name()) else {
-                self.problem = Some("Only files can be sent for now, not folders");
+            let (Ok(about), Some(name)) = (std::fs::metadata(path), path.file_name()) else {
+                self.send_problem = Some("That can’t be sent".into());
                 continue;
             };
-            self.transfers.insert(
-                0,
-                Transfer {
-                    id: self.next_id,
-                    name: name.to_string_lossy().into_owned(),
-                    size: file.len(),
-                    direction: Direction::ToPhone,
-                    status: Status::Waiting,
-                },
+            let name = name.to_string_lossy().into_owned();
+            let (size, files) = if about.is_dir() {
+                // Looked through here to show how much it is. It's looked through again when it's
+                // sent, because that can be much later.
+                match FolderToSend::look_through(path) {
+                    Ok(folder) => (folder.size(), Some(folder.files() as u32)),
+                    Err(error) => {
+                        self.send_problem = Some(format!("{name}: {error}"));
+                        continue;
+                    }
+                }
+            } else {
+                (about.len(), None)
+            };
+            self.insert(
+                name,
+                size,
+                files,
+                Direction::ToPhone,
+                Status::Waiting,
+                Some(path.clone()),
             );
-            self.next_id += 1;
-            // Make sure the new file is visible.
-            if self.filter == Filter::Received {
-                self.filter = Filter::All;
-            }
         }
+        self.send_next(cx);
         cx.notify();
+    }
+
+    fn insert(
+        &mut self,
+        name: String,
+        size: u64,
+        files: Option<u32>,
+        direction: Direction,
+        status: Status,
+        path: Option<PathBuf>,
+    ) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.transfers.insert(
+            0,
+            Transfer {
+                id,
+                name,
+                size,
+                files,
+                direction,
+                status,
+                path,
+            },
+        );
+        id
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
         let choice = cx.prompt_for_paths(PathPromptOptions {
             files: true,
-            directories: false,
+            directories: true,
             multiple: true,
             prompt: Some("Send".into()),
         });
@@ -104,7 +183,8 @@ impl FilesScreen {
             this.update(cx, |this, cx| match choice {
                 Ok(Ok(Some(paths))) => this.add(&paths, cx),
                 Ok(Err(_)) => {
-                    this.problem = Some("Couldn’t open the file picker. Drop files here instead");
+                    this.send_problem =
+                        Some("Couldn’t open the file picker. Drop files here".into());
                     cx.notify();
                 }
                 // Cancelled.
@@ -115,127 +195,122 @@ impl FilesScreen {
         .detach();
     }
 
-    fn cancel(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.transfers.retain(|transfer| transfer.id != id);
+    fn all(&self, direction: Direction) -> impl Iterator<Item = &Transfer> {
+        self.transfers
+            .iter()
+            .filter(move |transfer| transfer.direction == direction)
+    }
+
+    /// Removes what's done from one side.
+    fn clear(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        self.transfers
+            .retain(|transfer| transfer.direction != direction || !transfer.is_over());
         cx.notify();
     }
 
-    fn shown(&self, finished: bool) -> Vec<&Transfer> {
-        self.transfers
-            .iter()
-            .filter(|transfer| transfer.is_finished() == finished && self.filter.allows(transfer))
-            .collect()
+    /// Where the edge should be right now.
+    fn wanted_share(&self, is_dragging: bool) -> f32 {
+        let is_asking = self.offer().is_some();
+        if is_dragging {
+            0.68
+        } else if is_asking {
+            0.36
+        } else if !self.arriving.is_empty() && self.sending.is_none() {
+            0.42
+        } else if self.sending.is_some() && self.arriving.is_empty() {
+            0.58
+        } else if self.is_send_hovered {
+            0.54
+        } else if self.is_receive_hovered {
+            0.46
+        } else {
+            0.5
+        }
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pick = cx.listener(|this, filter: &Filter, _, cx| {
-            this.filter = *filter;
-            cx.notify();
-        });
-
-        pane_header("Files")
-            .child(segmented(
-                [
-                    (Filter::All, "All"),
-                    (Filter::Sent, "Sent"),
-                    (Filter::Received, "Received"),
-                ],
-                self.filter,
-                move |filter, window, cx| pick(&filter, window, cx),
-            ))
-            .child(
-                primary_button("Choose files…")
-                    .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
-            )
+    /// The first file that's on its way here, also while it waits for a yes.
+    fn arriving(&self) -> Option<&Transfer> {
+        let id = self.arriving.first()?.id;
+        self.transfers.iter().find(|transfer| transfer.id == id)
     }
 
-    fn footer(&self) -> impl IntoElement {
-        let theme = theme::light();
+    /// The file that waits for a yes. If there are more, the oldest goes first.
+    fn offer(&self) -> Option<&Transfer> {
+        self.all(Direction::FromPhone)
+            .filter(|transfer| transfer.status == Status::Asking)
+            .last()
+    }
 
-        div()
-            .flex_none()
-            .h(px(38.))
-            .px(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .border_t_1()
-            .border_color(theme.line)
-            .text_size(px(12.))
-            .text_color(theme.muted)
-            .child(icon("plus", theme.muted).size(px(16.)))
-            .child(self.problem.unwrap_or(DROP_HINT))
+    fn phone_name(&self) -> String {
+        let phone = self.phone.as_ref();
+        phone.map_or("Your phone".into(), |phone| phone.name.clone())
     }
 }
 
 impl Render for FilesScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
-        if self.transfers.is_empty() {
-            return div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(pane_header("Files"))
-                .child(div().flex_1().min_h_0().child(self.empty.clone()))
-                .when(self.problem.is_some(), |screen| screen.child(self.footer()));
-        }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dragging = cx.has_active_drag();
+        let wanted = self.wanted_share(is_dragging);
+        let share = self.share.pull(wanted, window, cx);
 
-        let current: Vec<_> = self
-            .shown(false)
-            .into_iter()
-            .map(|transfer| row::current(transfer, cx))
-            .collect();
-        let finished_count = self.shown(true).len();
-        let current_count = current.len();
+        // This screen fills the pane, which ends 8px from the edges of the window.
+        let window_size = window.viewport_size();
+        let width = window_size.width / px(1.) - theme::EXPANDED - 8.;
+        let height = window_size.height / px(1.) - 16.;
+        let edge = width * share;
+
+        let send = self.send_side(edge - LEAN - 10., height, is_dragging, window, cx);
+        let receive = self.receive_side(width - edge - LEAN - 10., height, window, cx);
 
         div()
+            .relative()
             .size_full()
-            .flex()
-            .flex_col()
-            .child(self.header(cx))
-            .when(!current.is_empty(), |screen| {
-                screen.child(
-                    div()
-                        .id("current")
-                        .flex_none()
-                        // Three rows, then it scrolls.
-                        .max_h(px(3. * row::CURRENT_HEIGHT))
-                        .overflow_y_scroll()
-                        .border_b_1()
-                        .border_color(theme.line)
-                        .children(current),
-                )
-            })
-            .when(finished_count > 0, |screen| {
-                screen.child(row::column_titles()).child(
-                    uniform_list(
-                        "finished",
-                        finished_count,
-                        cx.processor(|this, range: std::ops::Range<usize>, _, _| {
-                            this.shown(true)[range]
-                                .iter()
-                                .map(|transfer| row::finished(transfer))
-                                .collect()
-                        }),
-                    )
-                    .flex_1()
-                    .min_h_0(),
-                )
-            })
-            .when(finished_count == 0, |screen| {
-                screen.child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(theme.muted)
-                        .when(current_count == 0, |space| {
-                            space.child(self.filter.empty_message())
-                        }),
-                )
-            })
-            .child(self.footer())
+            .child(backdrop(edge))
+            .child(send.absolute().left_0().top_0())
+            .child(receive.absolute().right_0().top_0())
     }
+}
+
+/// The violet half and its slanted edge, with a lighter stripe along it.
+fn backdrop(edge: f32) -> impl IntoElement {
+    let accent = theme::light().accent;
+
+    canvas(
+        |_, _, _| {},
+        move |area, _, window, _| {
+            // A plain rectangle up to where the edge starts to lean, with the corners of the pane.
+            let straight = window.pixel_snap(px(edge - LEAN));
+            let corners = Corners {
+                top_left: px(ROUND),
+                bottom_left: px(ROUND),
+                ..Default::default()
+            };
+            let left = Bounds::new(area.origin, size(straight, area.size.height));
+            window.paint_quad(fill(left, accent).corner_radii(corners));
+
+            // Leaning like the lines in the logo.
+            let mut slant = |bottom: Range<Pixels>, top: Range<Pixels>, color| {
+                let at = |x: Pixels, y: Pixels| area.origin + point(x, y);
+                let mut path = PathBuilder::fill();
+                path.move_to(at(top.start, px(0.)));
+                path.line_to(at(top.end, px(0.)));
+                path.line_to(at(bottom.end, area.size.height));
+                path.line_to(at(bottom.start, area.size.height));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            let (bottom, top) = (px(edge - LEAN), px(edge + LEAN));
+            slant(straight..bottom, straight..top, accent);
+            let (near, far) = (px(5.), px(11.));
+            slant(
+                bottom + near..bottom + far,
+                top + near..top + far,
+                accent.opacity(0.22),
+            );
+        },
+    )
+    .absolute()
+    .size_full()
 }

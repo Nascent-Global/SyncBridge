@@ -1,0 +1,57 @@
+//! Talking to other devices over QUIC.
+//!
+//! Every device has a certificate it made itself. Its fingerprint is how others recognise it, so
+//! both sides must already trust each other's fingerprint before they can connect. Pairing is how
+//! they get to know it. After that, a `Link` keeps them connected.
+
+mod background;
+mod error;
+mod identity;
+mod link;
+mod nearby;
+mod networks;
+mod node;
+mod number;
+mod paired;
+mod pairing;
+mod protocol;
+mod receive;
+mod send;
+mod session;
+mod text;
+mod trust;
+
+pub use error::{Error, Result};
+pub use identity::{Fingerprint, Identity};
+pub use link::{Link, LinkEvent, Save};
+pub use nearby::{Found, Search};
+pub use node::{Connection, Node, local_address};
+pub use paired::{Device, Me, Paired};
+pub use pairing::Code;
+pub use send::{FileToSend, FolderToSend};
+pub use session::{CODE_LASTS, Event, Session};
+
+/// What kind of device this is. Most things work both ways, but some need the two to differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Computer,
+    Phone,
+}
+
+impl Side {
+    pub fn other(self) -> Self {
+        match self {
+            Side::Computer => Side::Phone,
+            Side::Phone => Side::Computer,
+        }
+    }
+
+    /// Where this kind of device waits for the one it's paired with. They differ, so that both can
+    /// run on one computer to try things out.
+    pub fn port(self) -> u16 {
+        match self {
+            Side::Computer => 48371,
+            Side::Phone => 48372,
+        }
+    }
+}

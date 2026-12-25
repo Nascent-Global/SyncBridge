@@ -1,16 +1,26 @@
-use gpui::{div, prelude::*, px, white};
+use gpui::{Context, div, prelude::*, px, white};
 
 use crate::app::SyncBridge;
+use crate::screens::CARD;
 use crate::theme;
-use crate::ui::vertical_label;
+use crate::ui::{between, card_to_phone, vertical_label};
 
 /// The same in both states, so what follows doesn't move when the sidebar collapses.
-const HEIGHT: f32 = 256.;
+pub(super) const HEIGHT: f32 = 278.;
+
+/// How visible the phone still is while it's away.
+const DIMMED: f32 = 0.4;
 
 impl SyncBridge {
     /// The connected phone, or a colour bar with its name when collapsed.
-    /// With no phone, the same shapes as empty outlines.
-    pub(super) fn device(&self) -> impl IntoElement {
+    /// `is_there` is false while it's still flying in. `away` goes to 1 when it can't be reached,
+    /// and then the phone goes dark.
+    pub(super) fn device(
+        &self,
+        is_there: bool,
+        away: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = theme::light();
         let area = div()
             .flex_none()
@@ -19,53 +29,53 @@ impl SyncBridge {
             .flex()
             .flex_col()
             .items_center();
-        let (name, model) = match &self.phone {
-            Some(phone) => (phone.name.clone(), phone.model.clone()),
-            None => ("No phone yet".to_owned(), String::new()),
+        let Some(phone) = &self.last_phone else {
+            return area;
         };
-        let shape = div().relative().map(|shape| {
-            if self.phone.is_some() {
-                shape.bg(theme.device)
-            } else {
-                shape
-                    .border_2()
-                    .border_dashed()
-                    .border_color(theme.frame_text.opacity(0.4))
-            }
-        });
 
         if self.collapsed {
-            let color = if self.phone.is_some() {
-                white()
-            } else {
-                theme.frame_text
-            };
-            area.child(
-                shape
-                    .w(px(40.))
-                    .h(px(HEIGHT))
+            return area.child(
+                div()
                     .rounded(px(11.))
-                    // Placed from the outer edge, so the outline doesn't push it aside.
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(vertical_label(&name, &model, HEIGHT, color).flex_none()),
-                    ),
-            )
-        } else {
-            // A plain block until the real phone drawing.
-            area.child(shape.w(px(98.)).h(px(204.)).rounded(px(15.)))
-                .child(div().mt(px(8.)).text_size(px(15.)).child(name))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.frame_text)
-                        .child(model),
-                )
+                    .bg(theme.device.opacity(between(1., DIMMED, away)))
+                    .child(vertical_label(&phone.name, &phone.model, HEIGHT, white())),
+            );
         }
+        let name = if self.is_away {
+            format!("{} is away", phone.name)
+        } else {
+            phone.name.clone()
+        };
+        let drawing = card_to_phone(CARD, 1.).opacity(between(1., DIMMED, away));
+        area.child(drawing.when(!is_there, |phone| phone.invisible()))
+            .child(
+                div()
+                    .mt(px(8.))
+                    .max_w(px(212.))
+                    .truncate()
+                    .text_size(px(15.))
+                    .text_color(if self.is_away {
+                        theme.frame_text
+                    } else {
+                        theme.text
+                    })
+                    .child(name),
+            )
+            .child(
+                div()
+                    .id("disconnect")
+                    .mt(px(8.))
+                    .h(px(24.))
+                    .px(px(11.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(theme.selected.opacity(0.7))
+                    .text_size(px(12.))
+                    .text_color(theme.frame_text)
+                    .hover(|pill| pill.bg(theme.pane))
+                    .child("Disconnect")
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_to_disconnect(true, cx))),
+            )
     }
 }

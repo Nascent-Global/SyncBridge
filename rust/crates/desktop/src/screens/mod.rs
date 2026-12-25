@@ -1,22 +1,21 @@
 //! One screen per feature, shown in the pane beside the sidebar.
 
 mod clipboard;
-mod connect;
+pub(crate) mod connect;
 mod files;
 
-use gpui::{Div, div, prelude::*, px};
+use gpui::{AnyElement, Div, div, prelude::*, px};
 
 use crate::app::SyncBridge;
 use crate::theme;
-use crate::ui::window_drag_area;
+use crate::ui::{between, during, window_drag_area};
 
 pub use clipboard::ClipboardScreen;
-pub use connect::ConnectScreen;
-pub use files::FilesScreen;
+pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, PhoneChanged};
+pub use files::{FileOffered, FilesScreen, PhoneSeen};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
-    Connect,
     Files,
     Clipboard,
     Notifications,
@@ -26,8 +25,7 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const FEATURES: [Screen; 6] = [
-        Screen::Connect,
+    pub const FEATURES: [Screen; 5] = [
         Screen::Files,
         Screen::Clipboard,
         Screen::Notifications,
@@ -35,9 +33,15 @@ impl Screen {
         Screen::Slides,
     ];
 
+    /// Where it is in the sidebar, from the top.
+    pub fn position(self) -> usize {
+        let features = Self::FEATURES.iter().position(|screen| *screen == self);
+        // Settings comes last.
+        features.unwrap_or(Self::FEATURES.len())
+    }
+
     pub fn title(self) -> &'static str {
         match self {
-            Screen::Connect => "Connect",
             Screen::Files => "Files",
             Screen::Clipboard => "Clipboard",
             Screen::Notifications => "Notifications",
@@ -50,7 +54,6 @@ impl Screen {
     /// The file name in `assets/icons`, without `.svg`.
     pub fn icon(self) -> &'static str {
         match self {
-            Screen::Connect => "connect",
             Screen::Files => "files",
             Screen::Clipboard => "clipboard",
             Screen::Notifications => "notifications",
@@ -62,8 +65,27 @@ impl Screen {
 }
 
 impl SyncBridge {
-    pub fn pane(&self) -> impl IntoElement {
+    /// `switched` goes from 0, the previous screen, to 1, the current one.
+    pub fn pane(&self, switched: f32) -> Div {
+        // Both move the way you're going: down the list means up the screen.
+        let way = if self.screen.position() > self.previous.position() {
+            1.
+        } else {
+            -1.
+        };
+        let leaving = during(switched, 0., 0.55);
+        let coming = during(switched, 0.15, 1.);
+        let layer = |screen, offset: f32, opacity: f32| {
+            div()
+                .absolute()
+                .size_full()
+                .top(px(offset))
+                .opacity(opacity)
+                .child(self.content(screen))
+        };
+
         div()
+            .relative()
             .flex_1()
             .min_w_0()
             .my(px(8.))
@@ -71,12 +93,18 @@ impl SyncBridge {
             .rounded(px(11.))
             .bg(theme::light().pane)
             .overflow_hidden()
-            .child(match self.screen {
-                Screen::Connect => self.connect.clone().into_any_element(),
-                Screen::Files => self.files.clone().into_any_element(),
-                Screen::Clipboard => self.clipboard.clone().into_any_element(),
-                other => coming_soon(other).into_any_element(),
+            .when(leaving < 1., |pane| {
+                pane.child(layer(self.previous, -way * 36. * leaving, 1. - leaving))
             })
+            .child(layer(self.screen, between(way * 56., 0., coming), coming))
+    }
+
+    fn content(&self, screen: Screen) -> AnyElement {
+        match screen {
+            Screen::Files => self.files.clone().into_any_element(),
+            Screen::Clipboard => self.clipboard.clone().into_any_element(),
+            other => coming_soon(other).into_any_element(),
+        }
     }
 }
 

@@ -20,6 +20,33 @@ pub fn first_name() -> Option<String> {
     }
 }
 
+/// What kind of computer this is.
+pub fn computer_model() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Mac"
+    } else {
+        "Linux computer"
+    }
+}
+
+/// What this computer is called, to show on the phone.
+pub fn computer_name() -> String {
+    let name = if cfg!(target_os = "macos") {
+        let output = Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output();
+        output
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+    } else {
+        std::fs::read_to_string("/etc/hostname").ok()
+    };
+    match name.as_deref().map(str::trim) {
+        Some(name) if !name.is_empty() => name.into(),
+        _ => "Computer".into(),
+    }
+}
+
 fn first_name_in(full_name: &str) -> Option<String> {
     let first = full_name.split_whitespace().next()?;
     let initial = first.chars().next()?;

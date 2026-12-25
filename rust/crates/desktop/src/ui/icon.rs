@@ -1,6 +1,7 @@
 use gpui::{Hsla, Svg, prelude::*, px, svg};
 
-/// A 20px icon from `assets/icons`. GPUI uses the SVG as a mask and tints it with `color`.
+/// A 20px icon from `assets/icons`, all from the Phosphor family. GPUI uses the SVG as a mask and
+/// tints it with `color`.
 pub fn icon(name: &str, color: Hsla) -> Svg {
     tinted(format!("icons/{name}.svg"), 20., color)
 }

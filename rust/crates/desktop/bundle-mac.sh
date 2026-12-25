@@ -25,6 +25,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>SyncBridge looks for your phone on this network, and sends files to it.</string>
 </dict>
 </plist>
 PLIST

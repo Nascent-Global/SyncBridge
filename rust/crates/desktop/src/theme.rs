@@ -13,12 +13,15 @@ pub struct Theme {
     pub pane: Hsla,
     pub line: Hsla,
     pub control: Hsla,
-    pub control_picked: Hsla,
     pub track: Hsla,
     pub row_hover: Hsla,
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub device: Hsla,
+    /// Dark enough for things on white that should feel solid.
+    pub ink: Hsla,
+    /// Over everything, behind a question.
+    pub shade: Hsla,
 }
 
 pub fn light() -> Theme {
@@ -32,11 +35,12 @@ pub fn light() -> Theme {
         pane: rgb(0xFFFFFF).into(),
         line: rgb(0xE4E6EB).into(),
         control: rgb(0xECEEF2).into(),
-        control_picked: rgb(0xFFFFFF).into(),
         track: rgb(0xD3D8E0).into(),
         row_hover: rgb(0xF5F6F8).into(),
         accent: rgb(0x6242D6).into(),
         on_accent: rgb(0xFFFFFF).into(),
         device: rgb(0x6242D6).into(),
+        ink: rgb(0x1D1833).into(),
+        shade: rgba(0x1A103A59).into(),
     }
 }

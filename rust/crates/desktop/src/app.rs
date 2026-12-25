@@ -1,58 +1,195 @@
+use std::time::Duration;
+
 use gpui::{
-    App, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle, KeyBinding, PlatformInput,
-    Window, actions, div, prelude::*, px,
+    App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle,
+    KeyDownEvent, PlatformInput, Task, Window, actions, div, point, prelude::*, px,
 };
 use syncbridge_core::{Phone, user};
 
-use crate::screens::{ClipboardScreen, ConnectScreen, FilesScreen, Screen};
-use crate::theme;
+use crate::screens::{
+    CARD, CARD_MIDDLE, CONTENT, ClipboardScreen, ConnectScreen, FileOffered, FilesScreen,
+    PhoneChanged, PhoneSeen, Screen,
+};
+use crate::sidebar::{Highlight, row_top};
+use crate::theme::{self, EXPANDED};
+use crate::ui::{Motion, Spring, between, button, card_to_phone, during, primary_button};
 
+// Nothing triggers this for now: the button and the shortcuts are gone, but collapsing still works.
 actions!(syncbridge, [ToggleSidebar]);
 
-pub fn bind_keys(cx: &mut App) {
-    let shortcuts = if cfg!(target_os = "macos") {
-        ["cmd-s", "cmd-b"]
-    } else {
-        ["ctrl-shift-s", "ctrl-b"]
-    };
-    cx.bind_keys(shortcuts.map(|keys| KeyBinding::new(keys, ToggleSidebar, None)));
-}
+/// How soon the second press has to come.
+const QUIT_AGAIN: Duration = Duration::from_secs(2);
 
-/// The whole window: what's open, and how the sidebar looks.
+/// How long the QR code takes to become the phone in the sidebar.
+const CONNECTING: Duration = Duration::from_millis(900);
+/// How long one screen takes to make room for another.
+const SWITCHING: Duration = Duration::from_millis(420);
+const FADE: Duration = Duration::from_millis(220);
+
+/// The phone in `SyncBridge::phone` changed, or whether it's away.
+pub struct PhoneStatus;
+
+/// The whole app: what's open, and how the sidebar looks. It outlives its window.
 pub struct SyncBridge {
     pub screen: Screen,
+    /// The one before, while it moves away.
+    pub previous: Screen,
+    switched: Motion,
+    /// Where the highlight in the sidebar is, from the top of the window.
+    highlight: Spring,
     pub connect: Entity<ConnectScreen>,
     pub files: Entity<FilesScreen>,
     pub clipboard: Entity<ClipboardScreen>,
-    /// `None` until pairing is built.
+    /// The connected phone. Without one, there's only the screen to connect it.
     pub phone: Option<Phone>,
+    /// Also after disconnecting, so that its name can fade out.
+    pub last_phone: Option<Phone>,
+    connected: Motion,
+    /// The phone is paired, but it can't be reached.
+    pub is_away: bool,
+    away: Motion,
+    /// The question before disconnecting.
+    question: Motion,
+    quit_hint: Motion,
     pub collapsed: bool,
     /// Counts sidebar toggles, so each one starts a fresh animation.
     pub toggles: usize,
     focus: FocusHandle,
+    /// Waiting for a second press of the quit shortcut. It gives up by itself.
+    quit_pressed: Option<Task<()>>,
 }
 
+impl EventEmitter<PhoneStatus> for SyncBridge {}
+
 impl SyncBridge {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let first_name = user::first_name();
         let first_name = first_name.as_deref();
-        Self {
-            screen: Screen::Connect,
-            connect: cx.new(|_| ConnectScreen::new(first_name)),
-            files: cx.new(|cx| FilesScreen::new(first_name, cx)),
+        let connect = cx.new(|_| ConnectScreen::new(first_name));
+        cx.subscribe(&connect, |this, _, _: &PhoneChanged, cx| {
+            this.update_phone(cx)
+        })
+        .detach();
+        let files = cx.new(|_| FilesScreen::new());
+        cx.subscribe(&files, |this, _, _: &FileOffered, cx| {
+            this.open(Screen::Files, cx);
+            // The app may be running without a window, and the phone is waiting for an answer.
+            if cx.windows().is_empty() {
+                cx.defer(crate::background::open_window);
+            }
+        })
+        .detach();
+        cx.subscribe(&files, |this, _, seen: &PhoneSeen, cx| {
+            this.phone_seen(seen, cx)
+        })
+        .detach();
+        let mut this = Self {
+            screen: Screen::Files,
+            previous: Screen::Files,
+            switched: Motion::new(true, SWITCHING),
+            highlight: Spring::new(row_top(Screen::Files, 0.)),
+            connect,
+            files,
             clipboard: cx.new(|cx| ClipboardScreen::new(first_name, cx)),
             phone: None,
+            last_phone: None,
+            connected: Motion::new(false, CONNECTING),
+            is_away: false,
+            away: Motion::new(false, FADE),
+            question: Motion::new(false, FADE),
+            quit_hint: Motion::new(false, FADE),
             collapsed: false,
             toggles: 0,
-            focus,
+            focus: cx.focus_handle(),
+            quit_pressed: None,
+        };
+        this.update_phone(cx);
+        // Nothing to see yet, so nothing to move.
+        this.connected.jump(this.phone.is_some());
+        this
+    }
+
+    pub fn window_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        self.connect.update(cx, |connect, cx| connect.start(cx));
+        cx.notify();
+    }
+
+    /// Nobody is looking, so there's no need to search for phones.
+    pub fn window_closed(&mut self, cx: &mut Context<Self>) {
+        self.quit_pressed = None;
+        self.quit_hint.jump(false);
+        self.question.jump(false);
+        self.connected.jump(self.phone.is_some());
+        self.connect.update(cx, |connect, cx| connect.stop(cx));
+    }
+
+    /// Quits on the second press. Holding the keys counts too.
+    pub fn press_quit(&mut self, cx: &mut Context<Self>) {
+        if self.quit_pressed.is_some() {
+            return cx.quit();
         }
+        self.quit_pressed = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(QUIT_AGAIN).await;
+            let _ = this.update(cx, |this, cx| {
+                this.quit_pressed = None;
+                this.quit_hint.set(false);
+                cx.notify();
+            });
+        }));
+        self.quit_hint.set(true);
+        cx.notify();
     }
 
     pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
-        self.screen = screen;
+        if screen != self.screen {
+            self.previous = self.screen;
+            self.screen = screen;
+            self.switched.jump(false);
+            self.switched.set(true);
+        }
         cx.notify();
+    }
+
+    fn update_phone(&mut self, cx: &mut Context<Self>) {
+        let device = self.connect.read(cx).phone.clone();
+        self.files
+            .update(cx, |files, cx| files.set_phone(device.clone(), cx));
+        self.phone = device.map(|phone| Phone {
+            name: phone.name.clone(),
+            model: phone.model.clone(),
+        });
+        if self.phone.is_some() {
+            self.last_phone = self.phone.clone();
+        }
+        self.connected.set(self.phone.is_some());
+        self.is_away = false;
+        self.away.set(false);
+        cx.emit(PhoneStatus);
+        cx.notify();
+    }
+
+    fn phone_seen(&mut self, seen: &PhoneSeen, cx: &mut Context<Self>) {
+        if let Some(address) = seen.0 {
+            self.connect
+                .update(cx, |connect, _| connect.phone_moved(address));
+        }
+        self.is_away = seen.0.is_none();
+        self.away.set(self.is_away);
+        cx.emit(PhoneStatus);
+        cx.notify();
+    }
+
+    pub fn ask_to_disconnect(&mut self, ask: bool, cx: &mut Context<Self>) {
+        self.question.set(ask);
+        cx.notify();
+    }
+
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.ask_to_disconnect(false, cx);
+        self.open(Screen::Files, cx);
+        self.connect
+            .update(cx, |connect, cx| connect.disconnect(cx));
     }
 
     fn drop_files(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
@@ -69,19 +206,83 @@ impl SyncBridge {
 }
 
 impl Render for SyncBridge {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::light();
+        // 0 is the screen to connect a phone, 1 is everything else.
+        let connected = self.connected.follow(window, cx);
+        let away = self.away.follow(window, cx);
+        let question = self.question.follow(window, cx);
+        let quit_hint = self.quit_hint.follow(window, cx);
+        let switched = self.switched.follow(window, cx);
+        let row = row_top(self.screen, window.viewport_size().height / px(1.));
+        let highlight = Highlight {
+            top: self.highlight.pull(row, window, cx),
+            speed: self.highlight.speed(),
+        };
 
         div()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.ask_to_disconnect(false, cx);
+                }
+            }))
+            .relative()
             .size_full()
-            .flex()
+            .overflow_hidden()
             .bg(theme.frame)
             .text_color(theme.text)
             .text_size(px(13.))
-            .child(self.sidebar(cx))
-            .child(self.pane())
+            .when(connected > 0., |window| {
+                window.child(self.main(connected, away, switched, highlight, cx))
+            })
+            .when(connected < 1., |parent| {
+                parent.children(self.connecting(connected, window, cx))
+            })
+            .when(question > 0., |window| {
+                window.child(self.disconnect_question(question, cx))
+            })
+            .when(quit_hint > 0., |window| {
+                window.child(draw_quit_hint(quit_hint))
+            })
+    }
+}
+
+impl SyncBridge {
+    /// Everything there is with a phone. It comes in while the card turns into the phone.
+    fn main(
+        &self,
+        connected: f32,
+        away: f32,
+        switched: f32,
+        highlight: Highlight,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = theme::light();
+        let sidebar = during(connected, 0.35, 0.9);
+        let pane = during(connected, 0.45, 1.);
+        // At rest, the drawing itself is in the sidebar.
+        let phone_is_there = connected == 1.;
+
+        div()
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .left(px(between(-36., 0., sidebar)))
+                    .opacity(sidebar)
+                    .child(self.sidebar(phone_is_there, away, highlight, cx)),
+            )
+            .child(
+                self.pane(switched)
+                    .relative()
+                    .top(px(between(36., 0., pane)))
+                    .opacity(pane),
+            )
             // Covers the whole window, so files can be dropped anywhere. Clicks pass through it.
             .child(
                 div()
@@ -94,6 +295,133 @@ impl Render for SyncBridge {
                     .on_drop(cx.listener(|this, paths, _, cx| this.drop_files(paths, cx))),
             )
     }
+
+    /// The signal, and the card on its way to becoming the phone.
+    fn connecting(&self, connected: f32, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
+        let size = window.viewport_size();
+        // In the middle of a big window, at the top of a small one.
+        let top = ((size.height / px(1.) - CONTENT) / 2.).max(0.);
+        let middle = (
+            between(size.width / px(1.) / 2., EXPANDED / 2., connected),
+            between(top + CARD_MIDDLE, 38. + 102., connected),
+        );
+        let (width, height) = (
+            between(CARD, 98., connected),
+            between(CARD, 204., connected),
+        );
+
+        let signal = div()
+            .absolute()
+            .top(px(top))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .opacity(1. - during(connected, 0., 0.35))
+            .child(self.connect.clone());
+        let card = card_to_phone(CARD, connected)
+            .absolute()
+            .left(px(middle.0 - width / 2.))
+            .top(px(middle.1 - height / 2.))
+            .shadow(vec![BoxShadow {
+                color: theme::light().shade.opacity(0.5 * (1. - connected)),
+                offset: point(px(0.), px(8.)),
+                blur_radius: px(28.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .opacity(1. - during(connected, 0., 0.25))
+                    .children(self.connect.read(cx).qr()),
+            );
+        [signal, card]
+    }
+
+    fn disconnect_question(
+        &self,
+        progress: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = theme::light();
+        let name = self.last_phone.as_ref().map(|phone| phone.name.clone());
+        let name = name.unwrap_or("this phone".into());
+
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.shade.opacity(progress))
+            // Clicks on it shouldn't reach what's behind it.
+            .occlude()
+            .child(
+                div()
+                    .relative()
+                    .top(px(between(14., 0., progress)))
+                    .opacity(progress)
+                    .w(px(360.))
+                    .p(px(22.))
+                    .rounded(px(16.))
+                    .bg(theme.pane)
+                    .shadow_xl()
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .child(format!("Disconnect {name}?")),
+                    )
+                    .child(div().mt(px(4.)).text_color(theme.muted).child(
+                        "To connect it again, or connect another one, you’ll scan a new code.",
+                    ))
+                    .child(
+                        div()
+                            .mt(px(20.))
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(button("Cancel").on_click(
+                                cx.listener(|this, _, _, cx| this.ask_to_disconnect(false, cx)),
+                            ))
+                            .child(
+                                primary_button("Disconnect")
+                                    .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
+                            ),
+                    ),
+            )
+    }
+}
+
+fn draw_quit_hint(progress: f32) -> impl IntoElement {
+    let theme = theme::light();
+    let keys = if cfg!(target_os = "macos") {
+        "⌘Q"
+    } else {
+        "Ctrl+Q"
+    };
+
+    div()
+        .absolute()
+        .bottom(px(between(16., 28., progress)))
+        .w_full()
+        .flex()
+        .justify_center()
+        .opacity(progress)
+        .child(
+            div()
+                .px(px(18.))
+                .py(px(9.))
+                .rounded_full()
+                .bg(theme.text)
+                .text_color(theme.pane)
+                .shadow_lg()
+                .child(format!("Press {keys} again to quit")),
+        )
 }
 
 /// After a key press, GPUI treats nothing as hovered until the pointer moves, and files dragged in

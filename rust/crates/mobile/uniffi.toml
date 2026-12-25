@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "com.nascent.syncbridge.engine"
+cdylib_name = "syncbridge"
+android = true

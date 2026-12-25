@@ -28,9 +28,9 @@
 //! There's no question first. A clip is only shown on the other device, and goes onto its
 //! clipboard when someone asks for that there.
 //!
-//! DETAILS, from the computer, about itself, for the phone's Home screen:
-//! 1. Computer: length of the text (4 bytes), then a few lines of text (see `details.rs`)
-//! 2. Phone:    YES
+//! DETAILS, from either device, about itself:
+//! 1. Sender:   length of the text (4 bytes), then a few lines of text (see `details.rs`)
+//! 2. Receiver: YES
 //!
 //! ALERT, from the phone, when a notification shows up there:
 //! 1. Phone:    length of the text (4 bytes), then the text (see `alert.rs`)

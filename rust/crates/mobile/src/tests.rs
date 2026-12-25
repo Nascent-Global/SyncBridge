@@ -202,6 +202,19 @@ fn pairs_connects_and_moves_files() {
         })
     });
 
+    // The phone says how full its battery is.
+    engine.send_details(Some("Android 16".into()), Some(82), false);
+    wait_for(|| {
+        link.events().find_map(|event| match event {
+            LinkEvent::Details { details } => {
+                assert_eq!(details.os.as_deref(), Some("Android 16"));
+                assert_eq!(details.battery, Some((82, false)));
+                Some(())
+            }
+            _ => None,
+        })
+    });
+
     // Copied text, each way.
     link.send_clip("Dinner at 7".into());
     wait_for(|| {

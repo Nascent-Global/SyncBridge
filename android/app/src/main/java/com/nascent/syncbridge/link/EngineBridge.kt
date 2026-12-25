@@ -11,6 +11,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -219,6 +220,7 @@ class EngineBridge(private val context: Context) : Bridge {
       if (isLooking) ask { it.look() }
       watchNetwork()
       main.launch { forgetOldClips() }
+      main.launch { keepTellingAboutThisPhone() }
       listen(engine)
     }
   }
@@ -268,6 +270,7 @@ class EngineBridge(private val context: Context) : Bridge {
         reach = Reach.Here
         isHere.value = true
         if (hereSince == null) hereSince = System.currentTimeMillis()
+        tellAboutThisPhone()
       }
       EngineEvent.Away -> waitForComputer()
       is EngineEvent.Stopped -> {
@@ -493,6 +496,31 @@ class EngineBridge(private val context: Context) : Bridge {
   }
 
   /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */
+  /**
+   * Tells the computer what its sidebar shows about this phone: which Android it runs and how
+   * full the battery is. The phone already tells no more about itself than that.
+   */
+  private fun tellAboutThisPhone() {
+    if (computer == null || reach != Reach.Here) return
+    val battery = context.getSystemService(BatteryManager::class.java)
+    val percent = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+    val isCharging = battery?.isCharging == true
+    main.launch {
+      val engine = running.await() ?: return@launch
+      withContext(work) {
+        runCatching { engine.sendDetails("Android ${Build.VERSION.RELEASE}", percent?.toUByte(), isCharging) }
+      }
+    }
+  }
+
+  /** The battery changes, so the computer hears again every minute while it's connected. */
+  private suspend fun keepTellingAboutThisPhone() {
+    while (true) {
+      delay(60_000)
+      tellAboutThisPhone()
+    }
+  }
+
   private suspend fun forgetOldClips() {
     while (true) {
       delay(60_000)

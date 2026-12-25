@@ -17,7 +17,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use syncbridge_core::net::{
-    Alert, Code, Device, FileToSend, Found, Identity, Link, Me, Paired, Save, Search, Session, Side,
+    Alert, Code, Details, Device, FileToSend, Found, Identity, Link, Me, Paired, Save, Search,
+    Session, Side,
 };
 
 pub use events::{Computer, EngineError, EngineEvent, Problem};
@@ -188,6 +189,18 @@ impl Engine {
                 app,
                 title,
                 text,
+            });
+        }
+    }
+
+    /// Tells the computer about this phone, for its sidebar: the system, like "Android 16", and
+    /// the battery from 0 to 100. Nothing follows, and while the computer is away it's dropped.
+    pub fn send_details(&self, os: Option<String>, battery: Option<u8>, is_charging: bool) {
+        if let Some(link) = &self.lock().link {
+            link.send_details(Details {
+                os,
+                battery: battery.map(|percent| (percent.min(100), is_charging)),
+                ..Details::default()
             });
         }
     }

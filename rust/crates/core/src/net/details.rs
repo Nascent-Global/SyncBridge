@@ -1,6 +1,7 @@
-//! What a computer says about itself, for the phone's Home screen: its system, how full its memory
-//! and disk are, its battery. The computer sends it when the phone arrives, and now and then
-//! after that, because some of it changes.
+//! What a device says about itself. The computer tells the phone its system, how full its memory
+//! and disk are and its battery, for the phone's Home screen. The phone tells the computer its
+//! battery, for the sidebar. Each sends it when the other arrives, and now and then after that,
+//! because some of it changes.
 //!
 //! It travels as a few lines of text, one thing per line, like `os macOS 27.3` or
 //! `memory 9876543210 17179869184`. A line that isn't understood is skipped, so a newer computer
@@ -14,7 +15,7 @@ use super::{Connection, Error, Result};
 /// The longest a name in here can be, like the name of a chip.
 const MAX_NAME: usize = 60;
 
-/// Each one is `None` when the computer couldn't find it out.
+/// Each one is `None` when the device couldn't find it out, or doesn't say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Details {
     /// Like "macOS 27.3".

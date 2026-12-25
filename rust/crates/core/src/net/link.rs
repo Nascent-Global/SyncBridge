@@ -81,7 +81,7 @@ pub enum LinkEvent {
     Clip { text: String },
     /// A notification showed up on the phone.
     Alert { alert: Alert },
-    /// The computer said this about itself. It says so again now and then, with newer numbers.
+    /// The other device said this about itself. It says so again now and then, with newer numbers.
     Details { details: Details },
     /// The other device has the text that was sent with `Link::send_clip`.
     ClipSent { id: u64 },
@@ -216,7 +216,7 @@ impl Link {
         self.command(Command::Alert(alert));
     }
 
-    /// Tells the other device about this computer. Nothing follows: if it doesn't arrive, the
+    /// Tells the other device about this one. Nothing follows: if it doesn't arrive, the
     /// next time will do.
     pub fn send_details(&self, details: Details) {
         self.command(Command::Details(details));

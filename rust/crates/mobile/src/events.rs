@@ -67,6 +67,29 @@ pub enum EngineEvent {
     Sent { id: i64 },
     /// The computer copied this text, and offers it for pasting here.
     Clip { text: String },
+    /// The computer said this about itself, for the Home screen. It says so again now and then,
+    /// with newer numbers. Each one is `None` when the computer couldn't find it out.
+    Details {
+        /// Like "macOS 27.3".
+        os: Option<String>,
+        /// Like "MacBook Air".
+        model: Option<String>,
+        /// Like "Apple M3".
+        chip: Option<String>,
+        /// In bytes. Both are there, or neither.
+        memory_used: Option<u64>,
+        memory_all: Option<u64>,
+        /// In bytes. Both are there, or neither.
+        disk_free: Option<u64>,
+        disk_all: Option<u64>,
+        /// From 0 to 100. Not every computer has one.
+        battery: Option<u8>,
+        is_charging: bool,
+        /// Seconds since the computer started.
+        uptime: Option<u64>,
+        /// Of SyncBridge on the computer.
+        version: Option<String>,
+    },
     /// The computer has the text that was sent with `Engine::send_clip`.
     ClipSent { id: i64 },
     /// It doesn't have it.
@@ -212,6 +235,19 @@ impl Engine {
                 LinkEvent::Saved { id, .. } => EngineEvent::Saved { id: id as i64 },
                 LinkEvent::Sent { id } => EngineEvent::Sent { id: id as i64 },
                 LinkEvent::Clip { text } => EngineEvent::Clip { text },
+                LinkEvent::Details { details } => EngineEvent::Details {
+                    os: details.os,
+                    model: details.model,
+                    chip: details.chip,
+                    memory_used: details.memory.map(|(used, _)| used),
+                    memory_all: details.memory.map(|(_, all)| all),
+                    disk_free: details.disk.map(|(free, _)| free),
+                    disk_all: details.disk.map(|(_, all)| all),
+                    battery: details.battery.map(|(percent, _)| percent),
+                    is_charging: details.battery.is_some_and(|(_, is_charging)| is_charging),
+                    uptime: details.uptime,
+                    version: details.version,
+                },
                 LinkEvent::ClipSent { id } => EngineEvent::ClipSent { id: id as i64 },
                 LinkEvent::ClipFailed { id, error } => EngineEvent::ClipFailed {
                     id: id as i64,

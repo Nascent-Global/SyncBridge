@@ -2,7 +2,9 @@ use std::os::fd::IntoRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use syncbridge_core::net::{Event, Identity, Link, LinkEvent, Me, Paired, Save, Session, Side};
+use syncbridge_core::net::{
+    Details, Event, Identity, Link, LinkEvent, Me, Paired, Save, Session, Side,
+};
 
 use super::*;
 
@@ -148,6 +150,36 @@ fn pairs_connects_and_moves_files() {
             .then_some(())
     });
     assert_eq!(std::fs::read_to_string(&landed).unwrap(), "hello");
+
+    // What the computer says about itself.
+    link.send_details(Details {
+        os: Some("macOS 27.3".into()),
+        memory: Some((9, 16)),
+        battery: Some((84, true)),
+        ..Details::default()
+    });
+    wait_for(|| {
+        engine.events().into_iter().find_map(|event| match event {
+            EngineEvent::Details {
+                os,
+                memory_used,
+                memory_all,
+                disk_all,
+                battery,
+                is_charging,
+                ..
+            } => {
+                assert_eq!(os.as_deref(), Some("macOS 27.3"));
+                assert_eq!(
+                    (memory_used, memory_all, disk_all),
+                    (Some(9), Some(16), None)
+                );
+                assert_eq!((battery, is_charging), (Some(84), true));
+                Some(())
+            }
+            _ => None,
+        })
+    });
 
     // Copied text, each way.
     link.send_clip("Dinner at 7".into());

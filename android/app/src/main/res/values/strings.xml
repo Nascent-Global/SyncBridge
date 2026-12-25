@@ -146,6 +146,23 @@
     <string name="fact_address">Address</string>
     <string name="fact_link">Link</string>
     <string name="fact_link_value">%1$s a second last time</string>
+    <string name="fact_memory_value">%1$s of %2$s</string>
+    <string name="fact_disk_value">%1$s free of %2$s</string>
+    <string name="fact_battery_value">%1$d%%</string>
+    <string name="fact_battery_charging">%1$d%%, charging</string>
+    <string name="fact_two_parts">%1$s, %2$s</string>
+    <plurals name="fact_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="fact_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="fact_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
     <string name="home_no_facts">%1$s hasn’t said more about itself yet.</string>
     <string name="home_for_now">just connected</string>
     <string name="home_for_m">for %1$d min</string>

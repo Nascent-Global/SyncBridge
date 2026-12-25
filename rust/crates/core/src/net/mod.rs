@@ -6,6 +6,7 @@
 
 mod background;
 mod clip;
+mod details;
 mod error;
 mod identity;
 mod link;
@@ -22,6 +23,7 @@ mod session;
 mod text;
 mod trust;
 
+pub use details::Details;
 pub use error::{Error, Result};
 pub use identity::{Fingerprint, Identity};
 pub use link::{Link, LinkEvent, Save};

@@ -96,12 +96,49 @@ class EngineBridge(private val context: Context) : Bridge {
   override var takesWithoutAsking by mutableStateOf(false)
     private set
 
-  /** How fast the last file went, in bytes a second. The computer hasn't told more about itself yet. */
+  /** How fast the last file went, in bytes a second. */
   private var speed by mutableStateOf<Long?>(null)
+
+  /** What the computer last said about itself. It says so again every minute or so. */
+  private var details by mutableStateOf<EngineEvent.Details?>(null)
   override val facts: List<Fact>
-    get() = listOfNotNull(
-      speed?.let { Fact(FactKind.Link, context.getString(R.string.fact_link_value, Formatter.formatShortFileSize(context, it))) },
-    )
+    get() {
+      val about = details
+      fun size(bytes: ULong) = Formatter.formatShortFileSize(context, bytes.toLong())
+      fun share(part: ULong, all: ULong) = (part.toFloat() / all.toFloat()).coerceIn(0f, 1f)
+      return listOfNotNull(
+        about?.os?.let { Fact(FactKind.Os, it) },
+        about?.model?.let { Fact(FactKind.Model, it) },
+        about?.chip?.let { Fact(FactKind.Chip, it) },
+        about?.memoryUsed?.let { used ->
+          about.memoryAll?.let { all -> Fact(FactKind.Memory, context.getString(R.string.fact_memory_value, size(used), size(all)), share(used, all)) }
+        },
+        about?.diskFree?.let { free ->
+          about.diskAll?.let { all -> Fact(FactKind.Disk, context.getString(R.string.fact_disk_value, size(free), size(all)), 1f - share(free, all)) }
+        },
+        about?.battery?.let { percent ->
+          val words = if (about.isCharging) R.string.fact_battery_charging else R.string.fact_battery_value
+          Fact(FactKind.Battery, context.getString(words, percent.toInt()), percent.toInt() / 100f)
+        },
+        about?.uptime?.let { Fact(FactKind.Uptime, upFor(it.toLong())) },
+        speed?.let { Fact(FactKind.Link, context.getString(R.string.fact_link_value, Formatter.formatShortFileSize(context, it))) },
+        about?.version?.let { Fact(FactKind.Version, it) },
+      )
+    }
+
+  /** Like "3 days, 4 hours": the two largest parts, or one when it's less than an hour. */
+  private fun upFor(seconds: Long): String {
+    val res = context.resources
+    val (days, hours, minutes) = Triple((seconds / 86_400).toInt(), (seconds % 86_400 / 3_600).toInt(), (seconds % 3_600 / 60).toInt())
+    val inDays = res.getQuantityString(R.plurals.fact_days, days, days)
+    val inHours = res.getQuantityString(R.plurals.fact_hours, hours, hours)
+    val inMinutes = res.getQuantityString(R.plurals.fact_minutes, minutes, minutes)
+    return when {
+      days > 0 -> context.getString(R.string.fact_two_parts, inDays, inHours)
+      hours > 0 -> context.getString(R.string.fact_two_parts, inHours, inMinutes)
+      else -> inMinutes
+    }
+  }
 
   /** When each file started to move, to work out how fast it went. */
   private val movingSince = mutableMapOf<Long, Long>()
@@ -256,6 +293,7 @@ class EngineBridge(private val context: Context) : Bridge {
         }
         set(event.id, Status.Finished)
       }
+      is EngineEvent.Details -> details = event
       is EngineEvent.Clip -> {
         remember(event.text, isFromComputer = true)
         // With sync on it's ready to paste right away. Writing the clipboard is allowed in the
@@ -342,6 +380,7 @@ class EngineBridge(private val context: Context) : Bridge {
     sending.clear()
     movingSince.clear()
     speed = null
+    details = null
     hereSince = null
     lastHere = null
     clips = emptyList()

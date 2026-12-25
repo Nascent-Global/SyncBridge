@@ -277,6 +277,9 @@ impl Job {
                 self.log.push(format!("Copied on the other device: {text}"))
             }
             LinkEvent::ClipSent { .. } => self.log.push("The copied text arrived".into()),
+            LinkEvent::Details { details } => {
+                self.log.push(format!("About the computer: {details:?}"))
+            }
             LinkEvent::ClipFailed { error, .. } => self.log.push(format!("Text not sent: {error}")),
             LinkEvent::Sent { .. } => {
                 self.progress = None;

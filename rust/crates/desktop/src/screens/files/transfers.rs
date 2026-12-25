@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::Context;
-use syncbridge_core::net::{Device, Error, Link, LinkEvent, Save, Side};
+use syncbridge_core::net::{Details, Device, Error, Link, LinkEvent, Save, Side};
 use syncbridge_core::{Direction, Status, folders};
 
 use super::{ClipArrived, FileOffered, FilesScreen, Moving, PhoneSeen};
@@ -68,6 +68,15 @@ impl FilesScreen {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Tells the phone about this computer, for its Home screen. Nothing happens while it's away.
+    pub fn send_details(&self, details: Details) {
+        if let Some(link) = &self.link
+            && self.away_since.is_none()
+        {
+            link.send_details(details);
         }
     }
 
@@ -186,6 +195,8 @@ impl FilesScreen {
             LinkEvent::Clip { text } => cx.emit(ClipArrived(text)),
             // Whether it arrived isn't shown. If it didn't, the phone is away, and that is shown.
             LinkEvent::ClipSent { .. } | LinkEvent::ClipFailed { .. } => {}
+            // Only a computer says this, and the phone isn't one.
+            LinkEvent::Details { .. } => {}
             LinkEvent::Saved { id, path } => {
                 if let Some(id) = self.end(id, finished(), cx)
                     && let Some(transfer) = self.find(id)

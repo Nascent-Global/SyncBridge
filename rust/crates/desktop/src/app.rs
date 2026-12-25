@@ -7,6 +7,7 @@ use gpui::{
 };
 use syncbridge_core::{Direction, Phone, user};
 
+use crate::about;
 use crate::screens::{
     CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipboardScreen, ConnectScreen,
     FilesScreen, PhoneChanged, PhoneSeen, Screen, SettingsScreen,
@@ -26,6 +27,8 @@ const CONNECTING: Duration = Duration::from_millis(900);
 /// How long one screen takes to make room for another.
 const SWITCHING: Duration = Duration::from_millis(420);
 const FADE: Duration = Duration::from_millis(220);
+/// How often the phone hears about this computer again.
+const TELL_AGAIN: Duration = Duration::from_secs(60);
 
 /// The phone in `SyncBridge::phone` changed, or whether it's away.
 pub struct PhoneStatus;
@@ -118,6 +121,7 @@ impl SyncBridge {
             quit_pressed: None,
         };
         this.update_phone(cx);
+        Self::keep_telling_about_this_computer(cx);
         // Nothing to see yet, so nothing to move.
         this.connected.jump(this.phone.is_some());
         this
@@ -203,11 +207,44 @@ impl SyncBridge {
             if let Some(text) = self.clipboard.read(cx).last_copied() {
                 self.files.read(cx).send_clip(text);
             }
+            self.tell_about_this_computer(cx);
         }
         self.is_away = seen.0.is_none();
         self.away.set(self.is_away);
         cx.emit(PhoneStatus);
         cx.notify();
+    }
+
+    /// Sends the phone what its Home screen shows about this computer. Finding it out takes a
+    /// moment, so that happens away from the screen.
+    fn tell_about_this_computer(&self, cx: &mut Context<Self>) {
+        let files = self.files.clone();
+        cx.spawn(async move |_, cx| {
+            let details = cx
+                .background_executor()
+                .spawn(async { about::this_computer() });
+            let details = details.await;
+            files.update(cx, |files, _| files.send_details(details));
+        })
+        .detach();
+    }
+
+    /// The memory, the battery and the rest change, so the phone hears again now and then.
+    fn keep_telling_about_this_computer(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(TELL_AGAIN).await;
+                let told = this.update(cx, |this, cx| {
+                    if this.phone.is_some() && !this.is_away {
+                        this.tell_about_this_computer(cx);
+                    }
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn ask_to_disconnect(&mut self, ask: bool, cx: &mut Context<Self>) {

@@ -25,6 +25,7 @@ use tokio::time::{sleep, timeout};
 
 use super::background::Background;
 use super::clip;
+use super::details::{self, Details};
 use super::nearby::{AskPaired, Beacon};
 use super::protocol::{self, About, Outgoing};
 use super::receive::Offer;
@@ -77,6 +78,8 @@ pub enum LinkEvent {
     Sent { id: u64 },
     /// The other device copied this text, and offers it for pasting here.
     Clip { text: String },
+    /// The computer said this about itself. It says so again now and then, with newer numbers.
+    Details { details: Details },
     /// The other device has the text that was sent with `Link::send_clip`.
     ClipSent { id: u64 },
     /// It doesn't have it.
@@ -105,6 +108,7 @@ pub struct Link {
 enum Command {
     Send(u64, Source),
     Clip(u64, String),
+    Details(Details),
     /// `None` says no.
     Answer(u64, Option<Save>),
     Cancel(u64),
@@ -202,6 +206,12 @@ impl Link {
         id
     }
 
+    /// Tells the other device about this computer. Nothing follows: if it doesn't arrive, the
+    /// next time will do.
+    pub fn send_details(&self, details: Details) {
+        self.command(Command::Details(details));
+    }
+
     /// Says yes to a file that was offered.
     pub fn accept(&self, id: u64, save: Save) {
         self.command(Command::Answer(id, Some(save)));
@@ -265,6 +275,8 @@ enum Note {
     Offered(u64, Offer),
     /// Text that the other device copied.
     Clip(String),
+    /// What the computer said about itself.
+    Details(Details),
     /// A file is done, one way or the other.
     Over(u64),
 }
@@ -346,6 +358,7 @@ impl Hub {
         match command {
             Command::Send(id, source) => self.send(id, source),
             Command::Clip(id, text) => self.send_clip(id, text),
+            Command::Details(details) => self.send_details(details),
             Command::Answer(id, save) => {
                 let transfer = self.transfers.get_mut(&id);
                 if let Some(answer) = transfer.and_then(|transfer| transfer.answer.take()) {
@@ -378,6 +391,7 @@ impl Hub {
             Note::CheckSpare(id) => self.check_spare(id),
             Note::Offered(line, offer) => self.offered(line, offer),
             Note::Clip(text) => self.event(LinkEvent::Clip { text }),
+            Note::Details(details) => self.event(LinkEvent::Details { details }),
             Note::Over(id) => {
                 self.transfers.remove(&id);
             }
@@ -555,6 +569,17 @@ impl Hub {
         });
     }
 
+    /// Nobody waits for this one, so nothing is said if it doesn't arrive.
+    fn send_details(&self, details: Details) {
+        let Some(line) = self.lines.last() else {
+            return;
+        };
+        let connection = line.connection.clone();
+        tokio::spawn(async move {
+            let _ = timeout(ROUND, connection.send_details(&details)).await;
+        });
+    }
+
     fn offered(&mut self, line: u64, mut offer: Offer) {
         let id = self.new_id();
         let (name, size, folder) = (offer.name.clone(), offer.size, offer.folder);
@@ -688,6 +713,10 @@ async fn serve(line: u64, connection: &Connection, notes: &UnboundedSender<Note>
                 About::Clip => {
                     let text = clip::receive(to, from).await?;
                     let _ = notes.send(Note::Clip(text));
+                }
+                About::Details => {
+                    let details = details::receive(to, from).await?;
+                    let _ = notes.send(Note::Details(details));
                 }
                 About::Ping => protocol::write_answer(&mut to, true).await?,
                 About::Picked => return Err(Error::BadMessage),

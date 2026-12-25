@@ -88,12 +88,12 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 ## Settings screen (done)
 
 - `screens/settings/mod.rs` draws two switches. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
-- **"Show in the Dock"** (Mac only). Off makes SyncBridge a menu bar app: `background::show_in_dock` changes it while running, with GPUI's `set_activation_policy`. `main.rs` does it before the app starts, with `with_windowing(Headless)`, so the Dock icon never shows up for a moment. GPUI calls that headless, but on a Mac the app still opens windows.
-- It's remembered in `settings.rs`: a text file called `settings` beside the identity, one choice per line, like `show-in-dock no`. Lines it doesn't know are skipped.
+- **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. Without a menu bar icon it stays in the Dock, or there'd be no way back.
+- `settings.rs` remembers choices in a text file called `settings` beside the identity, one per line, like `sync-clipboard no`. Lines it doesn't know are skipped, which is also what happens to `show-in-dock` from when that was a switch.
 - **"Open when the Mac starts"** isn't remembered anywhere. The system's own file is what counts, and the switch shows whether that file is there (`startup.rs`). On a Mac it's a LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist`. On Linux it's `~/.config/autostart/syncbridge.desktop`.
 - Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway, or nobody could reach the app.
 - The file names the program where it is right now. If the app is moved, switch it off and on again.
-- Not tried yet: what the Dock switch looks like while it changes, and logging in with the LaunchAgent in place.
+- Not tried yet: logging in with the LaunchAgent in place.
 
 ## The small windows (built, not looked at yet)
 
@@ -139,7 +139,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 - What this app puts on the clipboard itself isn't sent back.
 - The connection belongs to the Files screen. The Clipboard screen says `ClipCopied`, the Files screen says `ClipArrived`, and `app.rs` passes them on.
 - The switch still only remembers its position while the app is open, and the list is forgotten on quitting.
-- The switch is off by default, because people copy passwords.
+- The switch is on until someone turns it off, and that's remembered (`sync-clipboard` in the settings file). What a password manager copies is skipped either way.
 - Only text for now. Pictures aren't sent yet.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
 
@@ -197,6 +197,13 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - **Other networks.** Both bands of one router are one network, and the app found the phone again when its address changed with the band. A guest network, another router, or mobile data are different networks, and those are left out on purpose: see `design/GOAL.md`. The phone's hotspot is meant to work and hasn't been tried.
 - A connection that's quiet still says hello every 5 seconds. That's fine for a computer, but has to be measured on a phone's battery.
 - macOS asks before an app may use the local network. If it's refused, the Connect screen says so.
+
+## What the computer says about itself
+
+- The phone's Home screen shows the computer's system, model, chip, memory, disk, battery and how long it's been on. The computer sends that when the phone arrives and every minute after (`app.rs`, `tell_about_this_computer`).
+- `about.rs` finds it out by asking the system's own small programs and files, so no library is added: `sw_vers`, `system_profiler`, `sysctl`, `vm_stat`, `pmset` and `df` on a Mac; `/etc/os-release`, `/proc` and `/sys` on Linux. What never changes is asked once. It runs away from the screen, because `system_profiler` takes a moment.
+- It travels as a DETAILS stream (`core/src/net/details.rs`): a few lines of text like `os macOS 27.3`. Lines the phone doesn't know are skipped, and an older phone app ignores the whole stream.
+- The Linux half is written but was never run.
 
 ## Things that affect the design
 

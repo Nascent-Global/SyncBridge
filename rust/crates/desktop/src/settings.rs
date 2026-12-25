@@ -7,13 +7,16 @@ use syncbridge_core::folders;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// Off means it's only in the menu bar. Only a Mac has a Dock to leave.
-    pub show_in_dock: bool,
+    /// Whether what's copied here goes to the phone, and what the phone sends lands on this
+    /// computer's clipboard.
+    pub sync_clipboard: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { show_in_dock: true }
+        Self {
+            sync_clipboard: true,
+        }
     }
 }
 
@@ -50,8 +53,8 @@ impl Settings {
         let mut settings = Self::default();
         for line in text.lines() {
             match line.trim().split_once(' ') {
-                Some(("show-in-dock", "yes")) => settings.show_in_dock = true,
-                Some(("show-in-dock", "no")) => settings.show_in_dock = false,
+                Some(("sync-clipboard", "yes")) => settings.sync_clipboard = true,
+                Some(("sync-clipboard", "no")) => settings.sync_clipboard = false,
                 _ => {}
             }
         }
@@ -59,8 +62,8 @@ impl Settings {
     }
 
     fn write(&self) -> String {
-        let answer = if self.show_in_dock { "yes" } else { "no" };
-        format!("show-in-dock {answer}\n")
+        let answer = if self.sync_clipboard { "yes" } else { "no" };
+        format!("sync-clipboard {answer}\n")
     }
 }
 
@@ -80,13 +83,13 @@ mod tests {
 
         // Nothing was chosen yet.
         assert_eq!(Settings::load_from(&file), Settings::default());
-        assert!(Settings::default().show_in_dock);
+        assert!(Settings::default().sync_clipboard);
 
-        let hidden = Settings {
-            show_in_dock: false,
+        let off = Settings {
+            sync_clipboard: false,
         };
-        hidden.save_to(&file).unwrap();
-        assert_eq!(Settings::load_from(&file), hidden);
+        off.save_to(&file).unwrap();
+        assert_eq!(Settings::load_from(&file), off);
         Settings::default().save_to(&file).unwrap();
         assert_eq!(Settings::load_from(&file), Settings::default());
 
@@ -95,9 +98,10 @@ mod tests {
 
     #[test]
     fn skips_what_it_does_not_know() {
-        let text = "something-new 12\n\nshow-in-dock no\nshow-in-dock maybe\n";
-        assert!(!Settings::read(text).show_in_dock);
-        assert!(Settings::read("show-in-dock\n").show_in_dock);
-        assert!(Settings::read("").show_in_dock);
+        // "show-in-dock" was a choice once. Now the Dock follows the window.
+        let text = "something-new 12\n\nshow-in-dock no\nsync-clipboard no\nsync-clipboard maybe\n";
+        assert!(!Settings::read(text).sync_clipboard);
+        assert!(Settings::read("sync-clipboard\n").sync_clipboard);
+        assert!(Settings::read("").sync_clipboard);
     }
 }

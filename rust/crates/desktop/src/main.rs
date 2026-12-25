@@ -26,14 +26,11 @@ fn main() {
     let quietly = std::env::args_os().any(|argument| argument == startup::QUIETLY);
 
     let app = gpui_platform::application().with_assets(Assets);
-    // Out of the Dock from the very start, or the icon would show up there for a moment. GPUI
-    // calls an app without one headless, but on a Mac it can still open windows.
+    // Out of the Dock at first: the icon is only there while the window is open, and opening the
+    // window puts it there (`background::open_window`). GPUI calls an app without one headless,
+    // but on a Mac it can still open windows.
     #[cfg(target_os = "macos")]
-    let app = if settings::Settings::load().show_in_dock {
-        app
-    } else {
-        app.with_windowing(gpui::WindowingRequest::Headless)
-    };
+    let app = app.with_windowing(gpui::WindowingRequest::Headless);
     // Clicking the Dock icon.
     app.on_reopen(background::open_window);
     // "Open With" in the Finder, files dropped on the Dock icon, and the Share menu.

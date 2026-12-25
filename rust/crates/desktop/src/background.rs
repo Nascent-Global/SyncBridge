@@ -111,6 +111,9 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         app.update(cx, |app, cx| app.window_closed(closed, cx));
         bubble.update(cx, |bubble, _| bubble.window_closed(closed));
         sending.update(cx, |sending, _| sending.window_closed(closed));
+        if !is_window_open(cx) {
+            show_in_dock(false, cx);
+        }
     })
     .detach();
 
@@ -122,20 +125,21 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     // Without an icon, the window is the only way to reach the app.
     if !(are_files_coming || quietly && has_icon) {
         open_window(cx);
+    } else {
+        show_in_dock(false, cx);
     }
 }
 
-/// Puts SyncBridge in the Dock, or leaves it only in the menu bar. Only a Mac has a Dock, so
-/// elsewhere this isn't offered.
-pub fn show_in_dock(show: bool, cx: &mut App) {
-    cx.set_activation_policy(if show {
+/// SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's
+/// closed. Without an icon in the menu bar it stays in the Dock, or there'd be no way back to it.
+/// Only a Mac has a Dock.
+fn show_in_dock(show: bool, cx: &mut App) {
+    let has_icon = cx.global::<Running>().tray.is_some();
+    cx.set_activation_policy(if show || !has_icon {
         ActivationPolicy::Regular
     } else {
         ActivationPolicy::Accessory
     });
-    // macOS can leave the app behind the others when this changes, and its menus only come back
-    // once it's in front again. Later, because the window is still busy with the click.
-    cx.defer(open_window);
 }
 
 /// The phone wants to send something. If the window is in front and showing files, the question
@@ -233,6 +237,8 @@ fn set_shortcuts(cx: &mut App) {
 
 /// Opens the window, or brings it forward if it's already open.
 pub fn open_window(cx: &mut App) {
+    // First, so that it comes to the front as an app that has a Dock icon and menus.
+    show_in_dock(true, cx);
     cx.activate(true);
     let app = cx.global::<Running>().app.clone();
     if let Some(window) = app.read(cx).window() {

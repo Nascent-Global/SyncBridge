@@ -16,6 +16,7 @@ use gpui::{ClipboardItem, Context, Entity, EventEmitter, Task, Window, div, prel
 use syncbridge_core::{Clip, Direction, format};
 
 use super::pane_header;
+use crate::settings::Settings;
 use crate::theme;
 use crate::ui::{artwork, button, icon, primary_button, switch};
 use empty::Empty;
@@ -37,7 +38,8 @@ pub struct ClipboardScreen {
     /// The last one copied from this screen, to confirm it worked.
     copied: Option<u64>,
     next_id: u64,
-    /// Off by default, because people copy passwords. `Some` while it's on.
+    /// `Some` while syncing is on, which it is until someone switches it off. What a password
+    /// manager copies is left alone either way (see `watch.rs`).
     watch: Option<Watch>,
     watching: Option<Task<()>>,
     empty: Entity<Empty>,
@@ -47,7 +49,7 @@ impl EventEmitter<ClipCopied> for ClipboardScreen {}
 
 impl ClipboardScreen {
     pub fn new(first_name: Option<&str>, cx: &mut Context<Self>) -> Self {
-        Self {
+        let mut this = Self {
             clips: Vec::new(),
             selected: None,
             copied: None,
@@ -55,7 +57,20 @@ impl ClipboardScreen {
             watch: None,
             watching: None,
             empty: cx.new(|_| Empty::new(first_name)),
+        };
+        if Settings::load().sync_clipboard {
+            this.send_what_i_copy(true, cx);
         }
+        this
+    }
+
+    /// The switch was clicked. It's remembered for the next time the app starts.
+    fn sync(&mut self, on: bool, cx: &mut Context<Self>) {
+        let mut settings = Settings::load();
+        settings.sync_clipboard = on;
+        // If it can't be saved it still changes for now.
+        let _ = settings.save();
+        self.send_what_i_copy(on, cx);
     }
 
     /// Puts a clip at the top of the list: one that came from the phone, or one that went there.
@@ -138,9 +153,10 @@ impl ClipboardScreen {
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         pane_header("Clipboard")
-            .child(switch("Sync the clipboard", self.watch.is_some()).on_click(
-                cx.listener(|this, _, _, cx| this.send_what_i_copy(this.watch.is_none(), cx)),
-            ))
+            .child(
+                switch("Sync the clipboard", self.watch.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.sync(this.watch.is_none(), cx))),
+            )
             .when(!self.clips.is_empty(), |header| {
                 header.child(button("Clear all").on_click(cx.listener(|this, _, _, cx| {
                     this.clips.clear();

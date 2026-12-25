@@ -1,35 +1,22 @@
 //! A few choices about how SyncBridge lives on this computer.
 //!
-//! "Show in the Dock" is kept in the settings file (`settings.rs`). "Open when the computer
-//! starts" isn't kept anywhere: the system's own entry for it is what counts (`startup.rs`).
+//! "Open when the computer starts" isn't kept anywhere: the system's own entry for it is what
+//! counts (`startup.rs`). The Dock isn't a choice: the icon is there while the window is open.
 
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px};
 
 use super::pane_header;
-use crate::settings::Settings;
 use crate::ui::toggle;
-use crate::{background, startup, theme};
+use crate::{startup, theme};
 
 pub struct SettingsScreen {
-    settings: Settings,
     /// Why the last choice couldn't be kept, if it couldn't.
     problem: Option<String>,
 }
 
 impl SettingsScreen {
     pub fn new() -> Self {
-        Self {
-            settings: Settings::load(),
-            problem: None,
-        }
-    }
-
-    fn show_in_dock(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.settings.show_in_dock = show;
-        // It still changes for now if it can't be saved, and says so.
-        self.problem = self.settings.save().err().map(|error| error.to_string());
-        background::show_in_dock(show, cx);
-        cx.notify();
+        Self { problem: None }
     }
 
     fn open_at_start(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -41,7 +28,6 @@ impl SettingsScreen {
 impl Render for SettingsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::light();
-        let in_dock = self.settings.show_in_dock;
         // Asked every time, so it's never out of step with what the system will do.
         let at_start = startup::is_on();
         let at_start_title = if cfg!(target_os = "macos") {
@@ -64,19 +50,6 @@ impl Render for SettingsScreen {
                     .px(px(24.))
                     .py(px(8.))
                     .overflow_y_scroll()
-                    // Only a Mac has a Dock to leave.
-                    .when(cfg!(target_os = "macos"), |choices| {
-                        choices.child(
-                            choice(
-                                "Show in the Dock",
-                                "Off: only the icon in the menu bar",
-                                in_dock,
-                            )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.show_in_dock(!in_dock, cx)),
-                            ),
-                        )
-                    })
                     .child(
                         choice(
                             at_start_title,

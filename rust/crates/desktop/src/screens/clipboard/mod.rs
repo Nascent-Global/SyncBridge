@@ -1,17 +1,32 @@
 //! Things copied on one device, to paste on the other.
-//! Only the interface for now. `clips` stays empty until syncing is built.
+//!
+//! What the phone sends shows up here, and goes onto this computer's clipboard with "Copy". What's
+//! copied on this computer is sent while "Send what I copy" is on. The connection itself belongs
+//! to the Files screen, so this one only says what it wants sent: see `ClipCopied`.
 
 mod empty;
+mod watch;
 
 use std::time::SystemTime;
 
-use gpui::{ClipboardItem, Context, Entity, Window, div, prelude::*, px};
+use std::time::Duration;
+
+use gpui::{ClipboardItem, Context, Entity, EventEmitter, Task, Window, div, prelude::*, px};
 use syncbridge_core::{Clip, Direction, format};
 
 use super::pane_header;
 use crate::theme;
 use crate::ui::{artwork, button, icon, primary_button, switch};
 use empty::Empty;
+use watch::Watch;
+
+/// How often to see if something new was copied. On macOS that's only a number to compare.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// Older ones drop off the end.
+const MOST_CLIPS: usize = 50;
+
+/// Something was copied on this computer, and should go to the phone.
+pub struct ClipCopied(pub String);
 
 pub struct ClipboardScreen {
     /// Newest first.
@@ -20,10 +35,14 @@ pub struct ClipboardScreen {
     selected: Option<u64>,
     /// The last one copied from this screen, to confirm it worked.
     copied: Option<u64>,
-    /// Off by default, because people copy passwords.
-    send_what_i_copy: bool,
+    next_id: u64,
+    /// Off by default, because people copy passwords. `Some` while it's on.
+    watch: Option<Watch>,
+    watching: Option<Task<()>>,
     empty: Entity<Empty>,
 }
+
+impl EventEmitter<ClipCopied> for ClipboardScreen {}
 
 impl ClipboardScreen {
     pub fn new(first_name: Option<&str>, cx: &mut Context<Self>) -> Self {
@@ -31,9 +50,53 @@ impl ClipboardScreen {
             clips: Vec::new(),
             selected: None,
             copied: None,
-            send_what_i_copy: false,
+            next_id: 0,
+            watch: None,
+            watching: None,
             empty: cx.new(|_| Empty::new(first_name)),
         }
+    }
+
+    /// Puts a clip at the top of the list: one that came from the phone, or one that went there.
+    pub fn add(&mut self, text: String, direction: Direction, cx: &mut Context<Self>) {
+        // The same thing again only moves up.
+        self.clips
+            .retain(|clip| clip.text != text || clip.direction != direction);
+        self.clips.insert(
+            0,
+            Clip {
+                id: self.next_id,
+                text,
+                direction,
+                copied_at: SystemTime::now(),
+            },
+        );
+        self.next_id += 1;
+        self.clips.truncate(MOST_CLIPS);
+        self.selected = None;
+        cx.notify();
+    }
+
+    /// Starts or stops sending what's copied on this computer.
+    fn send_what_i_copy(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.watch = on.then(|| Watch::start(cx));
+        self.watching = on.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(LOOK_EVERY).await;
+                    let looked = this.update(cx, |this, cx| {
+                        let copied = this.watch.as_mut().and_then(|watch| watch.new_text(cx));
+                        if let Some(text) = copied {
+                            cx.emit(ClipCopied(text));
+                        }
+                    });
+                    if looked.is_err() {
+                        return;
+                    }
+                }
+            })
+        });
+        cx.notify();
     }
 
     fn open_clip(&self) -> Option<&Clip> {
@@ -52,14 +115,9 @@ impl ClipboardScreen {
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         pane_header("Clipboard")
-            .child(
-                switch("Send what I copy", self.send_what_i_copy).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.send_what_i_copy = !this.send_what_i_copy;
-                        cx.notify();
-                    },
-                )),
-            )
+            .child(switch("Send what I copy", self.watch.is_some()).on_click(
+                cx.listener(|this, _, _, cx| this.send_what_i_copy(this.watch.is_none(), cx)),
+            ))
             .when(!self.clips.is_empty(), |header| {
                 header.child(button("Clear all").on_click(cx.listener(|this, _, _, cx| {
                     this.clips.clear();
@@ -165,6 +223,10 @@ impl ClipboardScreen {
                     .child(primary_button(copy_label).on_click(cx.listener(
                         move |this, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                            // Or it would go straight back to the phone.
+                            if let Some(watch) = &mut this.watch {
+                                watch.wrote(&text);
+                            }
                             this.copied = Some(id);
                             cx.notify();
                         },

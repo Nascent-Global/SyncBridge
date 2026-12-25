@@ -5,6 +5,7 @@
 //! they get to know it. After that, a `Link` keeps them connected.
 
 mod background;
+mod clip;
 mod error;
 mod identity;
 mod link;
@@ -28,6 +29,7 @@ pub use nearby::{Found, Search};
 pub use node::{Connection, Node, local_address};
 pub use paired::{Device, Me, Paired};
 pub use pairing::Code;
+pub use protocol::MAX_CLIP;
 pub use send::{FileToSend, FolderToSend};
 pub use session::{CODE_LASTS, Event, Session};
 

@@ -65,6 +65,12 @@ pub enum EngineEvent {
     Saved { id: i64 },
     /// The computer has the file.
     Sent { id: i64 },
+    /// The computer copied this text, and offers it for pasting here.
+    Clip { text: String },
+    /// The computer has the text that was sent with `Engine::send_clip`.
+    ClipSent { id: i64 },
+    /// It doesn't have it.
+    ClipFailed { id: i64, reason: String },
     /// One file didn't make it.
     Failed { id: i64, reason: String },
     /// The engine gave up connecting. `Engine::wake` starts again.
@@ -205,6 +211,12 @@ impl Engine {
                 },
                 LinkEvent::Saved { id, .. } => EngineEvent::Saved { id: id as i64 },
                 LinkEvent::Sent { id } => EngineEvent::Sent { id: id as i64 },
+                LinkEvent::Clip { text } => EngineEvent::Clip { text },
+                LinkEvent::ClipSent { id } => EngineEvent::ClipSent { id: id as i64 },
+                LinkEvent::ClipFailed { id, error } => EngineEvent::ClipFailed {
+                    id: id as i64,
+                    reason: reason(&error),
+                },
                 LinkEvent::Failed { id, error } => EngineEvent::Failed {
                     id: id as i64,
                     reason: reason(&error),

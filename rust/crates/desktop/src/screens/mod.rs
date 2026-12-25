@@ -10,9 +10,9 @@ use crate::app::SyncBridge;
 use crate::theme;
 use crate::ui::{between, during, window_drag_area};
 
-pub use clipboard::ClipboardScreen;
+pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, PhoneChanged};
-pub use files::{FileOffered, FilesScreen, PhoneSeen};
+pub use files::{ClipArrived, FileOffered, FilesScreen, PhoneSeen};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {

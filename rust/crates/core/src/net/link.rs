@@ -24,6 +24,7 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
 use super::background::Background;
+use super::clip;
 use super::nearby::{AskPaired, Beacon};
 use super::protocol::{self, About, Outgoing};
 use super::receive::Offer;
@@ -74,6 +75,12 @@ pub enum LinkEvent {
     Saved { id: u64, path: Option<PathBuf> },
     /// The other device has it.
     Sent { id: u64 },
+    /// The other device copied this text, and offers it for pasting here.
+    Clip { text: String },
+    /// The other device has the text that was sent with `Link::send_clip`.
+    ClipSent { id: u64 },
+    /// It doesn't have it.
+    ClipFailed { id: u64, error: Error },
     /// One file didn't make it. The link keeps going.
     Failed { id: u64, error: Error },
     /// The link itself can't work, and has given up. Start a new one to try again.
@@ -97,6 +104,7 @@ pub struct Link {
 
 enum Command {
     Send(u64, Source),
+    Clip(u64, String),
     /// `None` says no.
     Answer(u64, Option<Save>),
     Cancel(u64),
@@ -186,6 +194,14 @@ impl Link {
         id
     }
 
+    /// Sends copied text, for pasting on the other device. `ClipSent` or `ClipFailed` follows,
+    /// with the id that this returns. While the other device is away it fails right away.
+    pub fn send_clip(&self, text: String) -> u64 {
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        self.command(Command::Clip(id, text));
+        id
+    }
+
     /// Says yes to a file that was offered.
     pub fn accept(&self, id: u64, save: Save) {
         self.command(Command::Answer(id, Some(save)));
@@ -247,6 +263,8 @@ enum Note {
     /// Time to see if an extra line can go.
     CheckSpare(u64),
     Offered(u64, Offer),
+    /// Text that the other device copied.
+    Clip(String),
     /// A file is done, one way or the other.
     Over(u64),
 }
@@ -327,6 +345,7 @@ impl Hub {
     fn obey(&mut self, command: Command) {
         match command {
             Command::Send(id, source) => self.send(id, source),
+            Command::Clip(id, text) => self.send_clip(id, text),
             Command::Answer(id, save) => {
                 let transfer = self.transfers.get_mut(&id);
                 if let Some(answer) = transfer.and_then(|transfer| transfer.answer.take()) {
@@ -358,6 +377,7 @@ impl Hub {
             Note::Ended(id) => self.remove_line(id),
             Note::CheckSpare(id) => self.check_spare(id),
             Note::Offered(line, offer) => self.offered(line, offer),
+            Note::Clip(text) => self.event(LinkEvent::Clip { text }),
             Note::Over(id) => {
                 self.transfers.remove(&id);
             }
@@ -519,6 +539,22 @@ impl Hub {
         self.transfers.insert(id, transfer);
     }
 
+    /// A clip is small and quick, so unlike a file it can't be stopped halfway.
+    fn send_clip(&self, id: u64, text: String) {
+        let Some(line) = self.lines.last() else {
+            let error = Error::Away;
+            return self.event(LinkEvent::ClipFailed { id, error });
+        };
+        let (connection, events) = (line.connection.clone(), self.events.clone());
+        tokio::spawn(async move {
+            let sent = timeout(ROUND, connection.send_clip(&text)).await;
+            let _ = events.send(match sent.unwrap_or(Err(Error::NoAnswer)) {
+                Ok(()) => LinkEvent::ClipSent { id },
+                Err(error) => LinkEvent::ClipFailed { id, error },
+            });
+        });
+    }
+
     fn offered(&mut self, line: u64, mut offer: Offer) {
         let id = self.new_id();
         let (name, size, folder) = (offer.name.clone(), offer.size, offer.folder);
@@ -648,6 +684,10 @@ async fn serve(line: u64, connection: &Connection, notes: &UnboundedSender<Note>
                 About::Folder => {
                     let offer = Offer::read_folder(to, from).await?;
                     let _ = notes.send(Note::Offered(line, offer));
+                }
+                About::Clip => {
+                    let text = clip::receive(to, from).await?;
+                    let _ = notes.send(Note::Clip(text));
                 }
                 About::Ping => protocol::write_answer(&mut to, true).await?,
                 About::Picked => return Err(Error::BadMessage),
@@ -867,6 +907,43 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn copied_text_goes_both_ways() {
+        let folder = Folder::new("clips");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+
+        for (from, to, text) in [
+            (&at_computer, &at_phone, "Dinner at 7"),
+            (&at_phone, &at_computer, "See you at six"),
+        ] {
+            let sent = from.send_clip(text.into());
+            let arrived = wait_for(to, |event| match event {
+                LinkEvent::Clip { text } => Some(text),
+                _ => None,
+            });
+            assert_eq!(arrived, text);
+            wait_for(from, |event| match event {
+                LinkEvent::ClipSent { id } => (id == sent).then_some(()),
+                LinkEvent::ClipFailed { error, .. } => panic!("{error}"),
+                _ => None,
+            });
+        }
+
+        // Nothing is kept for later: with the phone gone, it fails right away.
+        drop(at_phone);
+        away(&at_computer);
+        let sent = at_computer.send_clip("Too late".into());
+        let error = wait_for(&at_computer, |event| match event {
+            LinkEvent::ClipFailed { id, error } if id == sent => Some(error),
+            _ => None,
+        });
+        assert!(matches!(error, Error::Away), "{error:?}");
     }
 
     #[test]

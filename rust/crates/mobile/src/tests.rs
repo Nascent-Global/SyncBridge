@@ -149,6 +149,30 @@ fn pairs_connects_and_moves_files() {
     });
     assert_eq!(std::fs::read_to_string(&landed).unwrap(), "hello");
 
+    // Copied text, each way.
+    link.send_clip("Dinner at 7".into());
+    wait_for(|| {
+        let clip = EngineEvent::Clip {
+            text: "Dinner at 7".into(),
+        };
+        engine.events().contains(&clip).then_some(())
+    });
+    let id = engine.send_clip("See you at six".into()).unwrap();
+    wait_for(|| {
+        link.events()
+            .find_map(|event| match event {
+                LinkEvent::Clip { text } => Some(text),
+                _ => None,
+            })
+            .filter(|text| text == "See you at six")
+    });
+    wait_for(|| {
+        engine
+            .events()
+            .contains(&EngineEvent::ClipSent { id })
+            .then_some(())
+    });
+
     // A folder from the computer arrives as a folder, in the place the app names.
     let album = at_computer.0.join("Album");
     std::fs::create_dir_all(album.join("Day 1")).unwrap();

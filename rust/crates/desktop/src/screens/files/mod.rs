@@ -32,6 +32,9 @@ const ROUND: f32 = 11.;
 /// The phone wants to send something, and someone has to say yes.
 pub struct FileOffered;
 
+/// The phone copied this text, and offers it for pasting here.
+pub struct ClipArrived(pub String);
+
 /// The phone is connected at this address, or it has been away for a while.
 pub struct PhoneSeen(pub Option<IpAddr>);
 
@@ -82,6 +85,7 @@ struct Moving {
 
 impl EventEmitter<FileOffered> for FilesScreen {}
 impl EventEmitter<PhoneSeen> for FilesScreen {}
+impl EventEmitter<ClipArrived> for FilesScreen {}
 
 impl FilesScreen {
     pub fn new() -> Self {

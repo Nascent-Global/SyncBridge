@@ -273,6 +273,11 @@ impl Job {
                 let question = format!("Accept {what}, {}? Press Y or N", format::size(size));
                 linked.offers.push_back((id, question));
             }
+            LinkEvent::Clip { text } => {
+                self.log.push(format!("Copied on the other device: {text}"))
+            }
+            LinkEvent::ClipSent { .. } => self.log.push("The copied text arrived".into()),
+            LinkEvent::ClipFailed { error, .. } => self.log.push(format!("Text not sent: {error}")),
             LinkEvent::Sent { .. } => {
                 self.progress = None;
                 self.log.push("Sent".into());

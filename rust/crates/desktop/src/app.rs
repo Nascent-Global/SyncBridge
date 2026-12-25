@@ -4,11 +4,11 @@ use gpui::{
     App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle,
     KeyDownEvent, PlatformInput, Task, Window, actions, div, point, prelude::*, px,
 };
-use syncbridge_core::{Phone, user};
+use syncbridge_core::{Direction, Phone, user};
 
 use crate::screens::{
-    CARD, CARD_MIDDLE, CONTENT, ClipboardScreen, ConnectScreen, FileOffered, FilesScreen,
-    PhoneChanged, PhoneSeen, Screen,
+    CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipboardScreen, ConnectScreen,
+    FileOffered, FilesScreen, PhoneChanged, PhoneSeen, Screen,
 };
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED};
@@ -83,6 +83,22 @@ impl SyncBridge {
             this.phone_seen(seen, cx)
         })
         .detach();
+        let clipboard = cx.new(|cx| ClipboardScreen::new(first_name, cx));
+        cx.subscribe(&files, |this, _, arrived: &ClipArrived, cx| {
+            let text = arrived.0.clone();
+            this.clipboard
+                .update(cx, |clips, cx| clips.add(text, Direction::FromPhone, cx));
+        })
+        .detach();
+        cx.subscribe(&clipboard, |this, _, copied: &ClipCopied, cx| {
+            let text = copied.0.clone();
+            // It's only listed if it could be sent. While the phone is away, nothing is.
+            if this.files.read(cx).send_clip(text.clone()) {
+                this.clipboard
+                    .update(cx, |clips, cx| clips.add(text, Direction::ToPhone, cx));
+            }
+        })
+        .detach();
         let mut this = Self {
             screen: Screen::Files,
             previous: Screen::Files,
@@ -90,7 +106,7 @@ impl SyncBridge {
             highlight: Spring::new(row_top(Screen::Files, 0.)),
             connect,
             files,
-            clipboard: cx.new(|cx| ClipboardScreen::new(first_name, cx)),
+            clipboard,
             phone: None,
             last_phone: None,
             connected: Motion::new(false, CONNECTING),

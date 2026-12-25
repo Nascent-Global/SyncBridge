@@ -168,6 +168,17 @@ impl Engine {
         Ok(link.send_open(FileToSend::new(file, name, size)) as i64)
     }
 
+    /// Sends copied text to the computer, for pasting there. `ClipSent` or `ClipFailed` follows,
+    /// with the id that this returns.
+    pub fn send_clip(&self, text: String) -> Result<i64> {
+        let state = self.lock();
+        let link = state
+            .link
+            .as_ref()
+            .ok_or_else(|| EngineError::new("No computer is paired"))?;
+        Ok(link.send_clip(text) as i64)
+    }
+
     /// Says yes to a file that was offered. It's written into `fd`, an open and empty file, which
     /// now belongs to the engine.
     pub fn accept(&self, id: i64, fd: i32) {

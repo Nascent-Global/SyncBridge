@@ -21,6 +21,13 @@
 //!
 //! The receiver keeps all of it or none of it.
 //!
+//! CLIP, from whoever copied some text that the other device should be able to paste:
+//! 1. Sender:   length of the text (4 bytes), then the text
+//! 2. Receiver: YES
+//!
+//! There's no question first. A clip is only shown on the other device, and goes onto its
+//! clipboard when someone asks for that there.
+//!
 //! PICKED, from the computer, always the first stream on a connection:
 //! 1. Computer: nothing more. It means "let's use this connection from now on"
 //! 2. Phone:    YES
@@ -44,6 +51,8 @@ use super::{Error, Result};
 
 pub(super) const CHUNK: usize = 64 * 1024;
 pub(super) const MAX_TEXT: usize = 1024;
+/// The most text that fits in one clip. Whole chapters fit, a film doesn't.
+pub const MAX_CLIP: usize = 1024 * 1024;
 
 const YES: u8 = 1;
 const NO: u8 = 0;
@@ -55,6 +64,7 @@ pub(super) enum About {
     Picked = 2,
     Ping = 3,
     Folder = 4,
+    Clip = 5,
 }
 
 pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result<()> {
@@ -64,8 +74,14 @@ pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result
 pub(super) async fn read_about(stream: &mut RecvStream) -> Result<About> {
     let mut about = [0];
     stream.read_exact(&mut about).await?;
-    [About::File, About::Picked, About::Ping, About::Folder]
-        .into_iter()
+    let all = [
+        About::File,
+        About::Picked,
+        About::Ping,
+        About::Folder,
+        About::Clip,
+    ];
+    all.into_iter()
         .find(|known| *known as u8 == about[0])
         .ok_or(Error::BadMessage)
 }
@@ -162,6 +178,29 @@ async fn read_size(stream: &mut RecvStream) -> Result<u64> {
     let mut size = [0; 8];
     stream.read_exact(&mut size).await?;
     Ok(u64::from_be_bytes(size))
+}
+
+pub(super) async fn write_clip(stream: &mut SendStream, text: &str) -> Result<()> {
+    if text.is_empty() || text.len() > MAX_CLIP {
+        return Err(Error::BadMessage);
+    }
+    write_about(stream, About::Clip).await?;
+    stream.write_all(&(text.len() as u32).to_be_bytes()).await?;
+    Ok(stream.write_all(text.as_bytes()).await?)
+}
+
+/// What comes after the first byte.
+pub(super) async fn read_clip(stream: &mut RecvStream) -> Result<String> {
+    let mut length = [0; 4];
+    stream.read_exact(&mut length).await?;
+    let length = u32::from_be_bytes(length) as usize;
+    // Checked before making room for it, so nobody can ask for 4 GB of memory.
+    if length == 0 || length > MAX_CLIP {
+        return Err(Error::BadMessage);
+    }
+    let mut text = vec![0; length];
+    stream.read_exact(&mut text).await?;
+    String::from_utf8(text).map_err(|_| Error::BadMessage)
 }
 
 /// Short text, like a name: its length (2 bytes), then the text.

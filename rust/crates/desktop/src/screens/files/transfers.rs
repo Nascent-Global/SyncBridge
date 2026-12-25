@@ -8,7 +8,7 @@ use gpui::Context;
 use syncbridge_core::net::{Device, Error, Link, LinkEvent, Save, Side};
 use syncbridge_core::{Direction, Status, folders};
 
-use super::{FileOffered, FilesScreen, Moving, PhoneSeen};
+use super::{ClipArrived, FileOffered, FilesScreen, Moving, PhoneSeen};
 use crate::screens::connect::{drop_later, me};
 
 /// How often to look for news, while something moves and otherwise.
@@ -57,6 +57,18 @@ impl FilesScreen {
             return Ok(crate::pretend::folder().join("on the computer"));
         }
         folders::received()
+    }
+
+    /// Sends copied text to the phone. Returns false while the phone is away: nothing is kept for
+    /// later. The link is here because files were first, and everything shares the one link.
+    pub fn send_clip(&self, text: String) -> bool {
+        match &self.link {
+            Some(link) if self.away_since.is_none() => {
+                link.send_clip(text);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Lets go of the old link, and starts a new one if there's a phone.
@@ -171,6 +183,9 @@ impl FilesScreen {
                     self.set_status(id, status);
                 }
             }
+            LinkEvent::Clip { text } => cx.emit(ClipArrived(text)),
+            // Whether it arrived isn't shown. If it didn't, the phone is away, and that is shown.
+            LinkEvent::ClipSent { .. } | LinkEvent::ClipFailed { .. } => {}
             LinkEvent::Saved { id, path } => {
                 if let Some(id) = self.end(id, finished(), cx)
                     && let Some(transfer) = self.find(id)

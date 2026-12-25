@@ -6,7 +6,7 @@ What SyncBridge is for: [GOAL.md](../GOAL.md). The pictures are in `images/`, dr
 
 On 2026-12-25 the connected part of the app was rebuilt plainer, as a default to tweak from. `default.py` draws it as pictures in `default.html`. Much of what's written further down about Home, the pill and the two halves of Files describes the layout before this one.
 
-- **One bar at the bottom,** always there and always the same: Home, Files, Clipboard, and in the debug app also Alerts and Remote. `Shell.kt` holds it. `Stage.kt` is now only for connecting
+- **One bar at the bottom,** always there and always the same: Home, Files, Clipboard, Alerts, and in the debug app also Remote. `Shell.kt` holds it. `Stage.kt` is now only for connecting
 - **Home** (`home/HomeTab.kt`) is a page about the computer, in the manner of fastfetch: its drawing on one side, its name, how things stand and Disconnect on the other, then what it says about itself in two columns with thin bars for memory, disk and battery, and the app's colours in a row at the end. The header is the one big shape, with the slanted edge: violet while the computer is there, grey when it's away
 - **What the computer says about itself is `Bridge.facts`.** The computer sends its system, model, chip, memory, disk, battery and uptime over the link when the phone arrives and every minute after (`EngineEvent.Details`), and `EngineBridge` turns that into the lines, with a bar for memory, disk and battery. How fast the last file went is measured on the phone. The Wi‑Fi and address lines only exist for the pretend computer in the debug app.
 - **Files** (`files/FilesList.kt`) is one screen with no halves and no labels. On top the slot, where a file from the computer comes out like paper from a printer as it arrives. In the middle everything that moved, newest first, with an arrow for the direction. At the bottom three papers tucked behind the send button: flick one up, or tap the button. What the computer sends is in a speech bubble under the slot, a rounded rectangle whose tail points up at it, in the darker shade that belongs to the computer. The bubble holds the question, "No" and "Take it", and then the progress with a cross to stop it. Once the file is here the bubble goes and the file joins the list. The app goes to Files when something is offered
@@ -22,7 +22,7 @@ On 2026-12-25 the connected part of the app was rebuilt plainer, as a default to
 - **The helper is the foreground service from "In the background".** It runs while "Connect by itself" is on, starts again after a restart or an update, and with sync on puts what the computer copies straight onto this phone's clipboard. It can't read this phone's clipboard: Android allows that only to the app in front. Play Store restricts asking for the battery exemption, so that needs a second look before publishing there
 - **The pictures these were built from** are `round4.html` (Files and Clipboard), `round6.html` (Home), `round7.html` (the bubble and taking files without asking), `round9.html` (sending from outside, keeping it running) and `round10.html` (the big-button question, and the desktop's bubble, Finder entry and Dock switch). `round8.html` is the quick settings tile, which is set aside, drawn by the `round*.py` scripts next to `default.py`. Each change to the look gets a picture and a yes before the app changes
 - **Every feature** has the computer small at the top (`ComputerChip` in `ui/Rows.kt`), with its state in words and the way to Settings (`settings/SettingsPage.kt`)
-- **Alerts, Trackpad and Slides only look right so far.** Nothing is sent. Alerts lists the real apps on the phone and remembers the choices. Trackpad shows where the finger is. Slides has Next, Back and a timer. Trackpad and Slides share the Remote tab, because six tabs don't fit
+- **Trackpad and Slides only look right so far.** Nothing is sent. Trackpad shows where the finger is. Slides has Next, Back and a timer. Trackpad and Slides share the Remote tab, because six tabs don't fit
 - **Unfinished screens are in the debug app only:** `SHOW_UNFINISHED` is true in `src/debug` and false in `src/release`
 - **Still in the code but no longer shown:** the Home, Settings and feature scenes in `Stage.kt`, and `files/FilesScreen.kt`, `files/Papers.kt`, `home/HomeScreen.kt` and `settings/SettingsScreen.kt`. They stay until the new look is settled, in case parts of them come back, and should be deleted then
 
@@ -198,11 +198,13 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 
 ## Notifications on the computer
 
-- "Show notifications on the computer" in Settings sends what arrives on the phone to the computer, which shows it as one of its own notifications. It's off until someone switches it on, and then the phone asks on its own settings page whether SyncBridge may read notifications. The switch only shows as on once both are true.
+- "Show this phone's alerts" on the Alerts tab sends what arrives on the phone to the computer, which shows it as one of its own notifications. It's off until someone switches it on, and then the phone asks on its own settings page whether SyncBridge may read notifications. The switch only shows as on once both are true.
 - `link/AlertListener.kt` is the phone's notification listener. It skips SyncBridge's own notifications, the ones that just sit there (music, downloads, calls in progress), group headers, anything the app marked as secret, and a notification that says the same as last time.
 - What leaves goes only to the paired computer, over the link, as an ALERT stream (`core/src/net/alert.rs`): a key, the app's name, the title and the text. While the computer is away it's dropped, not kept for later.
-- Not built: taking a notification away on the computer when it's read on the phone, choosing which apps may pass (the Alerts tab only looks right so far), and answering from the computer.
-- Not tried on a phone yet: it was written while the phone was off USB.
+- The Alerts tab is the only place for this. Settings had a second switch for a while, and the tab's own did nothing; that was confusing, and the tab's is now the real one. "Only while this phone is locked" and the switch for each app are followed by `AlertListener`, which reads them through `link/AlertChoices.kt`.
+- Not built: taking a notification away on the computer when it's read on the phone, and answering from the computer.
+- Tried on a real phone and a Mac on 2026-12-25, with notifications posted over adb. Not tried: one app switched off, and the phone locked.
+- To post one over adb, quote the whole command for the phone's shell, or the title and text are cut at the first space: `adb shell 'cmd notification post -S bigtext -t "A title" tag1 "Some text"'`.
 
 ## Android code layout
 `android/app/src/main/java/com/nascent/syncbridge/`

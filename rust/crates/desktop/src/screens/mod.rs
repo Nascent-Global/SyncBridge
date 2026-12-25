@@ -3,6 +3,7 @@
 mod clipboard;
 pub(crate) mod connect;
 mod files;
+mod settings;
 
 use gpui::{AnyElement, Div, div, prelude::*, px};
 
@@ -12,7 +13,10 @@ use crate::ui::{between, during, window_drag_area};
 
 pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, PhoneChanged};
-pub use files::{ClipArrived, FileOffered, FilesScreen, PhoneSeen};
+pub use files::{
+    ClipArrived, FileOffered, FilesScreen, PhoneSeen, file_art, how_much, waiting_text,
+};
+pub use settings::SettingsScreen;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
@@ -103,6 +107,7 @@ impl SyncBridge {
         match screen {
             Screen::Files => self.files.clone().into_any_element(),
             Screen::Clipboard => self.clipboard.clone().into_any_element(),
+            Screen::Settings => self.settings.clone().into_any_element(),
             other => coming_soon(other).into_any_element(),
         }
     }

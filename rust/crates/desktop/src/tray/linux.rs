@@ -2,7 +2,7 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::StandardItem;
 use ksni::{Category, Icon, MenuItem, OfflineReason, ToolTip};
 
-use super::{Choice, Choices};
+use super::{Choice, Choices, IconPlace};
 
 /// The size of `tray-linux.argb`.
 const SIZE: i32 = 48;
@@ -25,6 +25,11 @@ impl Tray {
         // An underscore would mark a shortcut, and two are shown as one.
         let status = status.replace('_', "__");
         self.0.update(|item| item.status = status);
+    }
+
+    /// Panels don't say where they put the icon, so there's no bubble under it on Linux.
+    pub fn icon_place(&self) -> Option<IconPlace> {
+        None
     }
 }
 

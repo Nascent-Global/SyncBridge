@@ -233,7 +233,7 @@ impl FilesScreen {
     }
 
     /// Accepts or declines the file that the phone offers.
-    pub(super) fn answer(&mut self, accept: bool, cx: &mut Context<Self>) {
+    pub fn answer(&mut self, accept: bool, cx: &mut Context<Self>) {
         let Some(id) = self.offer().map(|offer| offer.id) else {
             return;
         };
@@ -263,7 +263,7 @@ impl FilesScreen {
     }
 
     /// Stops a file, or takes it off the list if it was already over.
-    pub(super) fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
         let is_offer = self
             .find(id)
             .is_some_and(|transfer| transfer.status == Status::Asking);

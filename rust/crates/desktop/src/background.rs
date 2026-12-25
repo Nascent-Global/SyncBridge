@@ -1,11 +1,19 @@
-//! Keeps SyncBridge running when its window is closed, and brings the window back.
+//! Keeps SyncBridge running when its window is closed, and brings the window back. It also
+//! decides where things show up when they come from outside: a file from the phone, and files
+//! handed over by the Finder.
+
+use std::path::PathBuf;
 
 use gpui::{
-    App, Bounds, Entity, Global, KeyBinding, Menu, MenuItem, QuitMode, TitlebarOptions,
-    WindowBounds, WindowDecorations, WindowOptions, actions, point, prelude::*, px, size,
+    ActivationPolicy, App, Bounds, Entity, Global, KeyBinding, Menu, MenuItem, QuitMode,
+    TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, actions, point, prelude::*,
+    px, size,
 };
 
 use crate::app::{PhoneStatus, SyncBridge};
+use crate::outside::{Arrivals, Handed, Service};
+use crate::screens::{FileOffered, Screen};
+use crate::small::{Bubble, Sending};
 use crate::tray::{Choice, Tray};
 
 actions!(
@@ -18,21 +26,48 @@ actions!(
     ]
 );
 
-/// Lives as long as the app, unlike its window.
+/// Lives as long as the app, unlike its windows.
 struct Running {
     app: Entity<SyncBridge>,
     /// `None` where there's no icon to bring the window back with.
     tray: Option<Tray>,
+    /// The small windows. Like the app, they're there whether they're open or not.
+    bubble: Entity<Bubble>,
+    sending: Entity<Sending>,
+    /// "Send to phone" in the Finder's right-click menu. `None` where there's no such thing.
+    _service: Option<Service>,
 }
 
 impl Global for Running {}
 
-pub fn start(cx: &mut App) {
+/// Starts everything, and opens the window. Two things keep the window closed: files that are
+/// handed over along with starting the app, which get a small window of their own, and the
+/// computer starting the app by itself (`quietly`), when nobody asked to see it.
+pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool) {
     let app = cx.new(SyncBridge::new);
+    let files = app.read(cx).files.clone();
+    let bubble = cx.new(|cx| Bubble::new(files.clone(), cx));
+    let sending = cx.new(|cx| Sending::new(files.clone(), cx));
+    cx.subscribe(&files, |_, _: &FileOffered, cx| file_offered(cx))
+        .detach();
+
+    // What came along with starting the app is already there.
+    let mut came_along = Vec::new();
+    while let Ok(paths) = arrivals.try_recv() {
+        came_along.push(paths);
+    }
+    let came_with_files = !came_along.is_empty();
+    cx.spawn(async move |cx| {
+        while let Ok(paths) = arrivals.recv().await {
+            cx.update(|cx| send(paths, cx));
+        }
+    })
+    .detach();
 
     let (choices, mut picked) = futures_channel::mpsc::unbounded();
     let tray = Tray::new(choices);
-    set_can_hide(tray.is_some(), cx);
+    let has_icon = tray.is_some();
+    set_can_hide(has_icon, cx);
     cx.spawn(async move |cx| {
         while let Ok(choice) = picked.recv().await {
             cx.update(|cx| match choice {
@@ -42,7 +77,7 @@ pub fn start(cx: &mut App) {
                 Choice::IconIsGone => {
                     set_can_hide(false, cx);
                     // Otherwise there's no way back to it.
-                    if cx.windows().is_empty() {
+                    if !is_window_open(cx) {
                         open_window(cx);
                     }
                 }
@@ -50,7 +85,13 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
-    cx.set_global(Running { app, tray });
+    cx.set_global(Running {
+        app,
+        tray,
+        bubble,
+        sending,
+        _service: Service::start(handed),
+    });
     update_tray(cx);
     cx.subscribe(
         &cx.global::<Running>().app.clone(),
@@ -59,11 +100,87 @@ pub fn start(cx: &mut App) {
     .detach();
 
     set_shortcuts(cx);
-    cx.on_window_closed(|cx, _| {
-        let app = cx.global::<Running>().app.clone();
-        app.update(cx, |app, cx| app.window_closed(cx));
+    cx.on_window_closed(|cx, closed| {
+        let running = cx.global::<Running>();
+        let (app, bubble, sending) = (
+            running.app.clone(),
+            running.bubble.clone(),
+            running.sending.clone(),
+        );
+        // Each of them knows whether it was theirs.
+        app.update(cx, |app, cx| app.window_closed(closed, cx));
+        bubble.update(cx, |bubble, _| bubble.window_closed(closed));
+        sending.update(cx, |sending, _| sending.window_closed(closed));
     })
     .detach();
+
+    // Files from the Finder's right-click menu arrive a moment after the app has started.
+    let are_files_coming = came_with_files || Service::started_the_app();
+    for paths in came_along.drain(..) {
+        send(paths, cx);
+    }
+    // Without an icon, the window is the only way to reach the app.
+    if !(are_files_coming || quietly && has_icon) {
+        open_window(cx);
+    }
+}
+
+/// Puts SyncBridge in the Dock, or leaves it only in the menu bar. Only a Mac has a Dock, so
+/// elsewhere this isn't offered.
+pub fn show_in_dock(show: bool, cx: &mut App) {
+    cx.set_activation_policy(if show {
+        ActivationPolicy::Regular
+    } else {
+        ActivationPolicy::Accessory
+    });
+    // macOS can leave the app behind the others when this changes, and its menus only come back
+    // once it's in front again. Later, because the window is still busy with the click.
+    cx.defer(open_window);
+}
+
+/// The phone wants to send something. If the window is in front and showing files, the question
+/// is already there to see. Otherwise it goes in a bubble under the icon, and the window stays
+/// as it is.
+fn file_offered(cx: &mut App) {
+    let running = cx.global::<Running>();
+    let (app, bubble) = (running.app.clone(), running.bubble.clone());
+    let icon = running.tray.as_ref().and_then(Tray::icon_place);
+
+    let window = app.read(cx).window();
+    let is_in_front = window.is_some_and(|window| {
+        let is_in_front = window.update(cx, |_, window, _| window.is_window_active());
+        is_in_front.unwrap_or(false)
+    });
+    if is_in_front && app.read(cx).screen == Screen::Files {
+        return;
+    }
+    match icon {
+        Some(icon) => bubble.update(cx, |bubble, cx| bubble.show(icon, cx)),
+        None => ask_in_window(cx),
+    }
+}
+
+/// Asks about the phone's file in the big window, where there's no bubble to ask in: on Linux,
+/// and when macOS isn't showing the icon.
+pub fn ask_in_window(cx: &mut App) {
+    let app = cx.global::<Running>().app.clone();
+    app.update(cx, |app, cx| app.open(Screen::Files, cx));
+    // The app may be running without a window, and the phone is waiting for an answer.
+    if !is_window_open(cx) {
+        open_window(cx);
+    }
+}
+
+/// Sends what was handed in from outside, and shows it in a small window. The big one stays as
+/// it is.
+fn send(paths: Vec<PathBuf>, cx: &mut App) {
+    let sending = cx.global::<Running>().sending.clone();
+    sending.update(cx, |sending, cx| sending.send(paths, cx));
+}
+
+/// Whether the big window is open. The small ones don't count.
+fn is_window_open(cx: &App) -> bool {
+    cx.global::<Running>().app.read(cx).window().is_some()
 }
 
 /// Without an icon, closing the window quits the app on Linux, so that it never runs where nobody
@@ -88,7 +205,7 @@ fn set_shortcuts(cx: &mut App) {
     ]);
 
     cx.on_action(|_: &Quit, cx| {
-        if cx.windows().is_empty() {
+        if !is_window_open(cx) {
             // Nowhere to ask for a second press.
             return cx.quit();
         }
@@ -99,7 +216,9 @@ fn set_shortcuts(cx: &mut App) {
     cx.on_action(|_: &CloseWindow, cx| {
         // Later, because the window is still busy with the key press.
         cx.defer(|cx| {
-            for window in cx.windows() {
+            // The one in front. If the system can't say which that is, the big one.
+            let big = cx.global::<Running>().app.read(cx).window();
+            if let Some(window) = cx.active_window().or(big) {
                 let _ = window.update(cx, |_, window, _| window.remove_window());
             }
         });
@@ -115,12 +234,12 @@ fn set_shortcuts(cx: &mut App) {
 /// Opens the window, or brings it forward if it's already open.
 pub fn open_window(cx: &mut App) {
     cx.activate(true);
-    if let Some(window) = cx.windows().first() {
+    let app = cx.global::<Running>().app.clone();
+    if let Some(window) = app.read(cx).window() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
         return;
     }
 
-    let app = cx.global::<Running>().app.clone();
     let bounds = Bounds::centered(None, size(px(900.), px(680.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),

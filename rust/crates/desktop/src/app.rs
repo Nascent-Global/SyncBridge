@@ -1,14 +1,15 @@
 use std::time::Duration;
 
 use gpui::{
-    App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle,
-    KeyDownEvent, PlatformInput, Task, Window, actions, div, point, prelude::*, px,
+    AnyWindowHandle, App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter,
+    ExternalPaths, FocusHandle, KeyDownEvent, PlatformInput, Task, Window, WindowId, actions, div,
+    point, prelude::*, px,
 };
 use syncbridge_core::{Direction, Phone, user};
 
 use crate::screens::{
     CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipboardScreen, ConnectScreen,
-    FileOffered, FilesScreen, PhoneChanged, PhoneSeen, Screen,
+    FilesScreen, PhoneChanged, PhoneSeen, Screen, SettingsScreen,
 };
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED};
@@ -40,6 +41,9 @@ pub struct SyncBridge {
     pub connect: Entity<ConnectScreen>,
     pub files: Entity<FilesScreen>,
     pub clipboard: Entity<ClipboardScreen>,
+    pub settings: Entity<SettingsScreen>,
+    /// The big window, while it's open.
+    window: Option<AnyWindowHandle>,
     /// The connected phone. Without one, there's only the screen to connect it.
     pub phone: Option<Phone>,
     /// Also after disconnecting, so that its name can fade out.
@@ -71,14 +75,6 @@ impl SyncBridge {
         })
         .detach();
         let files = cx.new(|_| FilesScreen::new());
-        cx.subscribe(&files, |this, _, _: &FileOffered, cx| {
-            this.open(Screen::Files, cx);
-            // The app may be running without a window, and the phone is waiting for an answer.
-            if cx.windows().is_empty() {
-                cx.defer(crate::background::open_window);
-            }
-        })
-        .detach();
         cx.subscribe(&files, |this, _, seen: &PhoneSeen, cx| {
             this.phone_seen(seen, cx)
         })
@@ -87,7 +83,7 @@ impl SyncBridge {
         cx.subscribe(&files, |this, _, arrived: &ClipArrived, cx| {
             let text = arrived.0.clone();
             this.clipboard
-                .update(cx, |clips, cx| clips.add(text, Direction::FromPhone, cx));
+                .update(cx, |clips, cx| clips.arrived(text, cx));
         })
         .detach();
         cx.subscribe(&clipboard, |this, _, copied: &ClipCopied, cx| {
@@ -107,6 +103,8 @@ impl SyncBridge {
             connect,
             files,
             clipboard,
+            settings: cx.new(|_| SettingsScreen::new()),
+            window: None,
             phone: None,
             last_phone: None,
             connected: Motion::new(false, CONNECTING),
@@ -126,13 +124,24 @@ impl SyncBridge {
     }
 
     pub fn window_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window = Some(window.window_handle());
         self.focus.focus(window, cx);
         self.connect.update(cx, |connect, cx| connect.start(cx));
         cx.notify();
     }
 
-    /// Nobody is looking, so there's no need to search for phones.
-    pub fn window_closed(&mut self, cx: &mut Context<Self>) {
+    /// The big window, if it's open. The small ones don't count.
+    pub fn window(&self) -> Option<AnyWindowHandle> {
+        self.window
+    }
+
+    /// A window closed. If it was the big one, nobody is looking, so there's no need to search
+    /// for phones.
+    pub fn window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {
+        if self.window.map(|window| window.window_id()) != Some(closed) {
+            return;
+        }
+        self.window = None;
         self.quit_pressed = None;
         self.quit_hint.jump(false);
         self.question.jump(false);
@@ -189,6 +198,11 @@ impl SyncBridge {
         if let Some(address) = seen.0 {
             self.connect
                 .update(cx, |connect, _| connect.phone_moved(address));
+            // It may have been asleep when something was copied here. The phone shows the same
+            // text only once, so sending it again does no harm.
+            if let Some(text) = self.clipboard.read(cx).last_copied() {
+                self.files.read(cx).send_clip(text);
+            }
         }
         self.is_away = seen.0.is_none();
         self.away.set(self.is_away);

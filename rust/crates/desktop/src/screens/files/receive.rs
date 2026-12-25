@@ -44,7 +44,7 @@ impl FilesScreen {
             .as_ref()
             .or(self.arriving())
             .map_or("file-text", |file| file_art(file));
-        let is_listening = self.link.is_some() && self.away_since.is_none();
+        let is_listening = self.is_phone_here();
         let can_clear = self
             .all(Direction::FromPhone)
             .any(|transfer| transfer.is_over());

@@ -1,7 +1,8 @@
 //! Things copied on one device, to paste on the other.
 //!
-//! What the phone sends shows up here, and goes onto this computer's clipboard with "Copy". What's
-//! copied on this computer is sent while "Send what I copy" is on. The connection itself belongs
+//! While "Sync the clipboard" is on, what's copied on this computer is sent to the phone, and what
+//! the phone sends goes straight onto this computer's clipboard. Everything is listed here, and
+//! "Copy" puts an older one back on the clipboard. The connection itself belongs
 //! to the Files screen, so this one only says what it wants sent: see `ClipCopied`.
 
 mod empty;
@@ -77,6 +78,28 @@ impl ClipboardScreen {
         cx.notify();
     }
 
+    /// The phone copied this. It's listed, and while syncing is on it also goes straight onto this
+    /// computer's clipboard, ready to paste, as the phone does with what's copied here.
+    pub fn arrived(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(watch) = &mut self.watch {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            // Or it would go straight back to the phone.
+            watch.wrote(&text);
+        }
+        self.add(text, Direction::FromPhone, cx);
+    }
+
+    /// The last thing that was copied here and sent, while sending is on. The phone gets it again
+    /// when it comes back, in case it was away when it was copied.
+    pub fn last_copied(&self) -> Option<String> {
+        self.watch.as_ref()?;
+        let sent = self
+            .clips
+            .iter()
+            .find(|clip| clip.direction == Direction::ToPhone);
+        sent.map(|clip| clip.text.clone())
+    }
+
     /// Starts or stops sending what's copied on this computer.
     fn send_what_i_copy(&mut self, on: bool, cx: &mut Context<Self>) {
         self.watch = on.then(|| Watch::start(cx));
@@ -115,7 +138,7 @@ impl ClipboardScreen {
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         pane_header("Clipboard")
-            .child(switch("Send what I copy", self.watch.is_some()).on_click(
+            .child(switch("Sync the clipboard", self.watch.is_some()).on_click(
                 cx.listener(|this, _, _, cx| this.send_what_i_copy(this.watch.is_none(), cx)),
             ))
             .when(!self.clips.is_empty(), |header| {

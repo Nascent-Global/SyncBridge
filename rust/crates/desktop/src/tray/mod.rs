@@ -15,6 +15,18 @@ use futures_channel::mpsc::UnboundedSender;
 /// Where the icon reports what happened to it. Linux does that from another thread.
 pub type Choices = UnboundedSender<Choice>;
 
+/// Where the icon is on its screen, in points from that screen's top left corner. The bubble
+/// about a file hangs under it. Only macOS says where it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IconPlace {
+    /// Which screen it's on, by the system's number for it.
+    pub screen: u32,
+    /// The middle of the icon, from the left.
+    pub middle: f32,
+    /// Where the icon ends, from the top.
+    pub bottom: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Open,

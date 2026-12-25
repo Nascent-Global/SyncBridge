@@ -6,6 +6,7 @@
 mod item;
 mod receive;
 mod send;
+mod small;
 mod surroundings;
 mod transfers;
 
@@ -24,6 +25,9 @@ use syncbridge_core::{Direction, Status, Transfer};
 use crate::theme;
 use crate::ui::Spring;
 use surroundings::Surroundings;
+
+pub use item::{file_art, how_much};
+pub use send::waiting_text;
 
 /// How far the edge leans to each side of its middle.
 const LEAN: f32 = 34.;
@@ -233,19 +237,19 @@ impl FilesScreen {
     }
 
     /// The first file that's on its way here, also while it waits for a yes.
-    fn arriving(&self) -> Option<&Transfer> {
+    pub fn arriving(&self) -> Option<&Transfer> {
         let id = self.arriving.first()?.id;
         self.transfers.iter().find(|transfer| transfer.id == id)
     }
 
     /// The file that waits for a yes. If there are more, the oldest goes first.
-    fn offer(&self) -> Option<&Transfer> {
+    pub fn offer(&self) -> Option<&Transfer> {
         self.all(Direction::FromPhone)
             .filter(|transfer| transfer.status == Status::Asking)
             .last()
     }
 
-    fn phone_name(&self) -> String {
+    pub fn phone_name(&self) -> String {
         let phone = self.phone.as_ref();
         phone.map_or("Your phone".into(), |phone| phone.name.clone())
     }

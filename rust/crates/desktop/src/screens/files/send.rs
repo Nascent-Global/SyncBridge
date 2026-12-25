@@ -299,7 +299,7 @@ pub(super) fn clear_link(id: &'static str, color: Hsla) -> gpui::Stateful<Div> {
 }
 
 /// What a file that isn't moving yet is waiting for.
-pub(super) fn waiting_text(transfer: &Transfer) -> Option<&'static str> {
+pub fn waiting_text(transfer: &Transfer) -> Option<&'static str> {
     match (&transfer.status, transfer.direction) {
         (Status::Waiting, _) => Some("Up next"),
         (Status::Asking, Direction::ToPhone) => Some("Say yes on your phone"),

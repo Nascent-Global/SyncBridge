@@ -156,7 +156,7 @@ fn detail(transfer: &Transfer) -> String {
 }
 
 /// Its size, and for a folder also how many files are in it: "12 files, 80 MB".
-pub(super) fn how_much(transfer: &Transfer) -> String {
+pub fn how_much(transfer: &Transfer) -> String {
     let size = format::size(transfer.size);
     match transfer.files {
         Some(1) => format!("1 file, {size}"),
@@ -166,7 +166,7 @@ pub(super) fn how_much(transfer: &Transfer) -> String {
 }
 
 /// The drawing that fits a folder, or a file's name.
-pub(super) fn file_art(transfer: &Transfer) -> &'static str {
+pub fn file_art(transfer: &Transfer) -> &'static str {
     if transfer.files.is_some() {
         return "folder";
     }

@@ -1,10 +1,14 @@
 mod app;
 mod assets;
 mod background;
+mod outside;
 #[cfg(debug_assertions)]
 mod pretend;
 mod screens;
+mod settings;
 mod sidebar;
+mod small;
+mod startup;
 mod theme;
 mod tray;
 mod ui;
@@ -12,11 +16,33 @@ mod ui;
 use assets::Assets;
 
 fn main() {
+    let (handed, arrivals) = outside::channel();
+    // A file manager's "Open With" names the files when it starts the app.
+    let named = outside::from_arguments(std::env::args_os().skip(1));
+    if !named.is_empty() {
+        let _ = handed.unbounded_send(named);
+    }
+    // The system adds this when it starts the app by itself.
+    let quietly = std::env::args_os().any(|argument| argument == startup::QUIETLY);
+
     let app = gpui_platform::application().with_assets(Assets);
+    // Out of the Dock from the very start, or the icon would show up there for a moment. GPUI
+    // calls an app without one headless, but on a Mac it can still open windows.
+    #[cfg(target_os = "macos")]
+    let app = if settings::Settings::load().show_in_dock {
+        app
+    } else {
+        app.with_windowing(gpui::WindowingRequest::Headless)
+    };
     // Clicking the Dock icon.
     app.on_reopen(background::open_window);
-    app.run(|cx| {
-        background::start(cx);
-        background::open_window(cx);
+    // "Open With" in the Finder, files dropped on the Dock icon, and the Share menu.
+    let opened = handed.clone();
+    app.on_open_urls(move |urls| {
+        let files = outside::from_urls(&urls);
+        if !files.is_empty() {
+            let _ = opened.unbounded_send(files);
+        }
     });
+    app.run(move |cx| background::start(cx, handed, arrivals, quietly));
 }

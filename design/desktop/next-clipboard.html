@@ -1,0 +1,24 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Clipboard</title><link rel="stylesheet" href="shared.css"><link rel="stylesheet" href="shell.css"><body class="light wide">
+<div class="phone"></div><div class="abs colbar"><div><b>Maya’s phone</b><span>Google Pixel 9</span></div></div>
+<div class="abs dev n">Maya’s phone<i data-i="chev"></i></div><div class="abs dev m">Google Pixel 9</div>
+<div class="abs st"><span class="w"><i data-i="wifi"></i>Connected</span><span><i data-i="battery"></i>82%</span></div>
+<div class="abs nav"><div class="n1 "><i data-i="file"></i><em>Files</em><small></small></div><div class="n1 sel"><i data-i="clipboard"></i><em>Clipboard</em><small></small></div><div class="n1 "><i data-i="bell"></i><em>Notifications</em><small>3</small><span class="dot">3</span></div></div><div class="abs nav end"><div class="n1"><i data-i="gear"></i><em>Settings</em></div></div>
+<main class="pane"><style>
+.cards{flex:1;overflow:hidden;padding:14px 20px;display:flex;flex-direction:column;gap:8px}
+.card{border-radius:10px;padding:11px 12px 11px 14px;display:flex;align-items:center;gap:12px}
+.card.far{background:#F1EDFC}.card.here{background:#E2DAF8}
+.card b{display:block;font-weight:500;font-size:14px;line-height:1.35}
+.card small{display:block;font-size:12px;color:var(--t2);margin-top:2px}
+.card .do{width:32px;height:32px;border-radius:16px;background:#FFFFFFB0;display:flex;align-items:center;justify-content:center;color:var(--acc);flex:none}
+.note{padding:0 20px 14px;font-size:12px;color:var(--t2)}
+.tool{width:28px;height:28px;border-radius:7px;background:var(--ctl);display:flex;align-items:center;justify-content:center;color:var(--t2)}
+.sets{flex:1;padding:6px 24px;max-width:600px}
+.sets h3{font-size:12px;font-weight:600;color:var(--t2);margin:16px 0 2px}
+.sets .o{height:52px}
+.sets .b.out{background:none;border:1px solid var(--line);color:#B3261E}
+</style><div class="bar"><i data-i="panel"></i><h1>Clipboard</h1><div class="lab" style="margin-left:auto;margin-right:10px">Sync the clipboard<div class="sw on"><i></i></div></div><div class="tool"><svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M4 6h16M9 6V4h6v2M6.5 6l.8 13.5h9.4L17.5 6M10 10v6M14 10v6"/></svg></div></div><div class="cards">
+<div class="card far"><div class="grow"><b class="el">Rua da Bica 14, 2nd floor, 1200-054 Lisboa</b><small>From your phone, 15:58</small></div><div class="do"><svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></div></div>
+<div class="card here"><div class="grow"><b class="el">museu.example/visit</b><small>From this computer, 11:46</small></div><div class="do"><svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M20.5 3.5 3 9.6l7 3.4 3.4 7z"/><path d="M10 13l4.5-4.5"/></svg></div></div>
+<div class="card far"><div class="grow"><b class="el">Table for eight, Friday at 20:30</b><small>From your phone, 10:20</small></div><div class="do"><svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></div></div>
+<div class="card here"><div class="grow"><b class="el">Flight lands 15:55, terminal 1</b><small>From this computer, 09:12</small></div><div class="do"><svg class="ico" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M20.5 3.5 3 9.6l7 3.4 3.4 7z"/><path d="M10 13l4.5-4.5"/></svg></div></div>
+</div><div class="note">Copied text is forgotten after 3 hours, as on the phone.</div></main><script src="shared.js"></script></body></html>

@@ -16,7 +16,21 @@ impl SyncBridge {
             theme.frame_text
         };
 
+        // How many notifications came from the phone since someone last looked.
+        let unseen = match screen {
+            Screen::Notifications if !self.collapsed => self.notifications.read(cx).unseen(),
+            _ => 0,
+        };
         self.row(screen.icon(), screen.title(), color)
+            .when(unseen > 0, |row| {
+                row.child(div().flex_1()).child(
+                    div()
+                        .mr(px(12.))
+                        .text_size(px(12.))
+                        .text_color(theme.frame_text)
+                        .child(unseen.to_string()),
+                )
+            })
             // The highlight behind the selected one is drawn by the sidebar.
             .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
             .on_click(cx.listener(move |this, _, _, cx| this.open(screen, cx)))

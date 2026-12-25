@@ -8,7 +8,7 @@ use gpui::Context;
 use syncbridge_core::net::{Details, Device, Error, Link, LinkEvent, Save, Side};
 use syncbridge_core::{Direction, Status, folders};
 
-use super::{AlertArrived, ClipArrived, FileOffered, FilesScreen, Moving, PhoneSeen};
+use super::{AlertArrived, ClipArrived, FileOffered, FilesScreen, Moving, PhoneDetails, PhoneSeen};
 use crate::screens::connect::{drop_later, me};
 
 /// How often to look for news, while something moves and otherwise.
@@ -30,6 +30,11 @@ impl FilesScreen {
         if phone.is_some() {
             // What was meant for the last phone is none of this one's business.
             self.transfers.clear();
+        }
+        // Neither is trusting it blindly. When the app starts there was no phone before, and
+        // the choice stays as it was saved.
+        if self.phone.is_some() && self.takes_without_asking {
+            self.take_without_asking(false, cx);
         }
         self.phone = phone;
         self.start_link(cx);
@@ -179,6 +184,9 @@ impl FilesScreen {
                     Status::Asking,
                     None,
                 );
+                if self.takes_without_asking {
+                    self.answer(true, cx);
+                }
                 cx.emit(FileOffered);
             }
             LinkEvent::Progress {
@@ -195,8 +203,7 @@ impl FilesScreen {
             LinkEvent::Clip { text } => cx.emit(ClipArrived(text)),
             // Whether it arrived isn't shown. If it didn't, the phone is away, and that is shown.
             LinkEvent::ClipSent { .. } | LinkEvent::ClipFailed { .. } => {}
-            // Only a computer says this, and the phone isn't one.
-            LinkEvent::Details { .. } => {}
+            LinkEvent::Details { details } => cx.emit(PhoneDetails(details)),
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
             LinkEvent::Saved { id, path } => {
                 if let Some(id) = self.end(id, finished(), cx)

@@ -19,9 +19,10 @@ use gpui::{
     Bounds, Context, Corners, EventEmitter, PathBuilder, PathPromptOptions, Pixels, Task, Window,
     canvas, div, fill, point, prelude::*, px, size,
 };
-use syncbridge_core::net::{Alert, Device, FolderToSend, Link};
+use syncbridge_core::net::{Alert, Details, Device, FolderToSend, Link};
 use syncbridge_core::{Direction, Status, Transfer};
 
+use crate::settings::Settings;
 use crate::theme;
 use crate::ui::Spring;
 use surroundings::Surroundings;
@@ -42,6 +43,9 @@ pub struct ClipArrived(pub String);
 /// A notification showed up on the phone.
 pub struct AlertArrived(pub Alert);
 
+/// The phone said this about itself, like how full its battery is.
+pub struct PhoneDetails(pub Details);
+
 /// The phone is connected at this address, or it has been away for a while.
 pub struct PhoneSeen(pub Option<IpAddr>);
 
@@ -53,6 +57,9 @@ pub struct FilesScreen {
 
     /// The connection to the phone. It's there as long as one is paired, also without a window.
     link: Option<Link>,
+    /// Whether what the phone sends is taken without a question. It belongs to the phone it was
+    /// switched on for.
+    takes_without_asking: bool,
     /// Since when the phone hasn't been connected. `None` while it is.
     away_since: Option<Instant>,
     /// Away for long enough to say so.
@@ -94,6 +101,7 @@ impl EventEmitter<FileOffered> for FilesScreen {}
 impl EventEmitter<PhoneSeen> for FilesScreen {}
 impl EventEmitter<ClipArrived> for FilesScreen {}
 impl EventEmitter<AlertArrived> for FilesScreen {}
+impl EventEmitter<PhoneDetails> for FilesScreen {}
 
 impl FilesScreen {
     pub fn new() -> Self {
@@ -102,6 +110,7 @@ impl FilesScreen {
             next_id: 0,
             phone: None,
             link: None,
+            takes_without_asking: Settings::load().take_without_asking,
             away_since: None,
             is_away: false,
             surroundings: Surroundings::now(),
@@ -251,6 +260,20 @@ impl FilesScreen {
         self.all(Direction::FromPhone)
             .filter(|transfer| transfer.status == Status::Asking)
             .last()
+    }
+
+    pub fn takes_without_asking(&self) -> bool {
+        self.takes_without_asking
+    }
+
+    /// The switch in Settings was clicked. It's remembered for the next time the app starts.
+    pub fn take_without_asking(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.takes_without_asking = on;
+        let mut settings = Settings::load();
+        settings.take_without_asking = on;
+        // If it can't be saved it still changes for now.
+        let _ = settings.save();
+        cx.notify();
     }
 
     pub fn phone_name(&self) -> String {

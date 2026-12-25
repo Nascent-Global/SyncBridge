@@ -1,22 +1,50 @@
-//! A few choices about how SyncBridge lives on this computer.
+//! The choices about how SyncBridge lives on this computer and with the phone, in groups.
 //!
-//! "Open when the computer starts" isn't kept anywhere: the system's own entry for it is what
-//! counts (`startup.rs`). The Dock isn't a choice: the icon is there while the window is open.
+//! Most of them belong to another screen, which also keeps them: the clipboard switch to
+//! Clipboard, the notifications switch to Notifications, taking files without asking to Files.
+//! They're gathered here so there's one place to look. "Open when the computer starts" isn't
+//! kept anywhere: the system's own entry for it is what counts (`startup.rs`). The Dock isn't a
+//! choice: the icon is there while the window is open.
 
-use gpui::{Context, Div, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+};
+use syncbridge_core::{folders, user};
 
-use super::pane_header;
-use crate::ui::toggle;
+use super::{ClipboardScreen, FilesScreen, NotificationsScreen, pane_header};
+use crate::ui::{button, toggle};
 use crate::{startup, theme};
 
+/// Someone wants to disconnect the phone. The app asks whether they're sure.
+pub struct AskToDisconnect;
+
 pub struct SettingsScreen {
+    clipboard: Entity<ClipboardScreen>,
+    notifications: Entity<NotificationsScreen>,
+    files: Entity<FilesScreen>,
     /// Why the last choice couldn't be kept, if it couldn't.
     problem: Option<String>,
 }
 
+impl EventEmitter<AskToDisconnect> for SettingsScreen {}
+
 impl SettingsScreen {
-    pub fn new() -> Self {
-        Self { problem: None }
+    pub fn new(
+        clipboard: Entity<ClipboardScreen>,
+        notifications: Entity<NotificationsScreen>,
+        files: Entity<FilesScreen>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Their switches can also be flipped on their own screens.
+        cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
+        cx.observe(&notifications, |_, _, cx| cx.notify()).detach();
+        cx.observe(&files, |_, _, cx| cx.notify()).detach();
+        Self {
+            clipboard,
+            notifications,
+            files,
+            problem: None,
+        }
     }
 
     fn open_at_start(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -35,6 +63,12 @@ impl Render for SettingsScreen {
         } else {
             "Open when the computer starts"
         };
+        let syncs = self.clipboard.read(cx).is_syncing();
+        let shows = self.notifications.read(cx).shows();
+        let takes = self.files.read(cx).takes_without_asking();
+        let phone = self.files.read(cx).phone_name();
+        let folder = folders::received().ok();
+        let version = concat!("SyncBridge ", env!("CARGO_PKG_VERSION"));
 
         div()
             .size_full()
@@ -46,10 +80,11 @@ impl Render for SettingsScreen {
                     .id("choices")
                     .flex_1()
                     .min_h_0()
-                    .max_w(px(560.))
+                    .max_w(px(600.))
                     .px(px(24.))
-                    .py(px(8.))
+                    .pb(px(16.))
                     .overflow_y_scroll()
+                    .child(group("This computer"))
                     .child(
                         choice(
                             at_start_title,
@@ -58,6 +93,67 @@ impl Render for SettingsScreen {
                         )
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.open_at_start(!at_start, cx)),
+                        ),
+                    )
+                    .child(group(format!("With {phone}")))
+                    .child(
+                        choice(
+                            "Sync the clipboard",
+                            "What you copy here goes to the phone, and back",
+                            syncs,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.clipboard
+                                .update(cx, |clipboard, cx| clipboard.sync(!syncs, cx));
+                        })),
+                    )
+                    .child(
+                        choice(
+                            "Show the phone’s notifications",
+                            "As notifications of this computer",
+                            shows,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.notifications
+                                .update(cx, |notifications, cx| notifications.show(!shows, cx));
+                        })),
+                    )
+                    .child(
+                        choice(
+                            "Take files without asking",
+                            format!("Only from {phone}"),
+                            takes,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.files
+                                .update(cx, |files, cx| files.take_without_asking(!takes, cx));
+                        })),
+                    )
+                    .child(group("Files"))
+                    .children(folder.map(|folder| {
+                        line(format!("Saved in {}", short(&folder)), None).child(
+                            button("Show").on_click(cx.listener(move |_, _, _, cx| {
+                                // It's only made when the first file arrives.
+                                let _ = std::fs::create_dir_all(&folder);
+                                cx.reveal_path(&folder);
+                            })),
+                        )
+                    }))
+                    .child(group("About"))
+                    .child(
+                        line(
+                            version,
+                            Some(
+                                format!("This computer shows as {}", user::computer_name()).into(),
+                            ),
+                        )
+                        .child(
+                            button("Disconnect")
+                                .bg(theme.pane)
+                                .border_1()
+                                .border_color(theme.line)
+                                .text_color(rgb(0xB3261E))
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(AskToDisconnect))),
                         ),
                     )
                     .children(self.problem.clone().map(|problem| {
@@ -71,32 +167,67 @@ impl Render for SettingsScreen {
     }
 }
 
-/// One choice: what it is, a line about it, and its switch. Clicking anywhere on it works.
-fn choice(title: &'static str, detail: &'static str, on: bool) -> Stateful<Div> {
+/// The last two parts of where files are saved, like "Downloads/SyncBridge".
+fn short(folder: &std::path::Path) -> String {
+    let mut parts: Vec<_> = folder.iter().rev().take(2).collect();
+    parts.reverse();
+    let parts: Vec<_> = parts.iter().map(|part| part.to_string_lossy()).collect();
+    parts.join("/")
+}
+
+/// The name of a group of choices, above them.
+fn group(name: impl Into<SharedString>) -> Div {
+    div()
+        .mt(px(16.))
+        .mb(px(2.))
+        .text_size(px(12.))
+        .text_color(theme::light().muted)
+        .child(name.into())
+}
+
+/// One row: what it is and maybe a line about it. What it ends in is added as a child.
+fn line(title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
     let theme = theme::light();
 
     div()
-        .id(title)
-        .h(px(64.))
+        .h(px(52.))
         .flex()
         .items_center()
         .gap(px(16.))
         .border_b_1()
         .border_color(theme.line)
-        .cursor_pointer()
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .line_height(px(19.))
-                .child(div().truncate().text_size(px(14.)).child(title))
-                .child(
+                .line_height(px(18.))
+                .child(div().truncate().child(title.into()))
+                .children(detail.map(|detail| {
                     div()
                         .truncate()
                         .text_size(px(12.))
                         .text_color(theme.muted)
-                        .child(detail),
-                ),
+                        .child(detail)
+                })),
         )
+}
+
+/// A row that ends in a switch. Clicking anywhere on it works.
+fn choice(title: &'static str, detail: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    line(title, Some(detail.into()))
+        .id(title)
+        .cursor_pointer()
         .child(toggle(on))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortens_the_folder() {
+        let folder = std::path::Path::new("/Users/zoe/Downloads/SyncBridge");
+        assert_eq!(short(folder), "Downloads/SyncBridge");
+        assert_eq!(short(std::path::Path::new("SyncBridge")), "SyncBridge");
+    }
 }

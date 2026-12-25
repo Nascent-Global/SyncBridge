@@ -6,7 +6,10 @@ use crate::theme;
 use crate::ui::{between, card_to_phone, vertical_label};
 
 /// The same in both states, so what follows doesn't move when the sidebar collapses.
-pub(super) const HEIGHT: f32 = 278.;
+pub(super) const HEIGHT: f32 = 298.;
+
+/// The line under the name. It keeps its height when there's nothing to say, so nothing jumps.
+const STATE: f32 = 16.;
 
 /// How visible the phone still is while it's away.
 const DIMMED: f32 = 0.4;
@@ -63,6 +66,24 @@ impl SyncBridge {
             )
             .child(
                 div()
+                    .mt(px(4.))
+                    .h(px(STATE))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme.frame_text)
+                    .children(self.phone_battery.map(|(percent, _)| battery(percent)))
+                    .children(self.phone_battery.map(|(percent, is_charging)| {
+                        if is_charging {
+                            format!("{percent}%, charging")
+                        } else {
+                            format!("{percent}%")
+                        }
+                    })),
+            )
+            .child(
+                div()
                     .id("disconnect")
                     .mt(px(8.))
                     .h(px(24.))
@@ -78,4 +99,26 @@ impl SyncBridge {
                     .on_click(cx.listener(|this, _, _, cx| this.ask_to_disconnect(true, cx))),
             )
     }
+}
+
+/// A small battery, filled as far as the phone's is.
+fn battery(percent: u8) -> impl IntoElement {
+    let theme = theme::light();
+    const INSIDE: f32 = 14.;
+
+    div()
+        .flex_none()
+        .w(px(INSIDE + 4.))
+        .h(px(10.))
+        .p(px(1.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(theme.frame_text)
+        .child(
+            div()
+                .h_full()
+                .w(px(INSIDE * f32::from(percent.min(100)) / 100.))
+                .rounded(px(1.))
+                .bg(theme.frame_text),
+        )
 }

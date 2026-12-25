@@ -21,7 +21,7 @@ pub fn show(alert: &Alert, cx: &App) {
 
 /// The headline and what's under it. The app comes first, because the notification itself says
 /// it's from SyncBridge. Many apps use their own name as the title, and that isn't said twice.
-fn words(alert: &Alert) -> (String, String) {
+pub fn words(alert: &Alert) -> (String, String) {
     let title = if alert.title.is_empty() || alert.title == alert.app {
         alert.app.clone()
     } else {

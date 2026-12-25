@@ -10,12 +10,19 @@ pub struct Settings {
     /// Whether what's copied here goes to the phone, and what the phone sends lands on this
     /// computer's clipboard.
     pub sync_clipboard: bool,
+    /// Whether the phone's notifications are shown on this computer.
+    pub show_alerts: bool,
+    /// Whether files from the phone are taken without a question. It belongs to the phone it was
+    /// switched on for, and is off again after disconnecting.
+    pub take_without_asking: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             sync_clipboard: true,
+            show_alerts: true,
+            take_without_asking: false,
         }
     }
 }
@@ -55,6 +62,10 @@ impl Settings {
             match line.trim().split_once(' ') {
                 Some(("sync-clipboard", "yes")) => settings.sync_clipboard = true,
                 Some(("sync-clipboard", "no")) => settings.sync_clipboard = false,
+                Some(("show-alerts", "yes")) => settings.show_alerts = true,
+                Some(("show-alerts", "no")) => settings.show_alerts = false,
+                Some(("take-without-asking", "yes")) => settings.take_without_asking = true,
+                Some(("take-without-asking", "no")) => settings.take_without_asking = false,
                 _ => {}
             }
         }
@@ -62,8 +73,13 @@ impl Settings {
     }
 
     fn write(&self) -> String {
-        let answer = if self.sync_clipboard { "yes" } else { "no" };
-        format!("sync-clipboard {answer}\n")
+        let answer = |on: bool| if on { "yes" } else { "no" };
+        format!(
+            "sync-clipboard {}\nshow-alerts {}\ntake-without-asking {}\n",
+            answer(self.sync_clipboard),
+            answer(self.show_alerts),
+            answer(self.take_without_asking),
+        )
     }
 }
 
@@ -87,6 +103,8 @@ mod tests {
 
         let off = Settings {
             sync_clipboard: false,
+            show_alerts: false,
+            take_without_asking: true,
         };
         off.save_to(&file).unwrap();
         assert_eq!(Settings::load_from(&file), off);

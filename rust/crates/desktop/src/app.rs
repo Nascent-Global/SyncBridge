@@ -7,14 +7,15 @@ use gpui::{
 };
 use syncbridge_core::{Direction, Phone, user};
 
+use crate::about;
 use crate::screens::{
-    AlertArrived, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipboardScreen,
-    ConnectScreen, FilesScreen, PhoneChanged, PhoneSeen, Screen, SettingsScreen,
+    AlertArrived, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
+    ClipboardScreen, ConnectScreen, FilesScreen, NotificationsScreen, PhoneChanged, PhoneDetails,
+    PhoneSeen, Screen, SettingsScreen,
 };
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED};
 use crate::ui::{Motion, Spring, between, button, card_to_phone, during, primary_button};
-use crate::{about, alerts};
 
 // Nothing triggers this for now: the button and the shortcuts are gone, but collapsing still works.
 actions!(syncbridge, [ToggleSidebar]);
@@ -44,7 +45,11 @@ pub struct SyncBridge {
     pub connect: Entity<ConnectScreen>,
     pub files: Entity<FilesScreen>,
     pub clipboard: Entity<ClipboardScreen>,
+    pub notifications: Entity<NotificationsScreen>,
     pub settings: Entity<SettingsScreen>,
+    /// How full the phone's battery is, from 0 to 100, and whether it's charging. `None` until
+    /// the phone says, and while it's away.
+    pub phone_battery: Option<(u8, bool)>,
     /// The big window, while it's open.
     window: Option<AnyWindowHandle>,
     /// The connected phone. Without one, there's only the screen to connect it.
@@ -89,8 +94,26 @@ impl SyncBridge {
                 .update(cx, |clips, cx| clips.arrived(text, cx));
         })
         .detach();
-        cx.subscribe(&files, |_, _, arrived: &AlertArrived, cx| {
-            alerts::show(&arrived.0, cx)
+        let notifications = cx.new(|_| NotificationsScreen::new(first_name));
+        cx.subscribe(&files, |this, _, arrived: &AlertArrived, cx| {
+            let alert = arrived.0.clone();
+            let is_looking = this.window.is_some() && this.screen == Screen::Notifications;
+            this.notifications
+                .update(cx, |list, cx| list.arrived(alert, is_looking, cx));
+        })
+        .detach();
+        // The number beside its name in the sidebar.
+        cx.observe(&notifications, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&files, |this, _, details: &PhoneDetails, cx| {
+            this.phone_battery = details.0.battery;
+            cx.notify();
+        })
+        .detach();
+        let settings = cx.new(|cx| {
+            SettingsScreen::new(clipboard.clone(), notifications.clone(), files.clone(), cx)
+        });
+        cx.subscribe(&settings, |this, _, _: &AskToDisconnect, cx| {
+            this.ask_to_disconnect(true, cx)
         })
         .detach();
         cx.subscribe(&clipboard, |this, _, copied: &ClipCopied, cx| {
@@ -110,7 +133,9 @@ impl SyncBridge {
             connect,
             files,
             clipboard,
-            settings: cx.new(|_| SettingsScreen::new()),
+            notifications,
+            settings,
+            phone_battery: None,
             window: None,
             phone: None,
             last_phone: None,
@@ -133,6 +158,9 @@ impl SyncBridge {
 
     pub fn window_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window = Some(window.window_handle());
+        if self.screen == Screen::Notifications {
+            self.notifications.update(cx, |list, cx| list.seen(cx));
+        }
         self.focus.focus(window, cx);
         self.connect.update(cx, |connect, cx| connect.start(cx));
         cx.notify();
@@ -181,6 +209,9 @@ impl SyncBridge {
             self.switched.jump(false);
             self.switched.set(true);
         }
+        if screen == Screen::Notifications && self.window.is_some() {
+            self.notifications.update(cx, |list, cx| list.seen(cx));
+        }
         cx.notify();
     }
 
@@ -214,6 +245,10 @@ impl SyncBridge {
             self.tell_about_this_computer(cx);
         }
         self.is_away = seen.0.is_none();
+        if self.is_away {
+            // It may be flat by the time it's back.
+            self.phone_battery = None;
+        }
         self.away.set(self.is_away);
         cx.emit(PhoneStatus);
         cx.notify();

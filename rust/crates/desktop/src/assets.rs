@@ -27,6 +27,9 @@ files![
     "icons/plus.svg",
     "icons/up.svg",
     "icons/down.svg",
+    "icons/copy.svg",
+    "icons/send.svg",
+    "icons/trash.svg",
     // From Phosphor Icons, see assets/art/LICENSE.
     "art/device-mobile.svg",
     "art/file-text.svg",

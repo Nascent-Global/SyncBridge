@@ -22,6 +22,9 @@ pub struct Theme {
     pub ink: Hsla,
     /// Over everything, behind a question.
     pub shade: Hsla,
+    /// A card for something that came from the phone, and one for something from this computer.
+    pub from_phone: Hsla,
+    pub from_here: Hsla,
 }
 
 pub fn light() -> Theme {
@@ -42,5 +45,7 @@ pub fn light() -> Theme {
         device: rgb(0x6242D6).into(),
         ink: rgb(0x1D1833).into(),
         shade: rgba(0x1A103A59).into(),
+        from_phone: rgb(0xF1EDFC).into(),
+        from_here: rgb(0xE2DAF8).into(),
     }
 }

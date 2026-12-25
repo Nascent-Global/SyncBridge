@@ -3,6 +3,7 @@
 mod clipboard;
 pub(crate) mod connect;
 mod files;
+mod notifications;
 mod settings;
 
 use gpui::{AnyElement, Div, div, prelude::*, px};
@@ -14,29 +15,23 @@ use crate::ui::{between, during, window_drag_area};
 pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, PhoneChanged};
 pub use files::{
-    AlertArrived, ClipArrived, FileOffered, FilesScreen, PhoneSeen, file_art, how_much,
-    waiting_text,
+    AlertArrived, ClipArrived, FileOffered, FilesScreen, PhoneDetails, PhoneSeen, file_art,
+    how_much, waiting_text,
 };
-pub use settings::SettingsScreen;
+pub use notifications::NotificationsScreen;
+pub use settings::{AskToDisconnect, SettingsScreen};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
     Files,
     Clipboard,
     Notifications,
-    Trackpad,
-    Slides,
     Settings,
 }
 
 impl Screen {
-    pub const FEATURES: [Screen; 5] = [
-        Screen::Files,
-        Screen::Clipboard,
-        Screen::Notifications,
-        Screen::Trackpad,
-        Screen::Slides,
-    ];
+    /// Trackpad and Slides come back here once they do something.
+    pub const FEATURES: [Screen; 3] = [Screen::Files, Screen::Clipboard, Screen::Notifications];
 
     /// Where it is in the sidebar, from the top.
     pub fn position(self) -> usize {
@@ -50,8 +45,6 @@ impl Screen {
             Screen::Files => "Files",
             Screen::Clipboard => "Clipboard",
             Screen::Notifications => "Notifications",
-            Screen::Trackpad => "Trackpad",
-            Screen::Slides => "Slides",
             Screen::Settings => "Settings",
         }
     }
@@ -62,8 +55,6 @@ impl Screen {
             Screen::Files => "files",
             Screen::Clipboard => "clipboard",
             Screen::Notifications => "notifications",
-            Screen::Trackpad => "trackpad",
-            Screen::Slides => "slides",
             Screen::Settings => "settings",
         }
     }
@@ -108,8 +99,8 @@ impl SyncBridge {
         match screen {
             Screen::Files => self.files.clone().into_any_element(),
             Screen::Clipboard => self.clipboard.clone().into_any_element(),
+            Screen::Notifications => self.notifications.clone().into_any_element(),
             Screen::Settings => self.settings.clone().into_any_element(),
-            other => coming_soon(other).into_any_element(),
         }
     }
 }
@@ -126,13 +117,4 @@ pub fn pane_header(title: &'static str) -> Div {
         .border_b_1()
         .border_color(theme::light().line)
         .child(div().flex_1().text_size(px(14.)).child(title))
-}
-
-fn coming_soon(screen: Screen) -> impl IntoElement {
-    div().child(pane_header(screen.title())).child(
-        div()
-            .p(px(16.))
-            .text_color(theme::light().muted)
-            .child(format!("{} goes here", screen.title())),
-    )
 }

@@ -158,9 +158,12 @@ fn file_offered(cx: &mut App) {
     if is_in_front && app.read(cx).screen == Screen::Files {
         return;
     }
+    // Taken without asking, there's no question that needs somewhere to be asked.
+    let is_asking = app.read(cx).files.read(cx).offer().is_some();
     match icon {
         Some(icon) => bubble.update(cx, |bubble, cx| bubble.show(icon, cx)),
-        None => ask_in_window(cx),
+        None if is_asking => ask_in_window(cx),
+        None => {}
     }
 }
 

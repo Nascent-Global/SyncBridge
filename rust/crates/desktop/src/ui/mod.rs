@@ -10,7 +10,7 @@ mod qr;
 mod switch;
 mod vertical_label;
 
-pub use button::{button, primary_button};
+pub use button::{button, icon_button, primary_button};
 pub use drag_area::window_drag_area;
 pub use drawings::{card_to_phone, laptop_drawing, phone_drawing};
 pub use icon::{artwork, icon};

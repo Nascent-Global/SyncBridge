@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.compose.runtime.snapshotFlow
 import com.nascent.syncbridge.SyncBridgeApp
@@ -28,6 +29,9 @@ class LinkService : Service() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private lateinit var notices: Notices
   private lateinit var awake: PowerManager.WakeLock
+
+  /** The offers that the pop-up was already opened for. */
+  private var asked = emptySet<Long>()
 
   override fun onCreate() {
     super.onCreate()
@@ -62,6 +66,10 @@ class LinkService : Service() {
         .collect { (now, isBusy) ->
           startForeground(Notices.LINK_ID, notices.link(now), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
           notices.offers(now)
+          // If it was allowed, the question also comes up by itself, over whatever is open.
+          val unasked = now.offers.map { it.id }.filter { it !in asked }
+          if (unasked.isNotEmpty() && Settings.canDrawOverlays(this@LinkService)) OfferActivity.show(this@LinkService)
+          asked = now.offers.map { it.id }.toSet()
           notices.clip(now)
           notices.saved(now)
           // Let go after an hour whatever happens, so a mistake here can never drain the battery.

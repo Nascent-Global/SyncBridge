@@ -57,6 +57,7 @@ import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.remote.RemoteScreen
 import com.nascent.syncbridge.settings.DisconnectQuestion
+import com.nascent.syncbridge.settings.KeepRunningPage
 import com.nascent.syncbridge.settings.SettingsPage
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.Motion
@@ -84,9 +85,6 @@ enum class Tab(@param:StringRes val title: Int, val isFinished: Boolean, icon: L
 /** Shorter interruptions than this aren't worth mentioning. */
 private const val BLINK = 2000L
 
-/** How long after sharing something the app still opens the right tab for it, in nanoseconds. */
-private const val SHARE_IS_FRESH = 5_000_000_000L
-
 /**
  * The app once there's a computer: one screen per tab, and a bar at the bottom that is always
  * there and always the same. Connecting, before that, is `Stage`.
@@ -94,13 +92,10 @@ private const val SHARE_IS_FRESH = 5_000_000_000L
 @Composable
 fun Shell(
   bridge: Bridge,
-  /** When something was last shared into the app from another one, or 0, and what shows it. */
-  sharedAt: Long,
-  sharedTo: Feature,
   theme: ThemeChoice,
   onTheme: (ThemeChoice) -> Unit,
-  /** Closes the app, back to where the sharing started. */
-  onLeave: () -> Unit,
+  /** Opens Android's own page about this app. */
+  onOpenAppSettings: () -> Unit,
   onDark: (Boolean) -> Unit,
 ) {
   val look = LocalLook.current
@@ -108,23 +103,13 @@ fun Shell(
   var tab by rememberSaveable { mutableStateOf(Tab.Home) }
   var inSettings by rememberSaveable { mutableStateOf(false) }
   var isLeaving by rememberSaveable { mutableStateOf(false) }
-  var fromShare by rememberSaveable { mutableStateOf(false) }
-  var seenShare by rememberSaveable { mutableLongStateOf(0) }
+  var inKeepRunning by rememberSaveable { mutableStateOf(false) }
 
   val reach by produceState(bridge.reach, bridge.reach) {
     if (bridge.reach == Reach.Reconnecting) delay(BLINK)
     value = bridge.reach
   }
 
-  // What's shared skips Home: it shows up where it belongs, on its way.
-  LaunchedEffect(sharedAt) {
-    if (sharedAt == seenShare) return@LaunchedEffect
-    seenShare = sharedAt
-    if (System.nanoTime() - sharedAt > SHARE_IS_FRESH) return@LaunchedEffect
-    inSettings = false
-    tab = if (sharedTo == Feature.Clipboard) Tab.Clipboard else Tab.Files
-    fromShare = true
-  }
   LaunchedEffect(bridge) {
     // You feel it when a file lands or fails, not when it had already done so.
     var before: Map<Long, Status>? = null
@@ -151,12 +136,14 @@ fun Shell(
   BackHandler(inSettings || isLeaving || tab != Tab.Home) {
     when {
       isLeaving -> isLeaving = false
+      inKeepRunning -> inKeepRunning = false
       inSettings -> inSettings = false
-      fromShare -> onLeave()
       else -> tab = Tab.Home
     }
   }
   // The clock and battery at the top turn white where the screen behind them is dark.
+  // Leaving Settings also leaves the page inside it.
+  LaunchedEffect(inSettings) { if (!inSettings) inKeepRunning = false }
   val isDarkOnTop = !inSettings && (tab == Tab.Remote || tab == Tab.Home && reach != Reach.Away)
   LaunchedEffect(isDarkOnTop, look.isDark) { onDark(isDarkOnTop || look.isDark) }
 
@@ -170,7 +157,11 @@ fun Shell(
       label = "tab",
     ) { now ->
       when (now) {
-        null -> SettingsPage(bridge, reach, theme, onTheme) { inSettings = false }
+        null -> if (inKeepRunning) {
+          KeepRunningPage(bridge, onOpenAppSettings) { inKeepRunning = false }
+        } else {
+          SettingsPage(bridge, reach, theme, onTheme, onKeepRunning = { inKeepRunning = true }) { inSettings = false }
+        }
         Tab.Home -> HomeTab(bridge, reach, open) { isLeaving = true }
         Tab.Files -> FilesList(bridge, reach, open)
         Tab.Clipboard -> ClipboardScreen(bridge, reach, open)
@@ -179,10 +170,7 @@ fun Shell(
       }
     }
     if (!inSettings) {
-      Bar(tab, isNight) {
-        fromShare = false
-        tab = it
-      }
+      Bar(tab, isNight) { tab = it }
     }
   }
 

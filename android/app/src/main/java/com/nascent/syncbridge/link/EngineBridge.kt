@@ -2,7 +2,9 @@ package com.nascent.syncbridge.link
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
@@ -513,12 +515,29 @@ class EngineBridge(private val context: Context) : Bridge {
 
   private fun belongTo(now: Computer?) {
     computer = now
+    nameSendingAfter(now)
     givingUp?.cancel()
     if (now == null) {
       if (multicast.isHeld) multicast.release()
     } else {
       multicast.acquire()
       waitForComputer()
+    }
+  }
+
+  /**
+   * The entry over selected text says "Send to Mac" when the computer is one, and "Send to
+   * computer" otherwise. Android only takes such names from the manifest, so there are two
+   * entries there, and this turns on the one that fits.
+   */
+  private fun nameSendingAfter(now: Computer?) {
+    val isMac = now?.isMac == true
+    for ((entry, isOn) in listOf("SendToMac" to isMac, "SendToComputer" to !isMac)) {
+      val state = if (isOn) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+      runCatching {
+        val name = ComponentName(context, "com.nascent.syncbridge.share.$entry")
+        context.packageManager.setComponentEnabledSetting(name, state, PackageManager.DONT_KILL_APP)
+      }
     }
   }
 

@@ -21,6 +21,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- For the question "Take it?" when the computer offers a file. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- To ask, once, not to be put to sleep with the phone. Only when the user asks for it. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Lets the question about a file pop up by itself. Only if the user turns it on. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Keeps the phone awake while a file is moving, and only then. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -64,8 +68,18 @@
 
                 <data android:scheme="syncbridge" />
             </intent-filter>
-            <!-- "Share" in other apps: what's shared goes straight to the computer. -->
-            <intent-filter android:label="@string/share_label">
+        </activity>
+
+        <!-- "Share" in other apps: what's shared goes straight to the computer, in a small sheet
+             over that app. SyncBridge itself doesn't open. -->
+        <activity
+            android:name=".share.SendActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/share_label"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Syncbridge.Sheet">
+            <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
 
@@ -74,6 +88,44 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- The entry in the little menu over selected text, next to Copy. There are two, so it
+             can say "Mac" when the computer is one. The app turns on the one that fits. -->
+        <activity-alias
+            android:name=".share.SendToMac"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/send_to_mac"
+            android:targetActivity=".share.SendActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".share.SendToComputer"
+            android:exported="true"
+            android:label="@string/send_to_computer"
+            android:targetActivity=".share.SendActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- The question about a file from the computer, in a small sheet over whatever is open. -->
+        <activity
+            android:name=".link.OfferActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Syncbridge.Sheet" />
 
         <!-- Keeps the connection to the computer while the app is closed. -->
         <service

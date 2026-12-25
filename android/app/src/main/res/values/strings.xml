@@ -154,6 +154,46 @@
     <string name="home_last_m">last here %1$d min ago</string>
     <string name="home_last_hm">last here %1$d h %2$d min ago</string>
     <string name="clip_sync">Sync the clipboard</string>
+    <!-- Sending from outside the app -->
+    <string name="send_to_mac">Send to Mac</string>
+    <string name="send_to_computer">Send to computer</string>
+    <plurals name="sheet_sending">
+        <item quantity="one">Sending %d file</item>
+        <item quantity="other">Sending %d files</item>
+    </plurals>
+    <plurals name="sheet_arrived">
+        <item quantity="one">It arrived</item>
+        <item quantity="other">All %d arrived</item>
+    </plurals>
+    <plurals name="sheet_more">
+        <item quantity="one">And %d more</item>
+        <item quantity="other">And %d more</item>
+    </plurals>
+    <string name="sheet_sending_text">Sending</string>
+    <string name="sheet_ready">Ready to paste there</string>
+    <string name="sheet_stop">Stop</string>
+    <string name="sheet_nothing_sent">Nothing was sent</string>
+    <string name="sheet_no_computer">No computer yet</string>
+    <string name="sheet_no_computer_detail">Open SyncBridge and connect to your computer first.</string>
+
+    <!-- Keeping the app running in the background -->
+    <string name="keep_running">Keep SyncBridge running</string>
+    <string name="keep_running_detail">So things arrive while the app is closed</string>
+    <string name="keep_running_why">So files and copied text from %1$s arrive while the app is closed. Some phones stop apps to save battery, and need telling.</string>
+    <string name="keep_allowed">Allowed</string>
+    <string name="keep_background">Run in the background</string>
+    <string name="keep_background_detail">Stays connected with a small notification</string>
+    <string name="keep_turn_on">Turn on</string>
+    <string name="keep_awake">Don’t put it to sleep</string>
+    <string name="keep_awake_detail">Android asks once. It costs a little battery.</string>
+    <string name="keep_allow">Allow</string>
+    <string name="keep_over">Ask over other apps</string>
+    <string name="keep_over_detail">A file’s question pops up with big buttons, instead of waiting in a notification.</string>
+    <string name="offer_wants">Wants to send you something</string>
+    <string name="keep_autostart">Let it start by itself</string>
+    <string name="keep_autostart_detail">On some phones this is called Autostart, in the phone’s own settings.</string>
+    <string name="keep_open">Open</string>
+
     <string name="setting_take">Take files without asking</string>
     <string name="setting_take_detail">Only from %1$s</string>
     <string name="setting_theme">Look</string>
@@ -167,7 +207,7 @@
     <string name="clip_send">Send to %1$s</string>
     <string name="clip_clear">Clear history</string>
     <string name="clip_empty">Nothing copied yet</string>
-    <string name="clip_empty_detail">Copy text on this phone and it waits here to go up. What you copy on %1$s arrives here once “Send what I copy” is on there.</string>
+    <string name="clip_empty_detail">Copy text on this phone and it waits here to go up. What you copy on %1$s arrives here once “Sync the clipboard” is on there.</string>
 
     <!-- Alerts. Only how it looks so far -->
     <string name="alerts_question">Who gets to ring on %1$s?</string>

@@ -86,7 +86,8 @@ class Notices(private val context: Context) {
         .setSmallIcon(R.drawable.ic_notice)
         .setContentTitle(offer.name)
         .setContentText(words)
-        .setContentIntent(openApp())
+        // A tap anywhere on it asks again in a small sheet, with buttons that are easier to hit.
+        .setContentIntent(OfferActivity.tap(context))
         .setCategory(Notification.CATEGORY_MESSAGE)
         .setAutoCancel(true)
         .addAction(action(R.string.no_thanks, Answer.to(context, id, accept = false)))

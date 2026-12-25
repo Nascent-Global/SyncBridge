@@ -1,5 +1,7 @@
 package com.nascent.syncbridge.ui.theme
 
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +48,20 @@ private val LightColorScheme = lightColorScheme(
   surfaceVariant = Mist,
   onSurfaceVariant = SlateDark
                                                )
+
+/** Where the chosen look is remembered, among the other settings. */
+const val THEME_SETTING = "theme"
+
+/** Whether the look that was chosen in Settings is the dark one. For screens that aren't inside the main one. */
+@Composable
+fun chosenIsDark(): Boolean {
+  val settings = LocalContext.current.getSharedPreferences("settings", Context.MODE_PRIVATE)
+  return when (ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }) {
+    ThemeChoice.System -> isSystemInDarkTheme()
+    ThemeChoice.Light -> false
+    ThemeChoice.Dark -> true
+  }
+}
 
 /** Light, dark, or whatever the phone is set to. */
 enum class ThemeChoice { System, Light, Dark }

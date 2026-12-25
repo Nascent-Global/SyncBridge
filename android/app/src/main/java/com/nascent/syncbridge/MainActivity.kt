@@ -27,18 +27,14 @@ import com.nascent.syncbridge.share.sharedFiles
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.share.sharedText
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
+import com.nascent.syncbridge.ui.theme.THEME_SETTING
 import com.nascent.syncbridge.ui.theme.ThemeChoice
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 private const val ASKED_TO_NOTIFY = "asked_to_notify"
-private const val THEME = "theme"
 
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
-
-  /** When something was last shared into the app, or 0, and which feature shows it. */
-  private var sharedAt by mutableLongStateOf(0)
-  private var sharedTo by mutableStateOf(Feature.Files)
 
   /** Chosen in Settings. It's remembered with the other settings. */
   private var theme by mutableStateOf(ThemeChoice.System)
@@ -54,11 +50,9 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     useCodeFrom(intent)
-    // Not again when Android rebuilds the screen: it hands over the same intent then.
-    if (savedInstanceState == null) sendWhatWasShared(intent)
     window.isNavigationBarContrastEnforced = false
     val settings = getSharedPreferences(SETTINGS, MODE_PRIVATE)
-    theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME, 0)) { ThemeChoice.System }
+    theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }
     setContent {
       val isDark = when (theme) {
         ThemeChoice.System -> isSystemInDarkTheme()
@@ -85,23 +79,22 @@ class MainActivity : ComponentActivity() {
             if (home) {
               Shell(
                 bridge,
-                sharedAt,
-                sharedTo,
                 theme,
                 onTheme = {
                   theme = it
-                  settings.edit().putInt(THEME, it.ordinal).apply()
+                  settings.edit().putInt(THEME_SETTING, it.ordinal).apply()
                 },
-                onLeave = ::finish,
+                onOpenAppSettings = ::openSettings,
                 onDark = setDark,
               )
             } else {
               Stage(
                 bridge,
                 access,
-                sharedAt,
-                sharedTo,
-                onLeave = ::finish,
+                // Sharing has its own small screen now, so nothing is ever shared into this one.
+                0L,
+                Feature.Files,
+                onLeave = {},
                 onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
                 onOpenSettings = ::openSettings,
                 onDark = setDark,
@@ -116,18 +109,6 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     useCodeFrom(intent)
-    sendWhatWasShared(intent)
-  }
-
-  /** "Share" in another app leads here. What was shared goes straight to the computer. */
-  private fun sendWhatWasShared(intent: Intent) {
-    val bridge = (application as SyncBridgeApp).bridge
-    val files = intent.sharedFiles(this)
-    // Text that isn't a file, like a link, goes up as something to paste.
-    val text = if (files.isEmpty()) intent.sharedText() ?: return else null
-    if (text == null) bridge.send(files) else bridge.sendClip(text)
-    sharedTo = if (text == null) Feature.Files else Feature.Clipboard
-    sharedAt = System.nanoTime()
   }
 
   private fun askToNotifyOnce() {

@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,7 +53,14 @@ import com.nascent.syncbridge.ui.theme.VioletDeep
 
 /** Everything about the computer this phone belongs to. Reached from the settings icon on any screen. */
 @Composable
-fun SettingsPage(bridge: Bridge, reach: Reach, theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit, onBack: () -> Unit) {
+fun SettingsPage(
+  bridge: Bridge,
+  reach: Reach,
+  theme: ThemeChoice,
+  onTheme: (ThemeChoice) -> Unit,
+  onKeepRunning: () -> Unit,
+  onBack: () -> Unit,
+) {
   val look = LocalLook.current
   val context = LocalContext.current
   val name = bridge.computer?.name.orEmpty()
@@ -93,6 +101,9 @@ fun SettingsPage(bridge: Bridge, reach: Reach, theme: ThemeChoice, onTheme: (The
         height = 76.dp,
         onClick = { bridge.takeWithoutAsking(!bridge.takesWithoutAsking) },
       ) { Toggle(bridge.takesWithoutAsking) }
+      Line(stringResource(R.string.keep_running), stringResource(R.string.keep_running_detail), height = 70.dp, onClick = onKeepRunning) {
+        Icon(Icons.Caret, null, Modifier.size(18.dp), look.text.copy(alpha = .6f))
+      }
       Line(stringResource(R.string.setting_received), stringResource(R.string.setting_received_detail), height = 70.dp)
       val phone = remember {
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: android.os.Build.MODEL

@@ -66,6 +66,15 @@ interface Bridge {
   /** Newest first. */
   val transfers: List<Transfer>
 
+  /** The last text that was copied on the computer and sent here. */
+  val clip: String?
+
+  /** The text from this phone that the computer has now. */
+  val sentClip: String?
+
+  /** Why the last text couldn't be sent. */
+  val clipProblem: String?
+
   /** Looks for computers nearby, or stops. */
   fun setLooking(on: Boolean)
 
@@ -89,6 +98,9 @@ interface Bridge {
 
   fun send(files: List<Uri>)
 
+  /** Sends text that was copied on this phone, to paste on the computer. */
+  fun sendClip(text: String)
+
   fun answerOffer(id: Long, accept: Boolean)
 
   /** Stops a file, or takes it off the list when it's done. */
@@ -106,6 +118,9 @@ object NoBridge : Bridge {
   override val reach = Reach.Away
   override val connectsByItself = null
   override val transfers = emptyList<Transfer>()
+  override val clip = null
+  override val sentClip = null
+  override val clipProblem = null
 
   override fun setLooking(on: Boolean) = Unit
   override fun connect(to: Computer) = Unit
@@ -116,6 +131,7 @@ object NoBridge : Bridge {
   override fun disconnect() = Unit
   override fun tryAgain() = Unit
   override fun send(files: List<Uri>) = Unit
+  override fun sendClip(text: String) = Unit
   override fun answerOffer(id: Long, accept: Boolean) = Unit
   override fun cancel(id: Long) = Unit
   override fun resend(id: Long) = Unit

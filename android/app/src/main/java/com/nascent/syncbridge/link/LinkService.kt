@@ -43,7 +43,8 @@ class LinkService : Service() {
       val moving = files.lastOrNull { it.status is Status.Moving }?.copy(status = Status.Waiting)
       // While the app is on screen, it asks there.
       val offers = if (app.isWatched) emptyList() else files.filter { it.status == Status.Offered }
-      return Standing(bridge.computer, bridge.reach, moving, offers)
+      val clip = if (app.isWatched) null else bridge.clip
+      return Standing(bridge.computer, bridge.reach, moving, offers, clip)
     }
 
     try {
@@ -59,6 +60,7 @@ class LinkService : Service() {
         .collect { (now, isBusy) ->
           startForeground(Notices.LINK_ID, notices.link(now), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
           notices.offers(now)
+          notices.clip(now)
           // Let go after an hour whatever happens, so a mistake here can never drain the battery.
           if (isBusy) awake.acquire(AN_HOUR) else if (awake.isHeld) awake.release()
         }

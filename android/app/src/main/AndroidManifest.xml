@@ -87,6 +87,11 @@
         <receiver
             android:name=".link.Answer"
             android:exported="false" />
+
+        <!-- "Copy here" on the notification about text copied on the computer. -->
+        <receiver
+            android:name=".link.CopyHere"
+            android:exported="false" />
     </application>
 
 </manifest>

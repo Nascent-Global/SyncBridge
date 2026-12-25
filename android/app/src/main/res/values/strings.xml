@@ -107,8 +107,6 @@
 
     <!-- In other apps' share menus -->
     <string name="share_label">Send to my computer</string>
-    <!-- The file name for shared text that has no title -->
-    <string name="shared_text">Shared text</string>
 
     <!-- Notifications -->
     <string name="notice_link">Connection</string>
@@ -118,6 +116,21 @@
     <string name="notice_away">Away. Connects by itself when it’s back</string>
     <string name="notice_receiving">Receiving %1$s</string>
     <string name="notice_sending">Sending %1$s</string>
+
+    <!-- Clipboard. %1$s is "your Mac" -->
+    <string name="clip_copied_on">Copied on %1$s</string>
+    <string name="clip_copy_here">Copy here</string>
+    <string name="clip_copied_here">Copied here</string>
+    <string name="clip_none_yet">Nothing from %1$s yet</string>
+    <string name="clip_none_yet_detail">Turn on “Send what I copy” in SyncBridge on %1$s, and what you copy there shows up here.</string>
+    <string name="clip_on_this_phone">On this phone</string>
+    <string name="clip_send_up">Send up to %1$s</string>
+    <string name="clip_is_there">It’s on %1$s, ready to paste</string>
+    <string name="clip_nothing_here">Nothing copied on this phone</string>
+    <string name="clip_nothing_here_detail">Copy some text, and it waits here to go up.</string>
+    <string name="clip_private">Something private</string>
+    <string name="notice_clips">Copied on your computer</string>
+    <string name="notice_clips_detail">Offers what you copied on your computer, to copy on this phone</string>
 
     <string name="back">Back</string>
     <string name="setting_by_itself">Connect by itself</string>

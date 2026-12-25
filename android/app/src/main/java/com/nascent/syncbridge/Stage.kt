@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.nascent.syncbridge.clipboard.ClipboardScreen
 import com.nascent.syncbridge.connect.ByItself
 import com.nascent.syncbridge.connect.CannotLook
 import com.nascent.syncbridge.connect.Choose
@@ -155,8 +156,9 @@ private const val ASKING = 8000L
 fun Stage(
   bridge: Bridge,
   access: Access,
-  /** When something was last shared into the app from another one, or 0. */
+  /** When something was last shared into the app from another one, or 0, and what shows it. */
   sharedAt: Long,
+  sharedTo: Feature,
   /** Closes the app, back to where the sharing started. */
   onLeave: () -> Unit,
   onAskAccess: () -> Unit,
@@ -231,7 +233,7 @@ fun Stage(
     if (System.nanoTime() - sharedAt > SHARE_IS_FRESH) return@LaunchedEffect
     inSettings = false
     isLeaving = false
-    feature = Feature.Files
+    feature = sharedTo
     fromShare = true
   }
   LaunchedEffect(feature == null) { if (feature == null) fromShare = false }
@@ -371,6 +373,7 @@ fun Stage(
           { open.value },
           onReached = { hit += 1 },
         )
+        Feature.Clipboard -> ClipboardScreen(bridge, reach, 96.dp) { open.value }
         else -> Unit
       }
     }
@@ -723,6 +726,16 @@ private fun Features(
   val all = Feature.ready
   val rise = glide(if (isShown) 1f else 0f, Motion.pop)
   if (!rise.isSeen()) return
+  // The tabs lie on whatever the open feature has at the bottom: violet under Files, pale under
+  // Clipboard. Remembered, so they keep their colour while the feature slides away.
+  var last by remember { mutableStateOf(current) }
+  if (current != null) last = current
+  val isPale = last == Feature.Clipboard
+  val ink = when {
+    isPale -> look.text.copy(alpha = .8f)
+    isOff -> look.greyText
+    else -> VioletPale
+  }
   for ((i, feature) in all.withIndex()) {
     val isCurrent = feature == current
     // One feature needs no tabs, so it just makes way.
@@ -746,9 +759,14 @@ private fun Features(
         .clickable(source, null, role = Role.Button) { onOpen(feature) },
       Alignment.TopCenter,
     ) {
-      val circle = lerp(look.circle, Color.White.copy(alpha = if (isCurrent) .18f else 0f), flat)
+      val patch = when {
+        !isCurrent -> 0f
+        isPale && !look.isDark -> .72f
+        else -> .18f
+      }
+      val circle = lerp(look.circle, Color.White.copy(alpha = patch), flat)
       val resting = if (isOff) look.bodyAway else look.accent
-      val tint = lerp(resting, if (isOff) look.greyText else VioletPale, flat)
+      val tint = lerp(resting, if (isPale && isCurrent) look.accent else ink, flat)
       Box(
         Modifier
           .size(mix(64f, 60f, flat).dp, mix(64f, 32f, flat).dp)
@@ -762,7 +780,7 @@ private fun Features(
       Text(
         stringResource(feature.title),
         Modifier.padding(top = mix(72f, 36f, flat).dp),
-        color = lerp(look.text, if (isOff) look.greyText else VioletPale, flat),
+        color = lerp(look.text, ink, flat),
         maxLines = 1,
         style = MaterialTheme.typography.bodySmall,
       )

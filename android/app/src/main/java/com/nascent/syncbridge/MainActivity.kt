@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import com.nascent.syncbridge.link.SETTINGS
 import com.nascent.syncbridge.share.sharedFiles
+import com.nascent.syncbridge.share.sharedText
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -27,8 +28,9 @@ private const val ASKED_TO_NOTIFY = "asked_to_notify"
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
 
-  /** When something was last shared into the app, or 0. It opens Files. */
+  /** When something was last shared into the app, or 0, and which feature shows it. */
   private var sharedAt by mutableLongStateOf(0)
+  private var sharedTo by mutableStateOf(Feature.Files)
 
   private val askAccess = registerForActivityResult(RequestPermission()) { granted ->
     access = if (granted) Access.Allowed else Access.Refused
@@ -55,6 +57,7 @@ class MainActivity : ComponentActivity() {
             bridge,
             access,
             sharedAt,
+            sharedTo,
             onLeave = ::finish,
             onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
             onOpenSettings = ::openSettings,
@@ -75,9 +78,12 @@ class MainActivity : ComponentActivity() {
 
   /** "Share" in another app leads here. What was shared goes straight to the computer. */
   private fun sendWhatWasShared(intent: Intent) {
+    val bridge = (application as SyncBridgeApp).bridge
     val files = intent.sharedFiles(this)
-    if (files.isEmpty()) return
-    (application as SyncBridgeApp).bridge.send(files)
+    // Text that isn't a file, like a link, goes up as something to paste.
+    val text = if (files.isEmpty()) intent.sharedText() ?: return else null
+    if (text == null) bridge.send(files) else bridge.sendClip(text)
+    sharedTo = if (text == null) Feature.Files else Feature.Clipboard
     sharedAt = System.nanoTime()
   }
 

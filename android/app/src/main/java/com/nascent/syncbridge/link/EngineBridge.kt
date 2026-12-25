@@ -73,6 +73,12 @@ class EngineBridge(private val context: Context) : Bridge {
     private set
   override var transfers by mutableStateOf(emptyList<Transfer>())
     private set
+  override var clip by mutableStateOf<String?>(null)
+    private set
+  override var sentClip by mutableStateOf<String?>(null)
+    private set
+  override var clipProblem by mutableStateOf<String?>(null)
+    private set
 
   /** True once it's known whether this phone has a computer. */
   var isReady by mutableStateOf(false)
@@ -97,6 +103,9 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /** What each file on the list came from, or goes into. */
   private val files = mutableMapOf<Long, Uri>()
+
+  /** Texts on their way to the computer, by the number the engine gave them. */
+  private val clips = mutableMapOf<Long, String>()
 
   /** For files that failed before the engine gave them a number. */
   private var ownIds = -1L
@@ -201,6 +210,12 @@ class EngineBridge(private val context: Context) : Bridge {
         }
         set(event.id, Status.Finished)
       }
+      is EngineEvent.Clip -> clip = event.text
+      is EngineEvent.ClipSent -> clips.remove(event.id)?.let { sentClip = it }
+      is EngineEvent.ClipFailed -> {
+        clips.remove(event.id)
+        clipProblem = event.reason
+      }
       is EngineEvent.Failed -> {
         val file = transfers.firstOrNull { it.id == event.id } ?: return
         if (file.direction == Direction.ToPhone) forget(file.id)
@@ -262,6 +277,10 @@ class EngineBridge(private val context: Context) : Bridge {
     files.clear()
     offering.values.forEach { it.cancel() }
     offering.clear()
+    clips.clear()
+    clip = null
+    sentClip = null
+    clipProblem = null
     ask { it.disconnect() }
   }
 
@@ -301,6 +320,19 @@ class EngineBridge(private val context: Context) : Bridge {
           set(waiting, Status.Stopped(it.message ?: "It couldn't be sent"))
         }
       }
+    }
+  }
+
+  override fun sendClip(text: String) {
+    clipProblem = null
+    main.launch {
+      val engine = running.await()
+      if (engine == null || computer == null) return@launch
+      // Like a file: shared from another app, SyncBridge may have only just opened.
+      if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
+      withContext(work) { runCatching { engine.sendClip(text) } }
+        .onSuccess { clips[it] = text }
+        .onFailure { clipProblem = it.message ?: "It couldn't be sent" }
     }
   }
 
@@ -418,9 +450,7 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /** A file's name, and its size if Android knows it. */
   private fun about(uri: Uri): Pair<String, Long?> =
-    // A note that this app wrote itself, for text that was shared.
-    if (uri.scheme == "file") File(uri.path.orEmpty()).let { it.name to it.length() }
-    else context.contentResolver.query(uri, null, null, null, null)?.use { row ->
+    context.contentResolver.query(uri, null, null, null, null)?.use { row ->
       if (!row.moveToFirst()) return@use null
       val name = row.getColumnIndex(OpenableColumns.DISPLAY_NAME)
       val size = row.getColumnIndex(OpenableColumns.SIZE)

@@ -71,6 +71,7 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
         } else {
           Chip("Fail to connect") { now.fail(); isOpen = false }
           Chip("Offer a file") { now.offer(); isOpen = false }
+          Chip("Copy on the computer") { now.copyThere(); isOpen = false }
           Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
           Chip("Away") { now.leave(); isOpen = false }
           Chip("Here") { now.reach = Reach.Here; isOpen = false }
@@ -106,6 +107,9 @@ private class Pretend(
   override var reach by mutableStateOf(Reach.Here)
   override var connectsByItself by mutableStateOf<Boolean?>(null)
   override var transfers by mutableStateOf(emptyList<Transfer>())
+  override var clip by mutableStateOf<String?>(null)
+  override var sentClip by mutableStateOf<String?>(null)
+  override val clipProblem = null
 
   private var asked: Computer? = null
   private var nextId = 1L
@@ -170,6 +174,17 @@ private class Pretend(
     transfers = transfers.filter { it.status != Status.Offered }.map {
       if (it.status is Status.Moving || it.status == Status.Waiting) it.copy(status = Status.Stopped("Stopped. The computer left")) else it
     }
+  }
+
+  override fun sendClip(text: String) {
+    scope.launch {
+      delay(400)
+      sentClip = text
+    }
+  }
+
+  fun copyThere() {
+    if (computer != null) clip = "Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"
   }
 
   override fun send(files: List<Uri>) {

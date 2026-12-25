@@ -18,6 +18,8 @@ data class Standing(
   val moving: Transfer?,
   /** Files the computer wants to send, which nobody has answered yet. */
   val offers: List<Transfer>,
+  /** Text copied on the computer that nobody has seen yet, because the app isn't on screen. */
+  val clip: String? = null,
 )
 
 /** The notifications: a quiet one while connected, and one for each file that's offered. */
@@ -25,13 +27,18 @@ class Notices(private val context: Context) {
   private val manager = context.getSystemService(NotificationManager::class.java)
   private var shown = emptySet<Long>()
 
+  /** The last text there was a notification about. It isn't offered a second time. */
+  private var offeredClip: String? = null
+
   init {
     val link = NotificationChannel(LINK, context.getString(R.string.notice_link), NotificationManager.IMPORTANCE_LOW)
     link.description = context.getString(R.string.notice_link_detail)
     link.setShowBadge(false)
     val offers = NotificationChannel(OFFERS, context.getString(R.string.notice_offers), NotificationManager.IMPORTANCE_HIGH)
     offers.description = context.getString(R.string.notice_offers_detail)
-    manager.createNotificationChannels(listOf(link, offers))
+    val clips = NotificationChannel(CLIPS, context.getString(R.string.notice_clips), NotificationManager.IMPORTANCE_DEFAULT)
+    clips.description = context.getString(R.string.notice_clips_detail)
+    manager.createNotificationChannels(listOf(link, offers, clips))
   }
 
   /** The quiet one. It says how things stand with the computer. */
@@ -84,7 +91,33 @@ class Notices(private val context: Context) {
     shown = open.keys
   }
 
-  fun forgetOffers() = offers(Standing(null, Reach.Away, null, emptyList()))
+  /** Offers text that was copied on the computer, with a button that copies it here. */
+  fun clip(now: Standing) {
+    val text = now.clip
+    if (text == null) {
+      // The app is on screen, and shows it itself.
+      manager.cancel(CLIP_ID)
+      return
+    }
+    if (text == offeredClip) return
+    offeredClip = text
+    val from = context.getString(if (now.computer?.isMac == true) R.string.your_mac else R.string.your_computer)
+    val notice = Notification.Builder(context, CLIPS)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(context.getString(R.string.clip_copied_on, from))
+      // A notification has room for a few lines. The rest is in the app.
+      .setContentText(text.take(300))
+      .setContentIntent(openApp())
+      .setAutoCancel(true)
+      .addAction(action(R.string.clip_copy_here, CopyHere.tap(context)))
+      .build()
+    runCatching { manager.notify(CLIP_ID, notice) }
+  }
+
+  fun forgetOffers() {
+    offers(Standing(null, Reach.Away, null, emptyList()))
+    manager.cancel(CLIP_ID)
+  }
 
   private fun action(label: Int, tap: PendingIntent) =
     Notification.Action.Builder(null, context.getString(label), tap).build()
@@ -97,6 +130,8 @@ class Notices(private val context: Context) {
   companion object {
     /** The number of the quiet notification. Offers use their file's number, under [OFFER]. */
     const val LINK_ID = 1
+    const val CLIP_ID = 2
+    private const val CLIPS = "clips"
     private const val LINK = "link"
     private const val OFFERS = "offers"
     private const val OFFER = "offer"

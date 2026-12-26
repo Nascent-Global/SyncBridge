@@ -163,8 +163,6 @@ fun Line(
   detail: String?,
   modifier: Modifier = Modifier,
   height: Dp = 72.dp,
-  /** How many lines the detail may take. */
-  detailLines: Int = Int.MAX_VALUE,
   /** What a touch does, when it's something else than [onClick]. */
   touch: Modifier = Modifier,
   onClick: (() -> Unit)? = null,
@@ -189,8 +187,6 @@ fun Line(
           Text(
             detail,
             color = look.text.copy(alpha = .7f),
-            maxLines = detailLines,
-            overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall,
           )
         }
@@ -221,15 +217,6 @@ fun SwitchLine(
   touch = Modifier.toggleable(isOn, canChange, Role.Switch, onValueChange = onChange),
   front = front,
 ) { Toggle(isOn) }
-
-/** An icon in a soft circle, for the front of a line. */
-@Composable
-fun Dot(icon: androidx.compose.ui.graphics.vector.ImageVector, size: Dp = 44.dp) {
-  val look = LocalLook.current
-  Box(Modifier.size(size).clip(CircleShape).background(look.soft), Alignment.Center) {
-    Icon(icon, null, Modifier.size(size * .5f), look.accent)
-  }
-}
 
 /** How a switch looks. Violet means on. It says nothing to a screen reader: [SwitchLine] does. */
 @Composable

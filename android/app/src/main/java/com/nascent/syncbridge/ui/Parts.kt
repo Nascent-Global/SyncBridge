@@ -83,21 +83,16 @@ fun PillButton(
   style: TextStyle = MaterialTheme.typography.labelLarge,
   /** The room on both sides of the words. */
   side: Dp = 24.dp,
-  /** Stands before the words. */
-  icon: ImageVector? = null,
   isOn: Boolean = true,
   onClick: () -> Unit,
 ) {
-  Row(
+  Box(
     modifier
       .press(CircleShape, colour, isOn, onClick)
       .heightIn(min = height)
-      // With an icon, a little less room on its side puts the middle where the eye sees it.
-      .padding(start = if (icon == null) side else side - 4.dp, end = side, top = 8.dp, bottom = 8.dp),
-    Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-    Alignment.CenterVertically,
+      .padding(horizontal = side, vertical = 8.dp),
+    contentAlignment = Alignment.Center,
   ) {
-    if (icon != null) Icon(icon, null, Modifier.size(22.dp), textColour)
     Text(text, color = textColour, style = style, textAlign = TextAlign.Center)
   }
 }

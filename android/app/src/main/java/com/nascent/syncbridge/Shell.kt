@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.alerts.AlertsScreen
+import com.nascent.syncbridge.alerts.PhoneApps
 import com.nascent.syncbridge.clipboard.ClipboardScreen
 import com.nascent.syncbridge.clipboard.SendWhatWasCopied
 import com.nascent.syncbridge.files.FilesList
@@ -142,6 +144,9 @@ fun Shell(
     }
   }
   SendWhatWasCopied(bridge)
+  // So that the list on the Alerts tab is there at once when someone goes there.
+  val context = LocalContext.current
+  LaunchedEffect(Unit) { PhoneApps.look(context) }
 
   BackHandler(inSettings || isLeaving || tab != Tab.Home) {
     when {
@@ -172,7 +177,7 @@ fun Shell(
         } else {
           SettingsPage(bridge, reach, theme, onTheme, onKeepRunning = { inKeepRunning = true }) { inSettings = false }
         }
-        Tab.Home -> HomeTab(bridge, reach, open, onSent = { tab = Tab.Files }) { isLeaving = true }
+        Tab.Home -> HomeTab(bridge, reach, open) { isLeaving = true }
         Tab.Files -> FilesList(bridge, reach, open)
         Tab.Clipboard -> ClipboardScreen(bridge, reach, open)
         Tab.Alerts -> AlertsScreen(bridge, reach, open)

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -14,18 +15,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.AlertChoices
 import com.nascent.syncbridge.link.AlertListener
@@ -36,11 +34,6 @@ import com.nascent.syncbridge.ui.Label
 import com.nascent.syncbridge.ui.SwitchLine
 import com.nascent.syncbridge.ui.Title
 import com.nascent.syncbridge.ui.inWords
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-
-/** An app on this phone that could have its alerts shown on the computer. */
-private class App(val id: String, val name: String, val icon: ImageBitmap)
 
 /**
  * Which of this phone's alerts go to the computer: all of them or none, only while the phone is
@@ -53,7 +46,9 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   val isOn = bridge.showsAlerts
   var onlyLocked by remember { mutableStateOf(choices.onlyLocked) }
   var quiet by remember { mutableStateOf(choices.quiet) }
-  val apps by produceState(emptyList<App>()) { value = withContext(Dispatchers.IO) { appsOn(context) } }
+  // They're there from before. This only looks for what's new, and gets the icons further down.
+  LaunchedEffect(Unit) { PhoneApps.look(context, everyone = true) }
+  val apps = PhoneApps.all.orEmpty()
   val computer = bridge.computer
   // Neither of Android's pages for it opened.
   var hasNoPage by remember { mutableStateOf(false) }
@@ -94,15 +89,7 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
         Label(stringResource(R.string.alerts_apps), Modifier.padding(top = 22.dp, bottom = 2.dp))
       }
       items(apps, key = { it.id }) { app ->
-        val rings = app.id !in quiet
-        SwitchLine(
-          app.name,
-          null,
-          rings,
-          height = 64.dp,
-          canChange = isOn,
-          front = { Image(app.icon, null, Modifier.size(40.dp)) },
-        ) { mayRing ->
+        AppLine(app, rings = app.id !in quiet, canChange = isOn) { mayRing ->
           quiet = if (mayRing) quiet - app.id else quiet + app.id
           choices.quiet = quiet
         }
@@ -110,6 +97,19 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
     }
   }
 }
+
+/** One app and its switch. Only what changed is drawn again: this row when its icon comes or its switch flips, not the others. */
+@Composable
+private fun AppLine(app: App, rings: Boolean, canChange: Boolean, onChange: (Boolean) -> Unit) = SwitchLine(
+  app.name,
+  null,
+  rings,
+  height = 64.dp,
+  canChange = canChange,
+  // The room is there before the icon is, so nothing moves when it comes.
+  front = { Box(Modifier.size(ICON.dp)) { app.icon?.let { Image(it, null, Modifier.fillMaxSize()) } } },
+  onChange = onChange,
+)
 
 /**
  * Opens the page where the phone may let SyncBridge read notifications: SyncBridge's own one, or
@@ -119,15 +119,4 @@ private fun Context.openAlertAccess(): Boolean {
   val listener = ComponentName(this, AlertListener::class.java).flattenToString()
   val own = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener)
   return listOf(own, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)).any { page -> runCatching { startActivity(page) }.isSuccess }
-}
-
-/** The apps that have an icon on the phone's home screen, by name. This one is left out. */
-private fun appsOn(context: Context): List<App> {
-  val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-  val manager = context.packageManager
-  return manager.queryIntentActivities(launcher, 0)
-    .distinctBy { it.activityInfo.packageName }
-    .filter { it.activityInfo.packageName != context.packageName }
-    .map { App(it.activityInfo.packageName, it.loadLabel(manager).toString(), it.loadIcon(manager).toBitmap(96, 96).asImageBitmap()) }
-    .sortedBy { it.name.lowercase() }
 }

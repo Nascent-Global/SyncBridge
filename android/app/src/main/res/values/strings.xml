@@ -160,8 +160,8 @@
     <string name="remote">Remote</string>
     <string name="settings">Settings</string>
     <string name="file_saved">Saved in Download/SyncBridge</string>
-    <string name="files_none_down">What %1$s sends comes out here</string>
-    <string name="files_none_up">What you send goes up from here</string>
+    <string name="files_none_detail">What moves between this phone and %1$s is listed here</string>
+    <string name="choose_files">Choose files</string>
     <string name="file_unnamed">A file</string>
     <!-- Opening what the computer sent, and why it didn't work -->
     <string name="open">Open</string>
@@ -200,13 +200,7 @@
         <item quantity="other">%d minutes</item>
     </plurals>
     <string name="home_no_facts">%1$s hasn’t said more about itself yet.</string>
-    <string name="home_away_detail">You can send again when it’s back. Nothing is kept for later.</string>
     <string name="home_last_known">When it was last here</string>
-    <string name="send_files">Send files</string>
-    <string name="send_files_detail">Photos, documents, anything</string>
-    <string name="send_copied">Send what’s copied</string>
-    <string name="send_copied_text">“%1$s”</string>
-    <string name="send_copied_there">Ready to paste on %1$s</string>
     <!-- Only read aloud. %1$s is the computer's name, %2$s how things stand, or a file -->
     <string name="aloud_reach">%1$s, %2$s</string>
     <string name="aloud_offer">%1$s wants to send %2$s</string>

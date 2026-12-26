@@ -38,10 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +48,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -68,22 +67,24 @@ import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.Motion
-import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.press
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.VioletDeep
 import com.nascent.syncbridge.ui.theme.VioletPale
 import kotlinx.coroutines.launch
 
 /**
  * One screen, with no halves and no labels. On top the slot, where files from the computer come
  * out like paper from a printer. In the middle everything that moved, newest first. At the bottom
- * three papers tucked behind "Send files": flick one up, or tap the button. While the computer is
+ * three papers tucked behind the send button: flick one up, or tap the button. While the computer is
  * away the papers make way for a card that says so.
  */
 @Composable
 fun FilesList(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
+  val look = LocalLook.current
   val isAway = reach == Reach.Away
   val pick = filePicker(bridge::send)
   // What the computer is sending right now, or asking to send. Those are in bubbles under the
@@ -92,21 +93,21 @@ fun FilesList(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
     it.direction == Direction.ToPhone && (it.status == Status.Offered || it.status == Status.Waiting || it.status is Status.Moving)
   }
   val files = bridge.transfers - arriving.toSet()
-  val isEmpty = arriving.isEmpty() && files.isEmpty()
 
   Column(Modifier.fillMaxSize()) {
     ComputerChip(bridge, reach, onSettings)
     Slot(arriving.isNotEmpty(), Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
-    Column(
-      Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-      if (isEmpty) Arrangement.SpaceBetween else Arrangement.Top,
-    ) {
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
       for ((i, file) in arriving.withIndex()) Bubble(file, bridge, hasTail = i == 0)
       for (file in files) File(file, bridge)
-      if (isEmpty) {
-        // One line at each end, with the arrows that the list uses later.
-        Pointing(Icons.Down, stringResource(R.string.files_none_down, bridge.computer.inWords()), Modifier.padding(top = 4.dp, bottom = 24.dp))
-        if (!isAway) Pointing(Icons.Up, stringResource(R.string.files_none_up), Modifier.padding(bottom = 14.dp))
+      if (arriving.isEmpty() && files.isEmpty()) {
+        Text(
+          stringResource(R.string.files_none_detail, bridge.computer.inWords()),
+          Modifier.fillMaxWidth().padding(top = 96.dp, start = 16.dp, end = 16.dp),
+          color = look.text.copy(alpha = .7f),
+          style = MaterialTheme.typography.bodyLarge,
+          textAlign = TextAlign.Center,
+        )
       }
     }
     AnimatedContent(
@@ -119,16 +120,6 @@ fun FilesList(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
     ) { off ->
       if (off) AwayNote(bridge, Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 14.dp)) else Papers(pick)
     }
-  }
-}
-
-/** Says what happens at the slot, or at the papers, before there's anything to list. */
-@Composable
-private fun Pointing(arrow: ImageVector, words: String, modifier: Modifier) {
-  val look = LocalLook.current
-  Row(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-    Icon(arrow, null, Modifier.size(14.dp), look.accent)
-    Text(words, color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
   }
 }
 
@@ -223,8 +214,9 @@ private fun HowFar(file: Transfer, back: Color, modifier: Modifier) {
 private val FAR_ENOUGH = 56.dp
 
 /**
- * Three papers close together, standing behind the send button so that their lower part is
- * hidden. Flicking them up sends, and so does the button.
+ * Three papers close together, tucked behind the send button. Flicking them up sends, and so does
+ * the button. They're whole papers and nothing clips them: they rise over the list, and the
+ * corners that show beside the button are their own.
  */
 @Composable
 private fun Papers(onSend: () -> Unit) {
@@ -234,12 +226,11 @@ private fun Papers(onSend: () -> Unit) {
   val lift = remember { Animatable(0f) }
   val far = with(LocalDensity.current) { FAR_ENOUGH.toPx() }
   val paper = if (look.isDark) look.raised else VioletPale
-  Box(Modifier.fillMaxWidth(), Alignment.TopCenter) {
-    // Nothing shows below the middle of the button.
+  val label = stringResource(R.string.choose_files)
+  Box(Modifier.fillMaxWidth().height(152.dp), Alignment.TopCenter) {
     Box(
       Modifier
         .size(220.dp, 104.dp)
-        .clipToBounds()
         .pointerInput(Unit) {
           detectVerticalDragGestures(
             onDragEnd = {
@@ -267,14 +258,12 @@ private fun Papers(onSend: () -> Unit) {
       }
       Paper(Drawings.Film, Modifier.graphicsLayer { translationY = -lift.value }.size(68.dp, 84.dp), paper, look.accent)
     }
-    PillButton(
-      stringResource(R.string.send_files),
-      Modifier.padding(start = 24.dp, end = 24.dp, top = 76.dp, bottom = 20.dp),
-      height = 56.dp,
-      side = 26.dp,
-      icon = Icons.Send,
-      onClick = onSend,
-    )
+    Box(
+      Modifier.padding(top = 70.dp).size(68.dp).press(CircleShape, VioletDeep, onClick = onSend).semantics { contentDescription = label },
+      Alignment.Center,
+    ) {
+      Icon(Icons.Send, null, Modifier.size(30.dp), Color.White)
+    }
   }
 }
 

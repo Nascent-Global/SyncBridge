@@ -476,9 +476,15 @@ fn update_tray(cx: &mut App) {
                 Whereabouts::Here => format!("Connected to {}", phone.name),
                 _ => app.about_phone(phone, cx),
             },
-            None => "No phone yet".into(),
+            None => without_phone(app.left.as_deref()),
         });
     }
+}
+
+/// What the tray says while no phone is connected. `left` is the one that disconnected this
+/// computer. With no window open, this is the only place that says so.
+fn without_phone(left: Option<&str>) -> String {
+    left.map_or("No phone yet".into(), |name| format!("{name} disconnected"))
 }
 
 #[cfg(test)]
@@ -501,6 +507,15 @@ mod tests {
         assert_eq!(where_to_ask(None, &[Bubble], true), Some(Bubble));
         assert_eq!(where_to_ask(None, &[], true), Some(Big));
         assert_eq!(where_to_ask(None, &[], false), None);
+    }
+
+    #[test]
+    fn the_tray_says_that_the_phone_disconnected() {
+        assert_eq!(
+            without_phone(Some("Zoë’s phone")),
+            "Zoë’s phone disconnected"
+        );
+        assert_eq!(without_phone(None), "No phone yet");
     }
 
     #[test]

@@ -65,6 +65,24 @@ Trackpad and Slides are not in the list. `Screen::FEATURES` holds Files, Clipboa
 
 Changing screens takes 180 ms. The screens move 10 points the way you're going and fade, from wherever they are when someone clicks again halfway (`Stage` in `screens/mod.rs`). Under "Reduce motion" they only fade.
 
+### The Connect screen
+
+A phone can be found and asked from here, and it can find this computer and ask. Each side runs in a `Session` from `core`.
+
+- An answer goes to the number that was on the screen when its button was drawn (`answer_to`). If another one took its place, nothing happens.
+- A session is let go away from the screen with `finish` (`let_go` in `mod.rs`). If it turns out that the phone said yes just then, the two are paired and that counts. It doesn't when someone here pressed "No" or "Cancel", disconnected since, or another phone was quicker. Then the phone is taken off the list again (`late`).
+- When too many devices asked to pair, `core` makes the next ones wait, and the screen suggests scanning the code.
+- Three phones nearby fit beside each other. After them it says how many more there are.
+
+### Disconnecting
+
+| Who | What happens |
+|---|---|
+| Someone presses "Disconnect" here | The phone is forgotten, and `Link::disconnect` tells it if it's connected. Nobody confirms that, so the question only says it's told if it's here now |
+| Someone disconnects on the phone (`LinkEvent::Forgotten`) | Unfinished files fail, the phone is forgotten here too, and the Connect screen says "(name) disconnected. Scan the code to connect again." With no window open nothing opens, and the tray says "(name) disconnected" |
+
+Quitting, starting the link again and a phone that replaces another never tell the phone that it's disconnected. Each link has a number (`PhoneForgot`), so what an old link said can't forget a phone that was paired since.
+
 ### The Clipboard screen
 
 While nothing is sent, a grey card above the others says why: "(name) is away" or "Sync is off", and what that means. While the phone is away, the button that sends again can't be pressed.
@@ -78,6 +96,8 @@ A card from the phone has "Open" when its whole text, without the space around i
 Nothing is opened before someone presses it. The system's own browser opens it.
 
 ### The Alerts screen
+
+A notification that's gone from the phone goes from the list and from the system too. An older phone app never says so, and then it stays. If it comes again, it's a new one. The number in the sidebar counts the rows that nobody has seen yet.
 
 On a Mac, a line at the foot says that macOS may hold banners back, with "Open notification settings". It's there while alerts are switched on, because macOS doesn't tell the app.
 
@@ -138,7 +158,7 @@ Most switches belong to another screen, which also keeps them. Settings holds th
 | `mod.rs` | The column, and the highlight that glides from one row to the next |
 | `header.rs` | Room for the window buttons, and a place to drag the window from |
 | `device.rs` | The phone: its drawing, its name (or "Looking for (name)", or "(name) is away"), its battery, and "Disconnect" |
-| `nav.rs` | The rows: Files, Clipboard and Alerts at the top, Settings at the bottom. The number beside Alerts counts what came since someone last looked |
+| `nav.rs` | The rows: Files, Clipboard and Alerts at the top, Settings at the bottom. The number beside Alerts counts what's listed and not seen yet |
 
 ## Light and dark
 
@@ -203,7 +223,7 @@ The two small windows do not count as "a window is open".
 | Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No |
 | Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open |
 
-The status line reads "Connected to (name)", "Looking for (name)", "(name) is away" or "No phone yet" (`update_tray` in `background.rs`).
+The status line reads "Connected to (name)", "Looking for (name)", "(name) is away", "(name) disconnected" or "No phone yet" (`update_tray` in `background.rs`).
 
 On Linux, if the desktop has nowhere to show the icon, as on GNOME without an extension, closing the window quits the app, so that it never runs where nobody can find it (`set_can_hide`). If a panel shows up later, the icon does too, and from then on closing the window keeps the app running. When SyncBridge starts before the panel at login, the window opens.
 

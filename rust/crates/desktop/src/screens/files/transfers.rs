@@ -10,9 +10,10 @@ use syncbridge_core::{Direction, Status, Transfer, folders};
 
 use super::presence::{Presence, Whereabouts};
 use super::{
-    AlertArrived, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen, Moving,
-    PhoneDetails, PhoneSeen, WhereaboutsChanged,
+    AlertArrived, AlertGone, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen,
+    Moving, PhoneDetails, PhoneForgot, PhoneSeen, WhereaboutsChanged,
 };
+use crate::screens::PhoneChanged;
 use crate::screens::connect::{drop_later, me};
 use crate::screens::problem::{self, During};
 
@@ -27,7 +28,7 @@ const EXPECT_FOR: Duration = Duration::from_secs(15);
 
 impl FilesScreen {
     /// Starts over with another phone, or stops when there's none.
-    pub fn set_phone(&mut self, phone: Option<Device>, cx: &mut Context<Self>) {
+    pub fn set_phone(&mut self, phone: Option<Device>, why: PhoneChanged, cx: &mut Context<Self>) {
         let same = |a: &Option<Device>, b: &Option<Device>| {
             a.as_ref().map(|phone| phone.fingerprint) == b.as_ref().map(|phone| phone.fingerprint)
         };
@@ -39,7 +40,14 @@ impl FilesScreen {
             self.transfers.clear();
         }
         // Nobody is left to answer, or to be asked.
-        self.give_up(&format!("You disconnected {}", self.phone_name()));
+        self.give_up(&why_unfinished(why, &self.phone_name()));
+        if tells_the_phone(why)
+            && let Some(link) = self.link.take()
+        {
+            // It says goodbye for good, which can take a moment.
+            let goodbye = async move { link.disconnect() };
+            cx.background_executor().spawn(goodbye).detach();
+        }
         // Neither is trusting it blindly. When the app starts there was no phone before, and
         // the choice stays as it was saved.
         if self.phone.is_some() && self.takes_without_asking {
@@ -107,6 +115,11 @@ impl FilesScreen {
         }
     }
 
+    /// Whether this is the link there is now, by its number.
+    pub fn is_link(&self, number: usize) -> bool {
+        is_current(number, self.link.as_ref().map(|_| self.links))
+    }
+
     /// Lets go of the old link, and starts a new one if there's a phone.
     pub(super) fn start_link(&mut self, cx: &mut Context<Self>) {
         self.give_up("The connection was started again");
@@ -122,7 +135,10 @@ impl FilesScreen {
 
         if let Some(phone) = &self.phone {
             match me().and_then(|me| Link::start(me.identity, Side::Computer, phone)) {
-                Ok(link) => self.link = Some(link),
+                Ok(link) => {
+                    self.link = Some(link);
+                    self.links += 1;
+                }
                 Err(error) => {
                     let name = self.phone_name();
                     self.receive_problem = Some(problem::words(error, During::Listening, &name));
@@ -206,7 +222,12 @@ impl FilesScreen {
             self.presence_changes(cx, Presence::look_again);
         }
         let events: Vec<_> = self.link.iter().flat_map(Link::events).collect();
+        let number = self.links;
         for event in events {
+            // What a link said before it was replaced is about nothing that's still there.
+            if !self.is_link(number) {
+                break;
+            }
             self.handle(event, cx);
             cx.notify();
         }
@@ -283,8 +304,9 @@ impl FilesScreen {
             }
             LinkEvent::Details { details } => cx.emit(PhoneDetails(details)),
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
-            LinkEvent::Forgotten => {}
-            LinkEvent::AlertGone { .. } => {}
+            LinkEvent::AlertGone { key } => cx.emit(AlertGone(key)),
+            // The app forgets the phone, and comes back here with `set_phone`.
+            LinkEvent::Forgotten => cx.emit(PhoneForgot(self.links)),
             LinkEvent::Saved { id, path } => {
                 if let Some(id) = self.end(id, finished(), cx)
                     && let Some(transfer) = self.find(id)
@@ -479,6 +501,26 @@ fn next_to_send(transfers: &[Transfer], is_looked_through: impl Fn(u64) -> bool)
     next.filter(|index| !is_looked_through(transfers[*index].id))
 }
 
+/// Whether something from the link with this number still counts. `now` is the number of the link
+/// there is, if there is one: a phone that was paired since has a link of its own.
+fn is_current(number: usize, now: Option<usize>) -> bool {
+    now == Some(number)
+}
+
+/// Whether the phone hears that it's disconnected. Only when someone here pressed the button: a
+/// phone that said so itself knows it, and every other goodbye is only for now.
+fn tells_the_phone(why: PhoneChanged) -> bool {
+    why == PhoneChanged::Disconnected
+}
+
+/// Why a file that was on its way didn't get there when the phone changed.
+fn why_unfinished(why: PhoneChanged, phone: &str) -> String {
+    match why {
+        PhoneChanged::Forgotten => format!("{phone} disconnected"),
+        PhoneChanged::Connected | PhoneChanged::Disconnected => format!("You disconnected {phone}"),
+    }
+}
+
 /// What was waiting, asked or moving failed, in both directions. What was over stays as it was.
 fn fail_unfinished(transfers: &mut [Transfer], reason: &str) {
     for transfer in transfers.iter_mut().filter(|transfer| !transfer.is_over()) {
@@ -560,6 +602,33 @@ mod tests {
         let mut expected = vec![Status::Failed { reason }; 4];
         expected.extend([stopped, done]);
         assert_eq!(statuses, expected);
+    }
+
+    #[test]
+    fn only_the_button_tells_the_phone() {
+        assert!(tells_the_phone(PhoneChanged::Disconnected));
+        assert!(!tells_the_phone(PhoneChanged::Forgotten));
+        // Also when the app starts with the phone it knows.
+        assert!(!tells_the_phone(PhoneChanged::Connected));
+    }
+
+    #[test]
+    fn unfinished_files_say_who_disconnected() {
+        let says = |why| why_unfinished(why, "Zoë’s phone");
+        assert_eq!(
+            says(PhoneChanged::Disconnected),
+            "You disconnected Zoë’s phone"
+        );
+        assert_eq!(says(PhoneChanged::Forgotten), "Zoë’s phone disconnected");
+    }
+
+    #[test]
+    fn only_the_link_there_is_can_forget_the_phone() {
+        assert!(is_current(2, Some(2)));
+        // Another phone was paired since, or the same one again.
+        assert!(!is_current(1, Some(2)));
+        // It was disconnected here in the meantime.
+        assert!(!is_current(2, None));
     }
 
     #[test]

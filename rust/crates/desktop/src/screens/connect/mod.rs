@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, EventEmitter, Task, Window, div, prelude::*, px};
 use syncbridge_core::net::{
-    Device, Error, Event, Found, Identity, Me, Paired, Search, Session, Side,
+    Device, Error, Event, Fingerprint, Found, Identity, Me, Paired, Search, Session, Side,
 };
 use syncbridge_core::{folders, user};
 
@@ -34,6 +34,9 @@ const BLOCKED: &str = if cfg!(target_os = "macos") {
     "SyncBridge can’t look for phones on this network. Scanning the code may still work"
 };
 
+/// While pairing by number has to wait. It can be someone playing tricks, and the code still works.
+const PAUSED: &str = "Too many devices asked to connect. Scan the code instead";
+
 /// The white card behind the QR code. It becomes the phone, so the window draws it.
 pub const CARD: f32 = 224.;
 /// From the top of this screen to the middle of the card.
@@ -41,8 +44,15 @@ pub const CARD_MIDDLE: f32 = 258.;
 /// How tall everything on this screen is together.
 pub const CONTENT: f32 = 640.;
 
-/// A phone was connected or disconnected.
-pub struct PhoneChanged;
+/// Another phone, or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhoneChanged {
+    Connected,
+    /// Someone pressed "Disconnect" here. Only then is the phone told.
+    Disconnected,
+    /// Someone disconnected this computer on the phone.
+    Forgotten,
+}
 
 /// Whether the phone is remembered couldn't be changed on the disk, and this is what to say about
 /// it. This screen isn't there with a phone, so the window says it.
@@ -57,6 +67,8 @@ pub struct ConnectScreen {
     findable: Option<Session>,
     /// The network can't be searched.
     is_blocked: bool,
+    /// Too many devices asked to pair, so for now nobody can by comparing a number.
+    is_paused: bool,
     asking: Option<Asking>,
     showing: Option<Showing>,
     drawing: Option<Drawing>,
@@ -65,7 +77,37 @@ pub struct ConnectScreen {
     /// What went wrong last time.
     problem: Option<String>,
     pub phone: Option<Device>,
+    /// How often a phone was disconnected. A session from before that has nothing to say any more.
+    disconnected: usize,
     checking: Option<Task<()>>,
+}
+
+/// What to do about a phone that turns out to be paired just as its session was let go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Late {
+    /// Both people said yes, and the phone counts on it.
+    Keep,
+    /// The session wrote it into the list, and it shouldn't be there.
+    Forget,
+    /// It's the one that's connected already.
+    Known,
+}
+
+/// `was_refused` says that someone said no after all, or disconnected since. Only one phone at a
+/// time can be connected, and the first one stays.
+fn late(paired: Fingerprint, connected: Option<Fingerprint>, was_refused: bool) -> Late {
+    match connected {
+        Some(phone) if phone == paired => Late::Known,
+        None if !was_refused => Late::Keep,
+        _ => Late::Forget,
+    }
+}
+
+/// Whether an answer still counts. `seen` is the number that was on the screen when the button was
+/// drawn, and `asked` the one that's asked about by now. Without a number the button says
+/// "Cancel", which is about whatever is going on.
+fn is_about(seen: Option<&str>, asked: Option<&str>) -> bool {
+    seen.is_none() || seen == asked
 }
 
 /// Pairing with a phone by comparing a number.
@@ -104,6 +146,7 @@ impl ConnectScreen {
             found: Vec::new(),
             findable: None,
             is_blocked: false,
+            is_paused: false,
             asking: None,
             showing: None,
             drawing: None,
@@ -111,6 +154,7 @@ impl ConnectScreen {
             network_checked: Instant::now(),
             problem,
             phone,
+            disconnected: 0,
             checking: None,
         }
     }
@@ -144,15 +188,59 @@ impl ConnectScreen {
         self.found.clear();
         let asking = self.asking.take().and_then(|asking| asking.session);
         for session in asking.into_iter().chain(self.findable.take()) {
-            drop_later(session, cx);
+            self.let_go(session, false, cx);
         }
+        self.is_paused = false;
         self.hide_code(cx);
+    }
+
+    /// Ends a session away from the screen, because that can take a moment. The phone may have
+    /// said yes just before, and then the two are paired after all. `was_refused` says that
+    /// someone here didn't want that.
+    fn let_go(&self, session: Session, was_refused: bool, cx: &mut Context<Self>) {
+        let before = self.disconnected;
+        let ending = async move { session.finish() };
+        let ending = cx.background_executor().spawn(ending);
+        cx.spawn(async move |this, cx| {
+            let mut events = ending.await.into_iter();
+            let paired = events.find_map(|event| match event {
+                Event::Paired(phone) => Some(phone),
+                _ => None,
+            });
+            if let Some(phone) = paired {
+                let _ = this.update(cx, |this, cx| {
+                    let was_refused = was_refused || this.disconnected != before;
+                    this.paired_late(phone, was_refused, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn paired_late(&mut self, phone: Device, was_refused: bool, cx: &mut Context<Self>) {
+        let connected = self.phone.as_ref().map(|phone| phone.fingerprint);
+        match late(phone.fingerprint, connected, was_refused) {
+            Late::Keep => self.set_phone(phone, cx),
+            Late::Known => {}
+            Late::Forget => {
+                let forgotten = list().and_then(|path| forget_in(&path, phone.fingerprint));
+                if let Err(error) = forgotten {
+                    let why = problem::words(error, During::Saving, &phone.name);
+                    cx.emit(NotSaved(format!(
+                        "{} couldn’t be forgotten. {why}",
+                        phone.name
+                    )));
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// Lets phones on this network find this computer. Also starts over if it already did.
     fn be_findable(&mut self, cx: &mut Context<Self>) {
         if let Some(old) = self.findable.take() {
-            drop_later(old, cx);
+            // It starts over to take back a yes.
+            self.let_go(old, true, cx);
         }
         // Any free port will do, because the answer says which one it is.
         let anywhere = ([0, 0, 0, 0], 0).into();
@@ -177,6 +265,11 @@ impl ConnectScreen {
                 cx.notify();
             }
         }
+        let is_paused = self.findable.as_ref().is_some_and(Session::is_paused);
+        if is_paused != self.is_paused {
+            self.is_paused = is_paused;
+            cx.notify();
+        }
         if self.network_checked.elapsed() > CHECK_NETWORK_EVERY {
             self.network_checked = Instant::now();
             self.check_address(cx);
@@ -198,7 +291,7 @@ impl ConnectScreen {
                 Event::Paired(phone) => self.set_phone(phone, cx),
                 Event::Failed(error) => {
                     let name = self.asking.as_ref().map(|asking| asking.name.clone());
-                    self.cancel(cx);
+                    self.end_asking(false, cx);
                     self.went_wrong(error, name.as_deref());
                 }
                 _ => {}
@@ -221,7 +314,7 @@ impl ConnectScreen {
                         });
                     } else if let Some(findable) = &self.findable {
                         // Busy with another phone.
-                        findable.answer(false);
+                        findable.answer_to(&number, false);
                     }
                 }
                 Event::Paired(phone) => self.set_phone(phone, cx),
@@ -267,11 +360,11 @@ impl ConnectScreen {
             )));
         }
         self.phone = Some(phone);
-        cx.emit(PhoneChanged);
+        cx.emit(PhoneChanged::Connected);
     }
 
     fn ask(&mut self, phone: &Found, cx: &mut Context<Self>) {
-        self.cancel(cx);
+        self.end_asking(true, cx);
         self.problem = None;
         let session = me().and_then(|me| Session::ask(me, phone.clone(), list()?));
         match session {
@@ -288,27 +381,41 @@ impl ConnectScreen {
         cx.notify();
     }
 
-    fn agree(&mut self, cx: &mut Context<Self>) {
-        if let Some(asking) = &mut self.asking {
+    /// Yes, the phone shows `number` too: the one that was there when the button was drawn. By now
+    /// there can be another one, which nobody compared.
+    fn agree(&mut self, number: &str, cx: &mut Context<Self>) {
+        if let Some(asking) = &mut self.asking
+            && is_about(Some(number), asking.number.as_deref())
+        {
             if let Some(session) = asking.session.as_ref().or(self.findable.as_ref()) {
-                session.answer(true);
+                session.answer_to(number, true);
             }
             asking.we_agree = true;
             cx.notify();
         }
     }
 
-    fn cancel(&mut self, cx: &mut Context<Self>) {
+    /// Someone pressed "No" or "Cancel". `number` is the one that was on the screen, if any.
+    fn refuse(&mut self, number: Option<&str>, cx: &mut Context<Self>) {
+        let asked = self.asking.as_ref().and_then(|ask| ask.number.as_deref());
+        if is_about(number, asked) {
+            self.end_asking(true, cx);
+        }
+    }
+
+    /// Stops pairing by number, whoever started it. `was_refused` says that someone here wanted
+    /// that.
+    fn end_asking(&mut self, was_refused: bool, cx: &mut Context<Self>) {
         match self.asking.take() {
             Some(Asking {
                 session: Some(session),
                 ..
-            }) => drop_later(session, cx),
+            }) => self.let_go(session, was_refused, cx),
             // A yes can't be taken back, except by hanging up.
             Some(asking) if asking.we_agree => self.be_findable(cx),
-            Some(_) => {
-                if let Some(findable) = &self.findable {
-                    findable.answer(false);
+            Some(asking) => {
+                if let (Some(findable), Some(number)) = (&self.findable, &asking.number) {
+                    findable.answer_to(number, false);
                 }
             }
             None => {}
@@ -333,9 +440,10 @@ impl ConnectScreen {
         match remember(None) {
             Ok(()) => {
                 self.phone = None;
+                self.disconnected += 1;
                 self.problem = None;
                 self.drawing = None;
-                cx.emit(PhoneChanged);
+                cx.emit(PhoneChanged::Disconnected);
                 self.start(cx);
             }
             Err(error) => {
@@ -348,6 +456,24 @@ impl ConnectScreen {
         cx.notify();
     }
 
+    /// Someone disconnected this computer on the phone, so it's forgotten here too. The screen says
+    /// so the next time anyone looks at it. The search starts with the window, as always.
+    pub fn forgotten(&mut self, cx: &mut Context<Self>) {
+        let Some(phone) = self.phone.take() else {
+            return;
+        };
+        let name = &phone.name;
+        self.disconnected += 1;
+        self.problem = Some(left(name));
+        self.drawing = None;
+        if let Err(error) = remember(None) {
+            let why = problem::words(error, During::Saving, name);
+            cx.emit(NotSaved(format!("{name} couldn’t be forgotten. {why}")));
+        }
+        cx.emit(PhoneChanged::Forgotten);
+        cx.notify();
+    }
+
     /// Connects a phone that doesn't exist, to try the interface without one. Nothing is saved, so
     /// it's gone after a restart.
     #[cfg(debug_assertions)]
@@ -356,7 +482,7 @@ impl ConnectScreen {
             Ok(phone) => {
                 self.stop(cx);
                 self.phone = Some(phone);
-                cx.emit(PhoneChanged);
+                cx.emit(PhoneChanged::Connected);
             }
             Err(error) => self.went_wrong(error, None),
         }
@@ -402,6 +528,8 @@ impl ConnectScreen {
         }
         let caption = if !self.has_network {
             "Connect this computer to Wi-Fi first".into()
+        } else if self.is_paused {
+            PAUSED.into()
         } else if let Some(problem) = &self.problem {
             problem.clone()
         } else if self.is_blocked {
@@ -454,12 +582,17 @@ impl Render for ConnectScreen {
     }
 }
 
+/// The phone ended it, not this computer.
+fn left(name: &str) -> String {
+    format!("{name} disconnected. Scan the code to connect again.")
+}
+
 /// What went wrong with connecting a phone. Whoever scanned the code has no name yet.
 fn in_words(error: impl Into<Error>, phone: Option<&str>) -> String {
     problem::words(error, During::Pairing, phone.unwrap_or("Your phone"))
 }
 
-/// Saying goodbye to a phone can take a moment, so don't hold up the window for it.
+/// Letting go of a link can take a moment, so don't hold up the window for it.
 pub(in crate::screens) fn drop_later(session: impl Send + 'static, cx: &gpui::App) {
     let goodbye = async move { drop(session) };
     cx.background_executor().spawn(goodbye).detach();
@@ -488,6 +621,11 @@ fn remember_in(path: &Path, phone: Option<Device>) -> io::Result<()> {
     load_or_put_aside(path)?.0.replace(phone)
 }
 
+/// Takes one phone off the list, and leaves the others.
+fn forget_in(path: &Path, phone: Fingerprint) -> io::Result<()> {
+    load_or_put_aside(path)?.0.remove(phone)
+}
+
 /// The list, and whether it was damaged. Then it starts out empty, and the damaged file stays
 /// beside it under another name. A list that just can't be read is still an error: it may be fine.
 fn load_or_put_aside(path: &Path) -> io::Result<(Paired, bool)> {
@@ -506,6 +644,63 @@ fn load_or_put_aside(path: &Path) -> io::Result<(Paired, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn phone(letters: &str) -> Fingerprint {
+        letters.repeat(32).parse().unwrap()
+    }
+
+    #[test]
+    fn a_pairing_that_worked_at_the_last_moment_counts() {
+        let (zoe, max) = (phone("ab"), phone("cd"));
+        assert_eq!(late(zoe, None, false), Late::Keep);
+        // Someone said no after all, or disconnected in the meantime.
+        assert_eq!(late(zoe, None, true), Late::Forget);
+        // Another phone was quicker, and that one stays.
+        assert_eq!(late(zoe, Some(max), false), Late::Forget);
+        assert_eq!(late(zoe, Some(max), true), Late::Forget);
+        // Never the one that's connected.
+        for was_refused in [false, true] {
+            assert_eq!(late(zoe, Some(zoe), was_refused), Late::Known);
+        }
+    }
+
+    #[test]
+    fn an_answer_only_counts_for_the_number_that_was_seen() {
+        assert!(is_about(Some("123 456"), Some("123 456")));
+        // Another phone asked just before the click, or the first one is gone.
+        assert!(!is_about(Some("123 456"), Some("654 321")));
+        assert!(!is_about(Some("123 456"), None));
+        // "Cancel", while it was still connecting.
+        assert!(is_about(None, None) && is_about(None, Some("123 456")));
+    }
+
+    #[test]
+    fn forgetting_a_late_phone_leaves_the_connected_one() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-late-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("paired");
+        let device = |fingerprint| Device {
+            fingerprint,
+            address: [192, 168, 1, 5].into(),
+            name: "Zoë’s phone".into(),
+            model: "Test".into(),
+        };
+        let (zoe, max) = (phone("ab"), phone("cd"));
+        remember_in(&path, Some(device(zoe))).unwrap();
+        // What a session does by itself.
+        Paired::load(&path).unwrap().add(device(max)).unwrap();
+        forget_in(&path, max).unwrap();
+        assert_eq!(Paired::load(&path).unwrap().fingerprints(), [zoe]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn says_who_disconnected() {
+        assert_eq!(
+            left("Zoë’s phone"),
+            "Zoë’s phone disconnected. Scan the code to connect again."
+        );
+    }
 
     #[test]
     fn a_damaged_list_is_put_aside_and_not_lost() {

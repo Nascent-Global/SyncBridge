@@ -12,11 +12,21 @@ use syncbridge_core::net::Alert;
 pub fn show(alert: &Alert, cx: &App) {
     let (title, body) = words(alert);
     cx.show_system_notification(SystemNotification {
-        tag: format!("phone {}", alert.key).into(),
+        tag: tag(&alert.key).into(),
         title: title.into(),
         body: body.into(),
         actions: Vec::new(),
     });
+}
+
+/// Takes it away again, because it's gone from the phone. One that was never shown does nothing.
+pub fn dismiss(key: &str, cx: &App) {
+    cx.dismiss_system_notification(&tag(key)).detach();
+}
+
+/// What the system calls the notification with this key.
+fn tag(key: &str) -> String {
+    format!("phone {key}")
 }
 
 /// The headline and what's under it. The app comes first, because the notification itself says

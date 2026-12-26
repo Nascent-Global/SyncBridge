@@ -1,8 +1,9 @@
 //! What arrived on the phone, newest first.
 //!
 //! Each notification the phone passes on is shown as one of this computer's own (`alerts.rs`)
-//! and listed here until SyncBridge quits. The switch at the top turns both off. The phone
-//! decides what it passes on at all, on its Alerts tab. This screen is called Alerts too.
+//! and listed here until it's gone from the phone, or SyncBridge quits. The switch at the top turns
+//! both off. The phone decides what it passes on at all, on its Alerts tab. This screen is called
+//! Alerts too.
 
 use std::time::SystemTime;
 
@@ -27,16 +28,52 @@ struct Arrived {
     id: u64,
     alert: Alert,
     at: SystemTime,
+    /// Someone looked at the screen since it came.
+    is_seen: bool,
+}
+
+/// What arrived, newest first.
+#[derive(Default)]
+struct Arrivals {
+    all: Vec<Arrived>,
+    next_id: u64,
+}
+
+impl Arrivals {
+    /// A newer one about the same thing takes the older one's place, here as on the phone.
+    fn add(&mut self, alert: Alert, is_seen: bool) {
+        self.all.retain(|old| old.alert.key != alert.key);
+        let arrived = Arrived {
+            id: self.next_id,
+            alert,
+            at: SystemTime::now(),
+            is_seen,
+        };
+        self.all.insert(0, arrived);
+        self.next_id += 1;
+        self.all.truncate(MOST);
+    }
+
+    /// The one with this key is gone from the phone. If it comes again, it's a new one.
+    fn remove(&mut self, key: &str) {
+        self.all.retain(|arrived| arrived.alert.key != key);
+    }
+
+    fn see_all(&mut self) {
+        for arrived in &mut self.all {
+            arrived.is_seen = true;
+        }
+    }
+
+    fn unseen(&self) -> usize {
+        self.all.iter().filter(|arrived| !arrived.is_seen).count()
+    }
 }
 
 pub struct NotificationsScreen {
-    /// Newest first.
-    arrived: Vec<Arrived>,
-    next_id: u64,
+    arrived: Arrivals,
     /// On until someone switches it off. Off, nothing from the phone is shown or listed.
     shows: bool,
-    /// How many came since someone last looked at this screen.
-    unseen: usize,
     first_name: Option<String>,
     /// What the phone is called.
     phone: Option<String>,
@@ -45,10 +82,8 @@ pub struct NotificationsScreen {
 impl NotificationsScreen {
     pub fn new(first_name: Option<&str>) -> Self {
         Self {
-            arrived: Vec::new(),
-            next_id: 0,
+            arrived: Arrivals::default(),
             shows: Settings::load().show_alerts,
-            unseen: 0,
             first_name: first_name.map(str::to_string),
             phone: None,
         }
@@ -81,33 +116,27 @@ impl NotificationsScreen {
             return;
         }
         alerts::show(&alert, cx);
-        // A newer one about the same thing takes the older one's place, here as on the phone.
-        self.arrived.retain(|old| old.alert.key != alert.key);
-        self.arrived.insert(
-            0,
-            Arrived {
-                id: self.next_id,
-                alert,
-                at: SystemTime::now(),
-            },
-        );
-        self.next_id += 1;
-        self.arrived.truncate(MOST);
-        if !is_looking {
-            self.unseen += 1;
-        }
+        self.arrived.add(alert, is_looking);
         cx.notify();
     }
 
-    /// How many came since someone last looked, for the number in the sidebar.
+    /// The notification with this key isn't on the phone any more, because someone read it there or
+    /// swiped it away. It goes from the system too, also if the list was cleared since.
+    pub fn gone(&mut self, key: &str, cx: &mut Context<Self>) {
+        alerts::dismiss(key, cx);
+        self.arrived.remove(key);
+        cx.notify();
+    }
+
+    /// How many are listed that nobody has seen, for the number in the sidebar.
     pub fn unseen(&self) -> usize {
-        self.unseen
+        self.arrived.unseen()
     }
 
     /// Someone is looking at this screen now.
     pub fn seen(&mut self, cx: &mut Context<Self>) {
-        if self.unseen != 0 {
-            self.unseen = 0;
+        if self.arrived.unseen() != 0 {
+            self.arrived.see_all();
             cx.notify();
         }
     }
@@ -124,11 +153,10 @@ impl NotificationsScreen {
                 switch(theme, SWITCH, shows, window, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.show(!shows, cx))),
             )
-            .when(!self.arrived.is_empty(), |header| {
+            .when(!self.arrived.all.is_empty(), |header| {
                 let clear = icon_button(theme, "trash", "Clear");
                 header.child(clear.on_click(cx.listener(|this, _, _, cx| {
-                    this.arrived.clear();
-                    this.unseen = 0;
+                    this.arrived.all.clear();
                     cx.notify();
                 })))
             })
@@ -265,7 +293,7 @@ impl Render for NotificationsScreen {
         // With the switch off there are none to hold back.
         let has_banners = cfg!(target_os = "macos") && self.shows;
         let banners = has_banners.then(|| about_banners(theme));
-        if self.arrived.is_empty() {
+        if self.arrived.all.is_empty() {
             return screen.child(self.empty(theme)).children(banners);
         }
 
@@ -279,7 +307,7 @@ impl Render for NotificationsScreen {
                     .p(px(6.))
                     .flex()
                     .flex_col()
-                    .children(self.arrived.iter().map(|arrived| row(theme, arrived))),
+                    .children(self.arrived.all.iter().map(|arrived| row(theme, arrived))),
             )
             .child(
                 div()
@@ -295,5 +323,65 @@ impl Render for NotificationsScreen {
                     ),
             )
             .children(banners)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alert(key: &str) -> Alert {
+        Alert {
+            key: key.into(),
+            app: "Messages".into(),
+            title: "Zoë".into(),
+            text: "See you at six?".into(),
+        }
+    }
+
+    fn keys(arrivals: &Arrivals) -> Vec<&str> {
+        let all = arrivals.all.iter();
+        all.map(|arrived| arrived.alert.key.as_str()).collect()
+    }
+
+    #[test]
+    fn what_is_gone_from_the_phone_is_gone_here() {
+        let mut arrivals = Arrivals::default();
+        for key in ["chat", "call", "rain"] {
+            arrivals.add(alert(key), false);
+        }
+        arrivals.remove("call");
+        assert_eq!(keys(&arrivals), ["rain", "chat"]);
+        // One that was never here, or that's gone already.
+        arrivals.remove("call");
+        arrivals.remove("");
+        assert_eq!(keys(&arrivals), ["rain", "chat"]);
+        // It comes once more, as something new.
+        let before = arrivals.all[0].id;
+        arrivals.add(alert("call"), false);
+        assert_eq!(keys(&arrivals), ["call", "rain", "chat"]);
+        assert!(arrivals.all[0].id > before);
+        assert_eq!(arrivals.unseen(), 3);
+    }
+
+    #[test]
+    fn the_number_counts_what_is_listed_and_not_seen() {
+        let mut arrivals = Arrivals::default();
+        arrivals.add(alert("chat"), false);
+        arrivals.add(alert("call"), false);
+        // Another message in the same chat is still one row.
+        arrivals.add(alert("chat"), false);
+        assert_eq!(arrivals.unseen(), 2);
+
+        arrivals.remove("call");
+        assert_eq!(arrivals.unseen(), 1);
+        arrivals.see_all();
+        arrivals.add(alert("rain"), false);
+        // One that was seen doesn't take anything off the number.
+        arrivals.remove("chat");
+        assert_eq!(arrivals.unseen(), 1);
+        // It came while someone was looking.
+        arrivals.add(alert("post"), true);
+        assert_eq!(arrivals.unseen(), 1);
     }
 }

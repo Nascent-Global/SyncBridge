@@ -36,7 +36,7 @@ Pairing makes one phone and one computer trust each other. Each device keeps one
 
 - It shows a QR code. The code is a link, and "Copy link" copies it as text. A code works once and for five minutes, and a fresh one replaces it. A new code is also made when the computer's address changes.
 - It lets phones on the network find it. When a phone asks to pair, the screen shows "Does (the phone's name) show (number)?" with "Yes, connect" and "Cancel".
-- It looks for phones on the network and lists up to three. Clicking one asks it to pair. Today only the CLI's "Be a phone nearby" answers this search, because the Android app never offers itself to be found.
+- It looks for phones on the network and lists up to three. Clicking one asks it to pair. The Android app answers while it looks for a computer and is on screen.
 
 Closing the window stops all three.
 
@@ -50,7 +50,7 @@ Pairing with another computer empties the phone's lists, as disconnecting does. 
 
 After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Only while SyncBridge is open" does not. Staying connected comes with a small notification, and the question says so.
 
-**Disconnecting.** On the computer: "Disconnect" under the phone in the sidebar, or in Settings. On the phone: on Home. Both ask first. Disconnecting forgets the other device on this device only. The protocol has no message that tells the other device, so the other one keeps its record and shows its partner as away until it is disconnected there too. This follows from the code and is not stated in the notes.
+**Disconnecting.** On the computer: "Disconnect" under the phone in the sidebar, or in Settings. On the phone: on Home. Both ask first. If the other device is connected, it is told, forgets this one too, and says who disconnected. With the phone app closed, a quiet notification says it. If the other device is away, or the message is lost, it keeps its record until it is disconnected there too, and the question says so. Quitting, restarting or losing the network never disconnects anyone.
 
 Details of both ways of pairing are in [protocol.md](protocol.md#pairing).
 
@@ -155,9 +155,11 @@ What is sent: a key, the app's name, the title and the text. While the computer 
 
 **Limits.** A notification is cut to 4096 bytes. macOS asks once whether SyncBridge may show notifications, in a prompt that leaves after a few seconds. Until someone allows it, notifications land in the notification centre without a banner. On a Mac, nothing is shown when the app runs outside an app bundle, as with `cargo run`.
 
-**Not built.** Taking a notification away on the computer when it is read on the phone, and answering from the computer.
+A notification that leaves the phone, because it was read or swiped away, leaves the computer about 2 seconds later: from its notification centre and from the list. The wait is there because many apps take one away and post it anew for every update (`link/PassedAlerts.kt`).
 
-**Tried.** No. The notes say it was written while the phone was not connected for testing.
+**Not built.** Answering from the computer.
+
+**Tried.** See [status.md](status.md).
 
 ## Details each device tells about itself
 
@@ -216,5 +218,5 @@ The small sending window can be hidden while the files go on. It comes back if o
 - Sending a folder from the phone.
 - Pictures on the clipboard.
 - The Quick Settings tile on the phone.
-- Choosing which apps' notifications pass, dismissing them across devices, and answering from the computer.
+- Answering notifications from the computer.
 - Windows, iPhone, transfers over the internet, linking without Wi-Fi, screen mirroring, calls and SMS. `design/GOAL.md` leaves these out on purpose.

@@ -60,6 +60,13 @@ pub struct ClipNotSent {
 /// A notification showed up on the phone.
 pub struct AlertArrived(pub Alert);
 
+/// The notification with this key isn't on the phone any more.
+pub struct AlertGone(pub String);
+
+/// Someone disconnected this computer on the phone. It's about the link with this number, and
+/// `FilesScreen::is_link` says whether that's still the one there is.
+pub struct PhoneForgot(pub usize);
+
 /// The phone said this about itself, like how full its battery is.
 pub struct PhoneDetails(pub Details);
 
@@ -77,6 +84,8 @@ pub struct FilesScreen {
 
     /// The connection to the phone. It's there as long as one is paired, also without a window.
     link: Option<Link>,
+    /// How many links there were. That's the number of the last one.
+    links: usize,
     /// Whether what the phone sends is taken without a question. It belongs to the phone it was
     /// switched on for.
     takes_without_asking: bool,
@@ -133,6 +142,8 @@ impl EventEmitter<ClipArrived> for FilesScreen {}
 impl EventEmitter<ClipReached> for FilesScreen {}
 impl EventEmitter<ClipNotSent> for FilesScreen {}
 impl EventEmitter<AlertArrived> for FilesScreen {}
+impl EventEmitter<AlertGone> for FilesScreen {}
+impl EventEmitter<PhoneForgot> for FilesScreen {}
 impl EventEmitter<PhoneDetails> for FilesScreen {}
 
 impl FilesScreen {
@@ -142,6 +153,7 @@ impl FilesScreen {
             next_id: 0,
             phone: None,
             link: None,
+            links: 0,
             takes_without_asking: Settings::load().take_without_asking,
             presence: Presence::looking(Instant::now()),
             surroundings: Surroundings::now(),

@@ -18,8 +18,9 @@ use crate::ui::{Glide, window_drag_area};
 pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChanged};
 pub use files::{
-    AlertArrived, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen, PhoneDetails,
-    PhoneSeen, Whereabouts, WhereaboutsChanged, file_art, how_much, waiting_text,
+    AlertArrived, AlertGone, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen,
+    PhoneDetails, PhoneForgot, PhoneSeen, Whereabouts, WhereaboutsChanged, file_art, how_much,
+    waiting_text,
 };
 pub use notifications::NotificationsScreen;
 pub use settings::{AskToDisconnect, SettingsScreen, short};

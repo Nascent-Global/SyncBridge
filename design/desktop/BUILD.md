@@ -75,7 +75,8 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - With a phone, everything else appears. "Disconnect" in the sidebar forgets it, and only then can another one be added.
 - The mockups are `images/pair-*.png`. The `connect-*` ones are older.
 - The signal stands still while nothing is being looked for: without a network, when the network can't be searched, and while a number is showing.
-- The question before disconnecting has "Disconnect" and "Stay connected", and says that the phone keeps this computer until someone disconnects there too.
+- The question before disconnecting has "Disconnect" and "Stay connected". It says that the phone is told if it's here now, and to disconnect there too if it's away. It never promises that the phone was told, because nobody confirms that.
+- **When the phone disconnects**, this computer forgets it too and says so on the Connect screen, or in the tray with no window open. Nothing pops up.
 
 ### Round eleven: dark mode, controls and the keyboard
 
@@ -240,9 +241,10 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - A notification that arrives on the phone is shown as one of this computer's own (`alerts.rs`): in the notification centre on a Mac, through the desktop's notification service (D-Bus) on Linux. GPUI's `show_system_notification` does both, so nothing is added to what SyncBridge is built from.
 - The headline is the app and who it's from, like "Messages: Zoë". A newer notification about the same thing replaces the older one.
 - macOS asks once whether SyncBridge may show notifications. Outside an app bundle (`cargo run`) nothing is shown.
-- The screen and its row are called Alerts, as on the phone. `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Alerts" in the sidebar counts what came since someone last looked.
+- The screen and its row are called Alerts, as on the phone. `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Alerts" in the sidebar counts what's listed and not seen yet.
 - With nothing to list, the screen says which switch to turn on, in the phone's own words. On a Mac, a line at the foot of the screen says that banners may be held back, with a button to the right page of System Settings.
-- Not built: choosing which apps may pass, and taking one away when it's read on the phone.
+- One that's gone from the phone is taken away here too, from the list and from the system.
+- Not built: choosing which apps may pass.
 
 ## Things that affect the design
 

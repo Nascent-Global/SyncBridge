@@ -9,10 +9,10 @@ use syncbridge_core::{Phone, user};
 
 use crate::about;
 use crate::screens::{
-    AlertArrived, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
+    AlertArrived, AlertGone, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
     ClipNotSent, ClipReached, ClipboardScreen, ConnectScreen, FilesScreen, NotSaved,
-    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneSeen, Screen, SettingsScreen, Stage,
-    Whereabouts, WhereaboutsChanged,
+    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneForgot, PhoneSeen, Screen,
+    SettingsScreen, Stage, Whereabouts, WhereaboutsChanged,
 };
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED, Theme};
@@ -60,6 +60,8 @@ pub struct SyncBridge {
     pub phone: Option<Phone>,
     /// Also after disconnecting, so that its name can fade out.
     pub last_phone: Option<Phone>,
+    /// The phone that disconnected this computer, by name, until another one is connected.
+    pub left: Option<String>,
     connected: Motion,
     /// The phone is paired, but it can't be reached.
     away: Motion,
@@ -90,8 +92,8 @@ impl SyncBridge {
         let first_name = user::first_name();
         let first_name = first_name.as_deref();
         let connect = cx.new(|_| ConnectScreen::new(first_name));
-        cx.subscribe(&connect, |this, _, _: &PhoneChanged, cx| {
-            this.update_phone(cx)
+        cx.subscribe(&connect, |this, _, why: &PhoneChanged, cx| {
+            this.update_phone(*why, cx)
         })
         .detach();
         cx.subscribe(&connect, |this, _, problem: &NotSaved, cx| {
@@ -101,6 +103,10 @@ impl SyncBridge {
         let files = cx.new(|_| FilesScreen::new());
         cx.subscribe(&files, |this, _, seen: &PhoneSeen, cx| {
             this.phone_seen(seen, cx)
+        })
+        .detach();
+        cx.subscribe(&files, |this, _, forgot: &PhoneForgot, cx| {
+            this.phone_forgot(forgot, cx)
         })
         .detach();
         cx.subscribe(&files, |this, _, _: &WhereaboutsChanged, cx| {
@@ -131,6 +137,11 @@ impl SyncBridge {
             let is_looking = this.window.is_some() && this.screen == Screen::Notifications;
             this.notifications
                 .update(cx, |list, cx| list.arrived(alert, is_looking, cx));
+        })
+        .detach();
+        cx.subscribe(&files, |this, _, gone: &AlertGone, cx| {
+            this.notifications
+                .update(cx, |list, cx| list.gone(&gone.0, cx));
         })
         .detach();
         // The number beside its name in the sidebar.
@@ -170,6 +181,7 @@ impl SyncBridge {
             window: None,
             phone: None,
             last_phone: None,
+            left: None,
             connected: Motion::new(false, CONNECTING),
             away: Motion::new(false, FADE),
             question: Motion::new(false, FADE),
@@ -181,7 +193,7 @@ impl SyncBridge {
             disconnects: cx.focus_handle(),
             stays: cx.focus_handle(),
         };
-        this.update_phone(cx);
+        this.update_phone(PhoneChanged::Connected, cx);
         Self::keep_telling_about_this_computer(cx);
         // Nothing to see yet, so nothing to move.
         this.connected.jump(this.phone.is_some());
@@ -267,15 +279,17 @@ impl SyncBridge {
         cx.notify();
     }
 
-    fn update_phone(&mut self, cx: &mut Context<Self>) {
+    fn update_phone(&mut self, why: PhoneChanged, cx: &mut Context<Self>) {
         let device = self.connect.read(cx).phone.clone();
         self.files
-            .update(cx, |files, cx| files.set_phone(device.clone(), cx));
+            .update(cx, |files, cx| files.set_phone(device.clone(), why, cx));
         let name = device.as_ref().map(|phone| phone.name.clone());
         self.clipboard
             .update(cx, |clips, cx| clips.phone_changed(name.clone(), cx));
         self.notifications
             .update(cx, |list, cx| list.phone_changed(name, cx));
+        let left = self.phone.as_ref().map(|phone| phone.name.clone());
+        self.left = left.filter(|_| why == PhoneChanged::Forgotten);
         self.phone = device.map(|phone| Phone {
             name: phone.name.clone(),
             model: phone.model.clone(),
@@ -401,6 +415,26 @@ impl SyncBridge {
         self.open(Screen::Files, cx);
         self.connect
             .update(cx, |connect, cx| connect.disconnect(cx));
+    }
+
+    /// Someone disconnected this computer on the phone. The same happens as with the button here,
+    /// except that the phone isn't told: it knows. Without a window nothing opens.
+    fn phone_forgot(&mut self, forgot: &PhoneForgot, cx: &mut Context<Self>) {
+        // A phone that was paired since has nothing to do with it.
+        if !self.files.read(cx).is_link(forgot.0) {
+            return;
+        }
+        if self.question.is_on() {
+            self.ask_to_disconnect(false, cx);
+        }
+        self.open(Screen::Files, cx);
+        let has_window = self.window.is_some();
+        self.connect.update(cx, |connect, cx| {
+            connect.forgotten(cx);
+            if has_window {
+                connect.start(cx);
+            }
+        });
     }
 
     fn drop_files(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
@@ -593,7 +627,7 @@ impl SyncBridge {
                     .shadow_xl()
                     .child(div().text_size(px(17.)).child(title))
                     .child(div().mt(px(4.)).text_color(theme.muted).child(format!(
-                        "{name} keeps this computer until someone disconnects there too. To \
+                        "{name} is told if it’s here now. If it’s away, disconnect there too. To \
                              connect it again, or another one, you’ll scan a new code."
                     )))
                     .child(

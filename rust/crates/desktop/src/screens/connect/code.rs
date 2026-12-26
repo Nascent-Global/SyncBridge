@@ -7,7 +7,7 @@ use gpui::{
 };
 use syncbridge_core::net::{Code, Session, local_address};
 
-use super::{ConnectScreen, drop_later, list, me};
+use super::{ConnectScreen, list, me};
 use crate::ui::Qr;
 
 pub(super) const QR: f32 = 192.;
@@ -53,7 +53,7 @@ impl ConnectScreen {
 
     pub(super) fn hide_code(&mut self, cx: &mut Context<Self>) {
         if let Some(showing) = self.showing.take() {
-            drop_later(showing, cx);
+            self.let_go(showing.session, false, cx);
         }
     }
 

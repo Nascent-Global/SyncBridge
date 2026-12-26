@@ -52,6 +52,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | The bubble under the menu bar icon asking about a file from the phone | A real phone and a Mac. A faint frame around it was fixed afterwards, and the fix has not been seen |
 | The phone's notifications reaching the computer, the Alerts tab's main switch, and "Only while this phone is locked" holding them back while the phone is in use | A real phone and a Mac, with notifications posted over adb. The Mac's log showed each one delivered, without a banner |
 | "SyncBridge" in the Mac's Share menu | Reported working on a Mac, once switched on in System Settings |
+| Pairing through a link with the new question, a file to the phone and opening it, copied text to the phone, a notification arriving, being updated and leaving again, and disconnecting from either side with the phone app open and closed | An emulator (Android 16) against a stand-in computer, on 2026-12-26 |
 
 ## Built, and not tried or not recorded as tried
 
@@ -64,6 +65,8 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | The phone's battery in the computer's sidebar | No test recorded |
 | The small sending window, "Send to phone" and "Open With" on a Mac | "Built, not looked at yet" |
 | The desktop's Clipboard cards, Notifications list, grouped Settings and shorter sidebar | Built from an approved picture. Nobody has seen them on a screen |
+| The computer finding the phone and asking to pair | Unit tests go the whole way on one computer. Not tried with a phone: an emulator can't be found over multicast |
+| The desktop's side of disconnecting and of notifications that are gone | Tried with the pretend phone only |
 | Round eleven on the desktop: dark mode, the looks of controls, the keyboard, "Open" on web addresses, the line about banners, and hiding the sending window | Driven by simulated keys with the pretend phone, and the contrast of listed colour pairs is tested. Nobody has seen it on a screen. Not tried on Linux |
 | On the desktop: the bubble for files taken without asking, "Looking for" the phone, the words for errors, the limits on `syncbridge-send:` addresses, putting a damaged list of phones aside, the login item following the app, and "Reduce motion" | Unit tests cover the decisions. Nobody has seen them on a screen |
 | The Dock icon coming and going with the window | Not seen |
@@ -90,7 +93,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 - Sending a folder from the phone.
 - Pictures on the clipboard.
 - The Quick Settings tile on the phone, for sending what is copied without opening the app. Its picture exists and it is set aside.
-- Taking a notification away on the computer when it is read on the phone, and answering from the computer.
+- Answering a notification from the computer.
 - A title bar of SyncBridge's own for GNOME on Wayland, which the notes expect to be needed.
 - Windows, iPhone, transfers over the internet, linking without any Wi-Fi, screen mirroring, calls and SMS. The goal leaves these out.
 
@@ -108,8 +111,7 @@ From the notes:
 
 From reading the code, not stated in the notes:
 
-- **The desktop cannot find the Android app on the network.** The desktop's Connect screen looks for phones, but the Android engine never offers itself to be found (`Session::be_found` is not called in `rust/crates/mobile`). Pairing by number works when the phone picks the computer. Only the CLI's "Be a phone nearby" shows up in the desktop's list.
-- **Disconnecting is one-sided.** No message tells the other device. The other device keeps its record and shows its partner as away until someone disconnects there too.
+- **A code that fails while a computer is paired says nothing.** The old pairing stays, as it should, but the phone doesn't say that the new one didn't work.
 - **A Mac shows the phone's notifications without a banner until someone allows banners.** macOS asks whether SyncBridge may show notifications when the first one arrives, in a small prompt that leaves after a few seconds. Unanswered, notifications still land in the notification centre and in SyncBridge's list, silently. The fix is in System Settings, under Notifications, SyncBridge. The empty Alerts screen says so; once there are alerts in the list, nothing does.
 
 ## Risks

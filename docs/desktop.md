@@ -276,7 +276,7 @@ Text that the phone copies while it's in control is only listed, as with syncing
 
 ### When the phone asks
 
-Someone can ask from the phone. Then this computer asks "Let (name) move the pointer and press keys here?", with "No thanks" and "Allow", in the bubble, or in the big window where there's no bubble. That window comes in front without taking the keyboard.
+Someone can ask from the phone. Then this computer asks "Let (name) move the pointer, click and type here?", with "No thanks" and "Allow", in the bubble, or in the big window where there's no bubble. That window comes in front without taking the keyboard.
 
 - "Allow" flips the switch. If macOS allows it already, the phone hears yes at once. If not, the big window opens on Remote, where "Continue" makes macOS ask, and the phone hears yes the moment it's allowed. The phone waits 2 minutes.
 - There's one question at a time, about the remote or about a file. The one that came first stays until it's answered, so that nothing changes under a click (`question` in `screens/files/remote.rs`).

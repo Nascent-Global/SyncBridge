@@ -229,7 +229,7 @@ The desktop has its own step 7: after the first pairing, the big window shows it
 | Copied text, computer to phone | Nothing. It pastes | Pastes | That sync is on: the Clipboard tab's sync icon, and the card that appears |
 | Copied text, phone to computer | App open: it goes by itself. App closed: "Send what I copied" on the quiet notification, or "Send to Mac" over selected text | One tap | Why it isn't automatic: one line on the Clipboard tab's empty screen, "Android only lets the app in front read what you copy" |
 | Alerts | First time: the Alerts switch, the sentence, Android's page, back, the switch is on. After that: the phone's notifications show on the computer | Once: three taps | Whether it's working: "The last one went at 14:02" under the switch (section 4.5). On the Mac: whether banners are allowed |
-| Remote | First time: the phone's Remote tab says "(name) hasn't said yes to this yet" with "Ask (name)". The computer then asks, like it asks about a file: "Let (phone) move the pointer and press keys here?" with "No thanks" and "Allow", and on a Mac leads on to the system's page. After that: Trackpad or Slides | Once: one tap on the phone, two on the computer. Then moves a finger, taps Next | Where to allow it: the phone asks and the computer opens the question itself. Nobody is sent to look for a switch [rule 10] |
+| Remote | First time: the phone's Remote tab says "(name) hasn't said yes to this yet" with "Ask (name)". The computer then asks, like it asks about a file: "Let (phone) move the pointer, click and type here?" with "No thanks" and "Allow", and on a Mac leads on to the system's page. After that: Trackpad or Slides | Once: one tap on the phone, two on the computer. Then moves a finger, taps Next | Where to allow it: the phone asks and the computer opens the question itself. Nobody is sent to look for a switch [rule 10] |
 | Disconnecting | The button on Home's header, or under the phone in the sidebar. Then "Disconnect (name)?" with what happens | "Disconnect" or "Stay connected" | What it means: the other device is told if it's here, and files already received stay |
 | The other device is away | The laptop goes dark and the header grey. "(name) is away". Sending places make way for the grey card with "Try again". On the computer the phone dims in the sidebar | Waits, or "Try again" | That nothing is kept for later. That it comes back by itself |
 | The app was stopped on purpose | Nothing, until it's opened (rule 8) | Opens it | Nothing |
@@ -601,7 +601,7 @@ New. Its row comes back to the sidebar when it works (D5).
 | State | Remote shows |
 |---|---|
 | Never asked | The switch off, the sentence, the drawing still |
-| The phone asks | The same question as a file gets, in the bubble or the window: "Let (phone) move the pointer and press keys here?", **No thanks**, **Allow**. It never has the focus by itself (D10) |
+| The phone asks | The same question as a file gets, in the bubble or the window: "Let (phone) move the pointer, click and type here?", **No thanks**, **Allow**. It never has the focus by itself (D10) |
 | Allowed here, macOS not yet | The switch is on, because that's what the person chose, and can be switched off again. The line under it says "Not allowed on this Mac yet", with "Continue". The system's prompt and page follow |
 | Allowed | "Allowed", and "In use" while the phone is moving the pointer |
 | Away | "(phone) is away" |
@@ -641,7 +641,7 @@ The settings stay inside the main window. Apple's own rule is a separate setting
 | State | The bubble shows |
 |---|---|
 | Asks | The file's drawing, its name on up to two lines, the size, **No thanks**, **Take it** |
-| The remote asks | "Let (phone) move the pointer and press keys here?", **No thanks**, **Allow** |
+| The remote asks | "Let (phone) move the pointer, click and type here?", **No thanks**, **Allow** |
 | Arriving | "2.4 MB of 3.8 MB", a line that fills, a cross to stop |
 | Saved | "Saved in Downloads/SyncBridge", **Show**. Closes after 4 s, not under the pointer |
 | Failed | What happened and what to do, on up to three lines. Stays until its cross is clicked |

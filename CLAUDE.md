@@ -62,6 +62,7 @@ These were decided, some of them twice. A picture or a change that goes against 
 | The remote can type: a keyboard button under the click buttons brings up the phone's keyboard, and what's typed appears on the computer | 2026-12-26, after trying round 12 |
 | A tap on "Yes, they match" shows at once that it was taken and what it's waiting for | 2026-12-26, after trying round 12 |
 | A permission line says "Allowed" when it is. "macOS doesn't tell" is only for what the app truly can't find out | 2026-12-26, after trying round 12 |
+| Alerts and the remote are on from the start. Right after pairing the app itself asks for what each needs (reading notifications on the phone, Accessibility on the Mac), so nobody has to find a switch first. Both can be switched off, and that is remembered for the device. "Take files without asking" still starts off | 2026-12-26, after trying round 12: "enabled by default" |
 | The licence is MIT | 2026-12-26 |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 

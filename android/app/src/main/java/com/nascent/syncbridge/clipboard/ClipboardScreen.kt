@@ -56,8 +56,11 @@ import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
 import kotlinx.coroutines.delay
 
-/** What this phone's clipboard holds. [isPrivate] means it was marked as a password or the like. */
-internal data class Copied(val text: String, val isPrivate: Boolean)
+/**
+ * What this phone's clipboard holds. [isPrivate] means it was marked as a password or the like, and
+ * [isOurs] that SyncBridge put it there, so the computer has it already.
+ */
+internal data class Copied(val text: String, val isPrivate: Boolean, val copiedAt: Long, val isOurs: Boolean)
 
 /**
  * While sync is on and the app is in front, what this phone has copied goes up by itself. Android
@@ -73,9 +76,11 @@ fun SendWhatWasCopied(bridge: Bridge) {
   var sent by remember { mutableStateOf<String?>(null) }
   val send = {
     val held = clipboard.copied(context)
-    if (held != null && !held.isPrivate && held.text != sent && bridge.reach == Reach.Here && bridge.clips.none { it.text == held.text }) {
+    // Old text stays here too: by now something newer may be on the computer's clipboard.
+    val isNew = held != null && !held.isPrivate && !held.isOurs && held.copiedAt > bridge.copiedUpTo
+    if (held != null && isNew && held.text != sent && bridge.reach == Reach.Here && bridge.clips.none { it.text == held.text }) {
       sent = held.text
-      bridge.sendClip(held.text)
+      bridge.sendClip(held.text, held.copiedAt)
     }
   }
   val isInFront = LocalWindowInfo.current.isWindowFocused
@@ -123,7 +128,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
 
   val clips = bridge.clips
   // What this phone holds and the computer doesn't have yet. Once it's in the list, it's there.
-  val waiting = mine?.takeIf { held -> clips.none { it.text == held.text } }
+  val waiting = mine?.takeIf { held -> !held.isOurs && clips.none { it.text == held.text } }
   val send = stringResource(R.string.clip_send, computer.inWords())
   val canSend = reach != Reach.Away
 
@@ -154,7 +159,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
         item(key = "waiting") {
           Card(false, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
             RoundButton(Icons.Send, send, 44.dp, Color.Transparent, look.softText.copy(alpha = if (canSend) 1f else .35f), iconSize = 21.dp) {
-              if (canSend) bridge.sendClip(waiting.text)
+              if (canSend) bridge.sendClip(waiting.text, waiting.copiedAt)
             }
           }
         }
@@ -234,5 +239,6 @@ internal fun ClipboardManager.copied(context: Context): Copied? {
   val text = clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotBlank() } ?: return null
   // Password managers set this. Android knows the name from version 13 on, and older ones never set it.
   val isPrivate = clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
-  return Copied(text, isPrivate)
+  val isOurs = clip.description.label == context.getString(R.string.app_name)
+  return Copied(text, isPrivate, clip.description.timestamp, isOurs)
 }

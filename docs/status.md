@@ -73,6 +73,13 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | Real phones with battery savers | Not tried |
 | "Keep SyncBridge running" and the offer sheet over other apps | No test recorded |
 | "Send to Mac" over selected text | No test recorded |
+| On the phone: the question before a `syncbridge://` link is used, and refusing a code that points outside the local network | Built and compiled. The address check has unit tests. Not tried on a phone |
+| On the phone: emptying the list of files when pairing replaces the computer | Built and compiled. Not tried on a phone |
+| On the phone: the offer sheet opening once for each offer, taking away an earlier run's notifications at start, and the quiet channels for copied text and saved files with one notice that counts them | Built and compiled. Not tried on a phone |
+| On the phone: opening files beside the engine's thread, "No room for it", deleting the hidden entry when saving fails, and clearing an earlier run's unfinished entries at start | Built and compiled. Not tried on a phone |
+| On the phone: the phone's own sentences for failures, and "Share it again from the app it came from" | Built and compiled. Not tried on a phone |
+| On the phone: the app's name on a notification taken from the notification itself | Built and compiled. Not tried on a phone |
+| On the phone: both preference files left out of backups | Built and compiled. No restore was tried |
 
 ## Not built
 
@@ -131,6 +138,6 @@ Tests live next to the code they test.
 | `rust/crates/mobile/src/tests.rs` | The whole way through the engine, on one computer |
 | `rust/crates/desktop/src/` | The settings file, the login item, files from outside, the macOS Service, the wording of notifications, reading the system's details, the clipboard watch, and parts of the small windows and the tray |
 | `rust/crates/cli/src/job.rs` | Reading a path that was dragged into the terminal |
-| `android/app/src/test/` | The QR code reader |
+| `android/app/src/test/` | The QR code reader, and which pairing codes may be used: only ones that point at a local address |
 
 The link and engine tests use real network ports on the local computer. The engine test cannot run while SyncBridge itself is open on the same computer.

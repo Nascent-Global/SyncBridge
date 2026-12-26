@@ -12,12 +12,12 @@ On 2026-12-25 the connected part of the app was rebuilt plainer, as a default to
 - **Files** (`files/FilesList.kt`) is one screen with no halves and no labels. On top the slot, where a file from the computer comes out like paper from a printer as it arrives. In the middle everything that moved, newest first, with an arrow for the direction. At the bottom three papers tucked behind the send button: flick one up, or tap the button. What the computer sends is in a speech bubble under the slot, a rounded rectangle whose tail points up at it, in the darker shade that belongs to the computer. The bubble holds the question, "No" and "Take it", and then the progress with a cross to stop it. Once the file is here the bubble goes and the file joins the list. The app goes to Files when something is offered
 - **"Take files without asking"** in Settings skips the question for files from this computer. It's off at first, and off again after disconnecting or pairing with another computer, because the yes was given to one computer. A file can still be stopped with the cross. With the app closed, a notification says what was saved
 - **Clipboard** is one list of cards for both devices. Darker cards are from the computer and have a copy icon. Lighter ones are from this phone and have a send icon. What this phone holds and hasn't sent is the top card. Sync and Clear are two icons in the top row
-- **Clipboard sync** is on by default. With it on, what the computer copies lands on this phone's clipboard by itself, and what this phone copies goes up whenever the app is in front, because Android lets nobody read the clipboard otherwise (`SendWhatWasCopied`). What a password manager marked as private isn't sent by itself. With sync on there's no notification about copied text
+- **Clipboard sync** is on by default. With it on, what the computer copies lands on this phone's clipboard by itself, and what this phone copies goes up whenever the app is in front, because Android lets nobody read the clipboard otherwise (`SendWhatWasCopied`). What a password manager marked as private isn't sent by itself, and neither is old text, which would take the place of something newer on the computer: the phone remembers up to when everything copied is dealt with (`copiedUpTo`). With sync on there's no notification about copied text
 - **Copied text is forgotten after 3 hours,** and all of it when the app closes. It's never written to the phone's storage. The desktop app still keeps its list until it quits
 - **Settings** has a "Look" choice: system, light or dark. It's remembered with the other settings
 - **Sending from outside the app** has its own small screen, `share/SendActivity.kt`. "Share" in another app, and "Send to Mac" over selected text, lead there: what was handed over goes to the computer, a small sheet over the other app shows it on its way, and it closes by itself. The main app doesn't open
 - **"Send to Mac" over selected text** is two entries in the manifest, because Android only takes such names from there. The bridge turns on "Send to Mac" or "Send to computer", whichever fits the paired computer. Selected text goes straight up and never touches this phone's clipboard
-- **A file's question with big buttons** is `link/OfferActivity.kt`, the same kind of small sheet. It opens when the notification about the file is tapped, and by itself if "Ask over other apps" was allowed, which Android needs before a closed app may show anything
+- **A file's question with big buttons** is `link/OfferActivity.kt`, the same kind of small sheet. It opens when the notification about the file is tapped, and by itself if "Ask over other apps" was allowed, which Android needs before a closed app may show anything. It opens by itself once for each file: tapped away, the question goes back into the notification and stays there
 - **"Keep SyncBridge running"** is a page in Settings (`settings/KeepRunningPage.kt`) with what a phone needs so the helper isn't stopped: run in the background, don't put it to sleep (Android's battery exemption), ask over other apps, and the phone maker's own "start by itself" page. Each line shows whether it's done, except the last, which can't be checked
 - **The helper is the foreground service from "In the background".** It runs while "Connect by itself" is on, starts again after a restart or an update, and with sync on puts what the computer copies straight onto this phone's clipboard. It can't read this phone's clipboard: Android allows that only to the app in front. Play Store restricts asking for the battery exemption, so that needs a second look before publishing there
 - **The pictures these were built from** are `round4.html` (Files and Clipboard), `round6.html` (Home), `round7.html` (the bubble and taking files without asking), `round9.html` (sending from outside, keeping it running) and `round10.html` (the big-button question, and the desktop's bubble, Finder entry and Dock switch). `round8.html` is the quick settings tile, which is set aside, drawn by the `round*.py` scripts next to `default.py`. Each change to the look gets a picture and a yes before the app changes
@@ -151,6 +151,10 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - The app needs the JNA library to load it
 - Scanning: `connect/Camera.kt` shows the back camera with CameraX and hands each picture's brightness to `connect/CodeReader.kt`, which finds the code with ZXing. Its tests read the desktop's stylised code, also tilted and noisy
 - The computer's pairing code is a link, `syncbridge://...`, and the app opens for it. So the phone's own camera app can scan the QR code too
+- Any web page or app can open such a link, so `MainActivity` only holds it and asks: "Connect to a computer?", with the address it points at and, if there is one, the computer it would take the place of. Only "Connect" uses it. "No thanks", going back or tapping beside the question drops it. The question is the disconnect one with other words (`SheetQuestion` in `settings/SettingsScreen.kt`), over whatever the app shows. A rebuilt screen keeps a link that's still waiting and never asks again about one that was answered, and neither does opening the app from the list of recent apps
+- Nothing leaves the network: every code, from a link or from the scanner, passes `localHostOf` in `link/LocalAddress.kt` before the engine sees it (`EngineBridge.useCode`). It lets through a number address on a local network (10, 172.16 to 172.31, 192.168, 169.254, and fe80 and fc00 to fdff) and nothing else. A name is never looked up. A code that's turned down shows the screen for a code that doesn't work. A sentence of its own for it would need a line in `connect/ConnectScreens.kt`
+- Pairing with another computer switches the alerts off and asks about connecting by itself again, like "Take files without asking": a yes for one computer isn't a yes for another
+- Pairing with another computer empties the list of files, as disconnecting does. The engine counts files from 0 again for each pairing, so the old rows would be mistaken for new ones
 - Its test pairs, connects and moves a file each way on one computer. It uses the real ports, so close SyncBridge first
 
 ## When pairing fails
@@ -165,12 +169,15 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - The app may have only just opened, so a file waits up to 8 seconds for the computer to answer before it gives up. Until the engine has numbered it, it has a number of its own, below zero
 - Without a computer, what was shared is dropped. Nothing is kept for later
 - Only `content://` addresses are taken from other apps. A path could point at this app's own files
+- What another app shares is only lent while its share sheet is open. "Try again" later says "Share it again from the app it came from", and the file keeps its name
+- Why something failed is the engine's own reason, or one of the phone's sentences in `strings.xml`. Android's own error text never reaches the screen
+- Files are asked about and opened beside the engine's one thread, so a slow file in the cloud doesn't hold up events, offers and answers. An open file is closed on every way out
 
 ## Clipboard
 - `clipboard/ClipboardScreen.kt`, like the picture: above the slanted edge the last text copied on the computer with "Copy here", below it what this phone has copied with "Send up"
 - Android only lets an app read the clipboard while it's on screen and in front. So the phone's half is read on this screen only, and never in the background. Android shows its own small note the first time each copy is read
 - Text marked as private, as password managers do, shows as "Something private". It's still sent if you tap
-- With the app closed and "Connect by itself" on, text from the computer arrives as a notification with "Copy here" (`link/CopyHere.kt`). Writing to the clipboard is allowed in the background
+- With the app closed and "Connect by itself" on, text from the computer arrives as a notification with "Copy here" (`link/CopyHere.kt`). Writing to the clipboard is allowed in the background. It's a quiet one, without a sound
 - Clipboard is the second feature, so the row on Home has two buttons and they turn into tabs
 - Not yet: pictures, and the quick settings tile for sending without opening the app
 
@@ -178,6 +185,8 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - A folder from the computer is offered as one thing: "Trip, 3 files, 2.5 MB". `Transfer.files` says how many
 - The engine writes it straight into Download/SyncBridge (`Engine.acceptFolder`), because a folder is many files and Android's MediaStore hands out one open file at a time. Apps may write their own files there by path since Android 11
 - Afterwards Android is told to look at the folder, so the gallery finds new pictures
+- A file or folder bigger than the room that's left is turned down with "No room for it" before the computer is told yes
+- A single file is hidden in Download until it's complete. If it can't be opened, or can't be shown at the end, the hidden entry is deleted and the list says it failed. When the app starts it deletes its own hidden, unfinished entries in Download/SyncBridge that an earlier run left behind, and nothing else
 - Tried on a real phone (vivo, Android 16) over Wi-Fi: the folders and files inside arrived unchanged, and a second one became "Trip (2)"
 - Not yet: sending a folder from the phone
 
@@ -186,6 +195,8 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - `SyncBridgeApp` starts it when there's a computer and "Connect by itself" is on, and stops it otherwise. With "Ask me first", nothing runs once the app is closed
 - `link/Starter.kt` starts it after the phone restarted or the app was updated. The network watcher in the bridge calls the computer again when the network changes
 - `link/Notices.kt`: one quiet notification that says how things stand, and one for each file that's offered while the app isn't on screen, with "Take it" and "No thanks" (`link/Answer.kt`)
+- Only a file's question makes itself heard. Copied text and saved files each have a quiet channel of their own (`copied` and `saved`), and files that were saved share one notification that counts them. A channel can't be made quieter once it exists, so the old `clips` channel is deleted when the app starts
+- When the app starts, the bridge takes away the questions, copied text and saved-file notices that an earlier run left, because a tap on them could do nothing any more. The quiet notification of the service is never touched
 - Notifications are asked for once, after "Yes, every time". Without them files still arrive, they just wait in the app
 - Keeps the phone awake only while a file is moving, and never longer than an hour
 - The engine is asked what happened once a second while no screen is showing, instead of seven times
@@ -200,6 +211,7 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 
 - "Show this phone's alerts" on the Alerts tab sends what arrives on the phone to the computer, which shows it as one of its own notifications. It's off until someone switches it on, and then the phone asks on its own settings page whether SyncBridge may read notifications. The switch only shows as on once both are true.
 - `link/AlertListener.kt` is the phone's notification listener. It skips SyncBridge's own notifications, the ones that just sit there (music, downloads, calls in progress), group headers, anything the app marked as secret, and a notification that says the same as last time.
+- The app's name comes from the notification itself: what Android wrote into it about the app, which also works for apps without an icon on the home screen. A stand-in name is only believed from apps that Android lets use one. If neither says, the name is left empty, never a package name. Android's own placeholder for hidden sensitive content is still passed on: nothing on the notification marks it.
 - What leaves goes only to the paired computer, over the link, as an ALERT stream (`core/src/net/alert.rs`): a key, the app's name, the title and the text. While the computer is away it's dropped, not kept for later.
 - The Alerts tab is the only place for this. Settings had a second switch for a while, and the tab's own did nothing; that was confusing, and the tab's is now the real one. "Only while this phone is locked" and the switch for each app are followed by `AlertListener`, which reads them through `link/AlertChoices.kt`.
 - Not built: taking a notification away on the computer when it's read on the phone, and answering from the computer.

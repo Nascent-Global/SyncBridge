@@ -74,7 +74,7 @@ Source: `link/EngineBridge.kt`.
 
 **Starting.** It creates the `Engine` on a background thread with three things: a folder (`engine/` in the app's private files), the phone's name (Android's device name, or the model), and its model (maker and model). If the engine does not start, the bridge reports the computer as away.
 
-**Requests.** Every call into the engine runs on one background thread (`Dispatchers.IO.limitedParallelism(1)`), so requests keep their order.
+**Requests.** Every call into the engine runs on one background thread (`Dispatchers.IO.limitedParallelism(1)`), so requests keep their order. Only calls into the engine run there. Asking Android about a file, opening it, and MediaStore run on `Dispatchers.IO`, so a slow file, such as one in the cloud, does not hold up events, offers and answers.
 
 **Events.** A loop calls `Engine.events()` and puts what it returns into Compose state on the main thread (`listen` and `handle`). How often it asks:
 
@@ -89,8 +89,14 @@ Source: `link/EngineBridge.kt`.
 - Holds a Wi-Fi multicast lock while a computer is paired. Without it, Android drops the computer's "where are you?" messages.
 - Registers a network callback and calls `Engine.wake()` when the phone joins a network.
 - Shows `Reconnecting` when the engine says the computer is away, and `Away` after 12 seconds without it.
-- Opens files for the engine. To send, it opens the `content://` address and hands over the file descriptor. To receive a single file, it creates an entry in MediaStore under `Download/SyncBridge`, marked as pending so other apps cannot see it until it is complete. To receive a folder, it gives the engine the path of `Download/SyncBridge`, and asks Android to scan the folder afterwards.
-- Deletes what arrived of a file that did not make it.
+- Checks every pairing code before the engine sees it (`useCode`, with `localHostOf` in `link/LocalAddress.kt`). The code must point at a number address on a local network: 10, 172.16 to 172.31, 192.168, 169.254, or IPv6 fe80 and fc00 to fdff. A name is never looked up. Anything else is refused and shows as a code that does not work.
+- Empties the list of files when pairing replaces the computer, as on disconnect. The engine numbers files from 0 again for each pairing.
+- Opens files for the engine. To send, it opens the `content://` address and hands over the file descriptor. To receive a single file, it creates an entry in MediaStore under `Download/SyncBridge`, marked as pending so other apps cannot see it until it is complete. To receive a folder, it gives the engine the path of `Download/SyncBridge`, and asks Android to scan the folder afterwards. A file descriptor that the engine did not get is closed on every way out.
+- Refuses an offer that is bigger than the free space in shared storage, with "No room for it", before the computer is told yes.
+- Deletes what arrived of a file that did not make it. The pending entry is also deleted when the file cannot be opened after the entry was made, and when the entry cannot be shown at the end. In that last case the list says the file failed.
+- Deletes, when it starts, the pending entries in `Download/SyncBridge` that an earlier run left behind. Each one is checked first: Android names this app as its owner, it is still pending, and it is in that folder. A new file waits for this to finish before its own entry is made.
+- Says why something failed with the engine's own reason, or with one of the phone's sentences from `strings.xml`. Android's error text is not shown. A shared item whose address can no longer be read says "Share it again from the app it came from".
+- Cancels, when it starts, the offer, copied-text and saved-file notifications of an earlier run (`Notices.forgetLeftovers`). The service's own notification is left alone.
 - Gives a file a number of its own, below zero, until the engine has numbered it. A file shared right after the app opened waits up to 8 seconds for the computer.
 - Keeps the clip history: at most 50, each for three hours, in memory only.
 - Puts text from the computer on the phone's clipboard while sync is on.
@@ -108,9 +114,9 @@ The connection does not live in the service. It lives in the bridge. The service
 
 - keeps one quiet notification up to date ("Connected", "Reconnecting", "Away. Connects by itself when it's back", or which file is moving);
 - posts a notification for each file the computer offers while the app is not on screen, with "No thanks" and "Take it" (`link/Answer.kt` receives the tap);
-- opens the offer sheet by itself if "Ask over other apps" was allowed;
-- posts a notification with "Copy here" for text from the computer, when sync is off and the app is not on screen (`link/CopyHere.kt` receives the tap);
-- says what was saved, when files are taken without asking and the app is not on screen;
+- opens the offer sheet by itself if "Ask over other apps" was allowed, once for each offer. Tapped away, the question is in the notification again;
+- posts a quiet notification with "Copy here" for text from the computer, when sync is off and the app is not on screen (`link/CopyHere.kt` receives the tap);
+- says what was saved, when files are taken without asking and the app is not on screen, in one quiet notification that counts the files for as long as it is there;
 - holds a partial wake lock while a file is moving or waiting. The lock lets go after an hour whatever happens.
 
 Compose only tells listeners about changed state while a screen is showing. `SyncBridgeApp.announceChanges` does the same without one, so the service can follow the bridge with `snapshotFlow`.
@@ -133,8 +139,11 @@ The "Keep SyncBridge running" page lists four things and shows whether each is d
 | Channel | Importance | For |
 |---|---|---|
 | `link` | Low | The quiet notification of the service |
-| `offers` | High | Files the computer offers, and files that were saved without asking |
-| `clips` | Default | Text copied on the computer |
+| `offers` | High | Files the computer offers |
+| `copied` | Low | Text copied on the computer |
+| `saved` | Low | Files that were saved without asking |
+
+An app cannot lower a channel's importance once the channel exists. So copied text and saved files got new channels, and the earlier `clips` channel, which was `Default` and made a sound, is deleted when the app starts.
 
 ## Permissions
 
@@ -165,7 +174,7 @@ The notes add that Play Store restricts asking for the battery exemption, so tha
 
 | Component | Kind | What it is |
 |---|---|---|
-| `MainActivity` | Activity, exported | The launcher entry. Also opens for `syncbridge://` links, which is how the phone's own camera app can hand over a pairing code. Portrait only |
+| `MainActivity` | Activity, exported | The launcher entry. Also opens for `syncbridge://` links, which is how the phone's own camera app can hand over a pairing code. Any app or web page can open such a link, so it is held and asked about, never used directly (see below). Portrait only |
 | `share.SendActivity` | Activity, exported | Receives "Share" from other apps (`SEND` and `SEND_MULTIPLE`, any type). Shows a small sheet and closes by itself |
 | `share.SendToMac` | Activity alias, off at first | The entry over selected text, labelled "Send to Mac" |
 | `share.SendToComputer` | Activity alias | The same entry, labelled "Send to computer". The bridge turns on whichever fits |
@@ -177,6 +186,8 @@ The notes add that Play Store restricts asking for the battery exemption, so tha
 | `link.CopyHere` | Receiver | "Copy here" on a notification |
 
 There are two aliases because Android only takes the name of the entry over selected text from the manifest.
+
+**A link that opens the app.** `MainActivity` reads a `syncbridge://` link from the intent only when the screen is new (`savedInstanceState == null`, and not when opened from the list of recent apps) and in `onNewIntent`. A link that points at a local address is held, and the app asks "Connect to a computer?" over whatever it is showing, with the address from the link and, when a computer is paired, the name of the one it would replace. The question is the disconnect question with other words (`SheetQuestion` in `settings/SettingsScreen.kt`). Only "Connect" calls `Bridge.useCode`. "No thanks", going back, or tapping beside the question drops the link. A yes only counts once that question has been in plain sight for a second, and not while the screen is still opening (`onEnterAnimationComplete`, or 7 seconds if Android never says so), because the app that opened the link can hide the opening and catch a tap. Other apps' windows are kept away while it asks (`setHideOverlayWindows`). Links longer than 200 letters are refused. A held link is kept in the saved instance state, so it survives a rebuilt screen, and an answered one is not asked about again. A link that does not point at a local address, or is not a code, gets no question and shows as a code that does not work.
 
 ## The screens
 
@@ -215,7 +226,7 @@ The app goes to the Files tab when something is offered. It vibrates when a file
 
 A second file named `alerts` holds two choices of the Alerts tab: "Only while this phone is locked" and the apps told to keep quiet. `link/AlertChoices.kt` reads and writes it. The tab's main switch is `shows_alerts` in the first file.
 
-The identity and the paired computer are in `engine/` in the app's private files. The backup rules (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`) leave that folder out of cloud backups and device transfers, because a copy could pretend to be this phone.
+The identity and the paired computer are in `engine/` in the app's private files. The backup rules (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`) leave that folder out of cloud backups and device transfers, because a copy could pretend to be this phone. They leave out both preference files too. A restored phone has no computer, so it is asked "Connect by itself from now on?" and about notifications again, and starts with the alert switches as they are on a new phone. The "Look" choice is in the same file and is not restored either.
 
 ## The pretend computer
 
@@ -242,4 +253,4 @@ This is different from a "stand-in computer", which is a real program on a compu
 
 ## Tests
 
-`android/app/src/test/java/com/nascent/syncbridge/connect/CodeReaderTest.kt` reads pictures of the desktop's stylised QR code, also from the side, small and noisy. The other two test files are the templates Android Studio creates.
+`android/app/src/test/java/com/nascent/syncbridge/connect/CodeReaderTest.kt` reads pictures of the desktop's stylised QR code, also from the side, small and noisy. `link/LocalAddressTest.kt` checks which pairing codes may be used: local addresses pass, and a public address, a host name, an empty host and a malformed link are refused. The other two test files are the templates Android Studio creates.

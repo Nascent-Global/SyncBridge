@@ -27,6 +27,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Keeps the phone awake while a file is moving, and only then. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Keeps other apps' windows from covering the question about a pairing link. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <!-- To list the apps on this phone, for choosing whose alerts go to the computer. -->
     <queries>

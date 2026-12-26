@@ -38,7 +38,7 @@ The computer's name is what the system calls it: the computer name on macOS, the
 
 The phone's name is Android's device name, or the model if there is none. The model is the maker and the model (`link/EngineBridge.kt`). The code comment on `tellAboutThisPhone` says the phone tells nothing more about itself than the system and the battery.
 
-The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own notifications, ongoing ones, group headers, anything the posting app marked as secret, and repeats. There is no choice per app yet.
+The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own notifications, ongoing ones, group headers, anything the posting app marked as secret, and repeats. So does everything from an app that was switched off on the Alerts tab. The app's name is read from the notification. A name that an app puts there to stand in for its own is only believed from apps that Android allows to do so, and a package name is never sent in place of a name. Android's placeholder for sensitive content that it hid from SyncBridge is passed on like any other text.
 
 ## What is kept, and for how long
 
@@ -63,7 +63,7 @@ While clipboard sync is on, text from the phone is also placed on the computer's
 |---|---|---|
 | Identity: certificate and private key | `engine/identity` in the app's private files. Left out of cloud backups and device transfers | Until the app's data is cleared |
 | The paired computer: fingerprint, last address, name, model | `engine/paired`, in the same folder | Until "Disconnect" |
-| Switches | `SharedPreferences` | Until changed. "Connect by itself" and "Take files without asking" are reset on disconnect |
+| Switches | `SharedPreferences`. Left out of cloud backups and device transfers, so a restored phone is asked again | Until changed. "Connect by itself" and "Take files without asking" are reset on disconnect |
 | Received files | `Download/SyncBridge` in shared storage | Until the person deletes them |
 | Copied text, from both devices | Memory only, at most 50. Never written to storage | Three hours each, or until the app closes |
 | What the computer said about itself | Memory only | Until disconnect or until the app closes |
@@ -113,6 +113,8 @@ A fuller account is in [protocol.md](protocol.md).
 - Pairing is the only way a fingerprint becomes trusted. After pairing, each side accepts link connections only from that one fingerprint, and connects only to a device that shows it.
 - The TLS handshake proves the other device holds the private key for its certificate. Remembered sessions are switched off so that this check cannot be skipped.
 - Pairing with a code: the phone sends the secret only to a device that shows the fingerprint from the code, so nobody in between can learn it. The secret works once.
+- A code can reach the phone as a `syncbridge://` link, which any app or web page can open. The phone never uses such a link by itself. It asks "Connect to a computer?", shows the address the link points at and the name of the computer it would replace, and pairs only after "Connect" (`MainActivity.kt`).
+- The phone refuses every code, scanned or from a link, that does not point at a number address on a local network (`localHostOf` in `link/LocalAddress.kt`, called from `EngineBridge.useCode`). It does not look up names.
 - Pairing by number: the number is made from both certificates and two random values that are locked in before either side sees the other's. Someone in the middle would cause two different numbers.
 - A device's name is whatever it calls itself. It is shown to people and never used to recognise a device.
 
@@ -126,6 +128,7 @@ Source: `rust/crates/core/src/net/receive.rs`.
 - A file arrives under a hidden temporary name and gets its real name only after its BLAKE3 checksum fits. A folder gets its real name only after every file in it fits. What does not complete deletes itself.
 - A stated length is checked against the limit before any memory is set aside for it.
 - On the phone, only `content://` addresses are accepted from other apps' share menus, because a path could point at the app's own private files.
+- On the phone, an offer bigger than the free space is refused before it is accepted. A single file's hidden entry in `Download/SyncBridge` is deleted on every way a transfer can fail, and entries left by an earlier run are deleted at start. Only entries that Android says this app made, that are still unfinished and that are in that folder are deleted.
 
 ## Honest limits
 
@@ -141,17 +144,19 @@ These follow from the code and from what its comments and the notes say.
 
 **Trust does not expire.** A paired device stays trusted until "Disconnect". Disconnecting forgets the other device on this device only. Nothing tells the other device, which keeps its record until it is disconnected there too.
 
-**Whoever has the identity file can pretend to be the device.** On a computer the file is readable only by the user. On the phone it is in the app's private files and left out of backups and transfers. The rest of the phone app's data is not excluded from backup (`android:allowBackup="true"` in the manifest).
+**Whoever has the identity file can pretend to be the device.** On a computer the file is readable only by the user. On the phone it is in the app's private files and left out of backups and transfers. So are the phone's two preference files. Nothing else the app keeps on the phone is excluded from backup (`android:allowBackup="true"` in the manifest).
 
 **Clipboard sync is on by default and sends what is copied.** On macOS, text that a password manager marked as concealed or transient is skipped. On Android, text marked as sensitive is not sent by itself, and that mark exists from Android 13 on. On Linux there is no such mark to read, so everything copied as text is sent while sync is on. Text only ever goes to the paired device.
 
-**Notifications are passed on with their text.** Once the phone's switch and Android's access are both on, every notification that passes the filter is sent, including what a message says. It then shows in the computer's notification centre, where anyone looking at the computer can read it. Choosing which apps may pass is not built.
+**Notifications are passed on with their text.** Once the phone's switch and Android's access are both on, every notification that passes the filter is sent, including what a message says. It then shows in the computer's notification centre, where anyone looking at the computer can read it. Which apps may pass is chosen on the Alerts tab. The switch goes off when the computer is disconnected or replaced.
 
-**The `syncbridge-send:` address is open to any app.** On macOS, any app or web page can ask the system to open such an address. The notes say that all this can do is offer a file to the user's own phone, in a window the user sees. Only full paths are accepted.
+**The `syncbridge-send:` address is open to any app.** On macOS, any app or web page can ask the system to open such an address. All this can do is offer a file to the user's own phone, in a window the user sees. What it may name is limited: nothing hidden, nothing in a Library folder except what is inside a cloud's folder, not the home folder or anything above it, and at most 100 files. A folder it may name is sent with the hidden files in it.
+
+**On the phone, any app in front can send text to the computer.** The share entry takes text from the app that opens it and sends it without a tap. With sync on at the computer, it lands on the clipboard there.
 
 **The macOS app is signed without a certificate.** `bundle-mac.sh` signs the app and its extension ad hoc. That works on the computer it was built on. Giving the app to someone else needs a real certificate.
 
-**Addresses are not checked for being local.** The link connects to the address it saved at pairing or learned from an answer on the local network. The multicast questions do not leave the local network. Nothing in the code refuses an address because it is not a local one.
+**Only a pairing code's address is checked for being local, and only on the phone.** The phone refuses a code that points anywhere but a local address. After pairing, the link connects to the address it saved or learned from an answer on the local network, and nothing in the engine refuses an address because it is not a local one. The multicast questions do not leave the local network. The check goes by the kind of address. A network that hands out public addresses to its own devices is refused too.
 
 **Some networks stop devices from finding each other.** The notes list this as a risk. Scanning the code can still work, unless the network blocks all traffic between devices.
 

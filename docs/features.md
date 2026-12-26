@@ -42,7 +42,11 @@ Closing the window stops all three.
 
 **On the phone.** Until there is a computer, the app is all about connecting (`Stage.kt` and `connect/`). On Android 17 and later it first explains and asks for access to the local network. Then it looks for computers. One computer nearby gets the whole screen with a "Connect" button. Several are a plain list. Tapping one asks it to pair, and both show a number to compare. The round button opens the camera to scan the computer's code instead. The code is a `syncbridge://` link, so the phone's own camera app can open it too.
 
-When pairing fails, the phone has a screen for each reason: the computer said no, it took too long, the code is spent, or it cannot be reached (`Failed` in `connect/ConnectScreens.kt`).
+A link that opens the app from outside is not used right away, because any app or web page can make one. The phone asks "Connect to a computer?", says which address the link points at and, if a computer is paired, that it will take its place, and offers "Connect" and "No thanks". Every code, from a link or from the scanner, must point at a number address on a local network. One that points anywhere else is refused, and a name is never looked up.
+
+When pairing fails, the phone has a screen for each reason: the computer said no, it took too long, the code is spent, or it cannot be reached (`Failed` in `connect/ConnectScreens.kt`). A code that was refused for pointing outside the network shows the screen for a spent code. It has no sentence of its own yet.
+
+Pairing with another computer empties the phone's lists, as disconnecting does. What was allowed for the computer before isn't carried over: "Take files without asking" and "Show this phone's alerts" are off again, and the phone asks anew whether to connect by itself.
 
 After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Ask me first" does not.
 
@@ -54,9 +58,9 @@ Details of both ways of pairing are in [protocol.md](protocol.md#pairing).
 
 **Sending from the computer.** On the Files screen, drop files or folders anywhere on the window, or use "Choose files". The desktop sends one at a time, oldest first (`send_next` in `screens/files/transfers.rs`). Each one is offered to the phone and waits for a yes. A folder goes as one thing: the row shows how many files are in it and their size together, and the phone is asked once.
 
-**Receiving on the phone.** The app goes to the Files tab when something is offered. The question is in a bubble under the slot, with "No" and "Take it", then the progress with a cross to stop it. A single file is saved through Android's MediaStore into `Download/SyncBridge`. It is hidden from other apps until it is complete. A folder is written by the engine straight into `Download/SyncBridge`, and Android is then told to look at the folder so the gallery finds new pictures.
+**Receiving on the phone.** The app goes to the Files tab when something is offered. The question is in a bubble under the slot, with "No" and "Take it", then the progress with a cross to stop it. A single file is saved through Android's MediaStore into `Download/SyncBridge`. It is hidden from other apps until it is complete. A folder is written by the engine straight into `Download/SyncBridge`, and Android is then told to look at the folder so the gallery finds new pictures. An offer bigger than the free space is turned down with "No room for it" before the computer is told yes. If the file cannot be opened, or cannot be shown to other apps at the end, its hidden entry is deleted and the list says it failed. Hidden, unfinished entries that an earlier run of the app left in `Download/SyncBridge` are deleted when the app starts.
 
-With the app closed, the offer arrives as a notification with "No thanks" and "Take it". Tapping the notification opens a small sheet with bigger buttons (`link/OfferActivity.kt`). That sheet opens by itself if "Ask over other apps" was allowed.
+With the app closed, the offer arrives as a notification with "No thanks" and "Take it". Tapping the notification opens a small sheet with bigger buttons (`link/OfferActivity.kt`). That sheet opens by itself if "Ask over other apps" was allowed, once for each offer. Tapped away, the question waits in the notification. Notifications that an earlier run of the app left behind are taken away when the app starts, because they can no longer be answered.
 
 **Sending from the phone.** On the Files tab, tap the send button to open Android's file picker, or flick a paper up. Each picked file is opened and handed to the engine as an open file. The phone cannot send a folder.
 
@@ -66,11 +70,12 @@ With the app closed, the offer arrives as a notification with "No thanks" and "T
 
 | Switch | Where | Default | What it does |
 |---|---|---|---|
-| Take files without asking | Settings, on each device | Off | Answers yes to everything the paired device offers. It belongs to the device it was switched on for: after disconnecting, or with another device, it is off again. On the phone, with the app closed, a notification says what was saved |
+| Take files without asking | Settings, on each device | Off | Answers yes to everything the paired device offers. It belongs to the device it was switched on for: after disconnecting, or with another device, it is off again. On the phone, with the app closed, one quiet notification says what was saved, and counts the files when there are several |
 
 **Limits and behaviour.**
 
 - Nothing is queued while the other device is away. A file sent then fails right away with the reason, and can be tried again by hand.
+- On the phone, something shared from another app can only be tried again while that app still lends it. After that the row says "Share it again from the app it came from".
 - The computer says the phone is away only after 2 seconds without it, so short drops are not mentioned (`SAY_AWAY_AFTER`). The phone shows "reconnecting" first and "away" after 12 seconds (`GIVE_UP` in `link/EngineBridge.kt`).
 - A file shared into the phone app right after it opened waits up to 8 seconds for the computer before it gives up.
 - Existing files are never replaced. A second `photo.jpg` becomes `photo (2).jpg`.
@@ -96,10 +101,10 @@ With the switch off, the phone's text is only listed, and its copy button puts i
 **On the phone.** The Clipboard tab is the same list. Darker cards are from the computer. With sync on:
 
 - What the computer copies is put on the phone's clipboard by itself, also while the app is not on screen, because writing the clipboard is allowed in the background.
-- What the phone copies goes up only while the app is in front. Android 10 and later lets nobody read the clipboard otherwise. What the phone holds and has not sent is the top card, with a send button.
+- What the phone copies goes up only while the app is in front. Android 10 and later lets nobody read the clipboard otherwise. Only what is new goes by itself: not text that came from the computer, and not text copied before the last one that went up, the last one that came down, or the pairing (`copiedUpTo`). What the phone holds and has not sent is the top card, with a send button.
 - Text that a password manager marked as sensitive is shown as "Something private" and is not sent by itself. It is sent if the person taps send.
 
-With sync off and the app not on screen, text from the computer arrives as a notification with "Copy here". The background service posts it, so this needs "Connect by itself" to be on.
+With sync off and the app not on screen, text from the computer arrives as a quiet notification, without a sound, with "Copy here". The background service posts it, so this needs "Connect by itself" to be on.
 
 **Switches.**
 
@@ -131,7 +136,7 @@ A notification that arrives on the phone is shown on the computer as one of the 
 - Anything from an app switched off on the Alerts tab. The tab lists the apps with an icon on the home screen. Other apps always pass.
 - Everything while the phone is in use (screen on and unlocked), if "Only while this phone is locked" is on.
 
-What is sent: a key, the app's name, the title and the text. While the computer is away, a notification is dropped, not kept for later.
+What is sent: a key, the app's name, the title and the text. While the computer is away, a notification is dropped, not kept for later. The app's name is taken from the notification itself, so apps without an icon on the home screen have one too. If the notification does not say, the name is left empty. A package name is never sent in its place.
 
 **On the computer.** `alerts.rs` shows it through the system: the notification centre on a Mac, the desktop's notification service on Linux. The headline is the app and the title, like "Messages: Zoë". A newer notification with the same key replaces the older one. The Notifications screen lists what arrived, newest first, at most 100, until SyncBridge quits. A number beside "Notifications" in the sidebar counts what came since someone last looked.
 

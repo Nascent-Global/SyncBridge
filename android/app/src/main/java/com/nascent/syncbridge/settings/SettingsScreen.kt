@@ -124,16 +124,33 @@ private fun Line(title: String, detail: String) {
 }
 
 @Composable
-fun DisconnectQuestion(bridge: Bridge, onAnswer: (Boolean) -> Unit) = Sheet(colour = LocalLook.current.raised) {
+fun DisconnectQuestion(bridge: Bridge, onAnswer: (Boolean) -> Unit) {
   val name = bridge.computer?.name ?: bridge.computer.inWords()
-  Heading(stringResource(R.string.disconnect_question, name))
-  Detail(stringResource(R.string.disconnect_detail), Modifier.padding(top = 12.dp, bottom = 28.dp))
-  PillButton(stringResource(R.string.stay), Modifier.fillMaxWidth()) { onAnswer(false) }
-  val look = LocalLook.current
-  PillButton(
+  SheetQuestion(
+    stringResource(R.string.disconnect_question, name),
+    stringResource(R.string.disconnect_detail),
+    stringResource(R.string.stay),
     stringResource(R.string.disconnect),
-    Modifier.padding(top = 10.dp).fillMaxWidth(),
-    look.soft,
-    look.danger,
-  ) { onAnswer(true) }
+    onAnswer,
+  )
 }
+
+/**
+ * A question before something that can't be taken back. [leave] is the answer that changes
+ * nothing, and it's the big button. [change] is the other one, and [onAnswer] hears true for it.
+ */
+@Composable
+fun SheetQuestion(title: String, detail: String, leave: String, change: String, onAnswer: (Boolean) -> Unit) =
+  // It scrolls if it has to: with large text, a long question is taller than a small screen.
+  Sheet(Modifier.verticalScroll(rememberScrollState()), colour = LocalLook.current.raised) {
+    Heading(title)
+    Detail(detail, Modifier.padding(top = 12.dp, bottom = 28.dp))
+    PillButton(leave, Modifier.fillMaxWidth()) { onAnswer(false) }
+    val look = LocalLook.current
+    PillButton(
+      change,
+      Modifier.padding(top = 10.dp).fillMaxWidth(),
+      look.soft,
+      look.danger,
+    ) { onAnswer(true) }
+  }

@@ -142,8 +142,17 @@ interface Bridge {
 
   fun send(files: List<Uri>)
 
-  /** Sends text that was copied on this phone, to paste on the computer. */
-  fun sendClip(text: String)
+  /**
+   * Sends text that was copied on this phone, to paste on the computer. [copiedAt] is when, if it's
+   * what the clipboard holds.
+   */
+  fun sendClip(text: String, copiedAt: Long? = null)
+
+  /**
+   * What was copied up to this moment is dealt with: it went up, or something newer came down, or
+   * it's from before there was this computer. None of it goes up by itself any more.
+   */
+  val copiedUpTo: Long get() = 0
 
   /** Forgets everything in [clips]. */
   fun clearClips()
@@ -189,7 +198,7 @@ object NoBridge : Bridge {
   override fun disconnect() = Unit
   override fun tryAgain() = Unit
   override fun send(files: List<Uri>) = Unit
-  override fun sendClip(text: String) = Unit
+  override fun sendClip(text: String, copiedAt: Long?) = Unit
   override fun clearClips() = Unit
   override fun syncClipboard(on: Boolean) = Unit
   override fun takeWithoutAsking(on: Boolean) = Unit

@@ -192,7 +192,7 @@ private class Pretend(
     }
   }
 
-  override fun sendClip(text: String) {
+  override fun sendClip(text: String, copiedAt: Long?) {
     scope.launch {
       delay(400)
       clips = listOf(Clip(nextId++, text, isFromComputer = false)) + clips

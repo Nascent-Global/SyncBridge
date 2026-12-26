@@ -33,6 +33,26 @@ These were said in so many words. They outrank your own taste.
 8. **Closing keeps it running, stopping keeps it stopped.** Swiping the phone app away must not end the connection. Stopping it on purpose must not be undone by anything but opening it. And while the computer is out of range, no repeated notifications.
 9. **Plain words everywhere:** in the app, in comments, in notes. Short, and about the person's things ("Take it", "Send up to your Mac"). An error says what happened and what to do next. Use the computer's real name where it fits.
 
+10. **Nothing is implicit.** Every permission either app needs is asked for by the app itself, up front, with one sentence of why, a button that asks or opens the exact settings page, and a line that shows whether it's allowed. Nobody is ever told to go and find a setting. The app guides people through what it can do, with motion that explains, not with text they have to read first.
+11. **A feature that shows has to work.** Nothing visible may be a drawing that does nothing, also not in the debug app that goes on the owner's phone.
+12. **Improve, don't only restore, and argue from the profession.** A design choice names the published guidance it follows (Material Design 3, Apple's Human Interface Guidelines, Android's and Apple's permission guidance, Nielsen Norman Group, WCAG 2.2). "It looks better" is no argument.
+
+## What the owner has ruled on
+
+These were decided, some of them twice. A picture or a change that goes against one is rejected without discussion. When the owner rules on something new, it's added here in the same piece of work.
+
+| Ruling | Said |
+|---|---|
+| The phone's Home has no "Send files" and no "Send what's copied" rows. Home is about the computer | Before round 6, and again on 2026-12-26 after round 11 brought them back |
+| The phone's Files screen has no labels at the slot or at the papers. Nothing may look cut off there | `BUILD.md`: "one screen with no halves and no labels". Again on 2026-12-26 |
+| "Disconnect" is a control that can't be missed, never quiet words | `BUILD.md`: "always visible". Again on 2026-12-26: "feels hidden" |
+| Dark mode is not near-black | 2026-12-26: "dark mode is too dark" |
+| A list is there at once. No lag while it fills | 2026-12-26, the apps on the Alerts tab |
+| The Alerts tab's look is not good enough | 2026-12-26 |
+| The remote (trackpad and slides) works | 2026-12-26 |
+| No Quick Settings tile | Set aside after round 8 |
+| No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
+
 ## Rules of the craft
 
 - **Nothing arrives without a yes, nothing leaves the network, nothing is queued for later.** A change that bends one of the promises in `design/GOAL.md` is not a fix.
@@ -98,3 +118,7 @@ These hold for everyone, with no exceptions for convenience. `.claude/settings.j
 - **Say what you saw, not what you expect.** Every finding names a file and line and quotes what is there. Mark each claim as read in the code, run, or guessed. "Not checked" is a fine answer.
 - **Stay inside the task.** No tidying next door, no new abstractions, no files nobody asked for.
 - **Report in plain prose,** worst first, and end with what you didn't get to.
+- **Read the rulings before you start, and check your result against them before you report.** Your report says, for each ruling your work touches, how it holds.
+- **Done means shown.** "Built" with nothing to show for it doesn't count: a test that failed before and passes now, a picture, or the exact steps the owner can follow to see it.
+- **Build in the repository's own folders.** No copies of the project elsewhere: they filled the owner's disk. Scratch space is for small scripts and notes only.
+- **Don't decide what the owner hasn't.** Where a ruling doesn't cover something that shows, make the picture and say what the choice is. Don't build it on your own taste.

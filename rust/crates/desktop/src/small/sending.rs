@@ -295,7 +295,7 @@ impl Sending {
     /// Opens the big window, which has the code to scan. The files aren't kept for that.
     fn connect(&mut self, cx: &mut Context<Self>) {
         self.close(cx);
-        cx.defer(background::open_window);
+        cx.defer(background::connect_a_phone);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -492,7 +492,7 @@ fn row(theme: &Theme, file: &Transfer) -> Div {
     };
     let progress = matches!(file.status, Status::Active { .. }).then(|| file.progress());
     // As tall with a line as without, so the window keeps its size while a file goes.
-    file_row(theme, file, div().truncate().child(detail), progress)
+    file_row(theme, file, 1, div().truncate().child(detail), progress)
         .h(px(ROW_WITH_LINE))
         .when(file.is_finished(), |row| {
             row.child(icon("check", theme.accent).size(px(16.)))

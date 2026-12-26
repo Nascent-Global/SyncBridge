@@ -4,24 +4,105 @@
 //! and listed here until it's gone from the phone, or SyncBridge quits. The switch at the top turns
 //! both off. The phone decides what it passes on at all, on its Alerts tab. This screen is called
 //! Alerts too.
+//!
+//! When the phone says that it shows none, there's a button that asks it to: its person gets the
+//! question, and nobody is sent to look for a switch. An older phone doesn't say how it stands, and
+//! then nothing is claimed about it.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use gpui::{Context, Window, div, prelude::*, px};
+use gpui::{App, Context, Div, Entity, EventEmitter, SharedString, Task, Window, div};
+use gpui::{prelude::*, px};
 use syncbridge_core::format;
-use syncbridge_core::net::Alert;
+use syncbridge_core::net::{Alert, Answer};
 
-use super::{Screen, pane_header};
+use super::permissions::{Does, Says, about_notifications, does_button, like_its_own};
+use super::{Screen, Whereabouts, pane_header};
 use crate::alerts;
-use crate::permissions::Permission;
+use crate::permissions::{Known, Permission, State};
 use crate::settings::Settings;
 use crate::theme::{self, Theme};
-use crate::ui::{button, icon, icon_button, switch};
+use crate::ui::{
+    artwork, focus_of, icon, icon_button, laptop_drawing, phone_drawing, primary_button, switch,
+    switch_in,
+};
 
 /// What the switch is called, here and in Settings.
 pub const SWITCH: &str = "Show alerts on this computer";
 /// Older ones drop off the end.
 const MOST: usize = 100;
+
+/// Someone wants the phone to be asked whether its notifications may show here.
+pub struct AskForAlerts;
+
+/// How it goes with asking the phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asking {
+    Not,
+    /// The question is on the phone.
+    Waits,
+    Answered {
+        answer: Answer,
+        /// Until then the phone says the same again without asking anyone.
+        is_too_soon: bool,
+    },
+}
+
+impl Asking {
+    /// What to say about it, and whether the phone can be asked now. A yes says nothing, because
+    /// then the alerts are here.
+    fn says(self, phone: &str) -> (Option<String>, bool) {
+        let (words, can_ask) = match self {
+            Asking::Not => return (None, true),
+            Asking::Waits => (format!("Asked. Look at {phone}"), false),
+            Asking::Answered {
+                answer,
+                is_too_soon,
+            } => match answer {
+                Answer::Yes => return (None, true),
+                Answer::No if is_too_soon => (
+                    format!("{phone} said no. You can ask again in a little while"),
+                    false,
+                ),
+                Answer::No => (format!("{phone} said no"), true),
+                Answer::NoAnswer => (format!("Nobody answered on {phone}"), true),
+                Answer::TooOld => (
+                    format!("SyncBridge on {phone} is too old to be asked. Update it there"),
+                    false,
+                ),
+                Answer::Away => (format!("{phone} is away"), true),
+            },
+        };
+        (Some(words), can_ask)
+    }
+}
+
+/// What the phone's own switch means for this screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhoneShows {
+    /// It said that none come.
+    Nothing,
+    Alerts,
+    /// It's an older one, it hasn't said yet, or it's away.
+    NobodyKnows,
+}
+
+fn phone_shows(alerts_on: Option<bool>, is_away: bool) -> PhoneShows {
+    match alerts_on.filter(|_| !is_away) {
+        Some(true) => PhoneShows::Alerts,
+        Some(false) => PhoneShows::Nothing,
+        None => PhoneShows::NobodyKnows,
+    }
+}
+
+/// The line under "Nothing has come yet". It only promises what's known to be on.
+fn what_comes(phone: &str, shows: PhoneShows) -> String {
+    if shows == PhoneShows::Alerts {
+        format!("What arrives on {phone} will show here and as a notification")
+    } else {
+        format!("What {phone} passes on shows here and as a notification")
+    }
+}
 
 struct Arrived {
     id: u64,
@@ -73,24 +154,108 @@ pub struct NotificationsScreen {
     arrived: Arrivals,
     /// On until someone switches it off. Off, nothing from the phone is shown or listed.
     shows: bool,
-    first_name: Option<String>,
     /// What the phone is called.
     phone: Option<String>,
+    is_away: bool,
+    /// Whether the phone shows its notifications here, as far as it said.
+    phone_shows: Option<bool>,
+    asking: Asking,
+    /// Until the phone can be asked again after a no.
+    waiting: Option<Task<()>>,
+    known: Entity<Known>,
 }
 
+impl EventEmitter<AskForAlerts> for NotificationsScreen {}
+
 impl NotificationsScreen {
-    pub fn new(first_name: Option<&str>) -> Self {
+    pub fn new(known: Entity<Known>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&known, |_, _, cx| cx.notify()).detach();
         Self {
             arrived: Arrivals::default(),
             shows: Settings::load().show_alerts,
-            first_name: first_name.map(str::to_string),
             phone: None,
+            is_away: false,
+            phone_shows: None,
+            asking: Asking::Not,
+            waiting: None,
+            known,
         }
     }
 
     /// Another phone was connected, or none is left.
     pub fn phone_changed(&mut self, phone: Option<String>, cx: &mut Context<Self>) {
+        if phone.is_some() {
+            // They came from another one, and this one could take them away.
+            self.arrived.all.clear();
+        }
         self.phone = phone;
+        self.phone_shows = None;
+        self.not_asking();
+        cx.notify();
+    }
+
+    /// The phone arrived or left.
+    pub fn phone_is(&mut self, whereabouts: Whereabouts, cx: &mut Context<Self>) {
+        self.is_away = whereabouts == Whereabouts::Away;
+        if whereabouts != Whereabouts::Here {
+            // The question went with the connection.
+            self.not_asking();
+        }
+        if self.is_away {
+            // It says so again when it's back.
+            self.phone_shows = None;
+        }
+        cx.notify();
+    }
+
+    /// The phone said how its own switch is. `None` comes from an older one.
+    pub fn phone_says(&mut self, shows: Option<bool>, cx: &mut Context<Self>) {
+        if self.phone_shows != shows {
+            self.phone_shows = shows;
+            if shows == Some(true) {
+                self.not_asking();
+            }
+            cx.notify();
+        }
+    }
+
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        self.waiting = None;
+        self.asking = Asking::Waits;
+        cx.emit(AskForAlerts);
+        cx.notify();
+    }
+
+    fn not_asking(&mut self) {
+        self.asking = Asking::Not;
+        self.waiting = None;
+    }
+
+    /// What became of the question. Asking again only works after `wait`.
+    pub fn answered(&mut self, answer: Answer, wait: Duration, cx: &mut Context<Self>) {
+        if answer == Answer::Yes {
+            // The phone only says yes once it works.
+            self.phone_shows = Some(true);
+            self.not_asking();
+            return cx.notify();
+        }
+        let is_too_soon = !wait.is_zero();
+        self.asking = Asking::Answered {
+            answer,
+            is_too_soon,
+        };
+        self.waiting = is_too_soon.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.asking = Asking::Answered {
+                        answer,
+                        is_too_soon: false,
+                    };
+                    cx.notify();
+                });
+            })
+        });
         cx.notify();
     }
 
@@ -147,12 +312,10 @@ impl NotificationsScreen {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let shows = self.shows;
+        let set = cx.listener(|this, on: &bool, _, cx| this.show(*on, cx));
         pane_header(theme, Screen::Notifications.title())
-            .child(
-                switch(theme, SWITCH, shows, window, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(!shows, cx))),
-            )
-            .when(!self.arrived.all.is_empty(), |header| {
+            .child(switch(theme, SWITCH, shows, window, cx, set))
+            .when(self.shows && !self.arrived.all.is_empty(), |header| {
                 let clear = icon_button(theme, "trash", "Clear");
                 header.child(clear.on_click(cx.listener(|this, _, _, cx| {
                     this.arrived.all.clear();
@@ -161,75 +324,214 @@ impl NotificationsScreen {
             })
     }
 
-    /// With nothing to list, it says how to get something here.
-    fn empty(&self, theme: &Theme) -> impl IntoElement + use<> {
-        let title = match &self.first_name {
-            Some(name) => format!("Nothing from your phone yet, {name}"),
-            None => "Nothing from your phone yet".into(),
-        };
-        let how = if self.shows {
-            how_to_switch_on(self.phone.as_deref().unwrap_or("your phone"))
-        } else {
-            "Alerts are switched off on this computer. The switch is at the top.".into()
-        };
+    /// The switch once more, where the sentence about it is.
+    fn switched_off(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        const SAYS: &str = "Alerts are switched off on this computer";
+        let focus = focus_of(SAYS, window, cx);
+        let row = div().flex().items_center().gap(px(12.)).child(SAYS);
+        let set = cx.listener(|this, on: &bool, _, cx| this.show(*on, cx));
+        middle()
+            .child(switch_in(theme, row, SAYS, self.shows, &focus, window, set).aria_label(SWITCH))
+    }
 
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(10.))
-            .child(icon("notifications", theme.accent).size(px(34.)))
-            .child(div().text_size(px(17.)).child(title))
+    /// The phone shows none here. The button asks its person, and what comes of that takes its
+    /// place or stands above it.
+    fn phone_is_silent(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let phone = self.phone.as_deref().unwrap_or("Your phone");
+        let (words, button) = self.ask_or_wait(theme, phone, cx);
+        middle()
+            .child(across(theme))
             .child(
                 div()
-                    .max_w(px(380.))
-                    .text_center()
-                    .line_height(px(19.))
-                    .text_color(theme.muted)
-                    .child(how),
+                    .mt(px(16.))
+                    .text_size(px(17.))
+                    .line_height(px(22.))
+                    .child(silent(phone)),
             )
+            .child(
+                div()
+                    .mt(px(16.))
+                    .min_h(px(28.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .line_height(px(16.))
+                    .children(words.map(|words| div().text_color(theme.muted).child(words)))
+                    .children(button),
+            )
+    }
+
+    /// The same as a line above what came before.
+    fn silent_line(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let phone = self.phone.as_deref().unwrap_or("Your phone");
+        let (words, button) = self.ask_or_wait(theme, phone, cx);
+        strip(theme)
+            .min_h(px(52.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(silent(phone))
+                    .children(words.map(|words| div().text_color(theme.muted).child(words))),
+            )
+            .children(button)
+    }
+
+    fn ask_or_wait(
+        &self,
+        theme: &Theme,
+        phone: &str,
+        cx: &mut Context<Self>,
+    ) -> (Option<String>, Option<impl IntoElement + use<>>) {
+        let (words, can_ask) = self.asking.says(phone);
+        let label = SharedString::from(format!("Ask {phone}"));
+        let button = can_ask.then(|| {
+            primary_button(theme, label).on_click(cx.listener(|this, _, _, cx| this.ask(cx)))
+        });
+        (words, button)
+    }
+
+    fn nothing_yet(&self, theme: &Theme) -> impl IntoElement + use<> {
+        let phone = self.phone.as_deref().unwrap_or("your phone");
+        middle()
+            .child(icon("notifications", theme.accent).size(px(34.)))
+            .child(
+                div()
+                    .mt(px(12.))
+                    .text_size(px(17.))
+                    .line_height(px(22.))
+                    .child("Nothing has come yet"),
+            )
+            .child(
+                div()
+                    .mt(px(4.))
+                    .max_w(px(440.))
+                    .line_height(px(16.))
+                    .text_color(theme.muted)
+                    .child(what_comes(phone, self.phone_shows())),
+            )
+    }
+
+    fn phone_shows(&self) -> PhoneShows {
+        phone_shows(self.phone_shows, self.is_away)
+    }
+
+    /// The line above everything else about what macOS allows.
+    fn about_macos(&self, theme: &Theme, cx: &App) -> Option<impl IntoElement + use<>> {
+        let known = self.known.read(cx);
+        let state = |permission| known.state(permission);
+        let (says, does) = missing(
+            state(Permission::Notifications),
+            state(Permission::Banners),
+            alerts::has_asked(),
+        )?;
+        let phone = self.phone.as_deref().unwrap_or("your phone");
+        let (icon_name, words) = match says {
+            Says::Nothing => ("notifications", like_its_own(phone, says)),
+            Says::BannersOff => (
+                "close",
+                "Banners are off: alerts land in Notification Centre without showing".into(),
+            ),
+            _ => ("close", "Not allowed: alerts only show in this list".into()),
+        };
+        let does = does_button(theme, does, "notifications", theme.pane, &self.known, phone);
+        Some(
+            strip(theme)
+                .min_h(px(52.))
+                .py(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(icon(icon_name, theme.muted))
+                .child(div().flex_1().min_w_0().child(words))
+                .child(does),
+        )
     }
 }
 
-/// The phone calls its own switch this, and names the computer the same way.
-fn how_to_switch_on(phone: &str) -> String {
-    let is_mac = cfg!(target_os = "macos");
-    let computer = if is_mac { "your Mac" } else { "your computer" };
-    format!(
-        "On {phone}, open SyncBridge and go to Alerts. Switch on “Show this phone’s alerts on \
-         {computer}”, and say yes when Android asks."
-    )
+/// What to say above the list about notifications on this Mac. Nothing if they show, or if macOS
+/// doesn't tell, because then there's nothing to state.
+fn missing(notifications: State, banners: State, has_asked: bool) -> Option<(Says, Does)> {
+    let (says, does) = about_notifications(notifications, banners, has_asked);
+    match says {
+        Says::Allowed | Says::CannotKnow => None,
+        Says::Nothing | Says::NotYet | Says::BannersOff => does.map(|does| (says, does)),
+    }
 }
 
-/// On a Mac, notifications can be switched off for SyncBridge without anyone knowing it. Nobody
-/// tells the app, so this is always there, with the way to the switch.
-fn about_banners(theme: &Theme) -> impl IntoElement + use<> {
+fn silent(phone: &str) -> String {
+    format!("{phone} isn’t showing its alerts here yet")
+}
+
+/// The computer and the phone with a notification between them, like the empty Clipboard.
+fn across(theme: &Theme) -> Div {
     div()
+        .relative()
         .flex_none()
-        .pl(px(20.))
-        .pr(px(16.))
-        .py(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .border_t_1()
-        .border_color(theme.line)
+        .w(px(460.))
+        .h(px(230.))
+        .child(
+            laptop_drawing(theme, 210., false)
+                .absolute()
+                .left(px(15.))
+                .top(px(58.)),
+        )
+        .child(
+            phone_drawing(theme, 86., false)
+                .absolute()
+                .left(px(337.))
+                .top(px(26.)),
+        )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(12.))
-                .line_height(px(18.))
-                .text_color(theme.muted)
-                .child("No banners? macOS may hold them back until they’re allowed."),
+                .absolute()
+                .left(px(198.))
+                .top(px(83.))
+                .size(px(64.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(15.))
+                .bg(theme.pane)
+                .border_1()
+                .border_color(theme.accent)
+                .shadow_md()
+                .child(artwork("notifications", 34., theme.accent)),
         )
-        .child(
-            button(theme, "Open notification settings")
-                .on_click(|_, _, cx| Permission::Banners.open_settings(cx)),
-        )
+}
+
+/// The room below the header, with something in the middle of it.
+fn middle() -> Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .px(px(24.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .text_center()
+}
+
+/// A line across the screen, above the list.
+fn strip(theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .px(px(24.))
+        .border_b_1()
+        .border_color(theme.line)
+        .line_height(px(16.))
 }
 
 fn row(theme: &Theme, arrived: &Arrived) -> impl IntoElement + use<> {
@@ -240,12 +542,11 @@ fn row(theme: &Theme, arrived: &Arrived) -> impl IntoElement + use<> {
     div()
         .id(("alert", arrived.id))
         .flex_none()
-        .h(px(52.))
-        .px(px(9.))
+        .min_h(px(52.))
+        .p(px(8.))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .rounded(px(7.))
+        .gap(px(12.))
         .child(
             div()
                 .size(px(30.))
@@ -253,7 +554,7 @@ fn row(theme: &Theme, arrived: &Arrived) -> impl IntoElement + use<> {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded_full()
                 .bg(theme.control)
                 .text_color(theme.muted)
                 .child(letter.to_uppercase()),
@@ -262,12 +563,11 @@ fn row(theme: &Theme, arrived: &Arrived) -> impl IntoElement + use<> {
             div()
                 .flex_1()
                 .min_w_0()
-                .line_height(px(18.))
+                .line_height(px(16.))
                 .child(div().truncate().child(headline))
                 .child(
                     div()
-                        .truncate()
-                        .text_size(px(12.))
+                        .line_clamp(2)
                         .text_color(theme.muted)
                         .child(text.replace('\n', " ")),
                 ),
@@ -289,11 +589,25 @@ impl Render for NotificationsScreen {
             .flex()
             .flex_col()
             .child(self.header(theme, window, cx));
-        // With the switch off there are none to hold back.
-        let has_banners = cfg!(target_os = "macos") && self.shows;
-        let banners = has_banners.then(|| about_banners(theme));
+        if !self.shows {
+            return screen.child(self.switched_off(theme, window, cx));
+        }
+        let is_silent = self.phone_shows() == PhoneShows::Nothing;
+        if is_silent && self.arrived.all.is_empty() {
+            return screen.child(self.phone_is_silent(theme, cx));
+        }
+        let phone = self.phone.as_deref().unwrap_or("Your phone");
+        let away = format!("{phone} is away. Nothing new arrives");
+        let screen = screen
+            .children(self.about_macos(theme, cx))
+            .when(self.is_away, |screen| {
+                screen.child(strip(theme).py(px(12.)).child(away))
+            })
+            .when(is_silent, |screen| {
+                screen.child(self.silent_line(theme, cx))
+            });
         if self.arrived.all.is_empty() {
-            return screen.child(self.empty(theme)).children(banners);
+            return screen.child(self.nothing_yet(theme));
         }
 
         screen
@@ -303,7 +617,8 @@ impl Render for NotificationsScreen {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p(px(6.))
+                    .px(px(16.))
+                    .py(px(8.))
                     .flex()
                     .flex_col()
                     .children(self.arrived.all.iter().map(|arrived| row(theme, arrived))),
@@ -311,23 +626,81 @@ impl Render for NotificationsScreen {
             .child(
                 div()
                     .flex_none()
-                    .px(px(20.))
-                    .pt(px(6.))
-                    .pb(px(12.))
-                    .text_size(px(12.))
+                    .px(px(24.))
+                    .pt(px(8.))
+                    .pb(px(16.))
+                    .line_height(px(16.))
                     .text_color(theme.muted)
                     .child(
                         "What arrived on your phone since SyncBridge opened. Forgotten when you \
                          quit.",
                     ),
             )
-            .children(banners)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_what_macos_holds_back_and_nothing_else() {
+        use State::{Granted, NotAsked, Refused, Unknown};
+        let page = Does::OpenSettings(Permission::Notifications);
+        let before = |notifications, banners| missing(notifications, banners, false);
+        assert_eq!(before(Granted, Granted), None);
+        // It doesn't tell, so nobody guesses.
+        assert_eq!(before(Unknown, Unknown), None);
+        assert_eq!(
+            before(NotAsked, NotAsked),
+            Some((Says::Nothing, Does::ShowMeOne))
+        );
+        assert_eq!(before(Refused, Refused), Some((Says::NotYet, page)));
+        assert_eq!(before(Granted, Refused), Some((Says::BannersOff, page)));
+        // An alert came already, so macOS won't ask again.
+        assert_eq!(
+            missing(NotAsked, NotAsked, true),
+            Some((Says::NotYet, page))
+        );
+    }
+
+    #[test]
+    fn nothing_is_claimed_about_a_phone_that_does_not_say() {
+        assert_eq!(phone_shows(Some(false), false), PhoneShows::Nothing);
+        assert_eq!(phone_shows(Some(true), false), PhoneShows::Alerts);
+        assert_eq!(phone_shows(None, false), PhoneShows::NobodyKnows);
+        // Someone may have changed it since it left.
+        for said in [Some(false), Some(true), None] {
+            assert_eq!(phone_shows(said, true), PhoneShows::NobodyKnows);
+        }
+        let promises = |shows| what_comes("Zoë’s phone", shows).contains("arrives on");
+        assert!(promises(PhoneShows::Alerts) && !promises(PhoneShows::NobodyKnows));
+    }
+
+    #[test]
+    fn the_button_is_there_whenever_asking_does_something() {
+        let answered = |answer, is_too_soon| {
+            let asking = Asking::Answered {
+                answer,
+                is_too_soon,
+            };
+            asking.says("Zoë’s phone")
+        };
+        assert_eq!(Asking::Not.says("Zoë’s phone"), (None, true));
+        let (words, can_ask) = Asking::Waits.says("Zoë’s phone");
+        assert_eq!(words.as_deref(), Some("Asked. Look at Zoë’s phone"));
+        assert!(!can_ask);
+        // After a no the phone wouldn't ask anyone for a while.
+        assert!(!answered(Answer::No, true).1);
+        assert!(answered(Answer::No, false).1);
+        assert!(answered(Answer::NoAnswer, false).1);
+        assert!(answered(Answer::Away, false).1);
+        // It can't know the question, however often it's asked.
+        assert!(!answered(Answer::TooOld, false).1);
+        for answer in [Answer::No, Answer::NoAnswer, Answer::TooOld, Answer::Away] {
+            assert!(answered(answer, false).0.is_some(), "{answer:?}");
+        }
+    }
 
     fn alert(key: &str) -> Alert {
         Alert {

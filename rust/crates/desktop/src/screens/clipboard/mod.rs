@@ -298,11 +298,16 @@ impl ClipboardScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let set = cx.listener(|this, on: &bool, _, cx| this.sync(*on, cx));
         pane_header(theme, "Clipboard")
-            .child(
-                switch(theme, "Sync the clipboard", self.syncs, window, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.sync(!this.syncs, cx))),
-            )
+            .child(switch(
+                theme,
+                "Sync the clipboard",
+                self.syncs,
+                window,
+                cx,
+                set,
+            ))
             .when(!self.clips.is_empty(), |header| {
                 let clear = icon_button(theme, "trash", "Clear");
                 header.child(clear.on_click(cx.listener(|this, _, _, cx| {

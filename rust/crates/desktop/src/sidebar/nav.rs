@@ -55,7 +55,7 @@ fn row(icon_name: &str, label: &'static str, color: Hsla) -> Stateful<Div> {
         .items_center()
         .pl(px(20.))
         .gap(px(12.))
-        .rounded(px(9.))
+        .rounded(px(8.))
         .overflow_hidden()
         .child(icon(icon_name, color))
         .child(label)

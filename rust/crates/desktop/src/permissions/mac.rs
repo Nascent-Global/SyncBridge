@@ -79,14 +79,22 @@ extern "C" fn answered(_: *const Block, settings: *const AnyObject) {
     HAS_ANSWER.notify_all();
 }
 
-/// `None` if there's no answer, as outside an app bundle: macOS would end the program there.
-pub fn notifications() -> Option<Notifying> {
-    let center = AnyClass::get(c"UNUserNotificationCenter")?;
+/// Whether this runs as `SyncBridge.app`, and not as a program by itself. Only then macOS shows its
+/// notifications, and the Finder has its menu entries.
+pub fn is_in_bundle() -> bool {
     // SAFETY: `mainBundle` always returns something, `bundleIdentifier` maybe not.
     unsafe {
         let bundle: Retained<AnyObject> = objc2::msg_send![objc2::class!(NSBundle), mainBundle];
         let name: Option<Retained<AnyObject>> = objc2::msg_send![&*bundle, bundleIdentifier];
-        name?;
+        name.is_some()
+    }
+}
+
+/// `None` if there's no answer, as outside an app bundle: macOS would end the program there.
+pub fn notifications() -> Option<Notifying> {
+    let center = AnyClass::get(c"UNUserNotificationCenter")?;
+    if !is_in_bundle() {
+        return None;
     }
     let _one_at_a_time = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut answer = ANSWER.lock().unwrap_or_else(PoisonError::into_inner);

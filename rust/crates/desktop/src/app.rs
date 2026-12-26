@@ -5,21 +5,26 @@ use gpui::{
     ExternalPaths, FocusHandle, Focusable, KeyDownEvent, PlatformInput, Role, Task, Window,
     WindowId, div, point, prelude::*, px,
 };
+use syncbridge_core::net::Answer;
 use syncbridge_core::{Phone, user};
 
 use crate::about;
 use crate::alerts;
+use crate::permissions::{Known, Seen};
+use crate::screens::permissions::{comes_by_itself, lines as permission_lines};
 use crate::screens::{
-    AlertArrived, AlertGone, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
-    ClipNotSent, ClipReached, ClipboardScreen, ConnectScreen, FilesScreen, NotSaved,
-    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneForgot, PhoneSeen, RemoteChanged, Screen,
-    SettingsScreen, Stage, Whereabouts, WhereaboutsChanged,
+    AlertArrived, AlertGone, AlertsAnswered, AskForAlerts, AskToDisconnect, CARD, CARD_MIDDLE,
+    CONTENT, ClipArrived, ClipCopied, ClipNotSent, ClipReached, ClipboardScreen, ConnectScreen,
+    FilesScreen, GoTo, NotSaved, NotificationsScreen, PhoneChanged, PhoneDetails, PhoneForgot,
+    PhoneSeen, RemoteChanged, RemoteScreen, Screen, SettingsScreen, Stage, Whereabouts,
+    WhereaboutsChanged,
 };
+use crate::settings::Settings;
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED, Theme};
 use crate::ui::{
-    Motion, NextControl, PreviousControl, Spring, between, button, card_to_phone, during,
-    follow_reduce_motion, follow_tab, follow_window, primary_button,
+    Follows, Motion, NextControl, PreviousControl, Spring, between, card_to_phone, danger_button,
+    during, follow_reduce_motion, follow_tab, follow_window, on, primary_button, stay_inside,
 };
 
 /// The hint after pressing the quit shortcut once.
@@ -55,7 +60,10 @@ pub struct SyncBridge {
     pub files: Entity<FilesScreen>,
     pub clipboard: Entity<ClipboardScreen>,
     pub notifications: Entity<NotificationsScreen>,
+    pub remote: Entity<RemoteScreen>,
     pub settings: Entity<SettingsScreen>,
+    /// How each permission stands.
+    known: Entity<Known>,
     /// How full the phone's battery is, from 0 to 100, and whether it's charging. `None` until
     /// the phone says, and while it's away.
     pub phone_battery: Option<(u8, bool)>,
@@ -68,10 +76,16 @@ pub struct SyncBridge {
     /// The phone that disconnected this computer, by name, until another one is connected.
     pub left: Option<String>,
     connected: Motion,
+    /// Settings, over the screen to connect a phone.
+    alone: Motion,
     /// The phone is paired, but it can't be reached.
     away: Motion,
     /// The question before disconnecting.
     question: Motion,
+    /// Permissions, over the window, once after the first pairing.
+    welcome: Motion,
+    /// That's due, and waits for the phone to have arrived in the sidebar, or for a window.
+    wants_welcome: bool,
     quit_hint: Motion,
     /// A few words over the bottom of the window, for a moment: what went wrong with remembering
     /// the phone, or that it controls this computer.
@@ -85,6 +99,9 @@ pub struct SyncBridge {
     /// The two answers to the question before disconnecting.
     disconnects: FocusHandle,
     stays: FocusHandle,
+    /// Everything on the Permissions that are over the window.
+    welcoming: FocusHandle,
+    welcome_list: Follows,
 }
 
 impl EventEmitter<PhoneStatus> for SyncBridge {}
@@ -99,9 +116,20 @@ impl SyncBridge {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let first_name = user::first_name();
         let first_name = first_name.as_deref();
-        let connect = cx.new(|_| ConnectScreen::new(first_name));
+        let known = cx.new(|_| Known::new());
+        let connect = cx.new(|_| ConnectScreen::new(first_name, known.clone()));
+        cx.observe(&connect, |this, connect, cx| {
+            // A phone asks to connect, and that can only be answered there.
+            if this.is_settings_alone() && connect.read(cx).is_asking() {
+                this.open(Screen::Files, cx);
+            }
+            // `is_asking` changes with it, and the menus follow that.
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&connect, |this, _, why: &PhoneChanged, cx| {
-            this.update_phone(*why, cx)
+            this.update_phone(*why, cx);
+            this.welcome_or_not(*why, cx);
         })
         .detach();
         cx.subscribe(&connect, |this, _, problem: &NotSaved, cx| {
@@ -146,7 +174,7 @@ impl SyncBridge {
             });
         })
         .detach();
-        let notifications = cx.new(|_| NotificationsScreen::new(first_name));
+        let notifications = cx.new(|cx| NotificationsScreen::new(known.clone(), cx));
         cx.subscribe(&files, |this, _, arrived: &AlertArrived, cx| {
             let alert = arrived.0.clone();
             let is_looking = this.window.is_some() && this.screen == Screen::Notifications;
@@ -163,12 +191,35 @@ impl SyncBridge {
         cx.observe(&notifications, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&files, |this, _, details: &PhoneDetails, cx| {
             this.phone_battery = details.0.battery;
+            let shows = details.0.alerts_on;
+            this.notifications
+                .update(cx, |list, cx| list.phone_says(shows, cx));
             cx.notify();
         })
         .detach();
+        cx.subscribe(&notifications, |this, _, _: &AskForAlerts, cx| {
+            if !this.files.read(cx).ask_alerts() {
+                this.notifications.update(cx, |list, cx| {
+                    list.answered(Answer::Away, Duration::ZERO, cx);
+                });
+            }
+        })
+        .detach();
+        cx.subscribe(&files, |this, _, answered: &AlertsAnswered, cx| {
+            this.notifications.update(cx, |list, cx| {
+                list.answered(answered.answer, answered.wait, cx);
+            });
+        })
+        .detach();
+        let remote = cx.new(|cx| RemoteScreen::new(files.clone(), known.clone(), cx));
         let settings = cx.new(|cx| {
-            SettingsScreen::new(clipboard.clone(), notifications.clone(), files.clone(), cx)
+            let (clipboard, notifications) = (clipboard.clone(), notifications.clone());
+            SettingsScreen::new(clipboard, notifications, files.clone(), known.clone(), cx)
         });
+        cx.subscribe(&settings, |this, _, go: &GoTo, cx| this.open(go.0, cx))
+            .detach();
+        // Permissions over the window follow what's known.
+        cx.observe(&known, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&settings, |this, _, _: &AskToDisconnect, cx| {
             this.ask_to_disconnect(true, cx)
         })
@@ -191,15 +242,20 @@ impl SyncBridge {
             files,
             clipboard,
             notifications,
+            remote,
             settings,
+            known,
             phone_battery: None,
             window: None,
             phone: None,
             last_phone: None,
             left: None,
             connected: Motion::new(false, CONNECTING),
+            alone: Motion::new(false, FADE),
             away: Motion::new(false, FADE),
             question: Motion::new(false, FADE),
+            welcome: Motion::new(false, FADE),
+            wants_welcome: false,
             quit_hint: Motion::new(false, FADE),
             said: String::new(),
             said_shown: Motion::new(false, FADE),
@@ -208,8 +264,10 @@ impl SyncBridge {
             focus: cx.focus_handle(),
             disconnects: cx.focus_handle(),
             stays: cx.focus_handle(),
+            welcoming: cx.focus_handle(),
+            welcome_list: Follows::default(),
         };
-        this.update_phone(PhoneChanged::Connected, cx);
+        this.update_phone(PhoneChanged::Remembered, cx);
         Self::keep_telling_about_this_computer(cx);
         // Nothing to see yet, so nothing to move.
         this.connected.jump(this.phone.is_some());
@@ -227,12 +285,17 @@ impl SyncBridge {
         follow_window(self, window, cx);
         // The choice may have changed while the person was in the system's settings.
         follow_reduce_motion(cx);
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 follow_reduce_motion(cx);
+                this.known.update(cx, |known, cx| known.keep_looking(cx));
             }
         })
         .detach();
+        self.known.update(cx, |known, cx| known.keep_looking(cx));
+        if self.wants_welcome {
+            self.welcome.jump(true);
+        }
         self.connect.update(cx, |connect, cx| connect.start(cx));
         self.files.update(cx, |files, cx| {
             files.opened();
@@ -255,8 +318,11 @@ impl SyncBridge {
         self.window = None;
         self.quit_hint.jump(false);
         self.question.jump(false);
+        self.welcome.jump(false);
+        self.known.update(cx, |known, _| known.stop_looking());
         self.connected.jump(self.phone.is_some());
         self.connect.update(cx, |connect, cx| connect.stop(cx));
+        cx.notify();
     }
 
     /// Asks for a second press of the quit shortcut, or stops asking (`background.rs`).
@@ -320,6 +386,45 @@ impl SyncBridge {
         if screen == Screen::Settings {
             self.settings.update(cx, |settings, cx| settings.opened(cx));
         }
+        self.alone.set(self.is_settings_alone());
+        cx.notify();
+    }
+
+    /// Whether Settings are open without a phone. They're about this computer too, and then
+    /// they're over the only other screen there is.
+    fn is_settings_alone(&self) -> bool {
+        self.phone.is_none() && self.screen == Screen::Settings
+    }
+
+    /// Permissions come up once by themselves, when someone just connected their first phone. That
+    /// waits until the phone has arrived in the sidebar, which is the one long movement there is.
+    fn welcome_or_not(&mut self, why: PhoneChanged, cx: &mut Context<Self>) {
+        let has_seen = Settings::load().saw_permissions;
+        self.wants_welcome = why == PhoneChanged::Connected && comes_by_itself(has_seen);
+        if !self.wants_welcome {
+            self.welcome.set(false);
+            return cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CONNECTING).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.wants_welcome && this.window.is_some() {
+                    this.welcome.set(true);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// "Done". It's in Settings from now on.
+    fn welcomed(&mut self, cx: &mut Context<Self>) {
+        self.wants_welcome = false;
+        self.welcome.set(false);
+        let mut settings = Settings::load();
+        settings.saw_permissions = true;
+        // If it can't be saved, it comes up once more with the next phone.
+        let _ = settings.save();
         cx.notify();
     }
 
@@ -341,6 +446,14 @@ impl SyncBridge {
         if self.phone.is_some() {
             self.last_phone = self.phone.clone();
         }
+        // The first thing to see with a phone is its card turning into it, and then Files.
+        if self.phone.is_some() && self.alone.is_on() {
+            self.screen = Screen::Files;
+            self.stage = Stage::showing(Screen::Files);
+            self.alone.jump(false);
+        }
+        // How full the last one's was says nothing about this one.
+        self.phone_battery = None;
         self.connected.set(self.phone.is_some());
         self.away.set(false);
         self.whereabouts_changed(cx);
@@ -349,6 +462,11 @@ impl SyncBridge {
     fn phone_seen(&mut self, seen: &PhoneSeen, cx: &mut Context<Self>) {
         self.connect
             .update(cx, |connect, _| connect.phone_moved(seen.0));
+        // The pretend phone is on this computer, which proves nothing about the network.
+        if !seen.0.is_loopback() {
+            self.known
+                .update(cx, |known, cx| known.network(Seen::connected(), cx));
+        }
         // It may have been asleep when something was copied here. If it got it after all, that
         // does no harm: the phone shows the same text only once.
         if let Some(text) = self.clipboard.read(cx).to_send_again()
@@ -373,6 +491,8 @@ impl SyncBridge {
         }
         self.clipboard
             .update(cx, |clips, cx| clips.phone_is(whereabouts, cx));
+        self.notifications
+            .update(cx, |list, cx| list.phone_is(whereabouts, cx));
         cx.emit(PhoneStatus);
         cx.notify();
     }
@@ -422,11 +542,10 @@ impl SyncBridge {
         .detach();
     }
 
-    /// Enter then answers yes and Escape no. It's always asked because someone just pressed
-    /// "Disconnect", so that can't happen to someone who was typing.
+    /// The keyboard starts on "Stay connected", so Enter does no harm, and neither does Escape.
     pub fn ask_to_disconnect(&mut self, ask: bool, cx: &mut Context<Self>) {
         self.question.set(ask);
-        let focus = if ask { &self.disconnects } else { &self.focus };
+        let focus = if ask { &self.stays } else { &self.focus };
         if let Some(window) = self.window {
             let focus = focus.clone();
             // Later, because the window is still busy with the click or the key.
@@ -437,12 +556,20 @@ impl SyncBridge {
         cx.notify();
     }
 
-    pub fn is_asking_to_disconnect(&self) -> bool {
-        self.question.is_on()
+    /// Whether something is over the window that has to be answered first.
+    pub fn is_covered(&self) -> bool {
+        self.question.is_on() || self.welcome.is_on()
     }
 
-    /// While the question is there, Tab only goes between its two answers.
-    fn next_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Whether someone has to answer something first, also about connecting a phone. Until then no
+    /// screen can be opened from the menus. They're drawn again whenever the app notifies
+    /// (`background::update_menus`), so everything this depends on has to make it do that.
+    pub fn is_asking(&self, cx: &App) -> bool {
+        self.is_covered() || self.phone.is_none() && self.connect.read(cx).is_asking()
+    }
+
+    /// While something is over the window, Tab stays inside it.
+    fn next_answer(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.question.is_on() {
             let other = if self.stays.is_focused(window) {
                 &self.disconnects
@@ -450,8 +577,10 @@ impl SyncBridge {
                 &self.stays
             };
             window.focus(other, cx);
+        } else if self.welcome.is_on() {
+            stay_inside(&self.welcoming, forward, window, cx);
         }
-        self.question.is_on()
+        self.is_covered()
     }
 
     fn disconnect(&mut self, cx: &mut Context<Self>) {
@@ -493,8 +622,10 @@ impl Render for SyncBridge {
         let theme = theme::of(window);
         // 0 is the screen to connect a phone, 1 is everything else.
         let connected = self.connected.follow(window, cx);
+        let alone = self.alone.follow(window, cx);
         let away = self.away.follow(window, cx);
         let question = self.question.follow(window, cx);
+        let welcome = self.welcome.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
         let said = self.said_shown.follow(window, cx);
         let row = row_top(self.screen, window.viewport_size().height / px(1.));
@@ -505,19 +636,23 @@ impl Render for SyncBridge {
 
         follow_tab(div(), &self.focus)
             .capture_action(cx.listener(|this, _: &NextControl, window, cx| {
-                if this.next_answer(window, cx) {
+                if this.next_answer(true, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &PreviousControl, window, cx| {
-                if this.next_answer(window, cx) {
+                if this.next_answer(false, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    this.ask_to_disconnect(false, cx);
+                if event.keystroke.key != "escape" {
+                    return;
                 }
+                if this.welcome.is_on() && !this.question.is_on() {
+                    this.welcomed(cx);
+                }
+                this.ask_to_disconnect(false, cx);
             }))
             .relative()
             .size_full()
@@ -528,8 +663,15 @@ impl Render for SyncBridge {
             .when(connected > 0., |parent| {
                 parent.child(self.main(connected, away, highlight, window, cx))
             })
-            .when(connected < 1., |parent| {
+            // Nothing behind Settings can be reached with Tab, because it isn't there.
+            .when(connected < 1. && alone < 1., |parent| {
                 parent.children(self.connecting(connected, window, cx))
+            })
+            .when(alone > 0., |parent| {
+                parent.child(self.settings_alone(theme, alone))
+            })
+            .when(welcome > 0., |parent| {
+                parent.child(self.first_permissions(theme, welcome, window, cx))
             })
             .when(question > 0., |window| {
                 window.child(self.disconnect_question(theme, question, cx))
@@ -646,55 +788,141 @@ impl SyncBridge {
         let name = self.last_phone.as_ref().map(|phone| phone.name.clone());
         let name = name.unwrap_or("this phone".into());
         let title = format!("Disconnect {name}?");
-
-        div()
-            .absolute()
-            .inset_0()
+        let answers = div()
+            .mt(px(20.))
             .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.shade.opacity(progress))
-            // Clicks on it shouldn't reach what's behind it.
-            .occlude()
+            .justify_end()
+            .gap(px(8.))
             .child(
-                div()
-                    .id("question")
-                    .role(Role::AlertDialog)
-                    .aria_label(title.clone())
-                    .relative()
-                    .top(px(between(14., 0., progress)))
-                    .opacity(progress)
-                    .w(px(360.))
-                    .p(px(22.))
-                    .rounded(px(16.))
-                    .bg(theme.pane)
-                    .shadow_xl()
-                    .child(div().text_size(px(17.)).child(title))
-                    .child(div().mt(px(4.)).text_color(theme.muted).child(format!(
-                        "{name} is told if it’s here now. If it’s away, disconnect there too. To \
-                             connect it again, or another one, you’ll scan a new code."
-                    )))
-                    .child(
-                        div()
-                            .mt(px(20.))
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                button(theme, "Stay connected")
-                                    .track_focus(&self.stays)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.ask_to_disconnect(false, cx)
-                                    })),
-                            )
-                            .child(
-                                primary_button(theme, "Disconnect")
-                                    .track_focus(&self.disconnects)
-                                    .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
-                            ),
-                    ),
+                on(theme.raised, theme, danger_button(theme, "Disconnect"))
+                    .bg(theme.danger_raised)
+                    .track_focus(&self.disconnects)
+                    .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
             )
+            .child(
+                on(theme.raised, theme, primary_button(theme, "Stay connected"))
+                    .track_focus(&self.stays)
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_to_disconnect(false, cx))),
+            );
+        over_window(
+            theme,
+            progress,
+            question_card(theme, progress, 360.)
+                .id("question")
+                .role(Role::AlertDialog)
+                .aria_label(title.clone())
+                .p(px(24.))
+                .child(div().text_size(px(17.)).line_height(px(22.)).child(title))
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .line_height(px(16.))
+                        .text_color(theme.muted)
+                        .child(format!(
+                            "{name} is told if it’s here now. If it’s away, disconnect there too. \
+                             Files you’ve received stay where they are."
+                        )),
+                )
+                .child(answers),
+        )
     }
+
+    /// What this Mac has to allow, right after the first phone was connected. Nothing on it asks by
+    /// itself, and "Done" is there from the first moment.
+    fn first_permissions(
+        &mut self,
+        theme: &Theme,
+        progress: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        const TITLE: &str = "Permissions";
+        let phone = self.files.read(cx).phone_in_text();
+        let lines = permission_lines(theme, &self.known, &phone, theme.raised, window, cx);
+        let focused = lines
+            .iter()
+            .position(|(_, focus)| focus.contains_focused(window, cx));
+        self.welcome_list.keep_in_sight(focused, window);
+        let lines: Vec<_> = lines.into_iter().map(|(line, _)| line).collect();
+        let tallest = window.viewport_size().height - px(32.);
+        let done = on(theme.raised, theme, primary_button(theme, "Done"))
+            .on_click(cx.listener(|this, _, _, cx| this.welcomed(cx)));
+        over_window(
+            theme,
+            progress,
+            question_card(theme, progress, 520.)
+                .id("first permissions")
+                .role(Role::Dialog)
+                .aria_label(TITLE)
+                .track_focus(&self.welcoming)
+                .max_h(tallest)
+                .px(px(24.))
+                .pt(px(24.))
+                .pb(px(20.))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(17.))
+                        .line_height(px(22.))
+                        .child(TITLE),
+                )
+                .child(
+                    div()
+                        .id("first lines")
+                        .track_scroll(&self.welcome_list.scroll)
+                        // Or the list shrinks them, and nothing is there to scroll to.
+                        .flex()
+                        .flex_col()
+                        .mt(px(4.))
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(lines),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .mt(px(16.))
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_color(theme.muted)
+                                .child("You’ll find this in Settings"),
+                        )
+                        .child(done),
+                ),
+        )
+    }
+}
+
+/// Something in the middle of the window that has to be answered before anything else.
+fn over_window(theme: &Theme, progress: f32, card: impl IntoElement) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.shade.opacity(progress))
+        // Clicks on it shouldn't reach what's behind it.
+        .occlude()
+        .child(card)
+}
+
+/// Comes up a little while it fades in.
+fn question_card(theme: &Theme, progress: f32, width: f32) -> Div {
+    div()
+        .relative()
+        .top(px(between(14., 0., progress)))
+        .opacity(progress)
+        .w(px(width))
+        .rounded(px(16.))
+        .bg(theme.raised)
+        .shadow_xl()
 }
 
 /// What everyone is told while the phone controls this computer.
@@ -731,5 +959,137 @@ fn wake_pointer(event: &DragMoveEvent<ExternalPaths>, window: &mut Window, cx: &
         window.defer(cx, move |window, cx| {
             window.dispatch_event(moved, cx);
         });
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use syncbridge_core::folders;
+    use syncbridge_core::net::{Device, Fingerprint};
+
+    use super::*;
+    use crate::testing::in_app;
+
+    fn device(letters: &str) -> Device {
+        Device {
+            fingerprint: fingerprint(letters),
+            address: [127, 0, 0, 1].into(),
+            name: "Zoë’s phone".into(),
+            model: "Test".into(),
+        }
+    }
+
+    fn fingerprint(letters: &str) -> Fingerprint {
+        letters.repeat(32).parse().unwrap()
+    }
+
+    fn allowed(app: &Entity<SyncBridge>, cx: &App) -> (bool, bool) {
+        let files = app.read(cx).files.read(cx);
+        (files.takes_without_asking(), files.lets_phone_control())
+    }
+
+    fn pair(app: &Entity<SyncBridge>, letters: &str, cx: &mut App) {
+        let connect = app.read(cx).connect.clone();
+        connect.update(cx, |connect, cx| connect.set_phone(device(letters), cx));
+    }
+
+    fn allow_both(app: &Entity<SyncBridge>, cx: &mut App) {
+        let files = app.read(cx).files.clone();
+        files.update(cx, |files, cx| {
+            files.take_without_asking(true, cx);
+            files.let_phone_control(true, cx);
+        });
+    }
+
+    #[test]
+    fn a_phone_never_gets_what_another_was_allowed() {
+        in_app("a_phone_never_gets_what_another_was_allowed");
+    }
+
+    pub fn a_phone_never_gets_what_another_was_allowed_inside(cx: &mut App) {
+        let start = |cx: &mut App| cx.new(SyncBridge::new);
+        // Both were switched on, and the phone they were for isn't on the list any more: the
+        // list was damaged, or it was the pretend phone. As an earlier version wrote it, too.
+        let old = "take-without-asking yes\nlet-phone-control yes\n".to_owned();
+        let (ab, cd) = (fingerprint("ab"), fingerprint("cd"));
+        let named = |phone| format!("take-without-asking {phone}\nlet-phone-control {phone}\n");
+        let file = folders::data().unwrap().join("settings");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // The last one is the very phone that's paired. That's a new pairing all the same.
+        for saved in [old, named(cd), named(ab)] {
+            std::fs::write(&file, &saved).unwrap();
+            let app = start(cx);
+            assert_eq!(allowed(&app, cx), (false, false), "{saved}");
+            pair(&app, "ab", cx);
+            assert_eq!(allowed(&app, cx), (false, false), "{saved}");
+            // And not after the next start either.
+            assert_eq!(allowed(&start(cx), cx), (false, false), "{saved}");
+            let connect = app.read(cx).connect.clone();
+            connect.update(cx, |connect, cx| connect.disconnect(cx));
+        }
+
+        // Allowed for this one, it's still allowed after a restart.
+        let app = start(cx);
+        pair(&app, "ab", cx);
+        allow_both(&app, cx);
+        assert_eq!(allowed(&start(cx), cx), (true, true));
+        // Someone else's phone is on the list now, and the file still names the first.
+        let paired = folders::data().unwrap().join("paired");
+        let list = std::fs::read_to_string(&paired).unwrap();
+        std::fs::write(&paired, list.replace(&ab.to_string(), &cd.to_string())).unwrap();
+        assert_eq!(allowed(&start(cx), cx), (false, false));
+
+        // Without a phone there's nobody to allow anything.
+        let connect = app.read(cx).connect.clone();
+        connect.update(cx, |connect, cx| connect.disconnect(cx));
+        allow_both(&app, cx);
+        assert_eq!(allowed(&app, cx), (false, false));
+    }
+
+    #[test]
+    fn the_menus_hear_about_every_question() {
+        in_app("the_menus_hear_about_every_question");
+    }
+
+    pub fn the_menus_hear_about_every_question_inside(cx: &mut App) {
+        let app = cx.new(SyncBridge::new);
+        // What `background::update_menus` last saw.
+        let drawn = Rc::new(Cell::new((false, false)));
+        let look = |app: &Entity<SyncBridge>, cx: &App| {
+            let app = app.read(cx);
+            (app.phone.is_some(), app.is_asking(cx))
+        };
+        let seen = drawn.clone();
+        cx.observe(&app, move |app, cx| seen.set(look(&app, cx)))
+            .detach();
+        let check = |now, cx: &App| {
+            assert_eq!(look(&app, cx), now);
+            assert_eq!(drawn.get(), now);
+        };
+
+        let connect = app.read(cx).connect.clone();
+        for _ in 0..2 {
+            // A phone asks to connect, and goes away again.
+            connect.update(cx, |connect, cx| connect.is_asked("Zoë’s phone", cx));
+            check((false, true), cx);
+            connect.update(cx, |connect, cx| connect.refuse(None, cx));
+            check((false, false), cx);
+        }
+        // The window closes with the question on it.
+        connect.update(cx, |connect, cx| connect.is_asked("Zoë’s phone", cx));
+        connect.update(cx, |connect, cx| connect.stop(cx));
+        check((false, false), cx);
+
+        pair(&app, "ab", cx);
+        check((true, false), cx);
+        for asks in [true, false] {
+            app.update(cx, |app, cx| app.ask_to_disconnect(asks, cx));
+            check((true, asks), cx);
+        }
+        connect.update(cx, |connect, cx| connect.disconnect(cx));
+        check((false, false), cx);
     }
 }

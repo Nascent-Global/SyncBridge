@@ -9,13 +9,14 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{Context, EventEmitter, Task, Window, div, prelude::*, px};
+use gpui::{Context, Entity, EventEmitter, Task, Window, div, prelude::*, px};
 use syncbridge_core::net::{
     Device, Error, Event, Fingerprint, Found, Identity, Me, Paired, Search, Session, Side,
 };
 use syncbridge_core::{folders, user};
 
 use super::problem::{self, During};
+use crate::permissions::Known;
 use crate::theme;
 use crate::ui::{link, window_drag_area};
 use code::{Drawing, Showing};
@@ -27,15 +28,20 @@ const CHECK_EVERY: Duration = Duration::from_millis(150);
 const CHECK_NETWORK_EVERY: Duration = Duration::from_secs(2);
 
 /// When the network can't be searched. On a Mac that's a permission, and `nearby.rs` has a button
-/// for it. Linux has no such permission, so nobody knows why.
-const BLOCKED: &str = if cfg!(target_os = "macos") {
-    "SyncBridge isn’t allowed to use the local network yet"
+/// for it. It can't get further than Privacy & Security, so the rest of the way is said here. Linux
+/// has no such permission, so nobody knows why.
+pub(super) const BLOCKED: &str = if cfg!(target_os = "macos") {
+    "SyncBridge isn’t allowed to use the local network yet. It’s in Privacy & Security, then Local \
+     Network"
 } else {
     "SyncBridge can’t look for phones on this network. Scanning the code may still work"
 };
 
 /// While pairing by number has to wait. It can be someone playing tricks, and the code still works.
 const PAUSED: &str = "Too many devices asked to connect. Scan the code instead";
+
+/// Also what the greyed code says, for whoever scans it anyway.
+const NO_NETWORK: &str = "This computer isn’t on a network";
 
 /// The white card behind the QR code. It becomes the phone, so the window draws it.
 pub const CARD: f32 = 224.;
@@ -47,6 +53,9 @@ pub const CONTENT: f32 = 640.;
 /// Another phone, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhoneChanged {
+    /// The app started, and this is the one it was connected to before, if any.
+    Remembered,
+    /// Someone paired it just now.
     Connected,
     /// Someone pressed "Disconnect" here. Only then is the phone told.
     Disconnected,
@@ -65,8 +74,8 @@ pub struct ConnectScreen {
     found: Vec<Found>,
     /// Lets phones find this computer, just as long.
     findable: Option<Session>,
-    /// The network can't be searched.
-    is_blocked: bool,
+    /// Knows whether the network can be searched, from what `check` tells it.
+    known: Entity<Known>,
     /// Too many devices asked to pair, so for now nobody can by comparing a number.
     is_paused: bool,
     asking: Option<Asking>,
@@ -125,7 +134,7 @@ impl EventEmitter<PhoneChanged> for ConnectScreen {}
 impl EventEmitter<NotSaved> for ConnectScreen {}
 
 impl ConnectScreen {
-    pub fn new(first_name: Option<&str>) -> Self {
+    pub fn new(first_name: Option<&str>, known: Entity<Known>) -> Self {
         // A damaged list is put aside right here. Pairing starts from the list as it is, and with
         // a damaged one no phone could be paired at all.
         let (phone, problem) = match list().and_then(|path| load_or_put_aside(&path)) {
@@ -145,7 +154,7 @@ impl ConnectScreen {
             search: None,
             found: Vec::new(),
             findable: None,
-            is_blocked: false,
+            known,
             is_paused: false,
             asking: None,
             showing: None,
@@ -164,12 +173,10 @@ impl ConnectScreen {
         if self.phone.is_some() || self.search.is_some() {
             return;
         }
-        match Search::start(Side::Phone) {
-            Ok(search) => self.search = Some(search),
-            Err(_) => self.is_blocked = true,
-        }
+        self.search = Search::start(Side::Phone).ok();
         self.be_findable(cx);
         self.show_code(cx);
+        self.tell_how_the_search_goes(cx);
         self.checking = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(CHECK_EVERY).await;
@@ -192,6 +199,7 @@ impl ConnectScreen {
         }
         self.is_paused = false;
         self.hide_code(cx);
+        cx.notify();
     }
 
     /// Ends a session away from the screen, because that can take a moment. The phone may have
@@ -256,14 +264,41 @@ impl ConnectScreen {
         self.problem = Some(in_words(error, phone));
     }
 
+    /// Whoever shows whether the local network can be used goes by this: this screen, and
+    /// Permissions.
+    fn tell_how_the_search_goes(&self, cx: &mut Context<Self>) {
+        // Without a search there's nothing to ask with, which is the same as a no.
+        let is_blocked = self.search.as_ref().is_none_or(Search::is_blocked);
+        let (has_network, has_found) = (self.has_network, !self.found.is_empty());
+        self.known.update(cx, |known, cx| {
+            let seen = known.seen().searched(has_network, is_blocked, has_found);
+            known.network(seen, cx);
+        });
+    }
+
+    /// As when a phone found this computer and asks to connect.
+    #[cfg(test)]
+    pub fn is_asked(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.asking = Some(Asking {
+            name: name.into(),
+            session: None,
+            number: Some("123 456".into()),
+            we_agree: false,
+        });
+        cx.notify();
+    }
+
+    /// Someone has something to answer or to wait for here.
+    pub fn is_asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
     /// Catches up with what happened in the background.
     fn check(&mut self, cx: &mut Context<Self>) {
-        if let Some(search) = &self.search {
-            let (found, is_blocked) = (search.devices(), search.is_blocked());
-            if (&found, is_blocked) != (&self.found, self.is_blocked) {
-                (self.found, self.is_blocked) = (found, is_blocked);
-                cx.notify();
-            }
+        let found = self.search.as_ref().map(Search::devices);
+        if let Some(found) = found.filter(|found| *found != self.found) {
+            self.found = found;
+            cx.notify();
         }
         let is_paused = self.findable.as_ref().is_some_and(Session::is_paused);
         if is_paused != self.is_paused {
@@ -274,6 +309,7 @@ impl ConnectScreen {
             self.network_checked = Instant::now();
             self.check_address(cx);
         }
+        self.tell_how_the_search_goes(cx);
 
         let asking = self
             .asking
@@ -348,7 +384,7 @@ impl ConnectScreen {
         }
     }
 
-    fn set_phone(&mut self, phone: Device, cx: &mut Context<Self>) {
+    pub fn set_phone(&mut self, phone: Device, cx: &mut Context<Self>) {
         self.stop(cx);
         // Only one phone at a time, even if two of them were quick.
         self.problem = None;
@@ -396,7 +432,7 @@ impl ConnectScreen {
     }
 
     /// Someone pressed "No" or "Cancel". `number` is the one that was on the screen, if any.
-    fn refuse(&mut self, number: Option<&str>, cx: &mut Context<Self>) {
+    pub fn refuse(&mut self, number: Option<&str>, cx: &mut Context<Self>) {
         let asked = self.asking.as_ref().and_then(|ask| ask.number.as_deref());
         if is_about(number, asked) {
             self.end_asking(true, cx);
@@ -497,18 +533,18 @@ impl ConnectScreen {
     ) -> impl IntoElement + use<> {
         let button = crate::ui::button(theme, "Debug: connect a pretend phone");
         div().absolute().left(px(14.)).bottom(px(10.)).child(
-            crate::ui::on_frame(button, theme)
+            crate::ui::on(theme.frame, theme, button)
                 .on_click(cx.listener(|this, _, _, cx| this.connect_pretend_phone(cx))),
         )
     }
 
     /// Whether anything is being looked for right now. With a number on the screen, it was found.
-    fn is_looking(&self) -> bool {
+    fn is_looking(&self, is_blocked: bool) -> bool {
         let has_number = |asking: &Asking| asking.number.is_some();
-        self.has_network && !self.is_blocked && !self.asking.as_ref().is_some_and(has_number)
+        self.has_network && !is_blocked && !self.asking.as_ref().is_some_and(has_number)
     }
 
-    fn text(&self) -> (String, String) {
+    fn text(&self, is_blocked: bool) -> (String, String) {
         if let Some(phone) = &self.phone {
             return (format!("Connected to {}", phone.name), String::new());
         }
@@ -522,29 +558,44 @@ impl ConnectScreen {
                 ),
                 Some(number) => (
                     format!("Does {name} show {number}?"),
-                    "If it shows another number, say no".into(),
+                    "So nobody else can pretend to be your phone".into(),
                 ),
             };
         }
-        let caption = if !self.has_network {
-            "Connect this computer to Wi-Fi first".into()
-        } else if self.is_paused {
-            PAUSED.into()
-        } else if let Some(problem) = &self.problem {
-            problem.clone()
-        } else if self.is_blocked {
-            BLOCKED.into()
-        } else {
-            "Open SyncBridge on your phone, on the same Wi-Fi".into()
-        };
-        (self.title.clone(), caption)
+        let problem = self.problem.as_deref();
+        let caption = caption(self.has_network, is_blocked, self.is_paused, problem);
+        (self.title.clone(), caption.into())
     }
+}
+
+/// The line under the title, while nobody is being connected.
+fn caption(has_network: bool, is_blocked: bool, is_paused: bool, problem: Option<&str>) -> &str {
+    if !has_network {
+        NO_NETWORK
+    } else if is_blocked && has_a_page() {
+        // Its button is right under this, so nothing else may be said here.
+        BLOCKED
+    } else if is_paused {
+        PAUSED
+    } else if let Some(problem) = problem {
+        problem
+    } else if is_blocked {
+        BLOCKED
+    } else {
+        "Open SyncBridge on your phone, on the same Wi-Fi"
+    }
+}
+
+/// Whether there's a page of settings for the local network, and with it the button.
+fn has_a_page() -> bool {
+    cfg!(target_os = "macos")
 }
 
 impl Render for ConnectScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
-        let (title, caption) = self.text();
+        let is_blocked = self.known.read(cx).is_blocked();
+        let (title, caption) = self.text(is_blocked);
         let is_copied = self
             .drawing
             .as_ref()
@@ -562,10 +613,10 @@ impl Render for ConnectScreen {
             .flex_col()
             .items_center()
             .pt(px(CARD_MIDDLE - radar::REACH / 2.))
-            .child(radar::radar(theme, self.is_looking()))
+            .child(radar::radar(theme, self.is_looking(is_blocked)))
             .child(div().mt(px(14.)).text_size(px(20.)).child(title))
             .child(div().h(px(21.)).text_color(theme.frame_text).child(caption))
-            .child(self.below(theme, cx))
+            .child(self.below(theme, is_blocked, cx))
             .when(self.showing.is_some() && self.drawing.is_some(), |screen| {
                 screen.child(
                     link(
@@ -692,6 +743,19 @@ mod tests {
         forget_in(&path, max).unwrap();
         assert_eq!(Paired::load(&path).unwrap().fingerprints(), [zoe]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_line_fits_the_button_under_it() {
+        let words = "Zoë’s phone disconnected";
+        let left = Some(words);
+        assert_eq!(caption(false, true, true, left), NO_NETWORK);
+        // On a Mac "Open settings" is there, whatever else went wrong.
+        let blocked = caption(true, true, false, left);
+        assert_eq!(blocked == BLOCKED, has_a_page());
+        assert_eq!(caption(true, true, false, None), BLOCKED);
+        assert_eq!(caption(true, false, true, left), PAUSED);
+        assert_eq!(caption(true, false, false, left), words);
     }
 
     #[test]

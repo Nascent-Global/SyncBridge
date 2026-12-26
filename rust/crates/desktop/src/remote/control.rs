@@ -83,6 +83,14 @@ impl Control {
         self.remote.has_let_go.load(Ordering::SeqCst)
     }
 
+    /// Where the phone moved the pointer, as a share of its screen from 0 to 1 each way.
+    pub fn pointer(&self) -> Option<(f32, f32)> {
+        let place = &self.remote.place;
+        *place
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Whether someone pressed Esc twice. Then the phone can't just start again.
     pub fn is_refused(&self) -> bool {
         self.remote.is_refused.load(Ordering::SeqCst)

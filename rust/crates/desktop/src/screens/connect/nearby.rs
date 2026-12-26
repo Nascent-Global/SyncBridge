@@ -7,17 +7,22 @@ use gpui::{
 };
 use syncbridge_core::net::Found;
 
-use super::ConnectScreen;
+use super::{ConnectScreen, has_a_page};
 use crate::permissions::Permission;
 use crate::theme::Theme;
-use crate::ui::{artwork, button, on_frame, primary_button};
+use crate::ui::{artwork, button, on, primary_button};
 
 /// More than this don't fit next to each other.
 const MOST: usize = 3;
 
 impl ConnectScreen {
     /// The row below the text. Always the same height, so nothing above it moves.
-    pub(super) fn below(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn below(
+        &self,
+        theme: &Theme,
+        is_blocked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let row = div()
             .h(px(44.))
             .mt(px(20.))
@@ -34,7 +39,7 @@ impl ConnectScreen {
             let number = seen.clone().unwrap_or_default();
             return row
                 .child(
-                    on_frame(button(theme, leave), theme).on_click(
+                    on(theme.frame, theme, button(theme, leave)).on_click(
                         cx.listener(move |this, _, _, cx| this.refuse(seen.as_deref(), cx)),
                     ),
                 )
@@ -42,14 +47,14 @@ impl ConnectScreen {
                     // The number is part of what it's called, so that a yes to one is never a
                     // yes to the next: the keyboard has to come to each of them.
                     row.child(
-                        on_frame(primary_button(theme, "Yes, they match"), theme)
+                        on(theme.frame, theme, primary_button(theme, "Yes, they match"))
                             .id(SharedString::from(format!("yes to {number}")))
                             .on_click(cx.listener(move |this, _, _, cx| this.agree(&number, cx))),
                     )
                 });
         }
-        if self.is_blocked && self.has_network && cfg!(target_os = "macos") {
-            let settings = on_frame(button(theme, "Open settings"), theme);
+        if is_blocked && has_a_page() {
+            let settings = on(theme.frame, theme, button(theme, "Open settings"));
             return row
                 .child(settings.on_click(|_, _, cx| Permission::LocalNetwork.open_settings(cx)));
         }

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use syncbridge_core::folders;
+use syncbridge_core::net::Fingerprint;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -12,12 +13,15 @@ pub struct Settings {
     pub sync_clipboard: bool,
     /// Whether the phone's notifications are shown on this computer.
     pub show_alerts: bool,
-    /// Whether files from the phone are taken without a question. It belongs to the phone it was
-    /// switched on for, and is off again after disconnecting.
-    pub take_without_asking: bool,
-    /// Whether the phone may move the pointer, click, scroll and turn slides. It belongs to the
-    /// phone too, like the one above.
-    pub let_phone_control: bool,
+    /// The phone whose files are taken without a question. It's written down by its fingerprint, so
+    /// that whatever else goes wrong, another phone never gets what this one was allowed.
+    pub take_without_asking: Option<Fingerprint>,
+    /// The phone that may move the pointer, click, scroll and turn slides.
+    pub let_phone_control: Option<Fingerprint>,
+    /// macOS was asked to let SyncBridge control this computer. It only shows its question once.
+    pub asked_for_control: bool,
+    /// Permissions was shown over the window after the first pairing.
+    pub saw_permissions: bool,
 }
 
 impl Default for Settings {
@@ -25,8 +29,10 @@ impl Default for Settings {
         Self {
             sync_clipboard: true,
             show_alerts: true,
-            take_without_asking: false,
-            let_phone_control: false,
+            take_without_asking: None,
+            let_phone_control: None,
+            asked_for_control: false,
+            saw_permissions: false,
         }
     }
 }
@@ -68,10 +74,18 @@ impl Settings {
                 Some(("sync-clipboard", "no")) => settings.sync_clipboard = false,
                 Some(("show-alerts", "yes")) => settings.show_alerts = true,
                 Some(("show-alerts", "no")) => settings.show_alerts = false,
-                Some(("take-without-asking", "yes")) => settings.take_without_asking = true,
-                Some(("take-without-asking", "no")) => settings.take_without_asking = false,
-                Some(("let-phone-control", "yes")) => settings.let_phone_control = true,
-                Some(("let-phone-control", "no")) => settings.let_phone_control = false,
+                // A plain "yes" is from before these named the phone. Nobody knows which one it
+                // was meant for, so it counts for none.
+                Some(("take-without-asking", phone)) => {
+                    settings.take_without_asking = phone.parse().ok();
+                }
+                Some(("let-phone-control", phone)) => {
+                    settings.let_phone_control = phone.parse().ok();
+                }
+                Some(("asked-for-control", "yes")) => settings.asked_for_control = true,
+                Some(("asked-for-control", "no")) => settings.asked_for_control = false,
+                Some(("saw-permissions", "yes")) => settings.saw_permissions = true,
+                Some(("saw-permissions", "no")) => settings.saw_permissions = false,
                 _ => {}
             }
         }
@@ -80,12 +94,16 @@ impl Settings {
 
     fn write(&self) -> String {
         let answer = |on: bool| if on { "yes" } else { "no" };
+        let who = |phone: Option<Fingerprint>| phone.map_or("no".into(), |phone| phone.to_string());
         format!(
-            "sync-clipboard {}\nshow-alerts {}\ntake-without-asking {}\nlet-phone-control {}\n",
+            "sync-clipboard {}\nshow-alerts {}\ntake-without-asking {}\nlet-phone-control {}\n\
+             asked-for-control {}\nsaw-permissions {}\n",
             answer(self.sync_clipboard),
             answer(self.show_alerts),
-            answer(self.take_without_asking),
-            answer(self.let_phone_control),
+            who(self.take_without_asking),
+            who(self.let_phone_control),
+            answer(self.asked_for_control),
+            answer(self.saw_permissions),
         )
     }
 }
@@ -107,14 +125,17 @@ mod tests {
         // Nothing was chosen yet.
         assert_eq!(Settings::load_from(&file), Settings::default());
         assert!(Settings::default().sync_clipboard);
-        assert!(!Settings::default().let_phone_control);
+        assert_eq!(Settings::default().let_phone_control, None);
 
         let off = Settings {
             sync_clipboard: false,
             show_alerts: false,
-            take_without_asking: true,
-            let_phone_control: true,
+            take_without_asking: "ab".repeat(32).parse().ok(),
+            let_phone_control: "cd".repeat(32).parse().ok(),
+            asked_for_control: true,
+            saw_permissions: true,
         };
+        assert!(off.take_without_asking.is_some() && off.let_phone_control.is_some());
         off.save_to(&file).unwrap();
         assert_eq!(Settings::load_from(&file), off);
         Settings::default().save_to(&file).unwrap();

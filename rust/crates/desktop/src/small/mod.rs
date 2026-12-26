@@ -21,9 +21,21 @@ pub use sending::Sending;
 const ROW: f32 = 36.;
 const ROW_WITH_LINE: f32 = 46.;
 
-/// One file: its drawing, its name and a line about it. With `progress`, from 0 to 1, a thin
+/// One file: its drawing, its name on up to so many lines, and a line about it. With `progress`, from 0 to 1, a thin
 /// line under that fills up. Whatever is added to it goes at its right end.
-fn file_row(theme: &Theme, file: &Transfer, detail: Div, progress: Option<f32>) -> Div {
+fn file_row(
+    theme: &Theme,
+    file: &Transfer,
+    name_lines: usize,
+    detail: Div,
+    progress: Option<f32>,
+) -> Div {
+    let name = div().text_size(px(14.)).child(file.name.clone());
+    let name = if name_lines > 1 {
+        name.line_clamp(name_lines).text_ellipsis()
+    } else {
+        name.truncate()
+    };
     div()
         .flex_none()
         .flex()
@@ -35,7 +47,7 @@ fn file_row(theme: &Theme, file: &Transfer, detail: Div, progress: Option<f32>) 
                 .flex_1()
                 .min_w_0()
                 .line_height(px(18.))
-                .child(div().truncate().text_size(px(14.)).child(file.name.clone()))
+                .child(name)
                 .child(
                     detail
                         .text_size(px(12.))

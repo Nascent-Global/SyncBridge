@@ -16,6 +16,8 @@ pub struct Tray {
     status: Retained<NSMenuItem>,
     /// Only there while the phone controls this computer.
     stop_remote: Retained<NSMenuItem>,
+    /// Only there with a phone.
+    send_files: Retained<NSMenuItem>,
     /// The menu doesn't keep this alive by itself.
     _target: Retained<Target>,
 }
@@ -42,6 +44,8 @@ impl Tray {
         status.setEnabled(false);
         let stop_remote = add(ns_string!("Stop the remote"), Some(sel!(stopRemote:)));
         stop_remote.setHidden(true);
+        let send_files = add(ns_string!("Send files…"), Some(sel!(sendFiles:)));
+        send_files.setHidden(true);
         menu.addItem(&NSMenuItem::separatorItem(main));
         add(ns_string!("Open SyncBridge"), Some(sel!(open:)));
         menu.addItem(&NSMenuItem::separatorItem(main));
@@ -61,6 +65,7 @@ impl Tray {
             item,
             status,
             stop_remote,
+            send_files,
             _target: target,
         })
     }
@@ -73,6 +78,11 @@ impl Tray {
     /// Whether the menu has a way to stop the phone.
     pub fn set_controlled(&self, is_controlled: bool) {
         self.stop_remote.setHidden(!is_controlled);
+    }
+
+    /// Whether there's a phone to send files to.
+    pub fn set_can_send(&self, can_send: bool) {
+        self.send_files.setHidden(!can_send);
     }
 
     /// Where the icon is right now. `None` if macOS isn't showing it, as when the menu bar is too
@@ -137,6 +147,11 @@ define_class!(
         #[unsafe(method(open:))]
         fn open(&self, _: Option<&AnyObject>) {
             let _ = self.ivars().unbounded_send(Choice::Open);
+        }
+
+        #[unsafe(method(sendFiles:))]
+        fn send_files(&self, _: Option<&AnyObject>) {
+            let _ = self.ivars().unbounded_send(Choice::SendFiles);
         }
 
         #[unsafe(method(stopRemote:))]

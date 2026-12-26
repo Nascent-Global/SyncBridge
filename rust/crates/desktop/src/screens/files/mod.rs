@@ -23,7 +23,7 @@ use gpui::{
     Bounds, Context, Corners, EventEmitter, PathBuilder, PathPromptOptions, Pixels, Task, Window,
     canvas, div, fill, point, prelude::*, px, size,
 };
-use syncbridge_core::net::{Alert, Details, Device, FolderToSend, Link};
+use syncbridge_core::net::{Alert, Answer, Details, Device, Fingerprint, FolderToSend, Link};
 use syncbridge_core::{Direction, Status, Transfer};
 
 use crate::screens::problem::{self, During};
@@ -33,14 +33,14 @@ use crate::ui::{Follows, Spring};
 use presence::Presence;
 use surroundings::Surroundings;
 
-pub use item::{file_art, how_much};
+pub use item::{file_art, how_much, saved_in, show_file};
 pub use presence::Whereabouts;
 pub use remote::{Question, may_it_control};
 pub use send::waiting_text;
 
 /// How far the edge leans to each side of its middle.
 const LEAN: f32 = 34.;
-const ROUND: f32 = 11.;
+const ROUND: f32 = 12.;
 /// How long it says why something can't be sent.
 const PROBLEM_STAYS: Duration = Duration::from_secs(6);
 
@@ -68,6 +68,13 @@ pub struct AlertArrived(pub Alert);
 
 /// The notification with this key isn't on the phone any more.
 pub struct AlertGone(pub String);
+
+/// What became of the question that `FilesScreen::ask_alerts` sent. Asking again only works after
+/// `wait`.
+pub struct AlertsAnswered {
+    pub answer: Answer,
+    pub wait: Duration,
+}
 
 /// Someone disconnected this computer on the phone. It's about the link with this number, and
 /// `FilesScreen::is_link` says whether that's still the one there is.
@@ -159,6 +166,7 @@ impl EventEmitter<ClipReached> for FilesScreen {}
 impl EventEmitter<ClipNotSent> for FilesScreen {}
 impl EventEmitter<AlertArrived> for FilesScreen {}
 impl EventEmitter<AlertGone> for FilesScreen {}
+impl EventEmitter<AlertsAnswered> for FilesScreen {}
 impl EventEmitter<RemoteChanged> for FilesScreen {}
 impl EventEmitter<RemoteAsked> for FilesScreen {}
 impl EventEmitter<PermissionMissing> for FilesScreen {}
@@ -173,8 +181,8 @@ impl FilesScreen {
             phone: None,
             link: None,
             links: 0,
-            takes_without_asking: Settings::load().take_without_asking,
-            controlled: remote::Controlled::load(),
+            takes_without_asking: false,
+            controlled: remote::Controlled::off(),
             presence: Presence::looking(Instant::now()),
             surroundings: Surroundings::now(),
             sending: None,
@@ -385,19 +393,36 @@ impl FilesScreen {
         self.takes_without_asking
     }
 
-    /// The switch in Settings was clicked. It's remembered for the next time the app starts.
+    fn fingerprint(&self) -> Option<Fingerprint> {
+        self.phone.as_ref().map(|phone| phone.fingerprint)
+    }
+
+    /// The switch in Settings was clicked. It's remembered for this phone, for the next time the
+    /// app starts.
     pub fn take_without_asking(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.takes_without_asking = on;
+        // It's always about one phone, so without any it can't be on.
+        let phone = self.fingerprint().filter(|_| on);
+        self.takes_without_asking = phone.is_some();
         let mut settings = Settings::load();
-        settings.take_without_asking = on;
+        settings.take_without_asking = phone;
         // If it can't be saved it still changes for now.
         let _ = settings.save();
         cx.notify();
     }
 
+    /// To start a sentence with.
     pub fn phone_name(&self) -> String {
+        self.phone_or("Your phone")
+    }
+
+    /// The same for the middle of a sentence, where only a name has a capital.
+    pub fn phone_in_text(&self) -> String {
+        self.phone_or("your phone")
+    }
+
+    fn phone_or(&self, no_phone: &str) -> String {
         let phone = self.phone.as_ref();
-        phone.map_or("Your phone".into(), |phone| phone.name.clone())
+        phone.map_or(no_phone.into(), |phone| phone.name.clone())
     }
 }
 

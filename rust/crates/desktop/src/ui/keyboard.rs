@@ -28,6 +28,23 @@ pub fn follow_tab<E: InteractiveElement>(root: E, focus: &FocusHandle) -> E {
         .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
 }
 
+/// Goes to the next control inside `place`, or to the one before. For a question over the window:
+/// what's behind it can't be reached.
+pub fn stay_inside(place: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) {
+    /// More than there are in any window.
+    const MOST: usize = 500;
+    for _ in 0..MOST {
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        if place.contains_focused(window, cx) {
+            return;
+        }
+    }
+}
+
 /// What every window needs once, when it opens. It takes up the computer's look as soon as that
 /// changes. The focus starts with the window itself, so no key presses anything before someone
 /// went there with Tab, and it comes back when the control that had it is gone.

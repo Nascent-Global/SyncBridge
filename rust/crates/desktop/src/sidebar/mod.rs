@@ -4,6 +4,8 @@ mod device;
 mod header;
 mod nav;
 
+pub use header::header;
+
 use gpui::{Context, div, prelude::*, px};
 
 use crate::app::SyncBridge;
@@ -45,7 +47,7 @@ impl SyncBridge {
             .right(px(8.))
             .top(px(highlight.top - stretch / 2.))
             .h(px(ROW + stretch))
-            .rounded(px(9.))
+            .rounded(px(8.))
             .bg(theme.selected);
 
         div()

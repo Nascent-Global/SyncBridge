@@ -30,6 +30,8 @@ pub struct IconPlace {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Open,
+    /// Someone wants to pick files for the phone.
+    SendFiles,
     Quit,
     /// The phone controls this computer, and shouldn't any more. Only a Mac can be controlled.
     #[cfg_attr(not(target_os = "macos"), expect(dead_code))]

@@ -61,9 +61,10 @@ Beside `src/`:
 | Files | `screens/files/` | A phone is paired | Send and Receive share one picture with a slanted edge between them. `mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, `item.rs` draws one file, `presence.rs` knows if the phone is here |
 | Clipboard | `screens/clipboard/` | A phone is paired | One list of cards. `watch.rs` notices new copies. `address.rs` decides which card gets "Open". `empty.rs` is the empty screen |
 | Alerts | `screens/notifications/` | A phone is paired | Lists the notifications that arrived on the phone, newest first. The code still calls it `Notifications` |
-| Settings | `screens/settings/` | A phone is paired | The choices, in groups |
+| Remote | `screens/remote.rs` | A phone is paired | The switch that lets the phone control this computer, how macOS stands to that, and a drawing of this computer's screen whose pointer follows the real one while the phone moves it |
+| Settings | `screens/settings/` | Always. Without a phone they fill the window, over Connect | The choices, in groups. `abilities.rs` is "What you can do", and `screens/permissions.rs` the lines of Permissions |
 
-Trackpad and Slides are not in the list. `Screen::FEATURES` holds Files, Clipboard and Alerts, and a comment says the other two come back once they do something.
+The phone's trackpad and its slides are one screen here, Remote. On Linux it only says that the remote doesn't work there yet, without a switch.
 
 Changing screens takes 180 ms. The screens move 10 points the way you're going and fade, from wherever they are when someone clicks again halfway (`Stage` in `screens/mod.rs`). Under "Reduce motion" they only fade.
 
@@ -101,7 +102,32 @@ Nothing is opened before someone presses it. The system's own browser opens it.
 
 A notification that's gone from the phone goes from the list and from the system too. An older phone app never says so, and then it stays. If it comes again, it's a new one. The number in the sidebar counts the rows that nobody has seen yet.
 
-On a Mac, a line at the foot says that macOS may hold banners back, with "Open notification settings". It's there while alerts are switched on, because macOS doesn't tell the app.
+On a Mac, one line above the list states what's the case, and has the button for it (`missing` in `screens/notifications/mod.rs`):
+
+| macOS says | The line |
+|---|---|
+| Nobody was asked yet | "Alerts from (name) show like this Mac's own. macOS will ask once.", and "Show me one". That shows a notification of SyncBridge's own, and macOS asks when it sees it. It comes once more after a yes, because macOS drops what came before the answer |
+| Refused, or its question went by unanswered | "Not allowed: alerts only show in this list", and "Open settings" |
+| Allowed without banners | "Banners are off: alerts land in Notification Centre without showing", and "Open settings" |
+| Allowed, or nothing | No line. Outside an app bundle macOS says nothing |
+
+macOS is only made to ask once in a run of the app, by the first notification of any kind (`alerts::has_asked`). After that "Show me one" would do nothing, so the button is "Open settings".
+
+While the phone is away the list stays, with "(name) is away. Nothing new arrives" above it. Switched off, the screen says so with the switch in the same line.
+
+The phone says in its details whether its own switch is on (`Details::alerts_on`):
+
+| The phone says | The screen |
+|---|---|
+| Off | "(name) isn't showing its alerts here yet" and "Ask (name)". With notifications in the list, that's a line above them |
+| On | "What arrives on (name) will show here and as a notification", until something comes |
+| Nothing: it's an older one, or it's away | Nothing is claimed about it. "What (name) passes on shows here and as a notification" |
+
+"Ask (name)" brings the question up on the phone (`Link::ask_alerts`). The screen says "Asked. Look at (name)", and then what came of it: after a yes the alerts are on, and after a no or no answer it can be asked again. After a no the button is back once the time is over that the phone gave with it. The question is forgotten here when the connection is lost.
+
+### A file in the list
+
+A row says what became of the file (`item.rs`): "Up next", how far it is, "It arrived" with its size and when, "Saved in Downloads/SyncBridge" with "Show", or why it failed, on up to three lines. "Try again" is there for what was sent. If a saved file was moved since, "Show" opens the nearest folder that's still there.
 
 ### What lives in the Files screen
 
@@ -144,13 +170,20 @@ Why something can't be sent at all stays for 6 seconds on the Send side, or unti
 | With the phone | "Sync the clipboard" | The Clipboard screen |
 | With the phone | "Show alerts on this computer" | The Alerts screen |
 | With the phone | "Take files without asking" | The Files screen |
-| With the phone | "Let this phone control it" | The Files screen, because it has the link |
+| With the phone | "Let (name) control this computer" | The Files screen, because it has the link. The same switch is on the Remote screen |
+| This computer | "Permissions", with how many of four are allowed. Only on a Mac | A page of its own |
 | Files | Where received files are saved, with a "Show" button | Fixed: `Downloads/SyncBridge` |
-| About | The version, the name this computer shows as, and "Disconnect" | Nothing to keep |
+| About | The version, the name this computer shows as, "What you can do", and "Disconnect" | Nothing to keep |
 
-The computer's name is asked for once, when the screen is made, and the login item each time the screen is opened. Nothing is read or started while drawing.
+Without a phone, the group about the phone and "Disconnect" aren't there, and the arrow at the top leads back to the code. "What you can do" is only for reading then, and says that the keys for the screens work once a phone is connected. When a phone asks to connect, Settings make room for its number.
+
+When macOS doesn't allow the remote yet, or someone switched SyncBridge off under Login Items, a line under that switch says so, with the button for it.
+
+"Permissions" and "What you can do" are pages with an arrow back. Opening Settings starts at its first page. The computer's name is asked for once, when the screen is made.
 
 Most switches belong to another screen, which also keeps them. Settings holds those screens and watches them, so a switch flipped in either place shows in both.
+
+A switch always shows the choice itself. A click sets the opposite of what's drawn, and `switch_in` works that out, so the two can't come apart. Whether the system goes along with the choice is said beside it, and never by drawing the switch off.
 
 ## The sidebar
 
@@ -180,9 +213,11 @@ Everything that can be pressed is made by `control` in `ui/control.rs`, or `swit
 |---|---|
 | Tab, Shift+Tab | The next control, or the one before, in the order they're drawn: the sidebar first, then the screen. A list scrolls along |
 | Enter, Space | Presses the one it's at |
-| Cmd+1, Cmd+2, Cmd+3, or Ctrl on Linux | Files, Clipboard, Alerts. Also in the View menu |
-| Cmd+, or Ctrl+, on Linux | Settings. Also in the app's menu |
-| Enter, Escape while "Disconnect (name)?" is there | Disconnects, stays connected. Tab goes between the two |
+| Cmd+1 to Cmd+4, or Ctrl on Linux | Files, Clipboard, Alerts, Remote. Also in the View menu. They need a phone |
+| Cmd+, or Ctrl+, on Linux | Settings. Also in the app's menu, and without a phone |
+| Enter or Escape while "Disconnect (name)?" is there | Stays connected, because the keyboard starts there. Tab goes between the two |
+
+A line of the menus that can't do anything is grey: the four screens without a phone, all five while a question is over the window, and "Close Window" without one (`can_open` in `background.rs`). GPUI's own way to disable a line does nothing on a Mac, because macOS asks whether anyone listens for its action. So a grey line has an action that nobody listens for, `NotNow`. The menus are drawn again when the app notifies, so whatever `can_open` depends on has to make it do that.
 
 The ring shows only while the keyboard is used, and only the keyboard moves the focus. No answer to a file or to a pairing number has the focus by itself. Those answers belong to one file or number, so Enter pressed twice doesn't say yes to the next one too.
 
@@ -192,24 +227,28 @@ The ring shows only while the keyboard is used, and only the keyboard moves the 
 
 | Permission | What macOS tells an app |
 |---|---|
-| Local network | Nothing. `local_network` works it out: another device was heard, so it's allowed; there's a network and the socket refuses to send, so it isn't, or its question is still open; silence says nothing |
+| Local network | Nothing. `local_network` works it out: another device was heard, so it's allowed; there's a network and the socket refuses to send, so it isn't, or its question is still open; silence says nothing. Connect and Permissions both read it from `Known`, so they say the same |
 | Notifications | Allowed, refused or not asked yet. Only to an app bundle |
 | Banners | Whether they're switched on, once notifications are allowed |
 | Accessibility | Allowed or not. Not whether anyone was asked |
 | Share menu | Nothing. An address from the extension that arrives shows that it's on |
 | Opening at login | Whether it's switched off in System Settings, though SyncBridge's own entry is there |
 
+`Known` (`permissions/known.rs`) keeps the answers for every screen that shows them. While the big window is open it asks again every 2 seconds, and at once when the window comes to the front.
+
+The page has a line for each, with what it's for, how it stands and one button. It's in Settings, and it comes up once by itself over the window, right after the first phone was connected, with "Done". The settings file remembers that. Nothing on it asks by itself.
+
 `accessibility::ask` makes macOS show its question. `accessibility::watch` looks once a second and tells when it was allowed or taken away, while the app runs.
 
-The pages were looked up in macOS 27.3, without opening them: the name in each page's `Info.plist`, and the same address in macOS's own programs. One exception: the part of the address that leads to Local Network isn't in macOS 27.3 any more, so that button may stop at Privacy & Security.
+The pages were looked up in macOS 27.3, without opening them: the name in each page's `Info.plist`, and the same address in macOS's own programs. One exception: the part of the address that leads to Local Network isn't in macOS 27.3 any more, so that button may stop at Privacy & Security. The line says where to go from there, on Connect too.
 
 macOS remembers Accessibility for one exact build, because the app is signed without a certificate. After building again, the switch still looks on and doesn't count.
 
 ## The remote
 
-The phone can be this Mac's trackpad and slide clicker, once "Let this phone control it" is on in Settings. That's off at first, and off again for another phone.
+The phone can be this Mac's trackpad and slide clicker, once "Let (name) control this computer" is on, on the Remote screen or in Settings. That's off at first, and off again for another phone.
 
-The link says yes to the phone only while the switch is on and macOS allows it (`screens/files/remote.rs`). When someone flips the switch and macOS hasn't allowed it, macOS asks at that moment, and a line under the switch has "Open settings". The line goes and comes by itself.
+The link says yes to the phone only while the switch is on and macOS allows it (`screens/files/remote.rs`). When someone flips the switch and macOS hasn't allowed it, the Remote screen opens. The switch is on there, because that's what was chosen, and can be switched off again. The line under it says that macOS hasn't allowed it yet, with "Continue", which makes macOS ask. macOS only does that once, so after that the button is "Open settings". Once it's allowed, the phone can start. The line is under the switch in Settings too.
 
 While the phone is in control:
 
@@ -239,7 +278,7 @@ Text that the phone copies while it's in control is only listed, as with syncing
 
 Someone can ask from the phone. Then this computer asks "Let (name) move the pointer and press keys here?", with "No thanks" and "Allow", in the bubble, or in the big window where there's no bubble. That window comes in front without taking the keyboard.
 
-- "Allow" flips the switch. If macOS allows it already, the phone hears yes at once. If not, macOS asks, the big window opens on Settings, and the phone hears yes the moment it's allowed. The phone waits 2 minutes.
+- "Allow" flips the switch. If macOS allows it already, the phone hears yes at once. If not, the big window opens on Remote, where "Continue" makes macOS ask, and the phone hears yes the moment it's allowed. The phone waits 2 minutes.
 - There's one question at a time, about the remote or about a file. The one that came first stays until it's answered, so that nothing changes under a click (`question` in `screens/files/remote.rs`).
 - A yes counts only half a second after its question appeared, and only for the question the button was drawn for.
 - While the phone is in control nothing is asked, because its own pointer could say yes. A file that's offered then waits, and is asked about once the remote is over. "Take files without asking" still takes them.
@@ -288,7 +327,9 @@ The two small windows do not count as "a window is open".
 | Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No |
 | Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open |
 
-The status line reads "Connected to (name)", "Looking for (name)", "(name) is away", "(name) disconnected" or "No phone yet" (`update_tray` in `background.rs`).
+The menu also has "Send files…" while there's a phone. It opens the file picker, and what's picked goes like files from the Finder.
+
+The status line reads "(name) is here", "Looking for (name)", "(name) is away", "(name) disconnected" or "No phone yet" (`update_tray` in `background.rs`).
 
 On Linux, if the desktop has nowhere to show the icon, as on GNOME without an extension, closing the window quits the app, so that it never runs where nobody can find it (`set_can_hide`). If a panel shows up later, the icon does too, and from then on closing the window keeps the app running. When SyncBridge starts before the panel at login, the window opens.
 
@@ -310,7 +351,7 @@ Only macOS says where the icon is, so the bubble is macOS-only in practice.
 
 The bubble follows one file: the question, then how far it is with a line that fills up, then where it was saved or why it failed. A new question goes first, because the phone is waiting. After a file was saved it closes in 4 seconds, but not while the pointer is on it. After a no it closes at once. A failure stays until someone clicks its cross or the phone offers something new.
 
-A failure gets up to three lines, because it also says what to do.
+A failure gets up to three lines, because it also says what to do. A file's name gets up to two, and the bubble grows for the second.
 
 The window is a GPUI `PopUp`, 320 points wide, with no title bar and a transparent background. It does not take the keyboard focus. On macOS the system's own shadow for the window is turned off, because it would show as a frame around the empty strip beside the bubble's tail.
 
@@ -371,8 +412,10 @@ A text file named `settings` in the data folder, beside the identity. One choice
 |---|---|---|
 | `sync-clipboard yes` or `no` | `yes` | Whether copied text goes both ways by itself |
 | `show-alerts yes` or `no` | `yes` | Whether the phone's notifications are shown and listed |
-| `take-without-asking yes` or `no` | `no` | Whether files from the phone are taken without a question. It is switched off again when the phone changes |
-| `let-phone-control yes` or `no` | `no` | Whether the phone may move the pointer, click, scroll and turn slides. It is switched off again when the phone changes |
+| `take-without-asking (fingerprint)` or `no` | `no` | The phone whose files are taken without a question |
+| `let-phone-control (fingerprint)` or `no` | `no` | The phone that may move the pointer, click, scroll and turn slides |
+| `asked-for-control yes` or `no` | `no` | Whether macOS already showed its question about that |
+| `saw-permissions yes` or `no` | `no` | Whether Permissions came up after the first pairing |
 
 Lines the app does not know are skipped. That is also what happens to `show-in-dock`, from when the Dock was a switch. The file is written by making a new file and renaming it over the old one.
 
@@ -381,6 +424,10 @@ The data folder is `~/Library/Application Support/SyncBridge` on macOS, and `$XD
 ## The login item
 
 Source: `startup.rs`.
+
+The two that name a phone count for that phone only, and only when the app starts and it's still the one that's connected (`restore_what_is_allowed` in `transfers.rs`). Every pairing starts with both off, also with a phone that was here before. An earlier version wrote `yes` without saying who, and that counts for nobody.
+
+The other choices are about this computer and stay with a new phone. What was copied stays listed too, for its three hours, and isn't sent to a new phone by itself. The files, the alerts and the battery of the phone before are gone.
 
 "Open when the Mac starts" is not remembered in the settings file. The system's own file is what counts, and the switch shows whether that file is there.
 
@@ -410,9 +457,13 @@ Source: `about.rs`, `app.rs`.
 
 `app.rs` sends it when the phone arrives and every 60 seconds while the phone is here.
 
+## Tests with the app behind them
+
+Most tests are about one decision and need no app. Two follow the real app without a window (`testing.rs`): that a new phone never gets what another was allowed, and that the menus hear about every question. macOS only lets an app live on the main thread, so such a test starts the test program again with a home folder of its own.
+
 ## Trying it without a phone
 
-In debug builds, the Connect screen has a button "Debug: connect a pretend phone". The pretend phone (`pretend.rs`) has a real `Link` of its own, as the phone, on this computer. The files really go over QUIC but never leave the computer. It says yes to everything, and the Files screen gets a debug button that makes it send something. Its files live in a folder named `syncbridge-pretend` in the system's temporary folder. Nothing about it is saved, so it is gone after a restart.
+In debug builds, the Connect screen has a button "Debug: connect a pretend phone". The pretend phone (`pretend.rs`) has a real `Link` of its own, as the phone, on this computer. The files really go over QUIC but never leave the computer. It says yes to everything, also to "Ask Pretend phone" on Alerts, and the Files screen gets a debug button that makes it send something. Its files live in a folder named `syncbridge-pretend` in the system's temporary folder. Nothing about it is saved, so it is gone after a restart.
 
 The CLI can play the phone too. See [architecture.md](architecture.md#the-cli).
 
@@ -426,9 +477,8 @@ The CLI can play the phone too. See [architecture.md](architecture.md#the-cli).
 | Not reading the clipboard to see if it changed | Uses the pasteboard's change count |
 | Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer |
 | The remote, and asking about permissions | Uses CoreGraphics, and macOS's own permissions |
-| "Open notification settings" on the Alerts screen | Opens SyncBridge's page in System Settings |
 | Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks |
-| "Open settings" when local network access was refused | Opens a macOS settings page |
+| Every "Open settings" | Opens a page of System Settings |
 | A transparent title bar on the big window | Elsewhere the desktop draws the title bar |
 
 ## The Linux half
@@ -448,4 +498,4 @@ What the notes say about it: it is still to be tried. They also expect two probl
 
 ## Not built
 
-- Trackpad and Slides screens. Their icons are in `assets/icons/` for the mockup scripts in `design/`, and aren't built into the program. The notes say they need Accessibility permission on macOS.
+- The remote on Linux.

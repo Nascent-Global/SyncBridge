@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    ActivationPolicy, AnyWindowHandle, App, Bounds, Entity, Global, KeyBinding, Menu, MenuItem,
-    QuitMode, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, actions,
-    point, prelude::*, px, size,
+    Action, ActivationPolicy, AnyWindowHandle, App, Bounds, Entity, Global, KeyBinding, Menu,
+    MenuItem, PathPromptOptions, QuitMode, Task, TitlebarOptions, WindowBounds, WindowDecorations,
+    WindowOptions, actions, point, prelude::*, px, size,
 };
 
 use crate::app::{PhoneStatus, SyncBridge, controls};
@@ -31,7 +31,12 @@ actions!(
         ShowFiles,
         ShowClipboard,
         ShowAlerts,
+        ShowRemote,
         ShowSettings,
+        /// What a line of the menu does while it can't do anything. Nobody listens for it, and
+        /// that's what makes macOS draw the line grey: it asks whether anyone does, whatever
+        /// `MenuItem::disabled` says.
+        NotNow,
     ]
 );
 
@@ -40,6 +45,24 @@ const ICON_APPEARS: Duration = Duration::from_secs(2);
 
 /// What the big window is called. No other window of the app is.
 const TITLE: &str = "SyncBridge";
+
+/// The screens that the menus lead to.
+const IN_MENU: [Screen; 5] = [
+    Screen::Settings,
+    Screen::Files,
+    Screen::Clipboard,
+    Screen::Notifications,
+    Screen::Remote,
+];
+
+/// Which lines of the menus can be picked right now.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct CanPick {
+    /// In the order of `IN_MENU`.
+    screens: [bool; IN_MENU.len()],
+    /// There's a window to close. In the Dock the app can go on without one.
+    close: bool,
+}
 
 /// How soon the second press of the quit shortcut has to come.
 const QUIT_AGAIN: Duration = Duration::from_secs(2);
@@ -57,6 +80,9 @@ struct Running {
     /// Waiting for a second press of the quit shortcut, which this window asks for. It gives up by
     /// itself.
     quitting: Option<(Asks, Task<()>)>,
+    /// Closing the window leaves the icon, which brings it back.
+    can_hide: bool,
+    menu: CanPick,
     /// "Send to phone" in the Finder's right-click menu. `None` where there's no such thing.
     _service: Option<Service>,
 }
@@ -82,9 +108,9 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         .detach();
     cx.subscribe(&files, |_, _: &RemoteChanged, cx| remote_changed(cx))
         .detach();
-    // Where the line about it is, with the button to the right page.
+    // Where the line about it is, with the button that makes macOS ask.
     cx.subscribe(&files, |_, _: &PermissionMissing, cx| {
-        show(Screen::Settings, cx)
+        show(Screen::Remote, cx)
     })
     .detach();
 
@@ -112,6 +138,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         while let Ok(choice) = picked.recv().await {
             cx.update(|cx| match choice {
                 Choice::Open => open_window(cx),
+                Choice::SendFiles => choose_files(cx),
                 Choice::Quit => cx.quit(),
                 Choice::StopRemote => stop_remote(cx),
                 Choice::IconIsBack => set_can_hide(true, cx),
@@ -133,6 +160,8 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         bubble,
         sending,
         quitting: None,
+        can_hide: has_icon,
+        menu: CanPick::default(),
         _service: Service::start(handed),
     });
     update_tray(cx);
@@ -143,6 +172,11 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     .detach();
 
     set_shortcuts(cx);
+    draw_menus(cx);
+    let running = cx.global::<Running>();
+    let (app, sending) = (running.app.clone(), running.sending.clone());
+    cx.observe(&app, |_, cx| update_menus(cx)).detach();
+    cx.observe(&sending, |_, cx| update_menus(cx)).detach();
     let_go_when_quitting(cx);
     cx.on_window_closed(|cx, closed| {
         let running = cx.global::<Running>();
@@ -164,6 +198,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         if asks.is_some_and(|asks| window_of(asks, cx).is_none()) {
             cx.global_mut::<Running>().quitting = None;
         }
+        update_menus(cx);
         if !is_window_open(cx) {
             show_in_dock(false, cx);
         }
@@ -320,6 +355,30 @@ fn send(paths: Vec<PathBuf>, cx: &mut App) {
     sending.update(cx, |sending, cx| sending.send(paths, cx));
 }
 
+/// "Send files…" in the icon's menu. What's picked goes the same way as files from the Finder, so the
+/// small window shows how it's going. The big one stays as it is.
+fn choose_files(cx: &mut App) {
+    // The menu belongs to an app that isn't in front, and its picker would be behind the others.
+    cx.activate(true);
+    let choice = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: true,
+        multiple: true,
+        prompt: Some("Send".into()),
+    });
+    cx.spawn(async move |cx| {
+        let choice = choice.await;
+        cx.update(|cx| match choice {
+            Ok(Ok(Some(paths))) => send(paths, cx),
+            // Files can be dropped there.
+            Ok(Err(_)) => show(Screen::Files, cx),
+            // Cancelled.
+            _ => {}
+        });
+    })
+    .detach();
+}
+
 /// Whether the big window is open. The small ones don't count.
 fn is_window_open(cx: &App) -> bool {
     cx.global::<Running>().app.read(cx).window().is_some()
@@ -328,6 +387,12 @@ fn is_window_open(cx: &App) -> bool {
 /// Without an icon, closing the window quits the app on Linux, so that it never runs where nobody
 /// can find it. On a Mac there's always the Dock.
 fn set_can_hide(can_hide: bool, cx: &mut App) {
+    if cx.has_global::<Running>() {
+        let running = cx.global_mut::<Running>();
+        running.can_hide = can_hide;
+        // "What you can do" says what closing the window does.
+        running.app.clone().update(cx, |_, cx| cx.notify());
+    }
     cx.set_quit_mode(if can_hide {
         QuitMode::Explicit
     } else {
@@ -335,12 +400,30 @@ fn set_can_hide(can_hide: bool, cx: &mut App) {
     });
 }
 
+/// Whether SyncBridge's icon is there to see, and stays when the window is closed.
+pub fn leaves_an_icon(cx: &App) -> bool {
+    let running = cx.global::<Running>();
+    let Some(tray) = &running.tray else {
+        return false;
+    };
+    // macOS says where it is, and nothing if it's hidden. Linux says it when there's no panel.
+    if cfg!(target_os = "macos") {
+        tray.icon_place().is_some()
+    } else {
+        running.can_hide
+    }
+}
+
 fn set_shortcuts(cx: &mut App) {
     // The screens are in the order of the sidebar.
-    let [quit, close, files, clipboard, alerts, settings] = if cfg!(target_os = "macos") {
-        ["cmd-q", "cmd-w", "cmd-1", "cmd-2", "cmd-3", "cmd-,"]
+    let [quit, close, files, clipboard, alerts, remote, settings] = if cfg!(target_os = "macos") {
+        [
+            "cmd-q", "cmd-w", "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-,",
+        ]
     } else {
-        ["ctrl-q", "ctrl-w", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-,"]
+        [
+            "ctrl-q", "ctrl-w", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-,",
+        ]
     };
     cx.bind_keys([
         KeyBinding::new(quit, Quit, None),
@@ -348,6 +431,7 @@ fn set_shortcuts(cx: &mut App) {
         KeyBinding::new(files, ShowFiles, None),
         KeyBinding::new(clipboard, ShowClipboard, None),
         KeyBinding::new(alerts, ShowAlerts, None),
+        KeyBinding::new(remote, ShowRemote, None),
         KeyBinding::new(settings, ShowSettings, None),
     ]);
     set_tab_keys(cx);
@@ -355,6 +439,7 @@ fn set_shortcuts(cx: &mut App) {
     cx.on_action(|_: &ShowFiles, cx| cx.defer(|cx| show(Screen::Files, cx)));
     cx.on_action(|_: &ShowClipboard, cx| cx.defer(|cx| show(Screen::Clipboard, cx)));
     cx.on_action(|_: &ShowAlerts, cx| cx.defer(|cx| show(Screen::Notifications, cx)));
+    cx.on_action(|_: &ShowRemote, cx| cx.defer(|cx| show(Screen::Remote, cx)));
     cx.on_action(|_: &ShowSettings, cx| cx.defer(|cx| show(Screen::Settings, cx)));
 
     // Later, because the window is still busy with the key press.
@@ -370,32 +455,82 @@ fn set_shortcuts(cx: &mut App) {
             }
         });
     });
+}
 
+fn draw_menus(cx: &mut App) {
+    let can_pick = can_pick(cx);
+    cx.global_mut::<Running>().menu = can_pick;
+    let [settings, files, clipboard, alerts, remote] = can_pick.screens;
+    fn line(name: &'static str, action: impl Action, can_pick: bool) -> MenuItem {
+        if can_pick {
+            MenuItem::action(name, action)
+        } else {
+            MenuItem::action(name, NotNow).disabled(true)
+        }
+    }
     // Choosing it from the menu is no accident, so that quits right away.
     cx.set_menus([
         Menu::new("SyncBridge").items([
-            MenuItem::action("Settings…", ShowSettings),
+            line("Settings…", ShowSettings, settings),
             MenuItem::separator(),
             MenuItem::action("Quit SyncBridge", QuitNow),
         ]),
         Menu::new("View").items([
-            MenuItem::action(Screen::Files.title(), ShowFiles),
-            MenuItem::action(Screen::Clipboard.title(), ShowClipboard),
-            MenuItem::action(Screen::Notifications.title(), ShowAlerts),
+            line(Screen::Files.title(), ShowFiles, files),
+            line(Screen::Clipboard.title(), ShowClipboard, clipboard),
+            line(Screen::Notifications.title(), ShowAlerts, alerts),
+            line(Screen::Remote.title(), ShowRemote, remote),
         ]),
-        Menu::new("Window").items([MenuItem::action("Close Window", CloseWindow)]),
+        Menu::new("Window").items([line("Close Window", CloseWindow, can_pick.close)]),
     ]);
 }
 
-/// Shows a screen in the big window, which opens if it isn't. Without a phone there's only the one
-/// to connect it, and a question that's there has to be answered first.
-fn show(screen: Screen, cx: &mut App) {
+/// Something about the app changed, and maybe what can be opened.
+fn update_menus(cx: &mut App) {
+    if can_pick(cx) != cx.global::<Running>().menu {
+        draw_menus(cx);
+    }
+}
+
+fn can_pick(cx: &App) -> CanPick {
+    CanPick {
+        screens: IN_MENU.map(|screen| can_open_now(screen, cx)),
+        close: [Asks::Big, Asks::Sending]
+            .iter()
+            .any(|asks| window_of(*asks, cx).is_some()),
+    }
+}
+
+fn can_open_now(screen: Screen, cx: &App) -> bool {
+    let app = cx.global::<Running>().app.read(cx);
+    can_open(screen, app.phone.is_some(), app.is_asking(cx))
+}
+
+/// Whether the menus and the shortcuts can open this screen. Settings are about this computer too.
+/// Everything else is about the phone. A question that's there has to be answered first.
+fn can_open(screen: Screen, has_phone: bool, is_asking: bool) -> bool {
+    !is_asking && (has_phone || !screen.needs_phone())
+}
+
+/// Opens the window where a phone can be connected.
+pub fn connect_a_phone(cx: &mut App) {
     let app = cx.global::<Running>().app.clone();
     app.update(cx, |app, cx| {
-        if app.phone.is_some() && !app.is_asking_to_disconnect() {
-            app.open(screen, cx);
+        // Without a phone, that's what's there unless Settings are over it.
+        if app.phone.is_none() {
+            app.open(Screen::Files, cx);
         }
     });
+    open_window(cx);
+}
+
+/// Shows a screen in the big window, which opens if it isn't. If the screen can't be opened now, the
+/// window shows why: the question, or the code to connect a phone with.
+fn show(screen: Screen, cx: &mut App) {
+    if can_open_now(screen, cx) {
+        let app = cx.global::<Running>().app.clone();
+        app.update(cx, |app, cx| app.open(screen, cx));
+    }
     open_window(cx);
 }
 
@@ -552,6 +687,8 @@ fn update_tray(cx: &mut App) {
         let files = app.files.read(cx);
         let is_controlled = files.is_controlled();
         tray.set_controlled(is_controlled);
+        // Without one there's nobody to send anything to.
+        tray.set_can_send(app.phone.is_some());
         tray.set_status(&match &app.phone {
             Some(phone) => status(
                 &phone.name,
@@ -568,7 +705,7 @@ fn update_tray(cx: &mut App) {
 fn status(name: &str, whereabouts: Whereabouts, is_controlled: bool, about: String) -> String {
     match whereabouts {
         _ if is_controlled => controls(name),
-        Whereabouts::Here => format!("Connected to {name}"),
+        Whereabouts::Here => format!("{name} is here"),
         _ => about,
     }
 }
@@ -602,13 +739,25 @@ mod tests {
     }
 
     #[test]
+    fn settings_open_without_a_phone_and_nothing_else_does() {
+        let open =
+            |has_phone, is_asking| IN_MENU.map(|screen| can_open(screen, has_phone, is_asking));
+        assert_eq!(IN_MENU[0], Screen::Settings);
+        assert_eq!(open(false, false), [true, false, false, false, false]);
+        assert_eq!(open(true, false), [true; 5]);
+        // "Disconnect?" is on the screen, or the number to compare.
+        assert_eq!(open(true, true), [false; 5]);
+        assert_eq!(open(false, true), [false; 5]);
+    }
+
+    #[test]
     fn the_tray_says_who_controls_this_computer() {
         use Whereabouts::{Away, Here};
         let says = |whereabouts, is_controlled| {
             let about = "Zoë’s phone is away".to_owned();
             status("Zoë’s phone", whereabouts, is_controlled, about)
         };
-        assert_eq!(says(Here, false), "Connected to Zoë’s phone");
+        assert_eq!(says(Here, false), "Zoë’s phone is here");
         assert_eq!(says(Away, false), "Zoë’s phone is away");
         assert_eq!(says(Here, true), "Zoë’s phone is controlling this computer");
     }

@@ -18,6 +18,7 @@ impl Tray {
     pub fn new(choices: Choices) -> Option<Self> {
         let item = Item {
             status: String::new(),
+            can_send: false,
             choices,
         };
         item.assume_sni_available(true).spawn().ok().map(Self)
@@ -33,6 +34,11 @@ impl Tray {
     /// A phone can't control a computer with Linux yet.
     pub fn set_controlled(&self, _: bool) {}
 
+    /// Whether there's a phone to send files to.
+    pub fn set_can_send(&self, can_send: bool) {
+        self.0.update(|item| item.can_send = can_send);
+    }
+
     /// Panels don't say where they put the icon, so there's no bubble under it on Linux.
     pub fn icon_place(&self) -> Option<IconPlace> {
         None
@@ -47,6 +53,8 @@ impl Drop for Tray {
 
 struct Item {
     status: String,
+    /// There's a phone to send files to.
+    can_send: bool,
     choices: Choices,
 }
 
@@ -104,13 +112,17 @@ impl ksni::Tray for Item {
             enabled: false,
             ..Default::default()
         };
-        vec![
-            status.into(),
+        let mut menu = vec![status.into()];
+        if self.can_send {
+            menu.push(Self::entry("Send files…", Choice::SendFiles));
+        }
+        menu.extend([
             MenuItem::Separator,
             Self::entry("Open SyncBridge", Choice::Open),
             MenuItem::Separator,
             Self::entry("Quit SyncBridge", Choice::Quit),
-        ]
+        ]);
+        menu
     }
 
     fn watcher_online(&self) {

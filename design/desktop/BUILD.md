@@ -9,7 +9,7 @@ The interface comes first. Networking comes after, using QUIC.
 1. **Window and sidebar** (done)
 2. **Files screen** (done)
 3. **Connect screen**, the first screen (done)
-4. **Clipboard screen**, **Settings** and **Alerts** (done), then **Trackpad and Slides**, which are out of the sidebar until they do something
+4. **Clipboard screen**, **Settings** and **Alerts** (done), **Remote** (done), which is the phone's trackpad and slides in one
 5. **Finding, pairing and sending over QUIC**, desktop and Android together
 6. **Menu bar, dark mode** (done), **packaging**
 
@@ -69,7 +69,7 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 
 ## Step 3: one phone at a time (done)
 
-- **Without a phone there's only one screen**, in `screens/connect/`: `mod.rs` (searching and pairing), `code.rs` (the QR code), `nearby.rs` (phones on the Wi-Fi) and `radar.rs` (the signal).
+- **Without a phone there's only one screen**, besides Settings, in `screens/connect/`: `mod.rs` (searching and pairing), `code.rs` (the QR code), `nearby.rs` (phones on the Wi-Fi) and `radar.rs` (the signal).
 - **A damaged list of paired phones** is put aside as `paired.damaged-1` when the app starts or saves, and a new one begins. If the phone can't be saved or forgotten, a few words float over the bottom of the window, in the same shape as "Press again to quit".
 - While it's open, phones can find this computer too. When one asks to pair, its number appears just like when you click a phone.
 - With a phone, everything else appears. "Disconnect" in the sidebar forgets it, and only then can another one be added.
@@ -104,6 +104,28 @@ The pictures are `round11.html`, made by `round11.py`. Built from them, with the
 - `permissions/` has every address of System Settings in one place. macOS changes them, so look them up again with a new macOS.
 - The answer about notifications comes through a C block, written out by hand in `permissions/mac.rs` for the same reason.
 
+### Round twelve (built, not looked at yet)
+
+The pictures are `round12.html`, made by `round12.py`, and the words are `DESIGN.md` 4.8 to 4.16. Differences from them, and why:
+
+- **The dark off switch is `#968EBA`, not `#9D95C0`.** The white knob on it was 2.8:1 and needs 3.
+- **"Disconnect" in the dark gets darker under the pointer, not lighter,** and is a little darker on the question. On a lighter fill its red words fall under 4.5:1.
+- **The remote isn't asked about twice.** Flipping the switch no longer makes macOS ask right away. The line says why first, and "Continue" asks (`DESIGN.md` 2.2).
+- **"Copy link" isn't there without a network,** though the picture has it: there's no link that works. What's in the grey code is the sentence that there's no network.
+- **The line about the Finder is only there in the app itself,** because only that has a place in the Finder's menu.
+- The switch on the Remote screen can't be flipped while the phone is away, as drawn. The one in Settings can, so that it can always be switched off.
+- `Clipboard` got the same header as the others, though it was drawn with today's.
+- The cross stands in for a "disconnect" icon, as in the picture.
+
+Changed after someone followed every control to its end:
+
+- **The remote's switch shows the choice, not whether macOS allows it.** The picture has it off until macOS says yes. Every click then said yes again, and nobody could take it back. Now it's on, with "Not allowed on this Mac yet" under it. "Open when the Mac starts" does the same.
+- **Settings open without a phone,** over the code, with an arrow back. There's no picture of that: it's the same page without what's about the phone.
+- **A saved file has a "Show" button,** and the row itself can't be pressed any more, because nothing said that it could. In a narrow window the button goes under the words.
+- **"Ask (name)" has words for every answer.** The picture only has "Asked. Look at (name)".
+- **What a phone is allowed is written down with its fingerprint,** and every pairing starts without it. With a plain "yes", the next phone got what the one before was allowed, when the list of phones was lost in between.
+- What closing the window does is said as it is: on in the menu bar or the Dock, beside the clock on Linux, or it quits where there's no tray.
+
 ### Keeping motion smooth
 
 - For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.
@@ -137,7 +159,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 ### A bubble under the menu bar icon
 - When the phone offers a file, `background::file_offered` decides where to ask. If the big window is in front and showing Files, the question is already there. Otherwise `small/bubble.rs` opens a bubble under the icon, and the big window stays as it is.
 - `Tray::icon_place` (`tray/mac.rs`) says where the icon is. Linux panels don't say, and macOS hides the icon when the menu bar is full. Then the question opens the big window, as it used to.
-- It's 320 wide, so that "Saved in Downloads/SyncBridge" fits beside "Show". What went wrong gets up to three lines.
+- It's 320 wide, so that "Saved in Downloads/SyncBridge" fits beside "Show". What went wrong gets up to three lines, and a file's name up to two.
 - The bubble follows one file: the question, then "2.4 MB of 3.8 MB" with a line that fills up, then "Saved in Downloads/SyncBridge" with "Show". A new question goes first, because the phone is waiting.
 - It closes 4 seconds after a file was saved, but not under the pointer, and at once after "No thanks". What went wrong stays until someone clicks its cross, or something new comes.
 - With "Take files without asking" on there's no question, and the bubble starts with the file arriving. The big window never opens when there's nothing to ask.
@@ -256,7 +278,7 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - The headline is the app and who it's from, like "Messages: Zoë". A newer notification about the same thing replaces the older one.
 - macOS asks once whether SyncBridge may show notifications. Outside an app bundle (`cargo run`) nothing is shown.
 - The screen and its row are called Alerts, as on the phone. `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Alerts" in the sidebar counts what's listed and not seen yet.
-- With nothing to list, the screen says which switch to turn on, in the phone's own words. On a Mac, a line at the foot of the screen says that banners may be held back, with a button to the right page of System Settings.
+- When the phone isn't showing its alerts here, "Ask (name)" brings the question up on the phone. On a Mac, a line above the list says what macOS holds back, with the button for it.
 - One that's gone from the phone is taken away here too, from the list and from the system.
 - Not built: choosing which apps may pass.
 

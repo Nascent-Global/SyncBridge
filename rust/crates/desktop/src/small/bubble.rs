@@ -14,11 +14,12 @@ use syncbridge_core::{Status, Transfer};
 use super::{ROW, ROW_WITH_LINE, file_row, how_far, wide};
 use crate::app::PRESS_AGAIN;
 use crate::background;
-use crate::screens::{FilesScreen, Question, how_much, may_it_control, short};
+use crate::screens::{FilesScreen, Question, how_much, may_it_control, saved_in, show_file};
 use crate::theme::{self, Theme};
 use crate::tray::IconPlace;
 use crate::ui::{
-    artwork, button, follow_reduce_motion, follow_tab, follow_window, primary_button, row_button,
+    artwork, button, follow_reduce_motion, follow_tab, follow_window, on, primary_button,
+    row_button,
 };
 
 const WIDTH: f32 = 320.;
@@ -26,12 +27,16 @@ const WIDTH: f32 = 320.;
 const BESIDE: f32 = 30. + BETWEEN;
 const BETWEEN: f32 = 10.;
 const CROSS: f32 = 26.;
+const SHOW: f32 = 56.;
 /// The lines about a file, and how many of them there are at most when it failed.
 const LINE: f32 = 18.;
 const MOST_LINES: usize = 3;
+/// And how many its name can have. With one, half of a long name and its kind were missing, and
+/// that's what someone decides by.
+const NAME_LINES: usize = 2;
 /// The point at the top, which shows what the bubble belongs to.
 const TAIL: (f32, f32) = (18., 8.);
-const ROUND: f32 = 18.;
+const ROUND: f32 = 16.;
 const PADDING: f32 = 14.;
 /// How close it comes to the sides of the screen.
 const FROM_EDGE: f32 = 12.;
@@ -90,8 +95,8 @@ impl Says {
     }
 
     /// How tall the bubble is, without its tail. Why something failed says what to do too, so that
-    /// may take a few `lines`.
-    fn height(self, lines: usize) -> f32 {
+    /// may take a few `lines`. A long name takes `name` of them.
+    fn height(self, name: usize, lines: usize) -> f32 {
         let inside = match self {
             // The two buttons are under the file.
             Says::Asking => ROW + 12. + 32.,
@@ -99,8 +104,19 @@ impl Says {
             Says::Saved => ROW,
             Says::Failed => ROW + LINE * (lines.clamp(1, MOST_LINES) - 1) as f32,
         };
+        let longer_name = LINE * (name.clamp(1, NAME_LINES) - 1) as f32;
         // And the line around it.
-        inside + PADDING * 2. + 2.
+        inside + longer_name + PADDING * 2. + 2.
+    }
+
+    /// How wide the words beside the drawing can be.
+    fn room(self) -> f32 {
+        let after = match self {
+            Says::Asking => 0.,
+            Says::Arriving | Says::Failed => BETWEEN + CROSS,
+            Says::Saved => BETWEEN + SHOW,
+        };
+        WIDTH - 2. - PADDING * 2. - BESIDE - after
     }
 
     /// The line under the file's name.
@@ -108,13 +124,7 @@ impl Says {
         match (self, &file.status) {
             (Says::Asking, _) => format!("{} from {phone}", how_much(file)),
             (Says::Arriving, _) => how_far(file).unwrap_or_default(),
-            (Says::Saved, _) => {
-                let folder = file.path.as_ref().and_then(|path| path.parent());
-                match folder {
-                    Some(folder) => format!("Saved in {}", short(folder)),
-                    None => "Saved".into(),
-                }
-            }
+            (Says::Saved, _) => saved_in(file),
             (Says::Failed, Status::Failed { reason }) => reason.clone(),
             (Says::Failed, _) => String::new(),
         }
@@ -175,7 +185,7 @@ impl Bubble {
         // Drawing it makes this right, whatever it turns out to need.
         let says = news.as_ref().map_or(Says::Asking, Says::about);
         self.file = news.map(|news| news.id);
-        self.height = TAIL.1 + says.height(1);
+        self.height = TAIL.1 + says.height(1, 1);
         self.tail = tail;
         self.is_open = true;
         let bounds = Bounds::new(
@@ -319,12 +329,12 @@ impl Bubble {
             .flex()
             .gap(px(8.))
             .child(
-                wide(button(theme, "No thanks"))
+                wide(on(theme.raised, theme, button(theme, "No thanks")))
                     .id(id("no"))
                     .on_click(cx.listener(move |this, _, _, cx| this.answer(to, false, cx))),
             )
             .child(
-                wide(primary_button(theme, yes))
+                wide(on(theme.raised, theme, primary_button(theme, yes)))
                     .id(id("yes"))
                     .on_click(cx.listener(move |this, _, _, cx| this.answer(to, true, cx))),
             )
@@ -343,7 +353,7 @@ impl Bubble {
         } else {
             may_it_control(&self.files.read(cx).phone_name())
         };
-        let lines = lines(&asks, 14., WIDTH - 2. - PADDING * 2. - BESIDE, window);
+        let lines = count_lines(&asks, 14., WIDTH - 2. - PADDING * 2. - BESIDE, window);
         let words = ROW.max(LINE * lines.min(MOST_LINES) as f32);
         let row = div()
             .h(px(words))
@@ -376,7 +386,7 @@ impl Bubble {
             .rounded(px(ROUND))
             .border_1()
             .border_color(theme.line)
-            .bg(theme.pane);
+            .bg(theme.raised);
         div()
             .size_full()
             .relative()
@@ -391,7 +401,7 @@ impl Bubble {
                     .left(px(self.tail - TAIL.0 / 2.))
                     .w(px(TAIL.0))
                     .h(px(TAIL.1))
-                    .text_color(theme.pane),
+                    .text_color(theme.raised),
             )
     }
 
@@ -436,15 +446,11 @@ impl Render for Bubble {
         };
 
         let lines = match says {
-            Says::Failed => lines(
-                &detail,
-                12.,
-                WIDTH - 2. - PADDING * 2. - BESIDE - BETWEEN - CROSS,
-                window,
-            ),
+            Says::Failed => count_lines(&detail, 12., says.room(), window),
             _ => 1,
         };
-        let height = says.height(lines);
+        let name = count_lines(&file.name, 14., says.room(), window);
+        let height = says.height(name, lines);
         self.fit(height, window);
 
         let progress = (says == Says::Arriving).then(|| file.progress());
@@ -452,7 +458,7 @@ impl Render for Bubble {
             Says::Failed => div().line_clamp(MOST_LINES).child(detail),
             _ => div().truncate().child(detail),
         };
-        let row = file_row(theme, &file, detail, progress).gap(px(BETWEEN));
+        let row = file_row(theme, &file, NAME_LINES, detail, progress).gap(px(BETWEEN));
         let card = div();
         let card = match says {
             Says::Asking => {
@@ -472,9 +478,11 @@ impl Render for Bubble {
             Says::Saved => card.child(row.children(file.path.clone().map(|path| {
                 // A little narrower, or the line beside it wouldn't fit.
                 button(theme, "Show")
+                    .w(px(SHOW))
                     .px(px(10.))
+                    .justify_center()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.reveal_path(&path);
+                        show_file(Some(&path), cx);
                         this.close(cx);
                     }))
             }))),
@@ -521,7 +529,7 @@ fn under(icon: f32, screen: f32) -> (f32, f32) {
 }
 
 /// How many lines this takes in so much room.
-fn lines(text: &str, size: f32, width: f32, window: &Window) -> usize {
+fn count_lines(text: &str, size: f32, width: f32, window: &Window) -> usize {
     let run = window.text_style().to_run(text.len());
     let text = SharedString::from(text.to_string());
     let shaped = window
@@ -614,14 +622,27 @@ mod tests {
 
     #[test]
     fn what_went_wrong_gets_the_room_it_needs() {
-        let one = Says::Failed.height(1);
-        assert_eq!(one, Says::Saved.height(1));
-        assert_eq!(Says::Failed.height(3), one + 2. * LINE);
+        let one = Says::Failed.height(1, 1);
+        assert_eq!(one, Says::Saved.height(1, 1));
+        assert_eq!(Says::Failed.height(1, 3), one + 2. * LINE);
         // More than that is cut off, and nothing at all still has a line.
-        assert_eq!(Says::Failed.height(9), one + 2. * LINE);
-        assert_eq!(Says::Failed.height(0), one);
+        assert_eq!(Says::Failed.height(1, 9), one + 2. * LINE);
+        assert_eq!(Says::Failed.height(1, 0), one);
         // Everything else has one line.
-        assert_eq!(Says::Asking.height(3), Says::Asking.height(1));
+        assert_eq!(Says::Asking.height(1, 3), Says::Asking.height(1, 1));
+    }
+
+    #[test]
+    fn a_long_name_gets_a_second_line_and_no_third() {
+        for says in [Says::Asking, Says::Arriving, Says::Saved, Says::Failed] {
+            let one = says.height(1, 1);
+            assert_eq!(says.height(2, 1), one + LINE, "{says:?}");
+            assert_eq!(says.height(7, 1), one + LINE, "{says:?}");
+            assert_eq!(says.height(0, 1), one, "{says:?}");
+        }
+        // Next to the question there's nothing else in the row.
+        assert!(Says::Asking.room() > Says::Failed.room());
+        assert!(Says::Failed.room() > Says::Saved.room());
     }
 
     #[test]
@@ -631,7 +652,7 @@ mod tests {
         // Near the right edge it stops short, and the tail still points at the icon.
         assert_eq!(under(1400., 1512.), (1180., 220.));
         // The tail stays clear of the corners.
-        assert_eq!(under(1505., 1512.), (1180., 293.));
-        assert_eq!(under(5., 1512.), (12., 27.));
+        assert_eq!(under(1505., 1512.), (1180., 295.));
+        assert_eq!(under(5., 1512.), (12., 25.));
     }
 }

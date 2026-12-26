@@ -4,26 +4,31 @@ mod clipboard;
 pub(crate) mod connect;
 mod files;
 mod notifications;
-mod problem;
+pub(crate) mod permissions;
+pub(crate) mod problem;
+mod remote;
 mod settings;
 
 use std::time::Duration;
 
-use gpui::{AnyElement, App, Div, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, ClickEvent, Div, Window, div, prelude::*, px};
 
 use crate::app::SyncBridge;
+use crate::sidebar::header;
 use crate::theme::Theme;
-use crate::ui::{Glide, window_drag_area};
+use crate::ui::{Glide, icon_button, window_drag_area};
 
 pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChanged};
 pub use files::{
-    AlertArrived, AlertGone, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen,
-    PermissionMissing, PhoneDetails, PhoneForgot, PhoneSeen, Question, RemoteAsked, RemoteChanged,
-    Whereabouts, WhereaboutsChanged, file_art, how_much, may_it_control, waiting_text,
+    AlertArrived, AlertGone, AlertsAnswered, ClipArrived, ClipNotSent, ClipReached, FileOffered,
+    FilesScreen, PermissionMissing, PhoneDetails, PhoneForgot, PhoneSeen, Question, RemoteAsked,
+    RemoteChanged, Whereabouts, WhereaboutsChanged, file_art, how_much, may_it_control, saved_in,
+    show_file, waiting_text,
 };
-pub use notifications::NotificationsScreen;
-pub use settings::{AskToDisconnect, SettingsScreen, short};
+pub use notifications::{AskForAlerts, NotificationsScreen};
+pub use remote::RemoteScreen;
+pub use settings::{AskToDisconnect, GoTo, SettingsScreen, short};
 
 /// How long one screen takes to make room for another, and how far they move for it.
 const SWITCHING: Duration = Duration::from_millis(180);
@@ -34,19 +39,30 @@ pub enum Screen {
     Files,
     Clipboard,
     Notifications,
+    Remote,
     Settings,
 }
 
 impl Screen {
-    /// Trackpad and Slides come back here once they do something.
-    pub const FEATURES: [Screen; 3] = [Screen::Files, Screen::Clipboard, Screen::Notifications];
-
-    const ALL: [Screen; 4] = [
+    pub const FEATURES: [Screen; 4] = [
         Screen::Files,
         Screen::Clipboard,
         Screen::Notifications,
+        Screen::Remote,
+    ];
+
+    const ALL: [Screen; 5] = [
+        Screen::Files,
+        Screen::Clipboard,
+        Screen::Notifications,
+        Screen::Remote,
         Screen::Settings,
     ];
+
+    /// Everything but Settings is about the phone, and isn't there without one.
+    pub fn needs_phone(self) -> bool {
+        self != Screen::Settings
+    }
 
     /// Where it is in the sidebar, from the top.
     pub fn position(self) -> usize {
@@ -61,6 +77,7 @@ impl Screen {
             Screen::Clipboard => "Clipboard",
             // They're notifications, and the feature is called Alerts, as on the phone.
             Screen::Notifications => "Alerts",
+            Screen::Remote => "Remote",
             Screen::Settings => "Settings",
         }
     }
@@ -71,6 +88,7 @@ impl Screen {
             Screen::Files => "files",
             Screen::Clipboard => "clipboard",
             Screen::Notifications => "notifications",
+            Screen::Remote => "trackpad",
             Screen::Settings => "settings",
         }
     }
@@ -80,7 +98,7 @@ impl Screen {
 /// means up the window. Someone who changes their mind halfway sees them go on from where they are.
 pub struct Stage {
     /// In the order of `Screen::ALL`.
-    places: [Place; 4],
+    places: [Place; 5],
 }
 
 struct Place {
@@ -137,6 +155,31 @@ impl Stage {
 }
 
 impl SyncBridge {
+    /// Settings by themselves, over the screen to connect a phone. They fill the window, except for
+    /// the strip at the top where macOS has its buttons.
+    pub fn settings_alone(&self, theme: &Theme, progress: f32) -> Div {
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .opacity(progress)
+            .bg(theme.frame)
+            .flex()
+            .flex_col()
+            .child(header())
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .mx(px(8.))
+                    .mb(px(8.))
+                    .rounded(px(12.))
+                    .overflow_hidden()
+                    .bg(theme.pane)
+                    .child(self.settings.clone()),
+            )
+    }
+
     pub fn pane(&self, theme: &Theme, window: &Window, cx: &App) -> Div {
         if self.stage.is_moving() {
             window.request_animation_frame();
@@ -163,7 +206,7 @@ impl SyncBridge {
             .min_w_0()
             .my(px(8.))
             .mr(px(8.))
-            .rounded(px(11.))
+            .rounded(px(12.))
             .bg(theme.pane)
             .overflow_hidden()
             .children(leaving.into_iter().chain(coming).map(layer))
@@ -174,6 +217,7 @@ impl SyncBridge {
             Screen::Files => self.files.clone().into_any_element(),
             Screen::Clipboard => self.clipboard.clone().into_any_element(),
             Screen::Notifications => self.notifications.clone().into_any_element(),
+            Screen::Remote => self.remote.clone().into_any_element(),
             Screen::Settings => self.settings.clone().into_any_element(),
         }
     }
@@ -181,16 +225,32 @@ impl SyncBridge {
 
 /// The top of every screen. Add the screen's own controls as children.
 pub fn pane_header(theme: &Theme, title: &'static str) -> Div {
+    bare_header(theme).child(div().flex_1().child(title))
+}
+
+/// The top of a page that's part of another screen, with the way back. `to` says where that is, for
+/// a screen reader.
+pub fn page_header(
+    theme: &Theme,
+    title: &'static str,
+    to: &'static str,
+    back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    bare_header(theme)
+        .child(icon_button(theme, "back", to).on_click(back))
+        .child(div().flex_1().child(title))
+}
+
+fn bare_header(theme: &Theme) -> Div {
     window_drag_area()
         .flex_none()
-        .h(px(48.))
-        .px(px(16.))
+        .min_h(px(48.))
+        .px(px(24.))
         .flex()
         .items_center()
         .gap(px(12.))
         .border_b_1()
         .border_color(theme.line)
-        .child(div().flex_1().text_size(px(14.)).child(title))
 }
 
 #[cfg(test)]

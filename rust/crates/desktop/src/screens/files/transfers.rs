@@ -5,17 +5,20 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::Context;
-use syncbridge_core::net::{Details, Device, Error, Link, LinkEvent, Save, Side};
+use syncbridge_core::net::{
+    AskEvent, Details, Device, Error, Fingerprint, Link, LinkEvent, Save, Side,
+};
 use syncbridge_core::{Direction, Status, Transfer, folders};
 
 use super::presence::{Presence, Whereabouts};
 use super::{
-    AlertArrived, AlertGone, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen,
-    Moving, PhoneDetails, PhoneForgot, PhoneSeen, WhereaboutsChanged,
+    AlertArrived, AlertGone, AlertsAnswered, ClipArrived, ClipNotSent, ClipReached, FileOffered,
+    FilesScreen, Moving, PhoneDetails, PhoneForgot, PhoneSeen, WhereaboutsChanged,
 };
 use crate::screens::PhoneChanged;
 use crate::screens::connect::{drop_later, me};
 use crate::screens::problem::{self, During};
+use crate::settings::Settings;
 
 /// How often to look for news: while something moves, while the phone is here, and while it's
 /// away.
@@ -49,15 +52,8 @@ impl FilesScreen {
             let goodbye = async move { link.disconnect() };
             cx.background_executor().spawn(goodbye).detach();
         }
-        // Neither is trusting it blindly. When the app starts there was no phone before, and
-        // the choice stays as it was saved.
-        if self.phone.is_some() && self.takes_without_asking {
-            self.take_without_asking(false, cx);
-        }
-        if self.phone.is_some() && self.lets_phone_control() {
-            self.let_phone_control(false, cx);
-        }
         self.phone = phone;
+        self.restore_what_is_allowed(why);
         self.watch_permission(cx);
         self.start_link(cx);
         #[cfg(debug_assertions)]
@@ -65,6 +61,27 @@ impl FilesScreen {
 
         self.keep_checking(cx);
         cx.notify();
+    }
+
+    /// What was allowed belongs to the phone it was allowed for. When the app starts, that one has
+    /// it again. A phone that was just paired starts with nothing, also if it was here before.
+    fn restore_what_is_allowed(&mut self, why: PhoneChanged) {
+        let mut saved = Settings::load();
+        let has_yes = |to: Option<Fingerprint>| {
+            why == PhoneChanged::Remembered && to.is_some() && to == self.fingerprint()
+        };
+        let takes = has_yes(saved.take_without_asking);
+        let lets = has_yes(saved.let_phone_control);
+        self.takes_without_asking = takes;
+        self.controlled.restore(lets);
+        if !takes && saved.take_without_asking.is_some()
+            || !lets && saved.let_phone_control.is_some()
+        {
+            saved.take_without_asking = saved.take_without_asking.filter(|_| takes);
+            saved.let_phone_control = saved.let_phone_control.filter(|_| lets);
+            // If it can't be saved, it still names a phone that isn't this one.
+            let _ = saved.save();
+        }
     }
 
     /// Looks for news from the link right now, and from then on as often as makes sense. Only
@@ -118,6 +135,13 @@ impl FilesScreen {
         {
             link.send_details(details);
         }
+    }
+
+    /// Has the phone ask its person whether its notifications may show here. `AlertsAnswered`
+    /// follows, after 2 minutes at the latest. False without a connection, and then nothing does.
+    pub fn ask_alerts(&self) -> bool {
+        let link = self.link.as_ref().filter(|_| self.presence.is_connected());
+        link.map(Link::ask_alerts).is_some()
     }
 
     /// Whether this is the link there is now, by its number.
@@ -320,6 +344,11 @@ impl FilesScreen {
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
             LinkEvent::AlertGone { key } => cx.emit(AlertGone(key)),
             LinkEvent::Remote(event) => self.remote_event(event, cx),
+            LinkEvent::AlertsAsk(AskEvent::Answered { answer, wait }) => {
+                cx.emit(AlertsAnswered { answer, wait });
+            }
+            // For the phone.
+            LinkEvent::AlertsAsk(_) => {}
             // The app forgets the phone, and comes back here with `set_phone`.
             LinkEvent::Forgotten => cx.emit(PhoneForgot(self.links)),
             LinkEvent::Saved { id, path } => {
@@ -533,7 +562,7 @@ fn tells_the_phone(why: PhoneChanged) -> bool {
 fn why_unfinished(why: PhoneChanged, phone: &str) -> String {
     match why {
         PhoneChanged::Forgotten => format!("{phone} disconnected"),
-        PhoneChanged::Connected | PhoneChanged::Disconnected => format!("You disconnected {phone}"),
+        _ => format!("You disconnected {phone}"),
     }
 }
 

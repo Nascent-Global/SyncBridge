@@ -58,6 +58,16 @@ pub fn card_to_phone(theme: &Theme, card: f32, progress: f32) -> Div {
 }
 
 pub fn laptop_drawing(theme: &Theme, width: f32, active: bool) -> Div {
+    laptop_showing(theme, width, active, None::<Div>)
+}
+
+/// The same with something on its screen.
+pub fn laptop_showing(
+    theme: &Theme,
+    width: f32,
+    active: bool,
+    shows: Option<impl IntoElement>,
+) -> Div {
     let (edge, screen) = colors(theme, active);
     let lid = width * 0.82;
 
@@ -75,7 +85,14 @@ pub fn laptop_drawing(theme: &Theme, width: f32, active: bool) -> Div {
                 .border_2()
                 .border_color(edge)
                 .bg(theme.pane)
-                .child(div().size_full().rounded(px(6.)).bg(screen)),
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .rounded(px(6.))
+                        .bg(screen)
+                        .children(shows),
+                ),
         )
         .child(div().w(px(width)).h(px(9.)).rounded_b(px(9.)).bg(edge))
 }

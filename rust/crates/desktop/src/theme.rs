@@ -1,4 +1,5 @@
-//! Every colour in the app, once for a light computer and once for a dark one. The app follows the
+//! Every colour in the app, once for a light computer and once for a dark one. They're the table in
+//! `DESIGN.md` 5.2, where the dark one is set B. The app follows the
 //! computer's look by itself, so whatever is drawn asks for the theme of its own window: see `of`.
 //!
 //! The QR code is the one thing that isn't here (`ui/qr.rs`): it's dark on white in both, because
@@ -28,6 +29,8 @@ pub struct Theme {
     pub text: Hsla,
     pub muted: Hsla,
     pub pane: Hsla,
+    /// What comes in front of the rest: the bubble, and a question over the window.
+    pub raised: Hsla,
     pub line: Hsla,
 
     /// Buttons, and the line that something fills up.
@@ -92,6 +95,11 @@ pub struct Theme {
     pub grey_text: Hsla,
     /// What went wrong, and what can't be taken back.
     pub danger: Hsla,
+    /// The button for what can't be taken back: on a question, under the pointer, and pressed. In
+    /// the dark it gets darker instead of lighter, or its red words couldn't be read.
+    pub danger_raised: Hsla,
+    pub danger_hover: Hsla,
+    pub danger_pressed: Hsla,
 }
 
 static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
@@ -103,6 +111,7 @@ static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
     text: rgb(0x0B0D10).into(),
     muted: rgb(0x565E6C).into(),
     pane: rgb(0xFFFFFF).into(),
+    raised: rgb(0xFFFFFF).into(),
     line: rgb(0xE4E6EB).into(),
     control: rgb(0xECEEF2).into(),
     track: rgb(0xD3D8E0).into(),
@@ -110,8 +119,8 @@ static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
     disabled: rgb(0x646C7A).into(),
     round: rgba(0xFFFFFFB3).into(),
     round_hover: rgb(0xFFFFFF).into(),
-    off: rgb(0x868E9C).into(),
-    off_hover: rgb(0x737B8A).into(),
+    off: rgb(0x6E7686).into(),
+    off_hover: rgb(0x5F6676).into(),
     on_hover: rgb(0x5535C4).into(),
     knob: rgb(0xFFFFFF).into(),
     knob_on: rgb(0xFFFFFF).into(),
@@ -126,11 +135,14 @@ static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
     slot_light: rgb(0xB9A4FF).into(),
     paper: rgb(0xDDD6F3).into(),
     shade: rgba(0x1A103A59).into(),
-    from_phone: rgb(0xF1EDFC).into(),
-    from_here: rgb(0xE2DAF8).into(),
+    from_phone: rgb(0xF0ECFD).into(),
+    from_here: rgb(0xDDD6F3).into(),
     grey: rgb(0xCBC6DA).into(),
     grey_text: rgb(0x2F2A45).into(),
     danger: rgb(0xB3261E).into(),
+    danger_raised: rgb(0xECEEF2).into(),
+    danger_hover: rgb(0xDDE1E7).into(),
+    danger_pressed: rgb(0xD3D8E0).into(),
     on_accent: rgb(0xFFFFFF).into(),
     fill: rgb(0x6242D6).into(),
     drop_here: rgba(0xFFFFFF0F).into(),
@@ -145,42 +157,46 @@ static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
 });
 
 static DARK: LazyLock<Theme> = LazyLock::new(|| Theme {
-    frame: rgb(0x2A2350).into(),
+    frame: rgb(0x3B3259).into(),
     frame_text: rgb(0xD5CDF0).into(),
     selected: rgba(0xFFFFFF1C).into(),
     selected_pressed: rgba(0xFFFFFF14).into(),
     hover: rgba(0xFFFFFF0F).into(),
     text: rgb(0xF4F6F8).into(),
-    muted: rgba(0xF4F6F8B3).into(),
-    pane: rgb(0x1D1833).into(),
-    line: rgba(0xF4F6F81F).into(),
+    muted: rgb(0xCFC9E3).into(),
+    pane: rgb(0x2E2748).into(),
+    raised: rgb(0x483E69).into(),
+    line: rgba(0xFFFFFF1F).into(),
     control: rgba(0xFFFFFF1C).into(),
     track: rgba(0xFFFFFF2E).into(),
-    control_pressed: rgba(0xFFFFFF40).into(),
-    disabled: rgba(0xF4F6F88C).into(),
+    control_pressed: rgba(0xFFFFFF38).into(),
+    disabled: rgba(0xF4F6F8A6).into(),
     round: rgba(0xFFFFFF1C).into(),
     round_hover: rgba(0xFFFFFF2E).into(),
-    off: rgb(0x7D75A0).into(),
-    off_hover: rgb(0x8E86B3).into(),
-    on_hover: rgb(0xCBBBFF).into(),
+    off: rgb(0x968EBA).into(),
+    off_hover: rgb(0x8B83B0).into(),
+    on_hover: rgb(0xDDD2FF).into(),
     knob: rgb(0xFFFFFF).into(),
-    knob_on: rgb(0x1D1833).into(),
-    accent: rgb(0xB9A4FF).into(),
+    knob_on: rgb(0x2E2748).into(),
+    accent: rgb(0xCBBBFF).into(),
     fill_hover: rgb(0x6F50DE).into(),
     fill_pressed: rgb(0x5535C4).into(),
     stripe: rgba(0x6242D652).into(),
     drop_anywhere: rgba(0x6242D647).into(),
     row_hover: rgba(0xFFFFFF0F).into(),
-    row_done: rgba(0xB9A4FF24).into(),
+    row_done: rgba(0xCBBBFF24).into(),
     ink: rgb(0xDDD6F3).into(),
     slot_light: rgb(0x6242D6).into(),
-    paper: rgb(0x332A5C).into(),
+    paper: rgb(0x483E69).into(),
     shade: rgba(0x0B0D1099).into(),
-    from_phone: rgb(0x2A2350).into(),
-    from_here: rgb(0x453888).into(),
-    grey: rgb(0x352E5C).into(),
-    grey_text: rgb(0xD5CDF0).into(),
+    from_phone: rgb(0x3B3259).into(),
+    from_here: rgb(0x52438C).into(),
+    grey: rgb(0x443F52).into(),
+    grey_text: rgb(0xE4DEF5).into(),
     danger: rgb(0xFFB4AB).into(),
+    danger_raised: rgba(0xFFFFFF12).into(),
+    danger_hover: rgba(0xFFFFFF0F).into(),
+    danger_pressed: rgba(0xFFFFFF08).into(),
     on_accent: rgb(0xFFFFFF).into(),
     fill: rgb(0x6242D6).into(),
     drop_here: rgba(0xFFFFFF0F).into(),
@@ -259,16 +275,94 @@ mod tests {
                 WORDS,
             ),
             ("what went wrong", t.danger, vec![t.pane], WORDS),
+            ("text on a question", t.text, vec![t.raised], WORDS),
+            ("small text on a question", t.muted, vec![t.raised], WORDS),
+            (
+                "why it failed, in the bubble",
+                t.danger,
+                vec![t.raised],
+                WORDS,
+            ),
+            ("an icon in the bubble", t.accent, vec![t.raised], WORDS),
+            (
+                "a button on a question",
+                t.text,
+                vec![t.raised, t.control],
+                WORDS,
+            ),
+            (
+                "how far a file is, in the bubble",
+                t.accent,
+                vec![t.raised, t.control],
+                PARTS,
+            ),
+            ("Disconnect", t.danger, vec![t.pane, t.control], WORDS),
+            (
+                "Disconnect in the sidebar",
+                t.danger,
+                vec![t.frame, t.control],
+                WORDS,
+            ),
+            (
+                "Disconnect on the question",
+                t.danger,
+                vec![t.raised, t.danger_raised],
+                WORDS,
+            ),
+            (
+                "Disconnect on the question, pressed",
+                t.danger,
+                vec![t.raised, t.danger_pressed],
+                WORDS,
+            ),
+            (
+                "Disconnect in the sidebar, hovered",
+                t.danger,
+                vec![t.frame, t.danger_hover],
+                WORDS,
+            ),
+            (
+                "Disconnect in the sidebar, pressed",
+                t.danger,
+                vec![t.frame, t.danger_pressed],
+                WORDS,
+            ),
+            (
+                "a button on a question, pressed",
+                t.text,
+                vec![t.raised, t.control_pressed],
+                WORDS,
+            ),
+            ("the ring on a question", t.accent, vec![t.raised], PARTS),
+            ("an off switch on a question", t.off, vec![t.raised], PARTS),
+            (
+                "an on switch on a question",
+                t.accent,
+                vec![t.raised],
+                PARTS,
+            ),
+            (
+                "the pointer in the lit laptop",
+                t.accent,
+                vec![t.pane, t.accent.opacity(0.25)],
+                PARTS,
+            ),
+            (
+                "the pointer in the laptop",
+                t.frame_text,
+                vec![t.frame],
+                PARTS,
+            ),
             (
                 "Disconnect in Settings, hovered",
                 t.danger,
-                vec![t.pane, t.control],
+                vec![t.pane, t.danger_hover],
                 WORDS,
             ),
             (
                 "Disconnect in Settings, pressed",
                 t.danger,
-                vec![t.pane, t.track],
+                vec![t.pane, t.danger_pressed],
                 WORDS,
             ),
             ("a hint over the window", t.pane, vec![t.text], WORDS),
@@ -410,18 +504,6 @@ mod tests {
                 "a number in a row, pressed",
                 t.frame_text,
                 vec![t.frame, t.selected_pressed],
-                WORDS,
-            ),
-            (
-                "a pill in the sidebar",
-                t.frame_text,
-                vec![t.frame, t.selected],
-                WORDS,
-            ),
-            (
-                "a pill, hovered",
-                t.frame_text,
-                vec![t.frame, t.round_hover],
                 WORDS,
             ),
             (
@@ -574,6 +656,42 @@ mod tests {
             let behind = on(&[theme.pane, theme.control]);
             let reaches = contrast(behind.blend(theme.disabled.into()), behind);
             assert!(reaches >= WORDS, "can't be used, {look}: {reaches:.2}");
+        }
+    }
+
+    /// Every pair of `DESIGN.md` 6.1 that the desktop has, with the number it says there, for light
+    /// and dark.
+    #[test]
+    fn the_design_specification_is_kept() {
+        type Pair = (fn(&Theme) -> Hsla, fn(&Theme) -> Vec<Hsla>, [f32; 2]);
+        let pairs: [Pair; 17] = [
+            (|t| t.text, |t| vec![t.pane], [19.5, 12.9]),
+            (|t| t.text, |t| vec![t.frame], [13.9, 10.9]),
+            (|t| t.text, |t| vec![t.raised], [19.5, 8.9]),
+            (|t| t.text, |t| vec![t.from_here], [13.9, 7.6]),
+            (|t| t.text, |t| vec![t.pane, t.control], [16.8, 9.2]),
+            (|t| t.muted, |t| vec![t.pane], [6.5, 8.7]),
+            (|t| t.muted, |t| vec![t.frame], [4.7, 7.3]),
+            (|t| t.muted, |t| vec![t.from_here], [4.7, 5.2]),
+            (|t| t.grey_text, |t| vec![t.grey], [8.2, 7.7]),
+            (|t| t.accent, |t| vec![t.pane], [6.4, 8.1]),
+            (|t| t.accent, |t| vec![t.frame], [4.6, 6.8]),
+            (|t| t.accent, |t| vec![t.from_here], [4.6, 4.8]),
+            (|t| t.accent, |t| vec![t.from_phone], [5.5, 6.8]),
+            (|t| t.on_accent, |t| vec![t.fill], [6.4, 6.4]),
+            (|t| t.danger, |t| vec![t.pane], [6.5, 8.3]),
+            (|t| t.danger, |t| vec![t.frame, t.control], [5.6, 4.9]),
+            (|t| t.knob_on, |t| vec![t.accent], [6.4, 8.1]),
+        ];
+        for (index, (front, behind, says)) in pairs.into_iter().enumerate() {
+            for (theme, says) in [&*LIGHT, &*DARK].into_iter().zip(says) {
+                let behind = on(&behind(theme));
+                let reaches = contrast(behind.blend(front(theme).into()), behind);
+                assert!(
+                    (reaches - says).abs() < 0.12,
+                    "pair {index}: {reaches}, not {says}"
+                );
+            }
         }
     }
 

@@ -5,273 +5,342 @@
 //! They're gathered here so there's one place to look. "Open when the computer starts" isn't
 //! kept anywhere: the system's own entry for it is what counts (`startup.rs`). The Dock isn't a
 //! choice: the icon is there while the window is open.
+//!
+//! Without a phone, what's about the phone isn't here: its choices, and "Disconnect". The rest is
+//! about this computer, and can be reached before anyone connects a phone (`app.rs`).
+
+mod abilities;
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, FocusHandle, SharedString, Window, div, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, SharedString, Window, div, prelude::*,
+    px,
 };
 use syncbridge_core::{folders, user};
 
-use super::problem::{self, During};
-use super::{ClipboardScreen, FilesScreen, NotificationsScreen, notifications, pane_header};
-use crate::permissions::Permission;
-use crate::remote;
-use crate::startup;
+use super::permissions::Says;
+use super::remote::{control_line, permission_line};
+use super::{
+    ClipboardScreen, FilesScreen, NotificationsScreen, Screen, notifications, page_header,
+    pane_header, permissions, show_file,
+};
+use crate::background;
+use crate::permissions::Known;
 use crate::theme::{self, Theme};
-use crate::ui::{Follows, button, focus_of, switch_in, switch_out_of_reach};
-
-/// The switch for the remote, and what it means.
-const CONTROL: &str = "Let this phone control it";
-const CONTROL_MEANS: &str =
-    "It moves the pointer, clicks, scrolls, and turns slides. It can’t type";
+use crate::ui::{
+    Follows, button, danger_button, fit, focus_of, group, line, list, switch_in, way_to,
+};
 
 /// Someone wants to disconnect the phone. The app asks whether they're sure.
 pub struct AskToDisconnect;
+
+/// Someone wants to see another screen.
+pub struct GoTo(pub Screen);
+
+/// Settings, or one of the pages it leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Choices,
+    Permissions,
+    Abilities,
+}
 
 pub struct SettingsScreen {
     clipboard: Entity<ClipboardScreen>,
     notifications: Entity<NotificationsScreen>,
     files: Entity<FilesScreen>,
+    known: Entity<Known>,
+    page: Page,
     /// What this computer is called. The system has to be asked for it, so that's done once.
     computer: String,
-    /// Whether the system opens SyncBridge by itself, when this screen was last opened.
-    at_start: bool,
-    /// Why the last choice couldn't be kept, if it couldn't.
-    problem: Option<String>,
     list: Follows,
 }
 
 impl EventEmitter<AskToDisconnect> for SettingsScreen {}
+impl EventEmitter<GoTo> for SettingsScreen {}
+
+/// The lines of a page from the top, and which of them the keyboard is in.
+#[derive(Default)]
+struct Lines {
+    all: Vec<AnyElement>,
+    focused: Option<usize>,
+}
+
+impl Lines {
+    fn add(&mut self, line: impl IntoElement) {
+        self.all.push(line.into_any_element());
+    }
+
+    /// One that can be reached with the keyboard.
+    fn add_with(
+        &mut self,
+        line: impl IntoElement,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &gpui::App,
+    ) {
+        if focus.contains_focused(window, cx) {
+            self.focused = Some(self.all.len());
+        }
+        self.add(line);
+    }
+}
 
 impl SettingsScreen {
     pub fn new(
         clipboard: Entity<ClipboardScreen>,
         notifications: Entity<NotificationsScreen>,
         files: Entity<FilesScreen>,
+        known: Entity<Known>,
         cx: &mut Context<Self>,
     ) -> Self {
         // Their switches can also be flipped on their own screens.
         cx.observe(&clipboard, |_, _, cx| cx.notify()).detach();
         cx.observe(&notifications, |_, _, cx| cx.notify()).detach();
         cx.observe(&files, |_, _, cx| cx.notify()).detach();
+        cx.observe(&known, |_, _, cx| cx.notify()).detach();
         Self {
             clipboard,
             notifications,
             files,
+            known,
+            page: Page::Choices,
             computer: user::computer_name(),
-            at_start: startup::is_on(),
-            problem: None,
             list: Follows::default(),
         }
     }
 
-    /// Someone opened this screen. The system's own entry may have changed since last time.
+    /// Someone opened this screen, so it starts at the beginning.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
-        self.at_start = startup::is_on();
+        self.turn_to(Page::Choices, cx);
+    }
+
+    fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+            // At its top, and not where the other one was.
+            self.list = Follows::default();
+        }
         cx.notify();
     }
 
-    fn open_at_start(&mut self, on: bool, cx: &mut Context<Self>) {
-        let phone = self.files.read(cx).phone_name();
-        let problem = startup::set(on).err();
-        self.problem = problem.map(|error| problem::words(error, During::Saving, &phone));
-        // Not what was asked for, but what the system will do.
-        self.at_start = startup::is_on();
-        cx.notify();
+    fn choices(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Lines {
+        let has_phone = self.files.read(cx).has_phone();
+        let mut lines = Lines::default();
+
+        lines.add(fit(group(theme, "This computer")));
+        let sentence = "So your phone finds it without you";
+        for (row, focus) in
+            permissions::at_start(theme, &self.known, sentence, theme.pane, window, cx)
+        {
+            lines.add_with(row, &focus, window, cx);
+        }
+        // Nothing has to be allowed on Linux.
+        if cfg!(target_os = "macos") {
+            let focus = focus_of("to permissions", window, cx);
+            let count = permissions::how_many(self.known.read(cx));
+            let way = way_to(theme, "permissions", "Permissions", Some(count.into()))
+                .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Permissions, cx)));
+            lines.add_with(
+                fit(div()).track_focus(&focus).child(way),
+                &focus,
+                window,
+                cx,
+            );
+        }
+
+        if has_phone {
+            self.with_phone(theme, &mut lines, window, cx);
+        }
+        if let Ok(folder) = folders::received() {
+            lines.add(fit(group(theme, "Files")));
+            let focus = focus_of("where files are", window, cx);
+            let row = fit(line(theme, format!("Saved in {}", short(&folder)), None))
+                .track_focus(&focus)
+                .child(
+                    button(theme, "Show").on_click(cx.listener(move |_, _, _, cx| {
+                        // It's only made when the first file arrives.
+                        let _ = std::fs::create_dir_all(&folder);
+                        show_file(Some(&folder), cx);
+                    })),
+                );
+            lines.add_with(row, &focus, window, cx);
+        }
+
+        lines.add(fit(group(theme, "About")));
+        let version = concat!("SyncBridge ", env!("CARGO_PKG_VERSION"));
+        let shows_as = format!("This computer shows as {}", self.computer);
+        lines.add(fit(line(theme, version, Some(shows_as.into()))));
+        let focus = focus_of("to abilities", window, cx);
+        let way = way_to(theme, "abilities", "What you can do", None)
+            .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Abilities, cx)));
+        lines.add_with(
+            fit(div()).track_focus(&focus).child(way),
+            &focus,
+            window,
+            cx,
+        );
+
+        if has_phone {
+            let focus = focus_of("disconnecting", window, cx);
+            let disconnect = danger_button(theme, "Disconnect")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(AskToDisconnect)));
+            let row = fit(div()).mt(px(16.)).flex().child(disconnect);
+            lines.add_with(row.track_focus(&focus), &focus, window, cx);
+        }
+        lines
     }
+
+    /// The choices that are about the phone.
+    fn with_phone(
+        &self,
+        theme: &Theme,
+        lines: &mut Lines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        type Set = fn(&mut SettingsScreen, bool, &mut Context<SettingsScreen>);
+        let phone = self.files.read(cx).phone_name();
+        lines.add(fit(group(theme, format!("With {phone}"))));
+        let choice = |title: &'static str,
+                      detail: SharedString,
+                      on,
+                      set: Set,
+                      window: &mut Window,
+                      cx: &mut Context<Self>| {
+            let focus = focus_of(title, window, cx);
+            let row = fit(line(theme, title, Some(detail)));
+            let set = cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx));
+            (switch_in(theme, row, title, on, &focus, window, set), focus)
+        };
+        let syncs = self.clipboard.read(cx).is_syncing();
+        let means = "What you copy here goes to the phone, and back".into();
+        let set: Set = |this, on, cx| {
+            this.clipboard
+                .update(cx, |clipboard, cx| clipboard.sync(on, cx));
+        };
+        let (row, focus) = choice("Sync the clipboard", means, syncs, set, window, cx);
+        lines.add_with(row, &focus, window, cx);
+
+        let shows = self.notifications.read(cx).shows();
+        let means = "The phone’s notifications, as if they were this computer’s".into();
+        let set: Set = |this, on, cx| {
+            this.notifications
+                .update(cx, |notifications, cx| notifications.show(on, cx));
+        };
+        let (row, focus) = choice(notifications::SWITCH, means, shows, set, window, cx);
+        lines.add_with(row, &focus, window, cx);
+
+        let (row, focus) = control_line(theme, &self.files, true, window, cx);
+        lines.add_with(row, &focus, window, cx);
+        // Only when something is missing: Permissions says the rest.
+        if let Some((says, (row, focus))) =
+            permission_line(theme, &self.files, &self.known, window, cx)
+            && says != Says::Allowed
+        {
+            lines.add_with(row, &focus, window, cx);
+        }
+
+        let takes = self.files.read(cx).takes_without_asking();
+        let means = format!("Only from {phone}").into();
+        let set: Set = |this, on, cx| {
+            this.files
+                .update(cx, |files, cx| files.take_without_asking(on, cx));
+        };
+        let (row, focus) = choice("Take files without asking", means, takes, set, window, cx);
+        lines.add_with(row, &focus, window, cx);
+    }
+
+    fn permissions(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Lines {
+        let phone = self.files.read(cx).phone_in_text();
+        let rows = permissions::lines(theme, &self.known, &phone, theme.pane, window, cx);
+        let mut lines = Lines::default();
+        for (row, focus) in rows {
+            lines.add_with(row, &focus, window, cx);
+        }
+        lines
+    }
+
+    fn abilities(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Lines {
+        let mut lines = Lines::default();
+        let has_phone = self.files.read(cx).has_phone();
+        for ability in abilities::all(is_in_finder(), background::leaves_an_icon(cx), has_phone) {
+            let Some(screen) = ability.leads_to(has_phone) else {
+                lines.add(fit(line(theme, ability.name, Some(ability.how.into()))));
+                continue;
+            };
+            let focus = focus_of(ability.name, window, cx);
+            let way = way_to(theme, ability.name, ability.name, Some(ability.how.into())).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    if screen == Screen::Settings {
+                        this.turn_to(Page::Choices, cx);
+                    } else {
+                        cx.emit(GoTo(screen));
+                    }
+                }),
+            );
+            lines.add_with(
+                fit(div()).track_focus(&focus).child(way),
+                &focus,
+                window,
+                cx,
+            );
+        }
+        lines
+    }
+}
+
+/// Whether the Finder's menus have SyncBridge.
+fn is_in_finder() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::permissions::is_in_bundle();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 impl Render for SettingsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
-        let at_start = self.at_start;
-        let at_start_title = if cfg!(target_os = "macos") {
-            "Open when the Mac starts"
-        } else {
-            "Open when the computer starts"
-        };
-        let syncs = self.clipboard.read(cx).is_syncing();
-        let shows = self.notifications.read(cx).shows();
-        let takes = self.files.read(cx).takes_without_asking();
-        let controls = self.files.read(cx).lets_phone_control();
-        let lacks_permission = self.files.read(cx).lacks_permission();
-        let phone = self.files.read(cx).phone_name();
-        let folder = folders::received().ok();
-        let version = concat!("SyncBridge ", env!("CARGO_PKG_VERSION"));
-
-        // Each row knows whether the keyboard is in it. Where it is in the list counts the names
-        // of the groups too.
-        let saved = 8 + usize::from(lacks_permission);
-        let mut focused = None;
-        let mut row_focus = |id: &'static str, place: usize| {
-            let focus = focus_of(id, window, cx);
-            if focus.contains_focused(window, cx) {
-                focused = Some(place);
-            }
-            focus
-        };
-        let at_start_focus = row_focus("row: at start", 1);
-        let sync_focus = row_focus("row: sync", 3);
-        let shows_focus = row_focus("row: alerts", 4);
-        let takes_focus = row_focus("row: take", 5);
-        let controls_focus = row_focus("row: control", 6);
-        let permission_focus = row_focus("row: permission", 7);
-        let saved_focus = row_focus("row: saved", saved);
-        let about_focus = row_focus("row: about", saved + 1 + usize::from(folder.is_some()));
-        self.list.keep_in_sight(focused, window);
-        let choice = |title, detail: SharedString, on, focus: &FocusHandle| {
-            switch_in(
-                theme,
-                line(theme, title, Some(detail)),
-                title,
-                on,
-                focus,
-                window,
-            )
-        };
-
-        let control = if cfg!(target_os = "macos") {
-            choice(CONTROL, CONTROL_MEANS.into(), controls, &controls_focus).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.files
-                        .update(cx, |files, cx| files.let_phone_control(!controls, cx));
+        let has_phone = self.files.read(cx).has_phone();
+        let back = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+            this.turn_to(Page::Choices, cx);
+        });
+        const BACK: &str = "Back to Settings";
+        let (header, lines) = match self.page {
+            Page::Choices => (
+                if has_phone {
+                    pane_header(theme, "Settings")
+                } else {
+                    // There's no sidebar to go somewhere else with.
+                    let leave = cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                        cx.emit(GoTo(Screen::Files));
+                    });
+                    page_header(theme, "Settings", "Back to connecting your phone", leave)
                 },
-            ))
-        } else {
-            let row = line(theme, CONTROL, Some(remote::NOT_HERE.into()));
-            switch_out_of_reach(theme, row, CONTROL)
+                self.choices(theme, window, cx),
+            ),
+            Page::Permissions => (
+                page_header(theme, "Permissions", BACK, back),
+                self.permissions(theme, window, cx),
+            ),
+            Page::Abilities => (
+                page_header(theme, "What you can do", BACK, back),
+                self.abilities(theme, window, cx),
+            ),
         };
-        let permission =
-            lacks_permission.then(|| permission_line(theme).track_focus(&permission_focus));
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(pane_header(theme, "Settings"))
-            .child(
-                div()
-                    .id("choices")
-                    .track_scroll(&self.list.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .max_w(px(600.))
-                    .px(px(24.))
-                    .pb(px(16.))
-                    .overflow_y_scroll()
-                    .child(group(theme, "This computer"))
-                    .child(
-                        choice(
-                            at_start_title,
-                            "So your phone finds it without you".into(),
-                            at_start,
-                            &at_start_focus,
-                        )
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.open_at_start(!at_start, cx)),
-                        ),
-                    )
-                    .child(group(theme, format!("With {phone}")))
-                    .child(
-                        choice(
-                            "Sync the clipboard",
-                            "What you copy here goes to the phone, and back".into(),
-                            syncs,
-                            &sync_focus,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.clipboard
-                                .update(cx, |clipboard, cx| clipboard.sync(!syncs, cx));
-                        })),
-                    )
-                    .child(
-                        choice(
-                            notifications::SWITCH,
-                            "The phone’s notifications, as if they were this computer’s".into(),
-                            shows,
-                            &shows_focus,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.notifications
-                                .update(cx, |notifications, cx| notifications.show(!shows, cx));
-                        })),
-                    )
-                    .child(
-                        choice(
-                            "Take files without asking",
-                            format!("Only from {phone}").into(),
-                            takes,
-                            &takes_focus,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.files
-                                .update(cx, |files, cx| files.take_without_asking(!takes, cx));
-                        })),
-                    )
-                    .child(control)
-                    .children(permission)
-                    .child(group(theme, "Files"))
-                    .children(folder.map(|folder| {
-                        line(theme, format!("Saved in {}", short(&folder)), None)
-                            .track_focus(&saved_focus)
-                            .child(button(theme, "Show").on_click(cx.listener(
-                                move |_, _, _, cx| {
-                                    // It's only made when the first file arrives.
-                                    let _ = std::fs::create_dir_all(&folder);
-                                    cx.reveal_path(&folder);
-                                },
-                            )))
-                    }))
-                    .child(group(theme, "About"))
-                    .child(
-                        line(
-                            theme,
-                            version,
-                            Some(format!("This computer shows as {}", self.computer).into()),
-                        )
-                        .track_focus(&about_focus)
-                        .child(
-                            button(theme, "Disconnect")
-                                .bg(theme.pane)
-                                .border_1()
-                                .border_color(theme.line)
-                                .text_color(theme.danger)
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(AskToDisconnect))),
-                        ),
-                    )
-                    .children(self.problem.clone().map(|problem| {
-                        div()
-                            .mt(px(12.))
-                            .text_size(px(12.))
-                            .text_color(theme.muted)
-                            .child(problem)
-                    })),
-            )
+        self.list.keep_in_sight(lines.focused, window);
+        // Each page scrolls by itself.
+        let id = match self.page {
+            Page::Choices => "choices",
+            Page::Permissions => "permissions",
+            Page::Abilities => "abilities",
+        };
+        div().size_full().flex().flex_col().child(header).child(
+            list(id)
+                .track_scroll(&self.list.scroll)
+                .pb(px(16.))
+                .children(lines.all),
+        )
     }
-}
-
-/// Under the switch while macOS doesn't allow it. It goes away by itself once it does.
-fn permission_line(theme: &Theme) -> Div {
-    div()
-        .min_h(px(52.))
-        .py(px(8.))
-        .flex()
-        .items_center()
-        .gap(px(16.))
-        .border_b_1()
-        .border_color(theme.line)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .line_height(px(18.))
-                .text_size(px(12.))
-                .text_color(theme.muted)
-                .child("macOS has to allow this, under Privacy & Security, Accessibility"),
-        )
-        .child(
-            button(theme, "Open settings")
-                .on_click(|_, _, cx| Permission::Accessibility.open_settings(cx)),
-        )
 }
 
 /// The last two parts of where files are saved, like "Downloads/SyncBridge".
@@ -280,41 +349,6 @@ pub fn short(folder: &std::path::Path) -> String {
     parts.reverse();
     let parts: Vec<_> = parts.iter().map(|part| part.to_string_lossy()).collect();
     parts.join("/")
-}
-
-/// The name of a group of choices, above them.
-fn group(theme: &Theme, name: impl Into<SharedString>) -> Div {
-    div()
-        .mt(px(16.))
-        .mb(px(2.))
-        .text_size(px(12.))
-        .text_color(theme.muted)
-        .child(name.into())
-}
-
-/// One row: what it is and maybe a line about it. What it ends in is added as a child.
-fn line(theme: &Theme, title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
-    div()
-        .h(px(52.))
-        .flex()
-        .items_center()
-        .gap(px(16.))
-        .border_b_1()
-        .border_color(theme.line)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .line_height(px(18.))
-                .child(div().truncate().child(title.into()))
-                .children(detail.map(|detail| {
-                    div()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child(detail)
-                })),
-        )
 }
 
 #[cfg(test)]

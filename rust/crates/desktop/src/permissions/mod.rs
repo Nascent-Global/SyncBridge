@@ -3,15 +3,20 @@
 //!
 //! Linux has no such permissions, so there's nothing to ask or to know there.
 
-// The screen that asks for all of them comes next, and it uses all of this.
-#![allow(dead_code)]
+// Elsewhere nothing has to be allowed, so nobody asks.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
 pub mod accessibility;
+mod known;
 #[cfg(target_os = "macos")]
 mod mac;
 
 use gpui::App;
+
+pub use known::{Known, share_menu_works};
+#[cfg(target_os = "macos")]
+pub use mac::is_in_bundle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
@@ -101,17 +106,46 @@ pub struct Seen {
     pub has_network: bool,
     /// The socket said no when it sent the question (`Search::is_blocked`).
     pub is_blocked: bool,
-    /// Another device was heard, or is connected.
+    /// Another device was heard since it last said no, or is connected.
     pub has_heard: bool,
+}
+
+impl Seen {
+    pub fn nothing() -> Self {
+        Self {
+            has_network: true,
+            is_blocked: false,
+            has_heard: false,
+        }
+    }
+
+    /// How the search is doing. A no takes back what was heard before: someone switched it off.
+    pub fn searched(self, has_network: bool, is_blocked: bool, has_found: bool) -> Self {
+        Self {
+            has_network,
+            is_blocked,
+            has_heard: !is_blocked && (self.has_heard || has_found),
+        }
+    }
+
+    /// The phone is connected. Nothing is searched for then, so an old no doesn't count any more.
+    pub fn connected() -> Self {
+        Self {
+            has_heard: true,
+            ..Self::nothing()
+        }
+    }
 }
 
 /// Whether the local network can be used, from what was seen. Silence means nothing: there may be
 /// no phone, and macOS can hold back a new program's questions for a while without an error.
+///
+/// Connect and Permissions both go by this, so they never say two things (`Known::is_blocked`).
 pub fn local_network(seen: Seen) -> State {
-    if seen.has_heard {
-        State::Granted
-    } else if seen.has_network && seen.is_blocked {
+    if seen.has_network && seen.is_blocked {
         State::NotGranted
+    } else if seen.has_heard {
+        State::Granted
     } else {
         State::Unknown
     }
@@ -199,6 +233,27 @@ mod tests {
         assert_eq!(state(true, false, true), State::Granted);
         // Without a network the socket says no as well.
         assert_eq!(state(false, true, false), State::Unknown);
+    }
+
+    #[test]
+    fn a_no_from_the_network_counts_until_something_is_heard() {
+        let searched = |seen: Seen, is_blocked, has_found| {
+            let seen = seen.searched(true, is_blocked, has_found);
+            (seen, local_network(seen))
+        };
+        let (seen, state) = searched(Seen::nothing(), true, false);
+        assert_eq!(state, State::NotGranted);
+        // Someone allowed it, and a phone answers.
+        let (seen, state) = searched(seen, false, true);
+        assert_eq!(state, State::Granted);
+        // It has worked once, which stays true while nobody answers.
+        let (seen, state) = searched(seen, false, false);
+        assert_eq!(state, State::Granted);
+        // Someone switched it off again.
+        let (seen, state) = searched(seen, true, false);
+        assert_eq!(state, State::NotGranted);
+        assert_eq!(searched(seen, false, false).1, State::Unknown);
+        assert_eq!(local_network(Seen::connected()), State::Granted);
     }
 
     #[test]

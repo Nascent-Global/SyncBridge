@@ -25,7 +25,7 @@ pub(super) struct Controlled {
     is_on: bool,
     /// Whether the system lets SyncBridge do it. `None` until it said so.
     is_allowed: Option<bool>,
-    /// It was switched on a moment ago, so the system asks if it has to.
+    /// It was switched on a moment ago, so whoever did that sees what's missing.
     may_ask: bool,
     /// The phone's person would like to use it.
     asked: Option<Asked>,
@@ -46,9 +46,10 @@ struct Asked {
 }
 
 impl Controlled {
-    pub fn load() -> Self {
+    /// Off, until there's a phone that it was switched on for (`FilesScreen::set_phone`).
+    pub fn off() -> Self {
         Self {
-            is_on: Settings::load().let_phone_control,
+            is_on: false,
             is_allowed: None,
             may_ask: false,
             asked: None,
@@ -56,6 +57,17 @@ impl Controlled {
             running: None,
             watching: None,
         }
+    }
+
+    /// As it was when the app last ran. Nobody just asked for it, so nothing opens by itself.
+    pub fn restore(&mut self, is_on: bool) {
+        self.is_on = is_on;
+        self.may_ask = false;
+    }
+
+    fn choose(&mut self, on: bool) {
+        self.is_on = on;
+        self.may_ask = on;
     }
 }
 
@@ -72,11 +84,6 @@ pub enum Question {
 /// hears a plain no.
 fn may_start(is_on: bool, is_allowed: Option<bool>) -> bool {
     is_on && is_allowed == Some(true)
-}
-
-/// Whether Settings says that macOS has to allow it. Not before that's certain.
-fn is_missing(is_on: bool, is_allowed: Option<bool>) -> bool {
-    is_on && is_allowed == Some(false)
 }
 
 /// The question to show, of which there's one at a time. The one that came first stays until it's
@@ -133,13 +140,20 @@ pub fn may_it_control(phone: &str) -> String {
 }
 
 impl FilesScreen {
+    /// What someone chose, which is also what the switch shows. Whether macOS goes along with it is
+    /// said under the switch.
     pub fn lets_phone_control(&self) -> bool {
         self.controlled.is_on
     }
 
-    /// It's switched on, but the system has to allow it first.
-    pub fn lacks_permission(&self) -> bool {
-        is_missing(self.controlled.is_on, self.controlled.is_allowed)
+    /// What the system says about it. `None` while nobody switched it on, or it hasn't answered.
+    pub fn is_control_allowed(&self) -> Option<bool> {
+        self.controlled.is_allowed
+    }
+
+    /// Where the phone moved the pointer, as a share of its screen.
+    pub fn pointer(&self) -> Option<(f32, f32)> {
+        self.controlled.running.as_ref()?.0.pointer()
     }
 
     /// Whether the phone is in control right now.
@@ -188,13 +202,15 @@ impl FilesScreen {
     }
 
     /// The switch in Settings was clicked, or someone answered the phone's question, or stopped the
-    /// remote. It's remembered for the next time the app starts. Off, it ends what's going on, and
+    /// remote. It's remembered for this phone, for the next time the app starts. Off, it ends what's going on, and
     /// the phone can't start again before someone here says yes.
     pub fn let_phone_control(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.controlled.is_on = on;
-        self.controlled.may_ask = on;
+        // It's always about one phone, so without any it can't be on.
+        let phone = self.fingerprint().filter(|_| on);
+        let on = phone.is_some();
+        self.controlled.choose(on);
         let mut settings = Settings::load();
-        settings.let_phone_control = on;
+        settings.let_phone_control = phone;
         // If it can't be saved it still changes for now.
         let _ = settings.save();
         self.watch_permission(cx);
@@ -276,12 +292,8 @@ impl FilesScreen {
                 }
             }
             AfterYes::AskSystem => {
+                // The Remote screen says so, with why and the button that makes macOS ask.
                 if std::mem::take(&mut self.controlled.may_ask) {
-                    // The system's own question, which can take a moment to appear.
-                    #[cfg(target_os = "macos")]
-                    cx.background_executor()
-                        .spawn(async { crate::permissions::accessibility::ask() })
-                        .detach();
                     cx.emit(PermissionMissing);
                 }
             }
@@ -313,7 +325,7 @@ impl FilesScreen {
                     cx.emit(RemoteAsked);
                 }
             }
-            // The switch stays on if someone said yes, and Settings says what's missing.
+            // The yes stays if someone gave it. The switch shows it, and what's missing is under it.
             RemoteEvent::AskOver => self.controlled.asked = None,
             // For the phone.
             _ => {}
@@ -396,12 +408,18 @@ mod tests {
     }
 
     #[test]
-    fn says_what_is_missing_only_when_something_is() {
-        assert!(is_missing(true, Some(false)));
-        // Allowed, switched off, or nobody knows yet.
-        assert!(!is_missing(true, Some(true)));
-        assert!(!is_missing(false, Some(false)));
-        assert!(!is_missing(true, None));
+    fn a_yes_can_be_taken_back_before_macos_allows_it() {
+        for is_allowed in [Some(false), None, Some(true)] {
+            let mut controlled = Controlled::off();
+            controlled.is_allowed = is_allowed;
+            // `is_on` is what's drawn, and each click asks for the opposite of that (`switch_in`).
+            for shows in [true, false, true, false] {
+                controlled.choose(!controlled.is_on);
+                assert_eq!(controlled.is_on, shows, "{is_allowed:?}");
+            }
+            // And it doesn't start by itself once macOS allows it.
+            assert!(!may_start(controlled.is_on, Some(true)));
+        }
     }
 
     #[test]

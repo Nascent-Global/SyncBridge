@@ -10,6 +10,19 @@ use super::{FilesScreen, Whereabouts};
 use crate::theme::{SOFT, TINT, Theme};
 use crate::ui::{artwork, between, control, icon, link, ring, window_drag_area};
 
+/// What both sides say about a phone that's away.
+pub(super) const NOTHING_KEPT: &str = "Nothing is kept for later";
+/// Nothing else in the window says that the Finder can send too.
+const FROM_FINDER: &str = "Or right-click a file in the Finder, then Send to phone";
+
+/// Only the app itself has a place in the Finder's menu, and only on a Mac.
+fn has_finder_entry() -> bool {
+    #[cfg(target_os = "macos")]
+    return crate::permissions::is_in_bundle();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Includes a little empty space around it, which keeps the edges smooth when it turns.
 const PAPER: (f32, f32) = (84., 102.);
 
@@ -44,8 +57,8 @@ impl FilesScreen {
             ("Let go to send".to_owned(), String::new())
         } else if is_away {
             (
-                "Can’t send right now".into(),
                 format!("{} is away", self.phone_name()),
+                NOTHING_KEPT.into(),
             )
         } else if let Some(problem) = &self.send_problem {
             ("That didn’t work".into(), problem.clone())
@@ -63,6 +76,7 @@ impl FilesScreen {
         } else {
             (title, hint)
         };
+        let tells_of_finder = !is_away && !is_dragging && !has_files && has_finder_entry();
         let can_clear = self
             .all(Direction::ToPhone)
             .any(|transfer| transfer.is_over());
@@ -139,7 +153,14 @@ impl FilesScreen {
                                     .when(is_away, |papers| papers.opacity(0.5))
                                     .child(papers(theme, spread, between(1., 0.62, busy))),
                             )
-                            .child(div().text_size(px(20.)).child(title))
+                            .child(
+                                div()
+                                    .max_w_full()
+                                    .px(px(8.))
+                                    .text_size(px(20.))
+                                    .text_center()
+                                    .child(title),
+                            )
                             .when(!hint.is_empty(), |area| {
                                 area.child(
                                     div()
@@ -154,6 +175,17 @@ impl FilesScreen {
                                 area.child(
                                     choose_button(theme)
                                         .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
+                                )
+                            })
+                            .when(tells_of_finder, |area| {
+                                area.child(
+                                    div()
+                                        .mt(px(10.))
+                                        .px(px(14.))
+                                        .line_height(px(19.))
+                                        .text_center()
+                                        .text_color(theme.on_accent.opacity(SOFT))
+                                        .child(FROM_FINDER),
                                 )
                             }),
                     ),

@@ -7,7 +7,7 @@ use gpui::{
 };
 use syncbridge_core::net::{Code, Session, local_address};
 
-use super::{ConnectScreen, list, me};
+use super::{ConnectScreen, NO_NETWORK, list, me};
 use crate::ui::Qr;
 
 pub(super) const QR: f32 = 192.;
@@ -27,6 +27,8 @@ pub(super) struct Drawing {
     qr: Qr,
     /// `Some` while it says that the link was copied.
     pub copied: Option<Task<()>>,
+    /// It can't be used, because there's no network.
+    is_dead: bool,
 }
 
 impl ConnectScreen {
@@ -46,7 +48,14 @@ impl ConnectScreen {
                 code: None,
             });
         } else {
-            self.drawing = None;
+            // There's nothing to scan, and an empty card would say nothing. The code stands there in
+            // grey, and what's in it is that there's no network.
+            self.drawing = Qr::new(NO_NETWORK).map(|qr| Drawing {
+                link: NO_NETWORK.into(),
+                qr,
+                copied: None,
+                is_dead: true,
+            });
         }
         cx.notify();
     }
@@ -63,6 +72,7 @@ impl ConnectScreen {
             link: link.into(),
             qr,
             copied: None,
+            is_dead: false,
         });
         if let Some(showing) = &mut self.showing {
             showing.code = Some(code);
@@ -103,9 +113,10 @@ impl ConnectScreen {
         let drawing = self.drawing.as_ref()?;
         let fade = Animation::new(Duration::from_millis(500)).with_easing(ease_out_quint());
         let qr = drawing.qr.draw(QR);
+        let clear = if drawing.is_dead { 0.25 } else { 1. };
         Some(
-            qr.with_animation(drawing.link.clone(), fade, |qr, progress| {
-                qr.opacity(progress)
+            qr.with_animation(drawing.link.clone(), fade, move |qr, progress| {
+                qr.opacity(progress * clear)
             }),
         )
     }

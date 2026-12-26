@@ -1,4 +1,4 @@
-use gpui::{Div, SharedString, Stateful, prelude::*, px};
+use gpui::{Div, Hsla, SharedString, Stateful, prelude::*, px};
 
 use super::control::{control, painted, ring};
 use super::icon;
@@ -10,16 +10,27 @@ pub fn button(theme: &Theme, label: &'static str) -> Stateful<Div> {
 }
 
 /// For the main action on a screen. Use one per screen.
-pub fn primary_button(theme: &Theme, label: &'static str) -> Stateful<Div> {
+pub fn primary_button(theme: &Theme, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
     let looks = [theme.fill, theme.fill_hover, theme.fill_pressed];
-    base(theme, painted(control(label, label), looks))
+    base(theme, painted(control(label.clone(), label.clone()), looks))
         .text_color(theme.on_accent)
         .child(label)
 }
 
-/// The same button on the frame's colour instead of a pane's.
-pub fn on_frame(button: Stateful<Div>, theme: &Theme) -> Stateful<Div> {
-    button.focus_visible(|button| button.shadow(ring(theme.accent, theme.frame)))
+/// For what can't be taken back: a cross and red words, on the same fill as an ordinary button.
+pub fn danger_button(theme: &Theme, label: &'static str) -> Stateful<Div> {
+    let looks = [theme.control, theme.danger_hover, theme.danger_pressed];
+    base(theme, painted(control(label, label), looks))
+        .gap(px(8.))
+        .text_color(theme.danger)
+        .child(icon("close", theme.danger).size(px(16.)))
+        .child(label)
+}
+
+/// The same button on another colour than a pane's, like the frame's, which its ring needs to know.
+pub fn on(behind: Hsla, theme: &Theme, button: Stateful<Div>) -> Stateful<Div> {
+    button.focus_visible(|button| button.shadow(ring(theme.accent, behind)))
 }
 
 /// A small square button with only an icon from `assets/icons`, for the top of a screen. `name`
@@ -36,7 +47,7 @@ pub fn icon_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(7.))
+        .rounded(px(8.))
         .focus_visible(|button| button.shadow(ring(theme.accent, theme.pane)))
         .child(icon(icon_name, theme.muted).size(px(16.)))
 }
@@ -48,7 +59,7 @@ fn base(theme: &Theme, button: Stateful<Div>) -> Stateful<Div> {
         .flex_none()
         .flex()
         .items_center()
-        .rounded(px(7.))
-        .text_size(px(12.))
+        .rounded(px(8.))
+        .text_size(px(13.))
         .focus_visible(|button| button.shadow(ring(theme.accent, theme.pane)))
 }

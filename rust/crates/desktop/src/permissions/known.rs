@@ -1,0 +1,236 @@
+//! How each permission stands right now, for every screen that shows it. While the big window is
+//! open the system is asked again and again, away from the screen, because it tells nobody when
+//! someone changes something in System Settings.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use gpui::{Context, Task};
+
+use super::{Permission, Seen, State, local_network};
+use crate::alerts;
+use crate::screens::problem::{self, During};
+use crate::settings::Settings;
+use crate::startup;
+
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// Something came from the Share menu. macOS doesn't say whether the extension is switched on, but
+/// then it surely is.
+static SHARE_MENU_WORKS: AtomicBool = AtomicBool::new(false);
+
+pub fn share_menu_works() {
+    SHARE_MENU_WORKS.store(true, Ordering::Relaxed);
+}
+
+pub struct Known {
+    asked: Asked,
+    /// What the search for phones saw, and whether one was heard.
+    seen: Seen,
+    /// SyncBridge opens when the computer starts, as far as its own entry goes.
+    opens_at_start: bool,
+    /// Why that couldn't be changed the last time.
+    problem: Option<String>,
+    /// macOS showed its question about controlling this computer.
+    has_asked_for_control: bool,
+    /// "Show me one" was pressed, about the phone with this name, and macOS hasn't let anything
+    /// through yet.
+    example: Option<String>,
+    looking: Option<Task<()>>,
+}
+
+/// What the system answers. All of it can take a moment.
+#[derive(Clone, Copy, PartialEq)]
+struct Asked {
+    notifications: State,
+    banners: State,
+    accessibility: State,
+    login: State,
+}
+
+impl Asked {
+    fn nothing() -> Self {
+        Self {
+            notifications: State::Unknown,
+            banners: State::Unknown,
+            accessibility: State::Unknown,
+            login: State::Unknown,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn now() -> Self {
+        Self {
+            notifications: Permission::Notifications.state(),
+            banners: Permission::Banners.state(),
+            accessibility: Permission::Accessibility.state(),
+            login: Permission::OpenAtLogin.state(),
+        }
+    }
+
+    /// Nothing has to be allowed elsewhere.
+    #[cfg(not(target_os = "macos"))]
+    fn now() -> Self {
+        Self::nothing()
+    }
+}
+
+/// What becomes of the example that someone asked to see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Example {
+    Waits,
+    Shows,
+    IsOver,
+}
+
+fn example(notifications: State) -> Example {
+    match notifications {
+        State::Granted => Example::Shows,
+        State::Refused | State::NotGranted => Example::IsOver,
+        State::NotAsked | State::Unknown => Example::Waits,
+    }
+}
+
+impl Known {
+    pub fn new() -> Self {
+        Self {
+            asked: Asked::nothing(),
+            seen: Seen::nothing(),
+            opens_at_start: startup::is_on(),
+            problem: None,
+            has_asked_for_control: Settings::load().asked_for_control,
+            example: None,
+            looking: None,
+        }
+    }
+
+    pub fn state(&self, permission: Permission) -> State {
+        match permission {
+            Permission::LocalNetwork => local_network(self.seen),
+            Permission::Notifications => self.asked.notifications,
+            Permission::Banners => self.asked.banners,
+            Permission::Accessibility => self.asked.accessibility,
+            Permission::ShareMenu if SHARE_MENU_WORKS.load(Ordering::Relaxed) => State::Granted,
+            Permission::ShareMenu => State::Unknown,
+            Permission::OpenAtLogin => self.asked.login,
+        }
+    }
+
+    pub fn opens_at_start(&self) -> bool {
+        self.opens_at_start
+    }
+
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    pub fn has_asked_for_control(&self) -> bool {
+        self.has_asked_for_control
+    }
+
+    /// Whether the local network can't be searched, for the Connect screen. Permissions says the
+    /// same, from the same.
+    pub fn is_blocked(&self) -> bool {
+        self.state(Permission::LocalNetwork) == State::NotGranted
+    }
+
+    pub fn seen(&self) -> Seen {
+        self.seen
+    }
+
+    /// Shows what an alert looks like. The first one makes macOS ask, and macOS throws it away,
+    /// because it comes before the answer. So once someone says yes there, it's shown again.
+    pub fn show_example(&mut self, phone: String, cx: &mut Context<Self>) {
+        alerts::show_one(&phone, cx);
+        self.example = Some(phone);
+        self.keep_looking(cx);
+        cx.notify();
+    }
+
+    fn go_on_with_example(&mut self, cx: &mut Context<Self>) {
+        match example(self.asked.notifications) {
+            Example::Waits => {}
+            Example::Shows => {
+                if let Some(phone) = self.example.take() {
+                    alerts::show_one(&phone, cx);
+                }
+            }
+            Example::IsOver => self.example = None,
+        }
+    }
+
+    /// Looks right now, and from then on every other second.
+    pub fn keep_looking(&mut self, cx: &mut Context<Self>) {
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let look = cx.background_executor().spawn(async {
+                    // The entry is a small file.
+                    (Asked::now(), startup::is_on())
+                });
+                let (asked, opens_at_start) = look.await;
+                let told = this.update(cx, |this, cx| {
+                    if (asked, opens_at_start) != (this.asked, this.opens_at_start) {
+                        (this.asked, this.opens_at_start) = (asked, opens_at_start);
+                        cx.notify();
+                    }
+                    this.go_on_with_example(cx);
+                });
+                if told.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(LOOK_EVERY).await;
+            }
+        }));
+    }
+
+    /// Nobody is looking at the window.
+    pub fn stop_looking(&mut self) {
+        self.looking = None;
+        self.example = None;
+    }
+
+    /// What happened on the network.
+    pub fn network(&mut self, seen: Seen, cx: &mut Context<Self>) {
+        if self.seen != seen {
+            self.seen = seen;
+            cx.notify();
+        }
+    }
+
+    /// Makes macOS show its own question about controlling this computer. It does that once.
+    pub fn ask_for_control(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        cx.background_executor()
+            .spawn(async { super::accessibility::ask() })
+            .detach();
+        self.has_asked_for_control = true;
+        let mut settings = Settings::load();
+        settings.asked_for_control = true;
+        // If it can't be saved, it's asked again after the next start.
+        let _ = settings.save();
+        cx.notify();
+    }
+
+    pub fn open_at_start(&mut self, on: bool, cx: &mut Context<Self>) {
+        let problem = startup::set(on).err();
+        self.problem = problem.map(|error| problem::words(error, During::Saving, "Your phone"));
+        // Not what was asked for, but what the system will do.
+        self.opens_at_start = startup::is_on();
+        self.keep_looking(cx);
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_example_comes_once_macos_lets_it() {
+        // macOS's question is still open.
+        assert_eq!(example(State::NotAsked), Example::Waits);
+        assert_eq!(example(State::Granted), Example::Shows);
+        // Nothing comes hours later, after someone changed their mind.
+        assert_eq!(example(State::Refused), Example::IsOver);
+    }
+}

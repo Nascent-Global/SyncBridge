@@ -75,6 +75,9 @@ struct Remote<S> {
     /// Someone at this computer said stop.
     is_refused: AtomicBool,
     has_let_go: AtomicBool,
+    /// Where the pointer is on its screen, for the drawing of it. It has a lock of its own, so that
+    /// drawing never holds up the pointer.
+    place: Mutex<Option<(f32, f32)>>,
 }
 
 impl<S: System> Remote<S> {
@@ -84,6 +87,7 @@ impl<S: System> Remote<S> {
             is_stopped: AtomicBool::new(false),
             is_refused: AtomicBool::new(false),
             has_let_go: AtomicBool::new(false),
+            place: Mutex::new(None),
         }
     }
 
@@ -97,6 +101,9 @@ impl<S: System> Remote<S> {
         }
         let (hand, system) = &mut *locked;
         hand.act(act, Instant::now(), system);
+        if matches!(act, Act::Move(_)) {
+            *self.place.lock().unwrap_or_else(PoisonError::into_inner) = hand.place;
+        }
         true
     }
 
@@ -202,6 +209,8 @@ struct Hand {
     moved: Option<(Point, Instant)>,
     /// The last time a button went down.
     clicked: Option<Click>,
+    /// The same place as a share of its screen, from 0 to 1 each way.
+    place: Option<(f32, f32)>,
     /// Less than a pixel that's left from scrolling.
     rest: Point,
 }
@@ -222,6 +231,7 @@ impl Hand {
             keys: Vec::new(),
             moved: None,
             clicked: None,
+            place: None,
             rest: Point::default(),
         }
     }
@@ -263,9 +273,11 @@ impl Hand {
             x: from.x + by.x,
             y: from.y + by.y,
         };
-        let Some(to) = onto_screen(wanted, &system.screens()) else {
+        let screens = system.screens();
+        let Some(to) = onto_screen(wanted, &screens) else {
             return;
         };
+        self.place = share_of_screen(to, &screens);
         self.moved = Some((to, now));
         system.post(Event::Move {
             to,
@@ -375,6 +387,17 @@ fn onto_screen(wanted: Point, screens: &[Screen]) -> Option<Point> {
     places.min_by(|one, other| far(one).total_cmp(&far(other)))
 }
 
+/// How far across its screen and how far down a place is.
+fn share_of_screen(place: Point, screens: &[Screen]) -> Option<(f32, f32)> {
+    let share = |screen: &Screen| {
+        let x = (place.x - screen.from.x) / screen.width;
+        let y = (place.y - screen.from.y) / screen.height;
+        let is_on = (0. ..1.).contains(&x) && (0. ..1.).contains(&y);
+        is_on.then_some((x as f32, y as f32))
+    };
+    screens.iter().find_map(share)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,6 +476,16 @@ mod tests {
         // Above the other screen, so the nearest place is on one of them.
         assert_eq!(on(2000., 20.), at(2000., 100.));
         assert_eq!(onto_screen(at(5., 5.), &[]), None);
+    }
+
+    #[test]
+    fn the_drawing_knows_where_the_pointer_is() {
+        let share = |x, y| share_of_screen(at(x, y), &[LAPTOP, BIG]);
+        assert_eq!(share(756., 491.), Some((0.5, 0.5)));
+        assert_eq!(share(0., 0.), Some((0., 0.)));
+        // On the other screen it's a share of that one.
+        assert_eq!(share(1512. + 640., 100. + 1080.), Some((0.25, 0.75)));
+        assert_eq!(share(300., 1200.), None);
     }
 
     #[test]

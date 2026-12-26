@@ -4,8 +4,9 @@ use gpui::{Context, Div, SharedString, Window, div, prelude::*, px};
 use syncbridge_core::{Direction, Transfer};
 
 use super::item::{file_art, how_much};
-use super::send::{side_title, trail};
+use super::send::{NOTHING_KEPT, side_title, trail};
 use super::{FilesScreen, Question, Whereabouts, may_it_control};
+use crate::screens::problem::{self, During};
 use crate::theme::Theme;
 use crate::ui::{artwork, between, button, link, primary_button};
 
@@ -170,7 +171,7 @@ impl FilesScreen {
                 Whereabouts::Looking => (format!("Looking for {phone}"), "It connects by itself"),
                 Whereabouts::Away => {
                     let title = format!("{phone} is away");
-                    (title, "It connects by itself when it’s back")
+                    (title, NOTHING_KEPT)
                 }
             }
         };
@@ -182,8 +183,15 @@ impl FilesScreen {
                         std::fs::create_dir_all(&folder)?;
                         Ok(folder)
                     });
-                    if let Ok(folder) = folder {
-                        cx.open_with_system(&folder);
+                    match folder {
+                        Ok(folder) => cx.open_with_system(&folder),
+                        // Files couldn't be saved either.
+                        Err(error) => {
+                            let phone = this.phone_name();
+                            let why = problem::words(error, During::Receiving, &phone);
+                            this.receive_problem = Some(why);
+                            cx.notify();
+                        }
                     }
                 })),
         )

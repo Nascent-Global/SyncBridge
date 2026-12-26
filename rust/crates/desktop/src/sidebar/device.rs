@@ -3,7 +3,7 @@ use gpui::{Context, div, prelude::*, px};
 use crate::app::SyncBridge;
 use crate::screens::{CARD, Whereabouts};
 use crate::theme::Theme;
-use crate::ui::{between, card_to_phone, control, ring};
+use crate::ui::{between, card_to_phone, danger_button, on};
 
 pub(super) const HEIGHT: f32 = 298.;
 
@@ -43,6 +43,7 @@ impl SyncBridge {
                     .max_w(px(212.))
                     .truncate()
                     .text_size(px(15.))
+                    .line_height(px(20.))
                     .text_color(if is_here {
                         theme.text
                     } else {
@@ -58,6 +59,7 @@ impl SyncBridge {
                     .items_center()
                     .gap(px(6.))
                     .text_size(px(12.))
+                    .line_height(px(16.))
                     .text_color(theme.frame_text)
                     .children(
                         self.phone_battery
@@ -72,20 +74,8 @@ impl SyncBridge {
                     })),
             )
             .child(
-                control("disconnect", "Disconnect")
+                on(theme.frame, theme, danger_button(theme, "Disconnect"))
                     .mt(px(8.))
-                    .h(px(24.))
-                    .px(px(11.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .bg(theme.selected)
-                    .text_size(px(12.))
-                    .text_color(theme.frame_text)
-                    .hover(|pill| pill.bg(theme.round_hover))
-                    .active(|pill| pill.bg(theme.selected_pressed))
-                    .focus_visible(|pill| pill.shadow(ring(theme.accent, theme.frame)))
-                    .child("Disconnect")
                     .on_click(cx.listener(|this, _, _, cx| this.ask_to_disconnect(true, cx))),
             )
     }

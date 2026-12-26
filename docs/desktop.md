@@ -34,9 +34,9 @@ All paths are under `rust/crates/desktop/src/`.
 | `small/` | The two small windows. `bubble.rs` hangs under the menu bar icon. `sending.rs` shows files handed in from outside |
 | `screens/` | One screen per feature. See below |
 | `sidebar/` | The column on the left. See below |
-| `ui/` | Shared pieces: buttons, switch, progress line, icon, QR code, the phone and laptop drawings, motion helpers and "Reduce motion", the area a window is dragged by |
+| `ui/` | Shared pieces: what every control has in common (`control.rs`), buttons, switch, getting around with Tab (`keyboard.rs`), progress line, icon, QR code, the phone and laptop drawings, motion helpers and "Reduce motion", the area a window is dragged by |
 | `assets.rs` | Builds the icons and artwork into the program, so nothing ships beside it |
-| `theme.rs` | Colours and sizes. There is one theme, `light()` |
+| `theme.rs` | Every colour, once for a light computer and once for a dark one. See [Light and dark](#light-and-dark) |
 | `pretend.rs` | A phone that lives inside the app, for trying transfers without a real one. Debug builds only |
 
 Beside `src/`:
@@ -57,11 +57,29 @@ Beside `src/`:
 |---|---|---|---|
 | Connect | `screens/connect/` | No phone is paired | Shows the QR code (`code.rs`), lists phones on the network (`nearby.rs`), draws the signal (`radar.rs`), and runs the pairing sessions (`mod.rs`) |
 | Files | `screens/files/` | A phone is paired | Send and Receive share one picture with a slanted edge between them. `mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, `item.rs` draws one file, `presence.rs` knows if the phone is here |
-| Clipboard | `screens/clipboard/` | A phone is paired | One list of cards. `watch.rs` notices new copies. `empty.rs` is the empty screen |
+| Clipboard | `screens/clipboard/` | A phone is paired | One list of cards. `watch.rs` notices new copies. `address.rs` decides which card gets "Open". `empty.rs` is the empty screen |
 | Alerts | `screens/notifications/` | A phone is paired | Lists the notifications that arrived on the phone, newest first. The code still calls it `Notifications` |
 | Settings | `screens/settings/` | A phone is paired | The choices, in groups |
 
 Trackpad and Slides are not in the list. `Screen::FEATURES` holds Files, Clipboard and Alerts, and a comment says the other two come back once they do something.
+
+Changing screens takes 180 ms. The screens move 10 points the way you're going and fade, from wherever they are when someone clicks again halfway (`Stage` in `screens/mod.rs`). Under "Reduce motion" they only fade.
+
+### The Clipboard screen
+
+While nothing is sent, a grey card above the others says why: "(name) is away" or "Sync is off", and what that means. While the phone is away, the button that sends again can't be pressed.
+
+A card from the phone has "Open" when its whole text, without the space around it, is one web address. `web_address` in `address.rs` decides, and the phone goes by the same rule (`WebAddress.kt`):
+
+- only `http` and `https`, at most 2,000 letters, and only the ordinary letters and signs of an address. So no spaces, line breaks, control or direction-changing characters, backslashes, or letters that only look like others;
+- nothing in front of the host, like `https://bank.example@evil.example`;
+- a host of at most 60 letters, as names with dots between or as four numbers written the usual way, and a port that exists.
+
+Nothing is opened before someone presses it. The system's own browser opens it.
+
+### The Alerts screen
+
+On a Mac, a line at the foot says that macOS may hold banners back, with "Open notification settings". It's there while alerts are switched on, because macOS doesn't tell the app.
 
 ### What lives in the Files screen
 
@@ -121,6 +139,29 @@ Most switches belong to another screen, which also keeps them. Settings holds th
 | `header.rs` | Room for the window buttons, and a place to drag the window from |
 | `device.rs` | The phone: its drawing, its name (or "Looking for (name)", or "(name) is away"), its battery, and "Disconnect" |
 | `nav.rs` | The rows: Files, Clipboard and Alerts at the top, Settings at the bottom. The number beside Alerts counts what came since someone last looked |
+
+## Light and dark
+
+The app follows the computer's look by itself, while it runs and without a setting. `theme::of(window)` gives the theme for the window that's being drawn, and whatever is drawn gets it from there. Each window is drawn once more when the look changes (`follow_window` in `ui/keyboard.rs`).
+
+- `accent` is violet in front of something, `fill` is violet behind something. In the dark they differ.
+- The violet half of the Files screen looks the same in both, papers and all.
+- No colour is written anywhere else than in `theme.rs`, except those of the QR code (`ui/qr.rs`). That's dark on white in both, because some phones can't read it the other way around.
+- The tests in `theme.rs` work out the contrast of everything that's drawn in front of something else, in both looks: 4.5:1 for words, 3:1 for icons and the parts of controls. A new pair of colours belongs in that list.
+
+## Controls and the keyboard
+
+Everything that can be pressed is made by `control` in `ui/control.rs`, or `switch_in` in `ui/switch.rs`. That gives it a name for a screen reader, the hand under the pointer, and a place in the order of Tab. Each kind has a look for hovered, pressed and reached with the keyboard. The round button on a Clipboard card also has one for when it can't be pressed.
+
+| Key | What happens |
+|---|---|
+| Tab, Shift+Tab | The next control, or the one before, in the order they're drawn: the sidebar first, then the screen. A list scrolls along |
+| Enter, Space | Presses the one it's at |
+| Cmd+1, Cmd+2, Cmd+3, or Ctrl on Linux | Files, Clipboard, Alerts. Also in the View menu |
+| Cmd+, or Ctrl+, on Linux | Settings. Also in the app's menu |
+| Enter, Escape while "Disconnect (name)?" is there | Disconnects, stays connected. Tab goes between the two |
+
+The ring shows only while the keyboard is used, and only the keyboard moves the focus. No answer to a file or to a pairing number has the focus by itself. Those answers belong to one file or number, so Enter pressed twice doesn't say yes to the next one too.
 
 ## Running in the background
 
@@ -184,13 +225,24 @@ Only macOS says where the icon is, so the bubble is macOS-only in practice.
 
 The bubble follows one file: the question, then how far it is with a line that fills up, then where it was saved or why it failed. A new question goes first, because the phone is waiting. After a file was saved it closes in 4 seconds, but not while the pointer is on it. After a no it closes at once. A failure stays until someone clicks its cross or the phone offers something new.
 
-The window is a GPUI `PopUp`, 300 points wide, with no title bar and a transparent background. It does not take the keyboard focus. On macOS the system's own shadow for the window is turned off, because it would show as a frame around the empty strip beside the bubble's tail.
+A failure gets up to three lines, because it also says what to do.
+
+The window is a GPUI `PopUp`, 320 points wide, with no title bar and a transparent background. It does not take the keyboard focus. On macOS the system's own shadow for the window is turned off, because it would show as a frame around the empty strip beside the bubble's tail.
 
 ### The sending window
 
 Source: `small/sending.rs`.
 
-Files handed in from outside the app are queued with the Files screen and shown in a window 340 points wide: the phone, one line about how it is going, up to four files before it scrolls, and "Stop". It closes 1.5 seconds after everything has arrived.
+Files handed in from outside the app are queued with the Files screen and shown in a window 340 points wide: the phone, one line about how it is going, up to four files before it scrolls, and its buttons. It closes 1.5 seconds after everything has arrived. It opens in front without taking the keyboard from the Finder: GPUI opens it without the focus, and `orderFrontRegardless` puts it in front. macOS itself may still bring SyncBridge forward, as it does for "Open With". On Linux the desktop decides.
+
+| When | Buttons |
+|---|---|
+| Something is on its way | "Stop", which stops everything that hasn't arrived, and "Hide, keep sending" |
+| No phone is paired | "Close" and "Connect a phone", which opens the big window on its code. The files aren't kept |
+| Something failed, and the phone isn't away | "Close" and "Try again", which sends only what failed |
+| Otherwise | "Close" |
+
+Hidden or closed, the files go on. If one of them fails after that, the window comes back with the ones that failed and the ones still on their way. It doesn't when the big window is in front and showing Files, where the failure can be seen, or when the phone was disconnected.
 
 Right after starting, the phone has not connected yet. The Files screen lets the files wait until it knows more (`presence.rs`), and meanwhile the window says "Looking for (name)". If the phone is away, they fail like any other, and the window says "(name) is away" with "Nothing is kept for later" under it, and offers "Close".
 
@@ -287,6 +339,7 @@ The CLI can play the phone too. See [architecture.md](architecture.md#the-cli).
 | "Send to phone", "Open With", dropping on the Dock icon, the Share menu | They come from the app bundle's `Info.plist`, a Service and a share extension |
 | Not reading the clipboard to see if it changed | Uses the pasteboard's change count |
 | Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer |
+| "Open notification settings" on the Alerts screen | Opens SyncBridge's page in System Settings |
 | Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks |
 | "Open settings" when local network access was refused | Opens a macOS settings page |
 | A transparent title bar on the big window | Elsewhere the desktop draws the title bar |
@@ -308,5 +361,4 @@ What the notes say about it: it is still to be tried. They also expect two probl
 
 ## Not built
 
-- Dark mode. The notes list it as later work, and `theme.rs` has only a light theme.
 - Trackpad and Slides screens. Their icons are in `assets/icons/` for the mockup scripts in `design/`, and aren't built into the program. The notes say they need Accessibility permission on macOS.

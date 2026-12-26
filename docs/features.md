@@ -194,6 +194,14 @@ The macOS entries exist only for the bundled app, not for `cargo run`. The Share
 
 **Tried.** The notes record sharing from a cold start on an emulator for the phone. For the desktop they say none of it had been seen on a screen when it was written. A known gap on Linux: "Open With" starts a second SyncBridge if one is already running, and that one cannot reach the phone.
 
+## Look and keyboard on the computer
+
+The desktop app is light or dark like the computer, and changes along with it. There's no setting for that. Every control can be reached with Tab and pressed with Enter or Space, and a ring shows where the keyboard is. Cmd (Ctrl on Linux) with 1, 2 and 3 opens Files, Clipboard and Alerts, and with a comma Settings. A question about a file or a pairing number never has the focus by itself, so typing can't answer it.
+
+A card from the phone whose whole text is one plain web address has "Open", by the same rule as on the phone (`screens/clipboard/address.rs`).
+
+The small sending window can be hidden while the files go on. It comes back if one of them fails, and "Try again" sends only those.
+
 ## Running in the background
 
 **On the computer.** Closing the window keeps SyncBridge running, as long as there is an icon in the menu bar or the system tray to bring it back. The link stays up without a window, and files keep arriving. On a Mac the app is in the Dock while its big window is open, and only in the menu bar once that is closed. Quitting with the keyboard needs two presses within 2 seconds while the window is open. "Open when the Mac starts" (or "the computer") starts SyncBridge at login without a window. More in [desktop.md](desktop.md#running-in-the-background).

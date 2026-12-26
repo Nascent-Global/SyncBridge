@@ -27,8 +27,8 @@ use syncbridge_core::{Direction, Status, Transfer};
 
 use crate::screens::problem::{self, During};
 use crate::settings::Settings;
-use crate::theme;
-use crate::ui::Spring;
+use crate::theme::{self, Theme};
+use crate::ui::{Follows, Spring};
 use presence::Presence;
 use surroundings::Surroundings;
 
@@ -108,6 +108,11 @@ pub struct FilesScreen {
     receive_busy: Spring,
     is_send_hovered: bool,
     is_receive_hovered: bool,
+    /// The two lists of files.
+    sent_list: Follows,
+    received_list: Follows,
+    /// Files older than this one were there when the screen was opened, so they don't slide in.
+    first_new: u64,
 
     #[cfg(debug_assertions)]
     pretend: Option<crate::pretend::Pretend>,
@@ -155,9 +160,17 @@ impl FilesScreen {
             receive_busy: Spring::new(0.),
             is_send_hovered: false,
             is_receive_hovered: false,
+            sent_list: Follows::default(),
+            received_list: Follows::default(),
+            first_new: 0,
             #[cfg(debug_assertions)]
             pretend: None,
         }
+    }
+
+    /// Someone opened this screen. What's on it already moves with the screen, not by itself.
+    pub fn opened(&mut self) {
+        self.first_new = self.next_id;
     }
 
     /// Queues files and folders to send. A folder goes as one thing, with everything in it.
@@ -368,21 +381,22 @@ impl Render for FilesScreen {
         let height = window_size.height / px(1.) - 16.;
         let edge = width * share;
 
-        let send = self.send_side(edge - LEAN - 10., height, is_dragging, window, cx);
-        let receive = self.receive_side(width - edge - LEAN - 10., height, window, cx);
+        let theme = theme::of(window);
+        let send = self.send_side(theme, edge - LEAN - 10., height, is_dragging, window, cx);
+        let receive = self.receive_side(theme, width - edge - LEAN - 10., height, window, cx);
 
         div()
             .relative()
             .size_full()
-            .child(backdrop(edge))
+            .child(backdrop(theme, edge))
             .child(send.absolute().left_0().top_0())
             .child(receive.absolute().right_0().top_0())
     }
 }
 
 /// The violet half and its slanted edge, with a lighter stripe along it.
-fn backdrop(edge: f32) -> impl IntoElement {
-    let accent = theme::light().accent;
+fn backdrop(theme: &Theme, edge: f32) -> impl IntoElement + use<> {
+    let (violet, stripe) = (theme.fill, theme.stripe);
 
     canvas(
         |_, _, _| {},
@@ -395,7 +409,7 @@ fn backdrop(edge: f32) -> impl IntoElement {
                 ..Default::default()
             };
             let left = Bounds::new(area.origin, size(straight, area.size.height));
-            window.paint_quad(fill(left, accent).corner_radii(corners));
+            window.paint_quad(fill(left, violet).corner_radii(corners));
 
             // Leaning like the lines in the logo.
             let mut slant = |bottom: Range<Pixels>, top: Range<Pixels>, color| {
@@ -411,13 +425,9 @@ fn backdrop(edge: f32) -> impl IntoElement {
                 }
             };
             let (bottom, top) = (px(edge - LEAN), px(edge + LEAN));
-            slant(straight..bottom, straight..top, accent);
+            slant(straight..bottom, straight..top, violet);
             let (near, far) = (px(5.), px(11.));
-            slant(
-                bottom + near..bottom + far,
-                top + near..top + far,
-                accent.opacity(0.22),
-            );
+            slant(bottom + near..bottom + far, top + near..top + far, stripe);
         },
     )
     .absolute()

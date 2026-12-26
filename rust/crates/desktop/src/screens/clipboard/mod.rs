@@ -7,6 +7,7 @@
 //! as on the phone. The connection itself belongs to the Files screen, so this one only says what
 //! it wants sent: see `ClipCopied`.
 
+mod address;
 mod empty;
 mod watch;
 
@@ -14,13 +15,16 @@ use std::time::SystemTime;
 
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Context, Entity, EventEmitter, Task, Window, div, prelude::*, px};
+use gpui::{
+    ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Task, Window, div, prelude::*, px,
+};
 use syncbridge_core::{Clip, Direction, format};
 
 use super::{Whereabouts, pane_header};
 use crate::settings::Settings;
-use crate::theme;
-use crate::ui::{icon, icon_button, switch};
+use crate::theme::{self, Theme};
+use crate::ui::{Follows, focus_of, icon_button, round_button, round_word, switch};
+use address::web_address;
 use empty::{Empty, Says};
 use watch::Watch;
 
@@ -59,6 +63,7 @@ pub struct ClipboardScreen {
     watching: Option<Task<()>>,
     _forgetting: Task<()>,
     empty: Entity<Empty>,
+    list: Follows,
 }
 
 struct Unconfirmed {
@@ -87,6 +92,7 @@ impl ClipboardScreen {
             watching: None,
             _forgetting: Self::forget_old_clips(cx),
             empty: cx.new(|_| Empty::new(first_name)),
+            list: Follows::default(),
         }
     }
 
@@ -282,14 +288,20 @@ impl ClipboardScreen {
         cx.notify();
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        pane_header("Clipboard")
+    fn header(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        pane_header(theme, "Clipboard")
             .child(
-                switch("Sync the clipboard", self.syncs)
+                switch(theme, "Sync the clipboard", self.syncs, window, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.sync(!this.syncs, cx))),
             )
             .when(!self.clips.is_empty(), |header| {
-                header.child(icon_button("trash").on_click(cx.listener(|this, _, _, cx| {
+                let clear = icon_button(theme, "trash", "Clear");
+                header.child(clear.on_click(cx.listener(|this, _, _, cx| {
                     this.clips.clear();
                     this.done = None;
                     this.not_sent = None;
@@ -299,9 +311,15 @@ impl ClipboardScreen {
     }
 
     /// One thing that was copied, with the one thing to do with it: copy what the phone sent,
-    /// or send what was copied here once more.
-    fn card(&self, clip: &Clip, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = theme::light();
+    /// or send what was copied here once more. Sending can't be pressed while the phone is away.
+    /// What the phone sent can also be opened if it's a web address.
+    fn card(
+        &self,
+        theme: &Theme,
+        clip: &Clip,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let id = clip.id;
         let text = clip.text.clone();
         let is_from_phone = clip.direction == Direction::FromPhone;
@@ -311,11 +329,23 @@ impl ClipboardScreen {
             "From this computer"
         };
         let when = format::ago(clip.copied_at, SystemTime::now());
-        let picture = match (is_from_phone, self.done == Some(id)) {
-            (_, true) => "check",
-            (true, false) => "copy",
-            (false, false) => "send",
+        let (picture, does) = match (is_from_phone, self.done == Some(id)) {
+            (true, true) => ("check", "Copied"),
+            (false, true) => ("check", "It arrived"),
+            (true, false) => ("copy", "Copy"),
+            (false, false) => ("send", "Send again"),
         };
+        let color = if is_from_phone {
+            theme.from_phone
+        } else {
+            theme.from_here
+        };
+        let can_press = is_from_phone || self.whereabouts != Whereabouts::Away;
+        let address = web_address(&clip.text).filter(|_| is_from_phone);
+        let open = address.map(|address| {
+            round_word(theme, ("open", id), "Open", color)
+                .on_click(move |_, _, cx| cx.open_url(&address))
+        });
         // After pressing its button in vain, that's what there is to know about it.
         let about = match &self.not_sent {
             Some((clip, reason)) if *clip == id => format!("Not sent. {reason}"),
@@ -331,11 +361,8 @@ impl ClipboardScreen {
             .items_center()
             .gap(px(12.))
             .rounded(px(10.))
-            .bg(if is_from_phone {
-                theme.from_phone
-            } else {
-                theme.from_here
-            })
+            .bg(color)
+            .track_focus(focus)
             .child(
                 div()
                     .flex_1()
@@ -355,34 +382,29 @@ impl ClipboardScreen {
                             .child(about),
                     ),
             )
+            .children(open)
             .child(
-                div()
-                    .id(("do", id))
-                    .size(px(32.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(theme.pane.opacity(0.7))
-                    .hover(|button| button.bg(theme.pane))
-                    .child(icon(picture, theme.accent).size(px(16.)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if is_from_phone {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                            // Or it would go straight back to the phone.
-                            if let Some(watch) = &mut this.watch {
-                                watch.wrote(&text);
+                round_button(theme, ("do", id), picture, does, color, can_press).when(
+                    can_press,
+                    |button| {
+                        button.on_click(cx.listener(move |this, _, _, cx| {
+                            if is_from_phone {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                // Or it would go straight back to the phone.
+                                if let Some(watch) = &mut this.watch {
+                                    watch.wrote(&text);
+                                }
+                                this.done = Some(id);
+                                cx.notify();
+                            } else {
+                                // The same way as when it was copied: it moves to the top if it left.
+                                // `reached`, `not_sent` or `missed` says how it went.
+                                this.pressed = Some(text.clone());
+                                cx.emit(ClipCopied(text.clone()));
                             }
-                            this.done = Some(id);
-                            cx.notify();
-                        } else {
-                            // The same way as when it was copied: it moves to the top if it left.
-                            // `reached`, `not_sent` or `missed` says how it went.
-                            this.pressed = Some(text.clone());
-                            cx.emit(ClipCopied(text.clone()));
-                        }
-                    })),
+                        }))
+                    },
+                ),
             )
     }
 }
@@ -398,13 +420,30 @@ fn not_here(phone: &str, whereabouts: Whereabouts) -> String {
     }
 }
 
-/// The line under the list. What matters most right now is on it.
-fn under_the_list(phone: &str, syncs: bool, whereabouts: Whereabouts) -> String {
-    if syncs && whereabouts == Whereabouts::Away {
-        format!("{phone} is away. {}", empty::AWAY)
+/// What the grey card above the others says while nothing is sent: what's going on, and what that
+/// means. There's nothing to press on it, because the phone connects by itself and the switch is
+/// right above it.
+fn nothing_is_sent(phone: &str, syncs: bool, whereabouts: Whereabouts) -> Option<(String, String)> {
+    if !syncs {
+        let means = format!("What you copy stays here. What {phone} sends is only listed.");
+        Some(("Sync is off".into(), means))
+    } else if whereabouts == Whereabouts::Away {
+        Some((format!("{phone} is away"), empty::AWAY.into()))
     } else {
-        "Copied text is forgotten after 3 hours".into()
+        None
     }
+}
+
+fn grey_card(theme: &Theme, (title, means): (String, String)) -> impl IntoElement + use<> {
+    div()
+        .flex_none()
+        .px(px(14.))
+        .py(px(11.))
+        .rounded(px(10.))
+        .bg(theme.grey)
+        .text_color(theme.grey_text)
+        .child(div().text_size(px(14.)).line_height(px(20.)).child(title))
+        .child(div().mt(px(2.)).text_size(px(12.)).child(means))
 }
 
 /// The clip to send again when the phone is back: the newest of all, if it's the one that the
@@ -425,19 +464,34 @@ fn is_fresh(clip: &Clip, now: SystemTime) -> bool {
 }
 
 impl Render for ClipboardScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
-        let screen = div().size_full().flex().flex_col().child(self.header(cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::of(window);
+        let screen = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.header(theme, window, cx));
         if self.clips.is_empty() {
             return screen.child(div().flex_1().min_h_0().child(self.empty.clone()));
         }
 
-        let below = under_the_list(self.phone_name(), self.syncs, self.whereabouts);
-        let cards: Vec<_> = self.clips.iter().map(|clip| self.card(clip, cx)).collect();
+        let note = nothing_is_sent(self.phone_name(), self.syncs, self.whereabouts);
+        let above = usize::from(note.is_some());
+        let mut cards = Vec::new();
+        let mut focused = None;
+        for (index, clip) in self.clips.iter().enumerate() {
+            let focus = focus_of(("card", clip.id), window, cx);
+            if focus.contains_focused(window, cx) {
+                focused = Some(above + index);
+            }
+            cards.push(self.card(theme, clip, &focus, cx));
+        }
+        self.list.keep_in_sight(focused, window);
         screen
             .child(
                 div()
                     .id("clips")
+                    .track_scroll(&self.list.scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -446,6 +500,7 @@ impl Render for ClipboardScreen {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
+                    .children(note.map(|note| grey_card(theme, note)))
                     .children(cards),
             )
             .child(
@@ -456,7 +511,7 @@ impl Render for ClipboardScreen {
                     .pb(px(14.))
                     .text_size(px(12.))
                     .text_color(theme.muted)
-                    .child(below),
+                    .child("Copied text is forgotten after 3 hours"),
             )
     }
 }
@@ -468,18 +523,23 @@ mod tests {
     #[test]
     fn says_so_while_nothing_can_be_sent() {
         use Whereabouts::{Away, Here, Looking};
-        let below = |syncs, whereabouts| under_the_list("Zoë’s phone", syncs, whereabouts);
+        let says = |syncs, whereabouts| {
+            let note = nothing_is_sent("Zoë’s phone", syncs, whereabouts);
+            note.map(|(title, means)| format!("{title}. {means}"))
+        };
         assert_eq!(
-            below(true, Away),
+            says(true, Away).unwrap(),
             "Zoë’s phone is away. What you copy now isn’t sent. Nothing is kept for later."
         );
-        // Without syncing nothing would be sent anyway, and short gaps aren't worth it.
-        for (syncs, whereabouts) in [(false, Away), (true, Here), (true, Looking)] {
+        // Without syncing nothing would be sent anyway, whether the phone is here or not.
+        for whereabouts in [Away, Here, Looking] {
             assert_eq!(
-                below(syncs, whereabouts),
-                "Copied text is forgotten after 3 hours"
+                says(false, whereabouts).unwrap(),
+                "Sync is off. What you copy stays here. What Zoë’s phone sends is only listed."
             );
         }
+        // Short gaps aren't worth it.
+        assert_eq!((says(true, Here), says(true, Looking)), (None, None));
 
         assert_eq!(not_here("Zoë’s phone", Away), "Zoë’s phone is away");
         assert_eq!(

@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{Context, EventEmitter, MouseButton, Task, Window, div, prelude::*, px};
+use gpui::{Context, EventEmitter, Task, Window, div, prelude::*, px};
 use syncbridge_core::net::{
     Device, Error, Event, Found, Identity, Me, Paired, Search, Session, Side,
 };
@@ -17,7 +17,7 @@ use syncbridge_core::{folders, user};
 
 use super::problem::{self, During};
 use crate::theme;
-use crate::ui::window_drag_area;
+use crate::ui::{link, window_drag_area};
 use code::{Drawing, Showing};
 
 /// How often to look for news from the background.
@@ -364,9 +364,14 @@ impl ConnectScreen {
 
     /// Only in debug builds.
     #[cfg(debug_assertions)]
-    fn pretend_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn pretend_button(
+        &self,
+        theme: &theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let button = crate::ui::button(theme, "Debug: connect a pretend phone");
         div().absolute().left(px(14.)).bottom(px(10.)).child(
-            crate::ui::button("Debug: connect a pretend phone")
+            crate::ui::on_frame(button, theme)
                 .on_click(cx.listener(|this, _, _, cx| this.connect_pretend_phone(cx))),
         )
     }
@@ -409,8 +414,8 @@ impl ConnectScreen {
 }
 
 impl Render for ConnectScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::of(window);
         let (title, caption) = self.text();
         let is_copied = self
             .drawing
@@ -420,7 +425,7 @@ impl Render for ConnectScreen {
         let screen = window_drag_area();
         #[cfg(debug_assertions)]
         let screen = screen.when(self.phone.is_none(), |screen| {
-            screen.child(self.pretend_button(cx))
+            screen.child(self.pretend_button(theme, cx))
         });
 
         screen
@@ -429,25 +434,21 @@ impl Render for ConnectScreen {
             .flex_col()
             .items_center()
             .pt(px(CARD_MIDDLE - radar::REACH / 2.))
-            .child(radar::radar(self.is_looking()))
+            .child(radar::radar(theme, self.is_looking()))
             .child(div().mt(px(14.)).text_size(px(20.)).child(title))
             .child(div().h(px(21.)).text_color(theme.frame_text).child(caption))
-            .child(self.below(cx))
+            .child(self.below(theme, cx))
             .when(self.showing.is_some() && self.drawing.is_some(), |screen| {
                 screen.child(
-                    div()
-                        .id("copy-link")
-                        .absolute()
-                        .right(px(18.))
-                        .bottom(px(14.))
-                        .text_size(px(12.))
-                        .text_color(theme.frame_text)
-                        .hover(|link| link.text_color(theme.accent))
-                        .cursor_pointer()
-                        .child(if is_copied { "Copied" } else { "Copy link" })
-                        // Keep a press here from dragging the window.
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))),
+                    link(
+                        "copy-link",
+                        if is_copied { "Copied" } else { "Copy link" },
+                        theme.frame_text,
+                    )
+                    .absolute()
+                    .right(px(9.))
+                    .bottom(px(11.))
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))),
                 )
             })
     }

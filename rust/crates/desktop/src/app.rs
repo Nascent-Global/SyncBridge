@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, KeyDownEvent, PlatformInput, Task, Window, WindowId, div, point,
-    prelude::*, px,
+    ExternalPaths, FocusHandle, Focusable, KeyDownEvent, PlatformInput, Role, Task, Window,
+    WindowId, div, point, prelude::*, px,
 };
 use syncbridge_core::{Phone, user};
 
@@ -11,13 +11,14 @@ use crate::about;
 use crate::screens::{
     AlertArrived, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
     ClipNotSent, ClipReached, ClipboardScreen, ConnectScreen, FilesScreen, NotSaved,
-    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneSeen, Screen, SettingsScreen,
+    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneSeen, Screen, SettingsScreen, Stage,
     Whereabouts, WhereaboutsChanged,
 };
 use crate::sidebar::{Highlight, row_top};
-use crate::theme::{self, EXPANDED};
+use crate::theme::{self, EXPANDED, Theme};
 use crate::ui::{
-    Motion, Spring, between, button, card_to_phone, during, follow_reduce_motion, primary_button,
+    Motion, NextControl, PreviousControl, Spring, between, button, card_to_phone, during,
+    follow_reduce_motion, follow_tab, follow_window, primary_button,
 };
 
 /// The hint after pressing the quit shortcut once.
@@ -31,8 +32,6 @@ const PROBLEM_STAYS: Duration = Duration::from_secs(10);
 
 /// How long the QR code takes to become the phone in the sidebar.
 const CONNECTING: Duration = Duration::from_millis(900);
-/// How long one screen takes to make room for another.
-const SWITCHING: Duration = Duration::from_millis(420);
 const FADE: Duration = Duration::from_millis(220);
 /// How often the phone hears about this computer again.
 const TELL_AGAIN: Duration = Duration::from_secs(60);
@@ -43,9 +42,8 @@ pub struct PhoneStatus;
 /// The whole app: what's open, and how the sidebar looks. It outlives its window.
 pub struct SyncBridge {
     pub screen: Screen,
-    /// The one before, while it moves away.
-    pub previous: Screen,
-    switched: Motion,
+    /// Where the screens are while one takes the place of another.
+    pub stage: Stage,
     /// Where the highlight in the sidebar is, from the top of the window.
     highlight: Spring,
     pub connect: Entity<ConnectScreen>,
@@ -72,10 +70,20 @@ pub struct SyncBridge {
     problem: String,
     problem_shown: Motion,
     problem_fades: Option<Task<()>>,
+    /// The window's own. It has the focus while no control has it.
     focus: FocusHandle,
+    /// The two answers to the question before disconnecting.
+    disconnects: FocusHandle,
+    stays: FocusHandle,
 }
 
 impl EventEmitter<PhoneStatus> for SyncBridge {}
+
+impl Focusable for SyncBridge {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
 
 impl SyncBridge {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -151,8 +159,7 @@ impl SyncBridge {
         .detach();
         let mut this = Self {
             screen: Screen::Files,
-            previous: Screen::Files,
-            switched: Motion::new(true, SWITCHING),
+            stage: Stage::showing(Screen::Files),
             highlight: Spring::new(row_top(Screen::Files, 0.)),
             connect,
             files,
@@ -171,6 +178,8 @@ impl SyncBridge {
             problem_shown: Motion::new(false, FADE),
             problem_fades: None,
             focus: cx.focus_handle(),
+            disconnects: cx.focus_handle(),
+            stays: cx.focus_handle(),
         };
         this.update_phone(cx);
         Self::keep_telling_about_this_computer(cx);
@@ -187,7 +196,7 @@ impl SyncBridge {
         if self.screen == Screen::Settings {
             self.settings.update(cx, |settings, cx| settings.opened(cx));
         }
-        self.focus.focus(window, cx);
+        follow_window(self, window, cx);
         // The choice may have changed while the person was in the system's settings.
         follow_reduce_motion(cx);
         cx.observe_window_activation(window, |_, window, cx| {
@@ -197,7 +206,10 @@ impl SyncBridge {
         })
         .detach();
         self.connect.update(cx, |connect, cx| connect.start(cx));
-        self.files.update(cx, |files, cx| files.expect_phone(cx));
+        self.files.update(cx, |files, cx| {
+            files.opened();
+            files.expect_phone(cx);
+        });
         cx.notify();
     }
 
@@ -240,10 +252,11 @@ impl SyncBridge {
 
     pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
         if screen != self.screen {
-            self.previous = self.screen;
+            self.stage.change(self.screen, screen);
             self.screen = screen;
-            self.switched.jump(false);
-            self.switched.set(true);
+            if screen == Screen::Files {
+                self.files.update(cx, |files, _| files.opened());
+            }
         }
         if screen == Screen::Notifications && self.window.is_some() {
             self.notifications.update(cx, |list, cx| list.seen(cx));
@@ -351,9 +364,36 @@ impl SyncBridge {
         .detach();
     }
 
+    /// Enter then answers yes and Escape no. It's always asked because someone just pressed
+    /// "Disconnect", so that can't happen to someone who was typing.
     pub fn ask_to_disconnect(&mut self, ask: bool, cx: &mut Context<Self>) {
         self.question.set(ask);
+        let focus = if ask { &self.disconnects } else { &self.focus };
+        if let Some(window) = self.window {
+            let focus = focus.clone();
+            // Later, because the window is still busy with the click or the key.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
+            });
+        }
         cx.notify();
+    }
+
+    pub fn is_asking_to_disconnect(&self) -> bool {
+        self.question.is_on()
+    }
+
+    /// While the question is there, Tab only goes between its two answers.
+    fn next_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.question.is_on() {
+            let other = if self.stays.is_focused(window) {
+                &self.disconnects
+            } else {
+                &self.stays
+            };
+            window.focus(other, cx);
+        }
+        self.question.is_on()
     }
 
     fn disconnect(&mut self, cx: &mut Context<Self>) {
@@ -372,22 +412,30 @@ impl SyncBridge {
 
 impl Render for SyncBridge {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
+        let theme = theme::of(window);
         // 0 is the screen to connect a phone, 1 is everything else.
         let connected = self.connected.follow(window, cx);
         let away = self.away.follow(window, cx);
         let question = self.question.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
         let problem = self.problem_shown.follow(window, cx);
-        let switched = self.switched.follow(window, cx);
         let row = row_top(self.screen, window.viewport_size().height / px(1.));
         let highlight = Highlight {
             top: self.highlight.pull(row, window, cx),
             speed: self.highlight.speed(),
         };
 
-        div()
-            .track_focus(&self.focus)
+        follow_tab(div(), &self.focus)
+            .capture_action(cx.listener(|this, _: &NextControl, window, cx| {
+                if this.next_answer(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &PreviousControl, window, cx| {
+                if this.next_answer(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.ask_to_disconnect(false, cx);
@@ -399,21 +447,21 @@ impl Render for SyncBridge {
             .bg(theme.frame)
             .text_color(theme.text)
             .text_size(px(13.))
-            .when(connected > 0., |window| {
-                window.child(self.main(connected, away, switched, highlight, cx))
+            .when(connected > 0., |parent| {
+                parent.child(self.main(connected, away, highlight, window, cx))
             })
             .when(connected < 1., |parent| {
                 parent.children(self.connecting(connected, window, cx))
             })
             .when(question > 0., |window| {
-                window.child(self.disconnect_question(question, cx))
+                window.child(self.disconnect_question(theme, question, cx))
             })
             // One at a time, because they'd be in the same place.
             .when(problem > 0. && quit_hint == 0., |window| {
-                window.child(draw_hint(self.problem.clone(), problem))
+                window.child(draw_hint(theme, self.problem.clone(), problem))
             })
             .when(quit_hint > 0., |window| {
-                window.child(draw_hint(PRESS_AGAIN.into(), quit_hint))
+                window.child(draw_hint(theme, PRESS_AGAIN.into(), quit_hint))
             })
     }
 }
@@ -424,11 +472,11 @@ impl SyncBridge {
         &self,
         connected: f32,
         away: f32,
-        switched: f32,
         highlight: Highlight,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let theme = theme::light();
+        let theme = theme::of(window);
         let sidebar = during(connected, 0.35, 0.9);
         let pane = during(connected, 0.45, 1.);
         // At rest, the drawing itself is in the sidebar.
@@ -444,10 +492,10 @@ impl SyncBridge {
                     .h_full()
                     .left(px(between(-36., 0., sidebar)))
                     .opacity(sidebar)
-                    .child(self.sidebar(phone_is_there, away, highlight, cx)),
+                    .child(self.sidebar(theme, phone_is_there, away, highlight, cx)),
             )
             .child(
-                self.pane(switched)
+                self.pane(theme, window, cx)
                     .relative()
                     .top(px(between(36., 0., pane)))
                     .opacity(pane),
@@ -457,9 +505,7 @@ impl SyncBridge {
                 div()
                     .absolute()
                     .inset_0()
-                    .drag_over::<ExternalPaths>(move |area, _, _, _| {
-                        area.bg(theme.accent.opacity(0.12))
-                    })
+                    .drag_over::<ExternalPaths>(move |area, _, _, _| area.bg(theme.drop_anywhere))
                     .on_drag_move(wake_pointer)
                     .on_drop(cx.listener(|this, paths, _, cx| this.drop_files(paths, cx))),
             )
@@ -467,6 +513,7 @@ impl SyncBridge {
 
     /// The signal, and the card on its way to becoming the phone.
     fn connecting(&self, connected: f32, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
+        let theme = theme::of(window);
         let size = window.viewport_size();
         // In the middle of a big window, at the top of a small one.
         let top = ((size.height / px(1.) - CONTENT) / 2.).max(0.);
@@ -487,12 +534,12 @@ impl SyncBridge {
             .bottom_0()
             .opacity(1. - during(connected, 0., 0.35))
             .child(self.connect.clone());
-        let card = card_to_phone(CARD, connected)
+        let card = card_to_phone(theme, CARD, connected)
             .absolute()
             .left(px(middle.0 - width / 2.))
             .top(px(middle.1 - height / 2.))
             .shadow(vec![BoxShadow {
-                color: theme::light().shade.opacity(0.5 * (1. - connected)),
+                color: theme.shade.opacity(0.5 * (1. - connected)),
                 offset: point(px(0.), px(8.)),
                 blur_radius: px(28.),
                 spread_radius: px(0.),
@@ -514,12 +561,13 @@ impl SyncBridge {
 
     fn disconnect_question(
         &self,
+        theme: &Theme,
         progress: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let theme = theme::light();
         let name = self.last_phone.as_ref().map(|phone| phone.name.clone());
         let name = name.unwrap_or("this phone".into());
+        let title = format!("Disconnect {name}?");
 
         div()
             .absolute()
@@ -532,6 +580,9 @@ impl SyncBridge {
             .occlude()
             .child(
                 div()
+                    .id("question")
+                    .role(Role::AlertDialog)
+                    .aria_label(title.clone())
                     .relative()
                     .top(px(between(14., 0., progress)))
                     .opacity(progress)
@@ -540,11 +591,7 @@ impl SyncBridge {
                     .rounded(px(16.))
                     .bg(theme.pane)
                     .shadow_xl()
-                    .child(
-                        div()
-                            .text_size(px(17.))
-                            .child(format!("Disconnect {name}?")),
-                    )
+                    .child(div().text_size(px(17.)).child(title))
                     .child(div().mt(px(4.)).text_color(theme.muted).child(format!(
                         "{name} keeps this computer until someone disconnects there too. To \
                              connect it again, or another one, you’ll scan a new code."
@@ -555,11 +602,16 @@ impl SyncBridge {
                             .flex()
                             .justify_end()
                             .gap(px(8.))
-                            .child(button("Stay connected").on_click(
-                                cx.listener(|this, _, _, cx| this.ask_to_disconnect(false, cx)),
-                            ))
                             .child(
-                                primary_button("Disconnect")
+                                button(theme, "Stay connected")
+                                    .track_focus(&self.stays)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.ask_to_disconnect(false, cx)
+                                    })),
+                            )
+                            .child(
+                                primary_button(theme, "Disconnect")
+                                    .track_focus(&self.disconnects)
                                     .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
                             ),
                     ),
@@ -568,9 +620,7 @@ impl SyncBridge {
 }
 
 /// A few words that float over the bottom of the window for a moment.
-fn draw_hint(words: String, progress: f32) -> impl IntoElement {
-    let theme = theme::light();
-
+fn draw_hint(theme: &Theme, words: String, progress: f32) -> impl IntoElement + use<> {
     div()
         .absolute()
         .bottom(px(between(16., 28., progress)))

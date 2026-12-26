@@ -11,7 +11,7 @@ The interface comes first. Networking comes after, using QUIC.
 3. **Connect screen**, the first screen (done)
 4. **Clipboard screen**, **Settings** and **Alerts** (done), then **Trackpad and Slides**, which are out of the sidebar until they do something
 5. **Finding, pairing and sending over QUIC**, desktop and Android together
-6. **Menu bar, dark mode, packaging**
+6. **Menu bar, dark mode** (done), **packaging**
 
 ## How to split the code
 
@@ -33,7 +33,7 @@ outside/         files handed in from outside the app
 settings.rs      the choices remembered between runs
 startup.rs       opening when the computer starts
 assets.rs        builds the icons and artwork into the app
-theme.rs         colours and sizes
+theme.rs         every colour, light and dark
 screens/
   mod.rs         the list of screens, the pane and its header
   connect/       the first screen: looking for a phone
@@ -63,7 +63,8 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - **What went wrong** is put into words in one place, `screens/problem.rs`: what happened, then what to do, with the phone's name.
 - `surroundings.rs` notices when the computer changed networks or woke up, and tells the link.
 - **To try it without a phone:** in debug builds, connect the pretend phone (`pretend.rs`). It takes everything you send, and "Debug: send me something" makes it send. The test CLI can play the phone too.
-- Movement that can change its mind halfway uses `Spring` in `ui/motion.rs`.
+- Movement that can change its mind halfway uses `Spring`, `Motion` or `Glide` in `ui/motion.rs`.
+- **Nothing moves at rest.** The arrowheads and the light in the slot stand still. Only the signal on the Connect screen moves, while it looks for a phone.
 - **A folder goes as one thing.** Drop it or pick it like a file. The row shows at once, and how many files are in it and their size together once that's known. What was added after it waits its turn. The phone is asked once.
 
 ## Step 3: one phone at a time (done)
@@ -76,11 +77,23 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - The signal stands still while nothing is being looked for: without a network, when the network can't be searched, and while a number is showing.
 - The question before disconnecting has "Disconnect" and "Stay connected", and says that the phone keeps this computer until someone disconnects there too.
 
+### Round eleven: dark mode, controls and the keyboard
+
+The pictures are `round11.html`, made by `round11.py`. Built from them, with these differences:
+
+- **`theme::of(window)`** is the only way to the colours, so a window can't be drawn in the look of another. `theme.rs` has the names of the picture's table. It also has the layers on the violet half and the papers there, which are the same in both looks.
+- **The violet half is a little calmer than drawn.** White at .12 and .2 behind a file's name left 3.5:1 where the file was filled up. It's .06 and .11 now, and all words on a file are plain white: 4.5:1 or more.
+- The ring is two shadows in one style (`ring` in `ui/control.rs`), because GPUI has no outline. What has no room around it has its ring inside.
+- **Focus never comes by itself**, except to the question before disconnecting, which someone just asked for. "Take it" and "Yes, they match" have to be reached with Tab.
+- The line about banners keeps the app's own words, because they say what to look for.
+- Files slide in when they're added, and not again each time the screen is opened.
+- "Ring my phone" isn't built. It's not decided.
+
 ### Keeping motion smooth
 
 - For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.
 - For going between two states, use `Motion` in `ui/motion.rs`. It can turn around halfway without jumping.
-- **"Reduce motion"** is read from the Mac when the app starts and when a window opens or comes to the front (`follow_reduce_motion` in `ui/motion.rs`). `Motion`, `Spring` and GPUI's own animations then go straight to the end, and an SVG that never stops is drawn as it starts. If it looks wrong like that, draw it without the movement, as the arrowheads do. What follows the pointer has to ask `cx.reduce_motion()` itself. Linux isn't asked yet.
+- **"Reduce motion"** is read from the Mac when the app starts and when a window opens or comes to the front (`follow_reduce_motion` in `ui/motion.rs`). `Motion`, `Spring` and GPUI's own animations then go straight to the end, and an SVG that never stops is drawn as it starts. If it looks wrong like that, draw it without the movement. What follows the pointer has to ask `cx.reduce_motion()` itself. Linux isn't asked yet.
 - Libraries are optimised in debug builds too (see `rust/Cargo.toml`), because slow drawing makes animations stutter.
 
 ## Running in the background (done)
@@ -93,7 +106,7 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 
 ## Settings screen (done)
 
-- `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show alerts on this computer", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Alerts and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
+- `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show alerts on this computer", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Alerts and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `switch_in`, which makes a switch of a row with words of its own.
 - **"Take files without asking"** answers yes to what the phone offers (`transfers.rs`). It belongs to the phone it was switched on for: after disconnecting, or with another phone, it's off again. The bubble still shows the file arriving.
 - **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. While macOS isn't showing the menu bar icon it stays in the Dock, or there'd be no way back.
 - `settings.rs` remembers choices in a text file called `settings` beside the identity, one per line, like `sync-clipboard no`. Lines it doesn't know are skipped, which is also what happens to `show-in-dock` from when that was a switch.
@@ -109,6 +122,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 ### A bubble under the menu bar icon
 - When the phone offers a file, `background::file_offered` decides where to ask. If the big window is in front and showing Files, the question is already there. Otherwise `small/bubble.rs` opens a bubble under the icon, and the big window stays as it is.
 - `Tray::icon_place` (`tray/mac.rs`) says where the icon is. Linux panels don't say, and macOS hides the icon when the menu bar is full. Then the question opens the big window, as it used to.
+- It's 320 wide, so that "Saved in Downloads/SyncBridge" fits beside "Show". What went wrong gets up to three lines.
 - The bubble follows one file: the question, then "2.4 MB of 3.8 MB" with a line that fills up, then "Saved in Downloads/SyncBridge" with "Show". A new question goes first, because the phone is waiting.
 - It closes 4 seconds after a file was saved, but not under the pointer, and at once after "No thanks". What went wrong stays until someone clicks its cross, or something new comes.
 - With "Take files without asking" on there's no question, and the bubble starts with the file arriving. The big window never opens when there's nothing to ask.
@@ -116,7 +130,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 
 ### Sending from the Finder
 - Files reach the app from outside in five ways: "Open With", dropping them on the Dock icon, "Send to phone" in the right-click menu, "SyncBridge" in the Share menu, and as arguments on the command line (a Linux file manager's "Open With"). `outside/mod.rs` turns them all into paths in one channel.
-- `small/sending.rs` queues them with `FilesScreen::add` and shows a window 340 wide: the phone, one line about how it's going, each file, and "Stop". It closes 1.5 seconds after everything has arrived. The big window doesn't open, also when the app is started this way.
+- `small/sending.rs` queues them with `FilesScreen::add` and shows a window 340 wide: the phone, one line about how it's going, each file, and its buttons: "Stop" and "Hide, keep sending", or "Try again" for what failed, or "Connect a phone". It closes 1.5 seconds after everything has arrived. Hidden, it comes back if a file fails, because a failure must not be silent. It's the same window, so there's no second place to look, and it needs no permission as a notification would. It takes no focus from the Finder. The big window doesn't open, also when the app is started this way.
 - **Right after starting, the phone hasn't connected yet.** The files wait in the Files screen until it's here, or has been away for 2 seconds, and the window says "Looking for (name)". Then they go, or fail like any other, and the window says "(name) is away" and "Nothing is kept for later" and offers "Close".
 - "Send to phone" is a macOS Service. `Info.plist` names it (`NSServices` in `bundle-mac.sh`), and `outside/service.rs` registers the object that macOS calls with the files on a pasteboard.
 - `CFBundleDocumentTypes` in `Info.plist` is what lets files be dropped on the Dock icon and puts SyncBridge under "Open With". "Open With" only lists an app for the kinds of file it names, so common kinds are named. A file of a kind macOS doesn't know can still be sent with "Send to phone".
@@ -142,6 +156,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 ## Step 4: Clipboard screen (done)
 
 - `screens/clipboard/mod.rs`: one list of cards, as on the phone. Lighter cards came from the phone and have a copy button; darker ones were copied here and have a button that sends them again. The sync switch and a bin for the whole list are in the top row. `empty.rs`: the interactive empty screen.
+- **"Open"** is on a card from the phone that is one web address and nothing else. `address.rs` decides, with the same rule as the phone's `WebAddress.kt`. Change both together.
 - **Text is synced.** While "Sync the clipboard" is on, what's copied here goes to the phone, and what the phone sends lands on this computer's clipboard. Off, the phone's text is only listed, and its copy button puts it on the clipboard.
 - `watch.rs` notices new copies. On macOS it asks how often the clipboard has changed, which doesn't read it, and only reads when that number moved. Anything a password manager marked as secret is skipped. Linux has no such number, so the text is compared.
 - What this app puts on the clipboard itself isn't sent back.
@@ -151,7 +166,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 - The clipboard is only watched while a phone is paired and the switch is on.
 - The switch is on until someone turns it off, and that's remembered (`sync-clipboard` in the settings file). What a password manager copies is skipped either way.
 - Only text for now. Pictures aren't sent yet, so the empty screen shows text and a link. It also says that the phone sends only while SyncBridge is open on it, and has words of its own while the phone is away and while syncing is off.
-- **While the phone is away**, the line under the list says that copies aren't sent. The button that sends again turns into a check once the phone has the text, and otherwise its card says why not.
+- **While the phone is away or syncing is off**, a grey card above the others says that copies aren't sent, and away, the button that sends again can't be pressed. Otherwise that button turns into a check once the phone has the text, and otherwise its card says why not.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
 
 ## Step 5: networking (the computer's side is done)
@@ -226,7 +241,7 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - The headline is the app and who it's from, like "Messages: Zoë". A newer notification about the same thing replaces the older one.
 - macOS asks once whether SyncBridge may show notifications. Outside an app bundle (`cargo run`) nothing is shown.
 - The screen and its row are called Alerts, as on the phone. `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Alerts" in the sidebar counts what came since someone last looked.
-- With nothing to list, the screen says which switch to turn on, in the phone's own words, and on a Mac that banners may have to be allowed in System Settings.
+- With nothing to list, the screen says which switch to turn on, in the phone's own words. On a Mac, a line at the foot of the screen says that banners may be held back, with a button to the right page of System Settings.
 - Not built: choosing which apps may pass, and taking one away when it's read on the phone.
 
 ## Things that affect the design

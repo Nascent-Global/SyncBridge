@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use gpui::Context;
-use syncbridge_core::{Direction, Transfer};
+use syncbridge_core::{Direction, Status, Transfer};
 
 use super::{FilesScreen, Whereabouts};
 
@@ -15,6 +15,14 @@ impl FilesScreen {
         let first = self.next_id;
         self.add(paths, cx);
         (first..self.next_id).collect()
+    }
+
+    /// Sends a file once more if it failed.
+    pub fn try_again(&mut self, id: u64, cx: &mut Context<Self>) {
+        let has_failed = |file: &Transfer| matches!(file.status, Status::Failed { .. });
+        if self.transfer(id).is_some_and(has_failed) {
+            self.retry(id, cx);
+        }
     }
 
     /// `None` once it was taken off the list.

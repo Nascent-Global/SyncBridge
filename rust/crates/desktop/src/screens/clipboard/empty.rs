@@ -11,7 +11,7 @@ use gpui::{
     canvas, div, prelude::*, px,
 };
 
-use crate::theme;
+use crate::theme::{self, Theme};
 use crate::ui::{artwork, laptop_drawing, phone_drawing};
 
 const STAGE: (f32, f32) = (460., 230.);
@@ -107,7 +107,15 @@ impl Empty {
         }
     }
 
+    /// While nothing is synced the note stays on the computer.
+    fn stays(&self) -> bool {
+        !matches!(self.says, Says::Ready(_))
+    }
+
     fn follow(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.stays() {
+            return;
+        }
         let from_middle = (event.position.x - self.bounds.get().center().x) / px(1.);
         let (laptop, phone) = (ON_LAPTOP.0, ON_PHONE.0);
         let before = self.place();
@@ -121,9 +129,14 @@ impl Empty {
     }
 
     /// Under "Reduce motion" (`is_still`) it stays in the middle, and the devices light up.
-    fn note(&self, is_still: bool) -> impl IntoElement + use<> {
-        let theme = theme::light();
-        let target = if is_still { 0.5 } else { self.target };
+    fn note(&self, theme: &Theme, is_still: bool) -> impl IntoElement + use<> {
+        let target = if self.stays() {
+            0.
+        } else if is_still {
+            0.5
+        } else {
+            self.target
+        };
 
         div()
             .absolute()
@@ -150,8 +163,10 @@ impl Empty {
             )
     }
 
-    fn stage(&self, is_still: bool) -> impl IntoElement {
-        let place = self.place();
+    fn stage(&self, theme: &Theme, is_still: bool) -> impl IntoElement + use<> {
+        // They light up when the note comes near, and it doesn't while nothing is synced.
+        let place = (!self.stays()).then_some(self.place());
+        let is_away = matches!(self.says, Says::Away(_));
 
         div()
             .relative()
@@ -159,24 +174,25 @@ impl Empty {
             .w(px(STAGE.0))
             .h(px(STAGE.1))
             .child(
-                laptop_drawing(LAPTOP, place == Place::Laptop)
+                laptop_drawing(theme, LAPTOP, place == Some(Place::Laptop))
                     .absolute()
                     .left(px((STAGE.0 - LAPTOP) / 2. + ON_LAPTOP.0))
                     .top(px(58.)),
             )
             .child(
-                phone_drawing(PHONE, place == Place::Phone)
+                phone_drawing(theme, PHONE, place == Some(Place::Phone))
+                    .when(is_away, |phone| phone.opacity(0.4))
                     .absolute()
                     .left(px((STAGE.0 - PHONE) / 2. + ON_PHONE.0))
                     .top(px((STAGE.1 - PHONE * 2.08) / 2.)),
             )
-            .child(self.note(is_still))
+            .child(self.note(theme, is_still))
     }
 }
 
 impl Render for Empty {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::of(window);
         let (title, caption) = self.words();
         let bounds = self.bounds.clone();
 
@@ -193,7 +209,7 @@ impl Render for Empty {
                     .absolute()
                     .size_full(),
             )
-            .child(self.stage(cx.reduce_motion()))
+            .child(self.stage(theme, cx.reduce_motion()))
             .child(div().mt(px(20.)).text_size(px(20.)).child(title))
             .child(div().mt(px(4.)).text_color(theme.muted).child(caption))
     }

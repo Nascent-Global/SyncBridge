@@ -7,14 +7,15 @@
 //! choice: the icon is there while the window is open.
 
 use gpui::{
-    Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    Context, Div, Entity, EventEmitter, FocusHandle, SharedString, Window, div, prelude::*, px,
 };
 use syncbridge_core::{folders, user};
 
 use super::problem::{self, During};
 use super::{ClipboardScreen, FilesScreen, NotificationsScreen, notifications, pane_header};
-use crate::ui::{button, toggle};
-use crate::{startup, theme};
+use crate::startup;
+use crate::theme::{self, Theme};
+use crate::ui::{Follows, button, focus_of, switch_in};
 
 /// Someone wants to disconnect the phone. The app asks whether they're sure.
 pub struct AskToDisconnect;
@@ -29,6 +30,7 @@ pub struct SettingsScreen {
     at_start: bool,
     /// Why the last choice couldn't be kept, if it couldn't.
     problem: Option<String>,
+    list: Follows,
 }
 
 impl EventEmitter<AskToDisconnect> for SettingsScreen {}
@@ -51,6 +53,7 @@ impl SettingsScreen {
             computer: user::computer_name(),
             at_start: startup::is_on(),
             problem: None,
+            list: Follows::default(),
         }
     }
 
@@ -71,8 +74,8 @@ impl SettingsScreen {
 }
 
 impl Render for SettingsScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::of(window);
         let at_start = self.at_start;
         let at_start_title = if cfg!(target_os = "macos") {
             "Open when the Mac starts"
@@ -86,37 +89,69 @@ impl Render for SettingsScreen {
         let folder = folders::received().ok();
         let version = concat!("SyncBridge ", env!("CARGO_PKG_VERSION"));
 
+        // Each row knows whether the keyboard is in it. Where it is in the list counts the names
+        // of the groups too.
+        const SAVED: usize = 7;
+        let mut focused = None;
+        let mut row_focus = |id: &'static str, place: usize| {
+            let focus = focus_of(id, window, cx);
+            if focus.contains_focused(window, cx) {
+                focused = Some(place);
+            }
+            focus
+        };
+        let at_start_focus = row_focus("row: at start", 1);
+        let sync_focus = row_focus("row: sync", 3);
+        let shows_focus = row_focus("row: alerts", 4);
+        let takes_focus = row_focus("row: take", 5);
+        let saved_focus = row_focus("row: saved", SAVED);
+        let about_focus = row_focus("row: about", SAVED + 1 + usize::from(folder.is_some()));
+        self.list.keep_in_sight(focused, window);
+        let choice = |title, detail: SharedString, on, focus: &FocusHandle| {
+            switch_in(
+                theme,
+                line(theme, title, Some(detail)),
+                title,
+                on,
+                focus,
+                window,
+            )
+        };
+
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(pane_header("Settings"))
+            .child(pane_header(theme, "Settings"))
             .child(
                 div()
                     .id("choices")
+                    .track_scroll(&self.list.scroll)
                     .flex_1()
                     .min_h_0()
                     .max_w(px(600.))
                     .px(px(24.))
                     .pb(px(16.))
                     .overflow_y_scroll()
-                    .child(group("This computer"))
+                    .child(group(theme, "This computer"))
                     .child(
                         choice(
                             at_start_title,
-                            "So your phone finds it without you",
+                            "So your phone finds it without you".into(),
                             at_start,
+                            &at_start_focus,
                         )
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.open_at_start(!at_start, cx)),
                         ),
                     )
-                    .child(group(format!("With {phone}")))
+                    .child(group(theme, format!("With {phone}")))
                     .child(
                         choice(
                             "Sync the clipboard",
-                            "What you copy here goes to the phone, and back",
+                            "What you copy here goes to the phone, and back".into(),
                             syncs,
+                            &sync_focus,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.clipboard
@@ -126,8 +161,9 @@ impl Render for SettingsScreen {
                     .child(
                         choice(
                             notifications::SWITCH,
-                            "The phone’s notifications, as if they were this computer’s",
+                            "The phone’s notifications, as if they were this computer’s".into(),
                             shows,
+                            &shows_focus,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.notifications
@@ -137,36 +173,41 @@ impl Render for SettingsScreen {
                     .child(
                         choice(
                             "Take files without asking",
-                            format!("Only from {phone}"),
+                            format!("Only from {phone}").into(),
                             takes,
+                            &takes_focus,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.files
                                 .update(cx, |files, cx| files.take_without_asking(!takes, cx));
                         })),
                     )
-                    .child(group("Files"))
+                    .child(group(theme, "Files"))
                     .children(folder.map(|folder| {
-                        line(format!("Saved in {}", short(&folder)), None).child(
-                            button("Show").on_click(cx.listener(move |_, _, _, cx| {
-                                // It's only made when the first file arrives.
-                                let _ = std::fs::create_dir_all(&folder);
-                                cx.reveal_path(&folder);
-                            })),
-                        )
+                        line(theme, format!("Saved in {}", short(&folder)), None)
+                            .track_focus(&saved_focus)
+                            .child(button(theme, "Show").on_click(cx.listener(
+                                move |_, _, _, cx| {
+                                    // It's only made when the first file arrives.
+                                    let _ = std::fs::create_dir_all(&folder);
+                                    cx.reveal_path(&folder);
+                                },
+                            )))
                     }))
-                    .child(group("About"))
+                    .child(group(theme, "About"))
                     .child(
                         line(
+                            theme,
                             version,
                             Some(format!("This computer shows as {}", self.computer).into()),
                         )
+                        .track_focus(&about_focus)
                         .child(
-                            button("Disconnect")
+                            button(theme, "Disconnect")
                                 .bg(theme.pane)
                                 .border_1()
                                 .border_color(theme.line)
-                                .text_color(rgb(0xB3261E))
+                                .text_color(theme.danger)
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(AskToDisconnect))),
                         ),
                     )
@@ -190,19 +231,17 @@ pub fn short(folder: &std::path::Path) -> String {
 }
 
 /// The name of a group of choices, above them.
-fn group(name: impl Into<SharedString>) -> Div {
+fn group(theme: &Theme, name: impl Into<SharedString>) -> Div {
     div()
         .mt(px(16.))
         .mb(px(2.))
         .text_size(px(12.))
-        .text_color(theme::light().muted)
+        .text_color(theme.muted)
         .child(name.into())
 }
 
 /// One row: what it is and maybe a line about it. What it ends in is added as a child.
-fn line(title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
-    let theme = theme::light();
-
+fn line(theme: &Theme, title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
     div()
         .h(px(52.))
         .flex()
@@ -224,14 +263,6 @@ fn line(title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
                         .child(detail)
                 })),
         )
-}
-
-/// A row that ends in a switch. Clicking anywhere on it works.
-fn choice(title: &'static str, detail: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-    line(title, Some(detail.into()))
-        .id(title)
-        .cursor_pointer()
-        .child(toggle(on))
 }
 
 #[cfg(test)]

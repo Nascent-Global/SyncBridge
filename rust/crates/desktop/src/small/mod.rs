@@ -7,11 +7,11 @@
 mod bubble;
 mod sending;
 
-use gpui::{AnyWindowHandle, App, Div, Stateful, div, prelude::*, px};
+use gpui::{AnyWindowHandle, App, Div, Hsla, Stateful, div, prelude::*, px};
 use syncbridge_core::{Status, Transfer, format};
 
 use crate::screens::file_art;
-use crate::theme;
+use crate::theme::Theme;
 use crate::ui::{artwork, progress_line};
 
 pub use bubble::Bubble;
@@ -23,9 +23,7 @@ const ROW_WITH_LINE: f32 = 46.;
 
 /// One file: its drawing, its name and a line about it. With `progress`, from 0 to 1, a thin
 /// line under that fills up. Whatever is added to it goes at its right end.
-fn file_row(file: &Transfer, detail: String, progress: Option<f32>) -> Div {
-    let theme = theme::light();
-
+fn file_row(theme: &Theme, file: &Transfer, detail: Div, progress: Option<f32>) -> Div {
     div()
         .flex_none()
         .flex()
@@ -39,14 +37,20 @@ fn file_row(file: &Transfer, detail: String, progress: Option<f32>) -> Div {
                 .line_height(px(18.))
                 .child(div().truncate().text_size(px(14.)).child(file.name.clone()))
                 .child(
-                    div()
-                        .truncate()
+                    detail
                         .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child(detail),
+                        .text_color(detail_color(theme, file)),
                 )
-                .children(progress.map(|progress| progress_line(progress).mt(px(6.)))),
+                .children(progress.map(|progress| progress_line(theme, progress).mt(px(6.)))),
         )
+}
+
+/// Why a file failed is in red, as on the phone.
+fn detail_color(theme: &Theme, file: &Transfer) -> Hsla {
+    match file.status {
+        Status::Failed { .. } => theme.danger,
+        _ => theme.muted,
+    }
 }
 
 /// How far a file has come, like "2.4 MB of 3.8 MB". `None` unless it's moving.
@@ -72,4 +76,33 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         let _ = window.update(cx, |_, window, _| window.remove_window());
     });
+}
+
+/// Does something with the system's own window for a small one, which is this wide. No other window
+/// of the app is.
+#[cfg(target_os = "macos")]
+fn with_native_window(width: f32, act: impl Fn(&objc2::runtime::AnyObject)) {
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSRect;
+
+    // SAFETY: `sharedApplication`, `windows` and `count` take nothing. `objectAtIndex:` gets an
+    // index below `count`. `frame` returns a rectangle. What isn't there is skipped.
+    unsafe {
+        let app: *mut AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = objc2::msg_send![app, windows];
+        if windows.is_null() {
+            return;
+        }
+        let count: usize = objc2::msg_send![windows, count];
+        for index in 0..count {
+            let window: *mut AnyObject = objc2::msg_send![windows, objectAtIndex: index];
+            let Some(window) = window.as_ref() else {
+                continue;
+            };
+            let frame: NSRect = objc2::msg_send![window, frame];
+            if (frame.size.width - f64::from(width)).abs() < 0.5 {
+                act(window);
+            }
+        }
+    }
 }

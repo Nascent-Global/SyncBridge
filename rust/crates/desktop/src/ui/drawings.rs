@@ -2,12 +2,11 @@
 
 use gpui::{Div, Hsla, div, prelude::*, px};
 
-use super::between;
-use crate::theme;
+use super::{between, qr};
+use crate::theme::Theme;
 
-pub fn phone_drawing(width: f32, active: bool) -> Div {
-    let theme = theme::light();
-    let (edge, screen) = colors(active);
+pub fn phone_drawing(theme: &Theme, width: f32, active: bool) -> Div {
+    let (edge, screen) = colors(theme, active);
     let height = width * 2.08;
 
     div()
@@ -32,10 +31,10 @@ pub fn phone_drawing(width: f32, active: bool) -> Div {
 }
 
 /// The connected phone at 1, a plain white square of `card` wide at 0, and in between something on
-/// its way from one to the other.
-pub fn card_to_phone(card: f32, progress: f32) -> Div {
-    let theme = theme::light();
+/// its way from one to the other. The square is white in the dark too, because the QR code is on it.
+pub fn card_to_phone(theme: &Theme, card: f32, progress: f32) -> Div {
     let move_from = |from, to| px(between(from, to, progress));
+    let body = qr::behind().blend(theme.pane.opacity(progress));
 
     div()
         .w(move_from(card, 98.))
@@ -44,7 +43,7 @@ pub fn card_to_phone(card: f32, progress: f32) -> Div {
         .rounded(move_from(26., 19.))
         .border_2()
         .border_color(theme.frame_text.opacity(progress))
-        .bg(theme.pane)
+        .bg(body)
         .child(
             div()
                 .size_full()
@@ -54,13 +53,12 @@ pub fn card_to_phone(card: f32, progress: f32) -> Div {
                 .rounded(move_from(20., 13.))
                 .bg(theme.device.opacity(progress))
                 // The camera.
-                .child(div().size(px(6.)).rounded_full().bg(theme.pane)),
+                .child(div().size(px(6.)).rounded_full().bg(body)),
         )
 }
 
-pub fn laptop_drawing(width: f32, active: bool) -> Div {
-    let theme = theme::light();
-    let (edge, screen) = colors(active);
+pub fn laptop_drawing(theme: &Theme, width: f32, active: bool) -> Div {
+    let (edge, screen) = colors(theme, active);
     let lid = width * 0.82;
 
     div()
@@ -82,8 +80,7 @@ pub fn laptop_drawing(width: f32, active: bool) -> Div {
         .child(div().w(px(width)).h(px(9.)).rounded_b(px(9.)).bg(edge))
 }
 
-fn colors(active: bool) -> (Hsla, Hsla) {
-    let theme = theme::light();
+fn colors(theme: &Theme, active: bool) -> (Hsla, Hsla) {
     if active {
         (theme.accent, theme.accent.opacity(0.25))
     } else {

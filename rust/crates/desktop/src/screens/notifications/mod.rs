@@ -11,12 +11,15 @@ use syncbridge_core::format;
 use syncbridge_core::net::Alert;
 
 use super::{Screen, pane_header};
+use crate::alerts;
 use crate::settings::Settings;
-use crate::ui::{icon, icon_button, switch};
-use crate::{alerts, theme};
+use crate::theme::{self, Theme};
+use crate::ui::{button, icon, icon_button, switch};
 
 /// What the switch is called, here and in Settings.
 pub const SWITCH: &str = "Show alerts on this computer";
+/// The page about SyncBridge in System Settings.
+const BANNER_SETTINGS: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.nascent.syncbridge";
 /// Older ones drop off the end.
 const MOST: usize = 100;
 
@@ -109,15 +112,21 @@ impl NotificationsScreen {
         }
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let shows = self.shows;
-        pane_header(Screen::Notifications.title())
+        pane_header(theme, Screen::Notifications.title())
             .child(
-                switch(SWITCH, shows)
+                switch(theme, SWITCH, shows, window, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.show(!shows, cx))),
             )
             .when(!self.arrived.is_empty(), |header| {
-                header.child(icon_button("trash").on_click(cx.listener(|this, _, _, cx| {
+                let clear = icon_button(theme, "trash", "Clear");
+                header.child(clear.on_click(cx.listener(|this, _, _, cx| {
                     this.arrived.clear();
                     this.unseen = 0;
                     cx.notify();
@@ -126,8 +135,7 @@ impl NotificationsScreen {
     }
 
     /// With nothing to list, it says how to get something here.
-    fn empty(&self) -> impl IntoElement + use<> {
-        let theme = theme::light();
+    fn empty(&self, theme: &Theme) -> impl IntoElement + use<> {
         let title = match &self.first_name {
             Some(name) => format!("Nothing from your phone yet, {name}"),
             None => "Nothing from your phone yet".into(),
@@ -163,20 +171,41 @@ impl NotificationsScreen {
 fn how_to_switch_on(phone: &str) -> String {
     let is_mac = cfg!(target_os = "macos");
     let computer = if is_mac { "your Mac" } else { "your computer" };
-    let banners = if is_mac {
-        " No banners? macOS may hold them back until they’re allowed in System Settings, \
-         Notifications, SyncBridge."
-    } else {
-        ""
-    };
     format!(
         "On {phone}, open SyncBridge and go to Alerts. Switch on “Show this phone’s alerts on \
-         {computer}”, and say yes when Android asks.{banners}"
+         {computer}”, and say yes when Android asks."
     )
 }
 
-fn row(arrived: &Arrived) -> impl IntoElement + use<> {
-    let theme = theme::light();
+/// On a Mac, notifications can be switched off for SyncBridge without anyone knowing it. Nobody
+/// tells the app, so this is always there, with the way to the switch.
+fn about_banners(theme: &Theme) -> impl IntoElement + use<> {
+    div()
+        .flex_none()
+        .pl(px(20.))
+        .pr(px(16.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .border_t_1()
+        .border_color(theme.line)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.))
+                .line_height(px(18.))
+                .text_color(theme.muted)
+                .child("No banners? macOS may hold them back until they’re allowed."),
+        )
+        .child(
+            button(theme, "Open notification settings")
+                .on_click(|_, _, cx| cx.open_url(BANNER_SETTINGS)),
+        )
+}
+
+fn row(theme: &Theme, arrived: &Arrived) -> impl IntoElement + use<> {
     let (headline, text) = alerts::words(&arrived.alert);
     let letter: String = arrived.alert.app.chars().take(1).collect();
     let when = format::ago(arrived.at, SystemTime::now());
@@ -226,11 +255,18 @@ fn row(arrived: &Arrived) -> impl IntoElement + use<> {
 }
 
 impl Render for NotificationsScreen {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
-        let screen = div().size_full().flex().flex_col().child(self.header(cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme::of(window);
+        let screen = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.header(theme, window, cx));
+        // With the switch off there are none to hold back.
+        let has_banners = cfg!(target_os = "macos") && self.shows;
+        let banners = has_banners.then(|| about_banners(theme));
         if self.arrived.is_empty() {
-            return screen.child(self.empty());
+            return screen.child(self.empty(theme)).children(banners);
         }
 
         screen
@@ -243,14 +279,14 @@ impl Render for NotificationsScreen {
                     .p(px(6.))
                     .flex()
                     .flex_col()
-                    .children(self.arrived.iter().map(row)),
+                    .children(self.arrived.iter().map(|arrived| row(theme, arrived))),
             )
             .child(
                 div()
                     .flex_none()
                     .px(px(20.))
                     .pt(px(6.))
-                    .pb(px(14.))
+                    .pb(px(12.))
                     .text_size(px(12.))
                     .text_color(theme.muted)
                     .child(
@@ -258,5 +294,6 @@ impl Render for NotificationsScreen {
                          quit.",
                     ),
             )
+            .children(banners)
     }
 }

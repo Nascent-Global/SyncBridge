@@ -2,13 +2,17 @@ use gpui::{Context, Div, Hsla, Stateful, div, prelude::*, px};
 
 use crate::app::SyncBridge;
 use crate::screens::Screen;
-use crate::theme;
-use crate::ui::icon;
+use crate::theme::Theme;
+use crate::ui::{control, icon, ring_inside};
 
 impl SyncBridge {
     /// Opens a screen.
-    pub(super) fn nav_row(&self, screen: Screen, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = theme::light();
+    pub(super) fn nav_row(
+        &self,
+        theme: &Theme,
+        screen: Screen,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let selected = self.screen == screen;
         let color = if selected {
             theme.accent
@@ -31,15 +35,20 @@ impl SyncBridge {
                         .child(unseen.to_string()),
                 )
             })
-            // The highlight behind the selected one is drawn by the sidebar.
-            .when(!selected, |row| row.hover(|row| row.bg(theme.hover)))
+            .aria_selected(selected)
+            .focus_visible(|row| row.shadow(ring_inside(theme.accent)))
+            // The highlight behind the selected one is drawn by the sidebar. It's where you
+            // already are, so it doesn't answer to the pointer.
+            .when(!selected, |row| {
+                row.hover(|row| row.bg(theme.hover))
+                    .active(|row| row.bg(theme.selected_pressed))
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.open(screen, cx)))
     }
 }
 
 fn row(icon_name: &str, label: &'static str, color: Hsla) -> Stateful<Div> {
-    div()
-        .id(label)
+    control(label, label)
         .h(px(super::ROW))
         .flex_none()
         .flex()

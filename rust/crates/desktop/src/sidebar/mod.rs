@@ -8,7 +8,7 @@ use gpui::{Context, div, prelude::*, px};
 
 use crate::app::SyncBridge;
 use crate::screens::Screen;
-use crate::theme::{self, EXPANDED};
+use crate::theme::{EXPANDED, Theme};
 
 const ROW: f32 = 40.;
 const ABOVE_ROWS: f32 = 10.;
@@ -31,11 +31,12 @@ pub fn row_top(screen: Screen, window_height: f32) -> f32 {
 impl SyncBridge {
     pub fn sidebar(
         &self,
+        theme: &Theme,
         phone_is_there: bool,
         away: f32,
         highlight: Highlight,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         // Stretches a little while it moves, like a drop.
         let stretch = (highlight.speed.abs() * 0.022).min(18.);
         let highlight = div()
@@ -45,7 +46,7 @@ impl SyncBridge {
             .top(px(highlight.top - stretch / 2.))
             .h(px(ROW + stretch))
             .rounded(px(9.))
-            .bg(theme::light().selected);
+            .bg(theme.selected);
 
         div()
             .relative()
@@ -58,7 +59,7 @@ impl SyncBridge {
             .flex_col()
             .child(highlight)
             .child(header::header())
-            .child(self.device(phone_is_there, away, cx))
+            .child(self.device(theme, phone_is_there, away, cx))
             // Takes the leftover height, and scrolls when the window is short.
             .child(
                 div()
@@ -68,13 +69,13 @@ impl SyncBridge {
                     .overflow_y_scroll()
                     .mt(px(ABOVE_ROWS))
                     .px(px(8.))
-                    .children(Screen::FEATURES.map(|screen| self.nav_row(screen, cx))),
+                    .children(Screen::FEATURES.map(|screen| self.nav_row(theme, screen, cx))),
             )
             .child(
                 div()
                     .flex_none()
                     .px(px(8.))
-                    .child(self.nav_row(Screen::Settings, cx)),
+                    .child(self.nav_row(theme, Screen::Settings, cx)),
             )
     }
 }

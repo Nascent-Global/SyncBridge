@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, Bounds, Context, Div, Entity, Stateful, Subscription, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, div, point,
-    prelude::*, px, size, svg,
+    AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, SharedString,
+    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind,
+    WindowOptions, div, point, prelude::*, px, size, svg,
 };
 use syncbridge_core::{Status, Transfer};
 
@@ -14,10 +14,19 @@ use super::{ROW, ROW_WITH_LINE, file_row, how_far, wide};
 use crate::app::PRESS_AGAIN;
 use crate::screens::{FilesScreen, how_much, short};
 use crate::tray::IconPlace;
-use crate::ui::{button, follow_reduce_motion, icon, primary_button};
+use crate::ui::{
+    button, follow_reduce_motion, follow_tab, follow_window, primary_button, row_button,
+};
 use crate::{background, theme};
 
-const WIDTH: f32 = 300.;
+const WIDTH: f32 = 320.;
+/// Room for the drawing beside the words, and for the cross or "Show" after them.
+const BESIDE: f32 = 30. + BETWEEN;
+const BETWEEN: f32 = 10.;
+const CROSS: f32 = 26.;
+/// The lines about a file, and how many of them there are at most when it failed.
+const LINE: f32 = 18.;
+const MOST_LINES: usize = 3;
 /// The point at the top, which shows what the bubble belongs to.
 const TAIL: (f32, f32) = (18., 8.);
 const ROUND: f32 = 18.;
@@ -44,6 +53,9 @@ pub struct Bubble {
     asks_to_quit: bool,
     /// Waiting to close. It gives up when there's something new to say.
     closing: Option<Task<()>>,
+    /// The window's own. No answer has the focus by itself, so no key says yes to a question that
+    /// just showed up.
+    focus: FocusHandle,
     _watching: Subscription,
 }
 
@@ -73,13 +85,15 @@ impl Says {
         self == Says::Saved && !is_hovered
     }
 
-    /// How tall the bubble is, without its tail.
-    fn height(self) -> f32 {
+    /// How tall the bubble is, without its tail. Why something failed says what to do too, so that
+    /// may take a few `lines`.
+    fn height(self, lines: usize) -> f32 {
         let inside = match self {
             // The two buttons are under the file.
             Says::Asking => ROW + 12. + 32.,
             Says::Arriving => ROW_WITH_LINE,
-            Says::Saved | Says::Failed => ROW,
+            Says::Saved => ROW,
+            Says::Failed => ROW + LINE * (lines.clamp(1, MOST_LINES) - 1) as f32,
         };
         // And the line around it.
         inside + PADDING * 2. + 2.
@@ -103,6 +117,12 @@ impl Says {
     }
 }
 
+impl Focusable for Bubble {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Bubble {
     pub fn new(files: Entity<FilesScreen>, cx: &mut Context<Self>) -> Self {
         Self {
@@ -116,6 +136,7 @@ impl Bubble {
             is_hovered: false,
             asks_to_quit: false,
             closing: None,
+            focus: cx.focus_handle(),
         }
     }
 
@@ -144,7 +165,7 @@ impl Bubble {
         follow_reduce_motion(cx);
         let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
         self.file = Some(news.id);
-        self.height = TAIL.1 + Says::about(&news).height();
+        self.height = TAIL.1 + Says::about(&news).height(1);
         self.tail = tail;
         self.is_open = true;
         let bounds = Bounds::new(
@@ -171,6 +192,7 @@ impl Bubble {
             plain_window();
             bubble.update(cx, |bubble, cx| {
                 bubble.window = Some(window.window_handle());
+                follow_window(bubble, window, cx);
                 // The file may have gone away in the meantime.
                 bubble.follow(cx);
             });
@@ -278,9 +300,9 @@ impl Bubble {
 
 impl Render for Bubble {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::light();
+        let theme = theme::of(window);
         let files = self.files.read(cx);
-        let bubble = div()
+        let bubble = follow_tab(div(), &self.focus)
             .id("bubble")
             .size_full()
             .text_size(px(13.))
@@ -298,52 +320,76 @@ impl Render for Bubble {
         };
 
         // The window is as tall as what's in it. It keeps its top, so it stays under the icon.
-        let height = TAIL.1 + says.height();
+        let lines = match says {
+            Says::Failed => lines(&detail, window),
+            _ => 1,
+        };
+        let height = TAIL.1 + says.height(lines);
         if height != self.height {
             self.height = height;
             window.resize(size(px(WIDTH), px(height)));
         }
 
         let progress = (says == Says::Arriving).then(|| file.progress());
-        let row = file_row(&file, detail, progress);
+        let detail = match says {
+            Says::Failed => div().line_clamp(MOST_LINES).child(detail),
+            _ => div().truncate().child(detail),
+        };
+        let row = file_row(theme, &file, detail, progress).gap(px(BETWEEN));
         // The line around it keeps it apart from a white window behind it.
         let card = div()
-            .h(px(says.height()))
+            .h(px(says.height(lines)))
             .p(px(PADDING))
             .rounded(px(ROUND))
             .border_1()
             .border_color(theme.line)
             .bg(theme.pane);
         let card = match says {
-            Says::Asking => card.child(row).child(
-                div()
-                    .mt(px(12.))
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        wide(button("No thanks"))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
-                    )
-                    .child(
-                        wide(primary_button("Take it"))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
-                    ),
-            ),
+            Says::Asking => {
+                // The answers belong to this one file, so the keyboard doesn't stay at "Take it"
+                // when the next one is asked about.
+                let id = |answer: &str| SharedString::from(format!("{answer} {}", file.id));
+                card.child(row).child(
+                    div()
+                        .mt(px(12.))
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            wide(button(theme, "No thanks"))
+                                .id(id("no"))
+                                .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
+                        )
+                        .child(
+                            wide(primary_button(theme, "Take it"))
+                                .id(id("yes"))
+                                .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
+                        ),
+                )
+            }
             Says::Arriving => {
                 let id = file.id;
-                card.child(row.child(
-                    stop_button().on_click(cx.listener(move |this, _, _, cx| this.stop(id, cx))),
-                ))
+                card.child(
+                    row.child(
+                        row_button("stop", "close", "Stop", theme.text)
+                            .on_click(cx.listener(move |this, _, _, cx| this.stop(id, cx))),
+                    ),
+                )
             }
             Says::Saved => card.child(row.children(file.path.clone().map(|path| {
-                button("Show").on_click(cx.listener(move |this, _, _, cx| {
-                    cx.reveal_path(&path);
-                    this.close(cx);
-                }))
+                // A little narrower, or the line beside it wouldn't fit.
+                button(theme, "Show")
+                    .px(px(10.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.reveal_path(&path);
+                        this.close(cx);
+                    }))
             }))),
             // It stays until it's dismissed, so there's a cross to do that with.
             Says::Failed => card.child(
-                row.child(stop_button().on_click(cx.listener(|this, _, _, cx| this.done(cx)))),
+                row.child(
+                    row_button("dismiss", "close", "Close", theme.text)
+                        .on_click(cx.listener(|this, _, _, cx| this.done(cx))),
+                ),
             ),
         };
 
@@ -370,27 +416,10 @@ impl Render for Bubble {
 /// of its own around it, so the system's is turned off.
 #[cfg(target_os = "macos")]
 fn plain_window() {
-    use objc2::runtime::AnyObject;
-    use objc2_foundation::NSRect;
-
-    // SAFETY: `sharedApplication`, `windows` and `count` take nothing. `objectAtIndex:` gets an
-    // index below `count`. `frame` returns a rectangle, and `setHasShadow:` takes yes or no.
-    unsafe {
-        let app: *mut AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
-        let windows: *mut AnyObject = objc2::msg_send![app, windows];
-        if windows.is_null() {
-            return;
-        }
-        let count: usize = objc2::msg_send![windows, count];
-        for index in 0..count {
-            let window: *mut AnyObject = objc2::msg_send![windows, objectAtIndex: index];
-            let frame: NSRect = objc2::msg_send![window, frame];
-            // No other window of the app is this wide.
-            if (frame.size.width - f64::from(WIDTH)).abs() < 0.5 {
-                let _: () = objc2::msg_send![window, setHasShadow: false];
-            }
-        }
-    }
+    super::with_native_window(WIDTH, |window| {
+        // SAFETY: `setHasShadow:` takes yes or no.
+        let _: () = unsafe { objc2::msg_send![window, setHasShadow: false] };
+    });
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -408,21 +437,19 @@ fn under(icon: f32, screen: f32) -> (f32, f32) {
     (left, (icon - left).clamp(reach, WIDTH - reach))
 }
 
-/// The small cross that stops a file, or takes away what went wrong with it.
-fn stop_button() -> Stateful<Div> {
-    let theme = theme::light();
-
-    div()
-        .id("stop")
-        .flex_none()
-        .size(px(26.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .cursor_pointer()
-        .hover(|button| button.bg(theme.control))
-        .child(icon("close", theme.text).size(px(14.)))
+/// How many lines it takes to say this beside the cross.
+fn lines(text: &str, window: &Window) -> usize {
+    let width = WIDTH - 2. - PADDING * 2. - BESIDE - BETWEEN - CROSS;
+    let run = window.text_style().to_run(text.len());
+    let text = SharedString::from(text.to_string());
+    let shaped = window
+        .text_system()
+        .shape_text(text, px(12.), &[run], Some(px(width)), None);
+    let lines = shaped.map(|lines| {
+        let wrapped = lines.iter().map(|line| line.wrap_boundaries().len() + 1);
+        wrapped.sum()
+    });
+    lines.unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -504,13 +531,25 @@ mod tests {
     }
 
     #[test]
+    fn what_went_wrong_gets_the_room_it_needs() {
+        let one = Says::Failed.height(1);
+        assert_eq!(one, Says::Saved.height(1));
+        assert_eq!(Says::Failed.height(3), one + 2. * LINE);
+        // More than that is cut off, and nothing at all still has a line.
+        assert_eq!(Says::Failed.height(9), one + 2. * LINE);
+        assert_eq!(Says::Failed.height(0), one);
+        // Everything else has one line.
+        assert_eq!(Says::Asking.height(3), Says::Asking.height(1));
+    }
+
+    #[test]
     fn hangs_under_the_icon_and_stays_on_the_screen() {
         // With room on both sides, its middle is under the icon's.
-        assert_eq!(under(700., 1512.), (550., 150.));
+        assert_eq!(under(700., 1512.), (540., 160.));
         // Near the right edge it stops short, and the tail still points at the icon.
-        assert_eq!(under(1400., 1512.), (1200., 200.));
+        assert_eq!(under(1400., 1512.), (1180., 220.));
         // The tail stays clear of the corners.
-        assert_eq!(under(1505., 1512.), (1200., 273.));
+        assert_eq!(under(1505., 1512.), (1180., 293.));
         assert_eq!(under(5., 1512.), (12., 27.));
     }
 }

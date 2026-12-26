@@ -2,8 +2,8 @@ use gpui::{Context, div, prelude::*, px};
 
 use crate::app::SyncBridge;
 use crate::screens::{CARD, Whereabouts};
-use crate::theme;
-use crate::ui::{between, card_to_phone};
+use crate::theme::Theme;
+use crate::ui::{between, card_to_phone, control, ring};
 
 pub(super) const HEIGHT: f32 = 298.;
 
@@ -18,11 +18,11 @@ impl SyncBridge {
     /// it can't be reached, and then the phone goes dark.
     pub(super) fn device(
         &self,
+        theme: &Theme,
         is_there: bool,
         away: f32,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::light();
+    ) -> impl IntoElement + use<> {
         let area = div()
             .flex_none()
             .w_full()
@@ -35,7 +35,7 @@ impl SyncBridge {
         };
 
         let is_here = self.files.read(cx).whereabouts() == Whereabouts::Here;
-        let drawing = card_to_phone(CARD, 1.).opacity(between(1., DIMMED, away));
+        let drawing = card_to_phone(theme, CARD, 1.).opacity(between(1., DIMMED, away));
         area.child(drawing.when(!is_there, |phone| phone.invisible()))
             .child(
                 div()
@@ -59,7 +59,10 @@ impl SyncBridge {
                     .gap(px(6.))
                     .text_size(px(12.))
                     .text_color(theme.frame_text)
-                    .children(self.phone_battery.map(|(percent, _)| battery(percent)))
+                    .children(
+                        self.phone_battery
+                            .map(|(percent, _)| battery(theme, percent)),
+                    )
                     .children(self.phone_battery.map(|(percent, is_charging)| {
                         if is_charging {
                             format!("{percent}%, charging")
@@ -69,18 +72,19 @@ impl SyncBridge {
                     })),
             )
             .child(
-                div()
-                    .id("disconnect")
+                control("disconnect", "Disconnect")
                     .mt(px(8.))
                     .h(px(24.))
                     .px(px(11.))
                     .flex()
                     .items_center()
                     .rounded_full()
-                    .bg(theme.selected.opacity(0.7))
+                    .bg(theme.selected)
                     .text_size(px(12.))
                     .text_color(theme.frame_text)
-                    .hover(|pill| pill.bg(theme.pane))
+                    .hover(|pill| pill.bg(theme.round_hover))
+                    .active(|pill| pill.bg(theme.selected_pressed))
+                    .focus_visible(|pill| pill.shadow(ring(theme.accent, theme.frame)))
                     .child("Disconnect")
                     .on_click(cx.listener(|this, _, _, cx| this.ask_to_disconnect(true, cx))),
             )
@@ -88,8 +92,7 @@ impl SyncBridge {
 }
 
 /// A small battery, filled as far as the phone's is.
-fn battery(percent: u8) -> impl IntoElement {
-    let theme = theme::light();
+fn battery(theme: &Theme, percent: u8) -> impl IntoElement + use<> {
     const INSIDE: f32 = 14.;
 
     div()

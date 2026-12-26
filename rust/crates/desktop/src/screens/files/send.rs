@@ -1,16 +1,14 @@
 //! The violet side: a place to drop files, with papers that fan out when you come near.
 
-use std::time::Duration;
-
 use gpui::{
-    Context, Div, Easing, Hsla, SharedString, Svg, TimedTransformation, Transformation, Window,
-    div, point, prelude::*, px, radians, size, svg,
+    Context, Div, Hsla, Stateful, Svg, Transformation, Window, div, point, prelude::*, px, radians,
+    size, svg,
 };
 use syncbridge_core::{Direction, Status, Transfer};
 
 use super::{FilesScreen, Whereabouts};
-use crate::theme;
-use crate::ui::{artwork, between, icon, window_drag_area};
+use crate::theme::{SOFT, TINT, Theme};
+use crate::ui::{artwork, between, control, icon, link, ring, window_drag_area};
 
 /// Includes a little empty space around it, which keeps the edges smooth when it turns.
 const PAPER: (f32, f32) = (84., 102.);
@@ -18,13 +16,13 @@ const PAPER: (f32, f32) = (84., 102.);
 impl FilesScreen {
     pub(super) fn send_side(
         &mut self,
+        theme: &Theme,
         width: f32,
         height: f32,
         is_dragging: bool,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let theme = theme::light();
         let is_away = self.whereabouts() == Whereabouts::Away;
         // Under "Reduce motion" nothing moves because of the pointer.
         let is_still = cx.reduce_motion();
@@ -68,10 +66,8 @@ impl FilesScreen {
         let can_clear = self
             .all(Direction::ToPhone)
             .any(|transfer| transfer.is_over());
-        let items: Vec<_> = self
-            .all(Direction::ToPhone)
-            .map(|transfer| self.item(transfer, cx))
-            .collect();
+        let (items, focused) = self.items(theme, Direction::ToPhone, None, window, cx);
+        self.sent_list.keep_in_sight(focused, window);
 
         div()
             .w(px(width))
@@ -82,7 +78,7 @@ impl FilesScreen {
             .child(
                 side_title("Send to your phone", "up", theme.on_accent).when(can_clear, |row| {
                     row.child(
-                        clear_link("clear-sent", theme.on_accent).on_click(
+                        link("clear-sent", "Clear", theme.on_accent).on_click(
                             cx.listener(|this, _, _, cx| this.clear(Direction::ToPhone, cx)),
                         ),
                     )
@@ -120,9 +116,11 @@ impl FilesScreen {
                             } else {
                                 0.45
                             }))
-                            .bg(theme
-                                .on_accent
-                                .opacity(if is_dragging { 0.18 } else { 0.06 }))
+                            .bg(if is_dragging {
+                                theme.drop_here_lit
+                            } else {
+                                theme.drop_here
+                            })
                             .when(!is_away, |area| area.cursor_pointer())
                             .on_hover(cx.listener(|this, hovered, _, cx| {
                                 this.is_send_hovered = *hovered;
@@ -134,12 +132,12 @@ impl FilesScreen {
                                 }
                             }))
                             .when(!is_away && !has_files, |area| {
-                                area.child(trail(true, theme.on_accent, is_still))
+                                area.child(trail(true, theme.on_accent))
                             })
                             .child(
                                 div()
                                     .when(is_away, |papers| papers.opacity(0.5))
-                                    .child(papers(spread, between(1., 0.62, busy))),
+                                    .child(papers(theme, spread, between(1., 0.62, busy))),
                             )
                             .child(div().text_size(px(20.)).child(title))
                             .when(!hint.is_empty(), |area| {
@@ -148,16 +146,22 @@ impl FilesScreen {
                                         .max_w_full()
                                         .px(px(18.))
                                         .truncate()
-                                        .text_color(theme.on_accent.opacity(0.78))
+                                        .text_color(theme.on_accent.opacity(SOFT))
                                         .child(hint),
                                 )
                             })
-                            .when(!is_away && !is_dragging, |area| area.child(choose_button())),
+                            .when(!is_away && !is_dragging, |area| {
+                                area.child(
+                                    choose_button(theme)
+                                        .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
+                                )
+                            }),
                     ),
             )
             .child(
                 div()
                     .id("sent")
+                    .track_scroll(&self.sent_list.scroll)
                     .flex_1()
                     .min_h_0()
                     .mt(px(18.))
@@ -173,11 +177,10 @@ impl FilesScreen {
 }
 
 /// Three papers held like cards. `spread` is how far apart they are.
-fn papers(spread: f32, scale: f32) -> impl IntoElement {
-    let theme = theme::light();
+fn papers(theme: &Theme, spread: f32, scale: f32) -> impl IntoElement + use<> {
     let stage = (230., 176. * scale);
     // The outer ones are a shade darker, so they stay apart.
-    let tint = theme.frame;
+    let tint = theme.sheet_behind;
     let paper = |art: &str, side: f32, color: Hsla| {
         // The outer ones sit lower, as if held at the bottom.
         let turn = radians(side * spread * 0.26);
@@ -200,9 +203,9 @@ fn papers(spread: f32, scale: f32) -> impl IntoElement {
             svg().data(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 84 102"><path d="M13 0H54L78 24V83A13 13 0 0 1 65 96H13A13 13 0 0 1 0 83V13A13 13 0 0 1 13 0Z"/></svg>"##)
         };
         [
-            place(sheet(), PAPER.0, PAPER.1, 5.).text_color(theme.ink.opacity(0.22)),
+            place(sheet(), PAPER.0, PAPER.1, 5.).text_color(theme.paper_shade),
             place(sheet(), PAPER.0, PAPER.1, 0.).text_color(color),
-            place(artwork(art, 38., theme.accent), 38., 38., 0.),
+            place(artwork(art, 38., theme.on_sheet), 38., 38., 0.),
         ]
     };
 
@@ -212,15 +215,12 @@ fn papers(spread: f32, scale: f32) -> impl IntoElement {
         .h(px(stage.1))
         .children(paper("music-notes", -1., tint))
         .children(paper("film-strip", 1., tint))
-        .children(paper("image", 0., theme.pane))
+        .children(paper("image", 0., theme.sheet))
 }
 
-/// A button that looks like one, for people who don't think of dropping. The frame around it
-/// handles the click.
-fn choose_button() -> impl IntoElement {
-    let theme = theme::light();
-    div()
-        .id("choose-files")
+/// A button that looks like one, for people who don't think of dropping, and for the keyboard.
+fn choose_button(theme: &Theme) -> Stateful<Div> {
+    control("choose-files", "Choose files")
         .mt(px(10.))
         .h(px(36.))
         .pl(px(12.))
@@ -229,42 +229,33 @@ fn choose_button() -> impl IntoElement {
         .items_center()
         .gap(px(7.))
         .rounded_full()
-        .bg(theme.pane)
+        .bg(theme.sheet)
         .text_size(px(13.))
-        .text_color(theme.accent)
-        .hover(|button| button.opacity(0.92))
-        .child(icon("plus", theme.accent).size(px(16.)))
+        .text_color(theme.on_sheet)
+        .hover(|button| button.bg(theme.sheet.blend(theme.sheet_behind.opacity(0.4))))
+        .active(|button| button.bg(theme.sheet_behind))
+        .focus_visible(|button| {
+            let behind = theme.fill.blend(theme.drop_here);
+            button.shadow(ring(theme.on_accent, behind))
+        })
+        .child(icon("plus", theme.on_sheet).size(px(16.)))
         .child("Choose files")
 }
 
-/// Arrowheads that drift towards the other device, so it's plain which way files travel. They
-/// stand still under "Reduce motion", halfway and in full colour.
-pub(super) fn trail(is_up: bool, color: Hsla, is_still: bool) -> impl IntoElement {
+/// Arrowheads that point to the other device, so it's plain which way files travel.
+pub(super) fn trail(is_up: bool, color: Hsla) -> impl IntoElement {
     // The one in front is the clearest.
     let heads: &[u8] = if is_up {
         br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 34" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l7-6 7 6"/><path d="M3 20l7-6 7 6" opacity=".55"/><path d="M3 31l7-6 7 6" opacity=".25"/></svg>"##
     } else {
         br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 34" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 25l7 6 7-6"/><path d="M3 14l7 6 7-6" opacity=".55"/><path d="M3 3l7 6 7-6" opacity=".25"/></svg>"##
     };
-    let step = if is_up { -5. } else { 5. };
-    let heads = svg()
+    svg()
         .data(heads)
         .flex_none()
         .w(px(20.))
         .h(px(34.))
-        .text_color(color);
-    if is_still {
-        return heads;
-    }
-    heads.with_timed_transformation(
-        TimedTransformation::new(Duration::from_millis(1100))
-            .from(Transformation::translate(point(px(0.), px(-step))).with_alpha(0.3))
-            .to(Transformation::translate(point(px(0.), px(step))).with_alpha(1.))
-            .with_easing(Easing::EaseInOut)
-            .alternate()
-            // It's always there, so keep it cheap.
-            .with_max_fps(30.),
-    )
+        .text_color(color)
 }
 
 /// The top of a side, which also moves the window. It says which way things go here.
@@ -286,27 +277,12 @@ pub(super) fn side_title(title: &'static str, arrow: &'static str, color: Hsla) 
                 .items_center()
                 .gap(px(7.))
                 .rounded_full()
-                .bg(color.opacity(0.1))
+                .bg(color.opacity(TINT))
                 .text_size(px(13.))
                 .text_color(color)
                 .child(icon(arrow, color).size(px(16.)))
                 .child(title),
         )
-}
-
-pub(super) fn clear_link(id: &'static str, color: Hsla) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .px(px(9.))
-        .py(px(3.))
-        .rounded_full()
-        .text_size(px(12.))
-        .text_color(color.opacity(0.75))
-        .hover(|link| link.bg(color.opacity(0.12)))
-        .cursor_pointer()
-        .child(SharedString::from("Clear"))
-        // Keep a press here from dragging the window.
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// What a file that isn't moving yet is waiting for.

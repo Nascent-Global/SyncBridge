@@ -17,7 +17,7 @@ use crate::screens::{FileOffered, Screen, Whereabouts};
 use crate::small::{Bubble, Sending};
 use crate::startup;
 use crate::tray::{Choice, Tray};
-use crate::ui::follow_reduce_motion;
+use crate::ui::{follow_reduce_motion, set_tab_keys};
 
 actions!(
     syncbridge,
@@ -26,6 +26,10 @@ actions!(
         Quit,
         QuitNow,
         CloseWindow,
+        ShowFiles,
+        ShowClipboard,
+        ShowAlerts,
+        ShowSettings,
     ]
 );
 
@@ -134,7 +138,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         // Each of them knows whether it was theirs.
         app.update(cx, |app, cx| app.window_closed(closed, cx));
         bubble.update(cx, |bubble, _| bubble.window_closed(closed));
-        sending.update(cx, |sending, _| sending.window_closed(closed));
+        sending.update(cx, |sending, cx| sending.window_closed(closed, cx));
         // Nobody can see the question any more, so the next press is the first one again.
         let asks = cx
             .global::<Running>()
@@ -212,12 +216,7 @@ fn file_offered(cx: &mut App) {
     let (app, bubble) = (running.app.clone(), running.bubble.clone());
     let icon = running.tray.as_ref().and_then(Tray::icon_place);
 
-    let window = app.read(cx).window();
-    let is_in_front = window.is_some_and(|window| {
-        let is_in_front = window.update(cx, |_, window, _| window.is_window_active());
-        is_in_front.unwrap_or(false)
-    });
-    let is_in_front = is_in_front && app.read(cx).screen == Screen::Files;
+    let is_in_front = is_showing_files(cx);
     let is_asking = app.read(cx).files.read(cx).offer().is_some();
     match where_it_shows(is_in_front, icon.is_some(), is_asking) {
         Some(Shows::InBubble) => {
@@ -228,6 +227,17 @@ fn file_offered(cx: &mut App) {
         Some(Shows::InWindow) => ask_in_window(cx),
         None => {}
     }
+}
+
+/// Whether someone is looking at the Files screen: the big window is in front, and shows it.
+pub fn is_showing_files(cx: &mut App) -> bool {
+    let app = cx.global::<Running>().app.clone();
+    let window = app.read(cx).window();
+    let is_in_front = window.is_some_and(|window| {
+        let is_in_front = window.update(cx, |_, window, _| window.is_window_active());
+        is_in_front.unwrap_or(false)
+    });
+    is_in_front && app.read(cx).screen == Screen::Files
 }
 
 /// Asks about the phone's file in the big window, where there's no bubble to ask in: on Linux,
@@ -267,15 +277,26 @@ fn set_can_hide(can_hide: bool, cx: &mut App) {
 }
 
 fn set_shortcuts(cx: &mut App) {
-    let keys = if cfg!(target_os = "macos") {
-        ["cmd-q", "cmd-w"]
+    // The screens are in the order of the sidebar.
+    let [quit, close, files, clipboard, alerts, settings] = if cfg!(target_os = "macos") {
+        ["cmd-q", "cmd-w", "cmd-1", "cmd-2", "cmd-3", "cmd-,"]
     } else {
-        ["ctrl-q", "ctrl-w"]
+        ["ctrl-q", "ctrl-w", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-,"]
     };
     cx.bind_keys([
-        KeyBinding::new(keys[0], Quit, None),
-        KeyBinding::new(keys[1], CloseWindow, None),
+        KeyBinding::new(quit, Quit, None),
+        KeyBinding::new(close, CloseWindow, None),
+        KeyBinding::new(files, ShowFiles, None),
+        KeyBinding::new(clipboard, ShowClipboard, None),
+        KeyBinding::new(alerts, ShowAlerts, None),
+        KeyBinding::new(settings, ShowSettings, None),
     ]);
+    set_tab_keys(cx);
+
+    cx.on_action(|_: &ShowFiles, cx| cx.defer(|cx| show(Screen::Files, cx)));
+    cx.on_action(|_: &ShowClipboard, cx| cx.defer(|cx| show(Screen::Clipboard, cx)));
+    cx.on_action(|_: &ShowAlerts, cx| cx.defer(|cx| show(Screen::Notifications, cx)));
+    cx.on_action(|_: &ShowSettings, cx| cx.defer(|cx| show(Screen::Settings, cx)));
 
     // Later, because the window is still busy with the key press.
     cx.on_action(|_: &Quit, cx| cx.defer(press_quit));
@@ -293,9 +314,30 @@ fn set_shortcuts(cx: &mut App) {
 
     // Choosing it from the menu is no accident, so that quits right away.
     cx.set_menus([
-        Menu::new("SyncBridge").items([MenuItem::action("Quit SyncBridge", QuitNow)]),
+        Menu::new("SyncBridge").items([
+            MenuItem::action("Settings…", ShowSettings),
+            MenuItem::separator(),
+            MenuItem::action("Quit SyncBridge", QuitNow),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action(Screen::Files.title(), ShowFiles),
+            MenuItem::action(Screen::Clipboard.title(), ShowClipboard),
+            MenuItem::action(Screen::Notifications.title(), ShowAlerts),
+        ]),
         Menu::new("Window").items([MenuItem::action("Close Window", CloseWindow)]),
     ]);
+}
+
+/// Shows a screen in the big window, which opens if it isn't. Without a phone there's only the one
+/// to connect it, and a question that's there has to be answered first.
+fn show(screen: Screen, cx: &mut App) {
+    let app = cx.global::<Running>().app.clone();
+    app.update(cx, |app, cx| {
+        if app.phone.is_some() && !app.is_asking_to_disconnect() {
+            app.open(screen, cx);
+        }
+    });
+    open_window(cx);
 }
 
 /// The windows that can ask for a second press of the quit shortcut.

@@ -8,15 +8,15 @@ use gpui::{
 use syncbridge_core::net::Found;
 
 use super::ConnectScreen;
-use crate::theme;
-use crate::ui::{artwork, button, primary_button};
+use crate::theme::Theme;
+use crate::ui::{artwork, button, on_frame, primary_button};
 
 /// More than this don't fit next to each other.
 const MOST: usize = 3;
 
 impl ConnectScreen {
     /// The row below the text. Always the same height, so nothing above it moves.
-    pub(super) fn below(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn below(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let row = div()
             .h(px(44.))
             .mt(px(20.))
@@ -29,16 +29,24 @@ impl ConnectScreen {
             // While there's a question, it's an answer.
             let leave = if can_agree { "No" } else { "Cancel" };
             return row
-                .child(button(leave).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
+                .child(
+                    on_frame(button(theme, leave), theme)
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                )
                 .when(can_agree, |row| {
+                    // The number is part of what it's called, so that a yes to one is never a
+                    // yes to the next: the keyboard has to come to each of them.
+                    let number = asking.number.as_deref().unwrap_or_default();
                     row.child(
-                        primary_button("Yes, they match")
+                        on_frame(primary_button(theme, "Yes, they match"), theme)
+                            .id(SharedString::from(format!("yes to {number}")))
                             .on_click(cx.listener(|this, _, _, cx| this.agree(cx))),
                     )
                 });
         }
         if self.is_blocked && self.has_network && cfg!(target_os = "macos") {
-            return row.child(button("Open settings").on_click(|_, _, cx| {
+            let settings = on_frame(button(theme, "Open settings"), theme);
+            return row.child(settings.on_click(|_, _, cx| {
                 cx.open_url(
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
                 )
@@ -47,7 +55,7 @@ impl ConnectScreen {
         let phones = self.found.iter().take(MOST).map(|phone| {
             let id = SharedString::from(phone.fingerprint.to_string());
             let arrive = Animation::new(Duration::from_millis(500)).with_easing(ease_out_quint());
-            chip(phone, cx).with_animation(id, arrive, |chip, progress| {
+            chip(theme, phone, cx).with_animation(id, arrive, |chip, progress| {
                 chip.relative()
                     .top(px(14. * (1. - progress)))
                     .opacity(progress)
@@ -57,8 +65,7 @@ impl ConnectScreen {
     }
 }
 
-fn chip(phone: &Found, cx: &mut Context<ConnectScreen>) -> Div {
-    let theme = theme::light();
+fn chip(theme: &Theme, phone: &Found, cx: &mut Context<ConnectScreen>) -> Div {
     let clicked = phone.clone();
     let id = SharedString::from(format!("connect {}", phone.fingerprint));
 
@@ -76,8 +83,9 @@ fn chip(phone: &Found, cx: &mut Context<ConnectScreen>) -> Div {
         .child(artwork("device-mobile", 24., theme.accent))
         .child(div().min_w_0().truncate().child(phone.name.clone()))
         .child(
-            button("Connect")
+            button(theme, "Connect")
                 .id(id)
+                .aria_label(format!("Connect to {}", phone.name))
                 .on_click(cx.listener(move |this, _, _, cx| this.ask(&clicked, cx))),
         )
 }

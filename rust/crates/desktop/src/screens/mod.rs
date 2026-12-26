@@ -7,11 +7,13 @@ mod notifications;
 mod problem;
 mod settings;
 
-use gpui::{AnyElement, Div, div, prelude::*, px};
+use std::time::Duration;
+
+use gpui::{AnyElement, App, Div, Window, div, prelude::*, px};
 
 use crate::app::SyncBridge;
-use crate::theme;
-use crate::ui::{between, during, window_drag_area};
+use crate::theme::Theme;
+use crate::ui::{Glide, window_drag_area};
 
 pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChanged};
@@ -22,7 +24,11 @@ pub use files::{
 pub use notifications::NotificationsScreen;
 pub use settings::{AskToDisconnect, SettingsScreen, short};
 
-#[derive(Clone, Copy, PartialEq)]
+/// How long one screen takes to make room for another, and how far they move for it.
+const SWITCHING: Duration = Duration::from_millis(180);
+const DISTANCE: f32 = 10.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Screen {
     Files,
     Clipboard,
@@ -33,6 +39,13 @@ pub enum Screen {
 impl Screen {
     /// Trackpad and Slides come back here once they do something.
     pub const FEATURES: [Screen; 3] = [Screen::Files, Screen::Clipboard, Screen::Notifications];
+
+    const ALL: [Screen; 4] = [
+        Screen::Files,
+        Screen::Clipboard,
+        Screen::Notifications,
+        Screen::Settings,
+    ];
 
     /// Where it is in the sidebar, from the top.
     pub fn position(self) -> usize {
@@ -62,25 +75,86 @@ impl Screen {
     }
 }
 
-impl SyncBridge {
-    /// `switched` goes from 0, the previous screen, to 1, the current one.
-    pub fn pane(&self, switched: f32) -> Div {
-        // Both move the way you're going: down the list means up the screen.
-        let way = if self.screen.position() > self.previous.position() {
-            1.
+/// The screens while one takes the place of another. Both move the way you're going: down the list
+/// means up the window. Someone who changes their mind halfway sees them go on from where they are.
+pub struct Stage {
+    /// In the order of `Screen::ALL`.
+    places: [Place; 4],
+}
+
+struct Place {
+    /// How far below its own place it is.
+    offset: Glide,
+    /// From 0, gone, to 1.
+    opacity: Glide,
+}
+
+impl Stage {
+    pub fn showing(screen: Screen) -> Self {
+        Self {
+            places: Screen::ALL.map(|one| Place {
+                offset: Glide::new(0., SWITCHING),
+                opacity: Glide::new(if one == screen { 1. } else { 0. }, SWITCHING),
+            }),
+        }
+    }
+
+    pub fn change(&mut self, from: Screen, to: Screen) {
+        let way = if to.position() > from.position() {
+            DISTANCE
         } else {
-            -1.
+            -DISTANCE
         };
-        let leaving = during(switched, 0., 0.55);
-        let coming = during(switched, 0.15, 1.);
-        let layer = |screen, offset: f32, opacity: f32| {
+        let leaving = self.place(from);
+        leaving.offset.go(-way);
+        leaving.opacity.go(0.);
+        let coming = self.place(to);
+        if coming.opacity.position() == 0. {
+            coming.offset.jump(way);
+        }
+        coming.offset.go(0.);
+        coming.opacity.go(1.);
+    }
+
+    fn place(&mut self, screen: Screen) -> &mut Place {
+        let index = Screen::ALL.iter().position(|one| *one == screen);
+        &mut self.places[index.unwrap_or_default()]
+    }
+
+    /// What can be seen of the screens: which one, how far below its place, and how clear.
+    fn seen(&self) -> impl Iterator<Item = (Screen, f32, f32)> {
+        let places = Screen::ALL.into_iter().zip(&self.places);
+        places
+            .map(|(screen, place)| (screen, place.offset.position(), place.opacity.position()))
+            .filter(|(_, _, opacity)| *opacity > 0.)
+    }
+
+    fn is_moving(&self) -> bool {
+        let mut places = self.places.iter();
+        places.any(|place| !place.offset.is_there() || !place.opacity.is_there())
+    }
+}
+
+impl SyncBridge {
+    pub fn pane(&self, theme: &Theme, window: &Window, cx: &App) -> Div {
+        if self.stage.is_moving() {
+            window.request_animation_frame();
+        }
+        // Under "Reduce motion" one still fades into the other, in the same place.
+        let is_still = cx.reduce_motion();
+        let layer = |(screen, offset, opacity): (Screen, f32, f32)| {
             div()
                 .absolute()
                 .size_full()
-                .top(px(offset))
+                .top(px(if is_still { 0. } else { offset }))
                 .opacity(opacity)
                 .child(self.content(screen))
         };
+        // The one that's coming goes in front.
+        let (coming, leaving): (Vec<_>, Vec<_>) = self
+            .stage
+            .seen()
+            .partition(|(screen, ..)| *screen == self.screen);
 
         div()
             .relative()
@@ -89,12 +163,9 @@ impl SyncBridge {
             .my(px(8.))
             .mr(px(8.))
             .rounded(px(11.))
-            .bg(theme::light().pane)
+            .bg(theme.pane)
             .overflow_hidden()
-            .when(leaving < 1., |pane| {
-                pane.child(layer(self.previous, -way * 36. * leaving, 1. - leaving))
-            })
-            .child(layer(self.screen, between(way * 56., 0., coming), coming))
+            .children(leaving.into_iter().chain(coming).map(layer))
     }
 
     fn content(&self, screen: Screen) -> AnyElement {
@@ -108,7 +179,7 @@ impl SyncBridge {
 }
 
 /// The top of every screen. Add the screen's own controls as children.
-pub fn pane_header(title: &'static str) -> Div {
+pub fn pane_header(theme: &Theme, title: &'static str) -> Div {
     window_drag_area()
         .flex_none()
         .h(px(48.))
@@ -117,6 +188,46 @@ pub fn pane_header(title: &'static str) -> Div {
         .items_center()
         .gap(px(12.))
         .border_b_1()
-        .border_color(theme::light().line)
+        .border_color(theme.line)
         .child(div().flex_1().text_size(px(14.)).child(title))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(stage: &Stage) -> Vec<(Screen, f32, f32)> {
+        stage.seen().collect()
+    }
+
+    fn pass(stage: &mut Stage, time: Duration) {
+        for place in &mut stage.places {
+            place.offset.pass(time);
+            place.opacity.pass(time);
+        }
+    }
+
+    #[test]
+    fn screens_go_on_from_where_they_are() {
+        let mut stage = Stage::showing(Screen::Files);
+        assert_eq!(seen(&stage), [(Screen::Files, 0., 1.)]);
+        assert!(!stage.is_moving());
+
+        stage.change(Screen::Files, Screen::Clipboard);
+        assert!(stage.is_moving());
+        pass(&mut stage, SWITCHING / 3);
+        let before = seen(&stage);
+        // On to the next one before the first is there: neither of them jumps.
+        stage.change(Screen::Clipboard, Screen::Notifications);
+        for (screen, offset, opacity) in seen(&stage) {
+            let old = before.iter().find(|(one, ..)| *one == screen);
+            let (_, old_offset, old_opacity) = old.copied().unwrap_or((screen, DISTANCE, 0.));
+            assert!((offset - old_offset).abs() < DISTANCE / 4., "{screen:?}");
+            assert!((opacity - old_opacity).abs() < 0.25, "{screen:?}");
+        }
+
+        pass(&mut stage, SWITCHING);
+        assert!(!stage.is_moving());
+        assert_eq!(seen(&stage), [(Screen::Notifications, 0., 1.)]);
+    }
 }

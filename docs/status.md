@@ -64,6 +64,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | The phone's battery in the computer's sidebar | No test recorded |
 | The small sending window, "Send to phone" and "Open With" on a Mac | "Built, not looked at yet" |
 | The desktop's Clipboard cards, Notifications list, grouped Settings and shorter sidebar | Built from an approved picture. Nobody has seen them on a screen |
+| Round eleven on the desktop: dark mode, the looks of controls, the keyboard, "Open" on web addresses, the line about banners, and hiding the sending window | Driven by simulated keys with the pretend phone, and the contrast of listed colour pairs is tested. Nobody has seen it on a screen. Not tried on Linux |
 | On the desktop: the bubble for files taken without asking, "Looking for" the phone, the words for errors, the limits on `syncbridge-send:` addresses, putting a damaged list of phones aside, the login item following the app, and "Reduce motion" | Unit tests cover the decisions. Nobody has seen them on a screen |
 | The Dock icon coming and going with the window | Not seen |
 | On the phone: the computer's details on Home, telling the computer its battery | Built and compiled. The phone app with them had not been installed on a phone when this was written |
@@ -90,7 +91,6 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 - Pictures on the clipboard.
 - The Quick Settings tile on the phone, for sending what is copied without opening the app. Its picture exists and it is set aside.
 - Taking a notification away on the computer when it is read on the phone, and answering from the computer.
-- Dark mode on the desktop. The phone has light and dark.
 - A title bar of SyncBridge's own for GNOME on Wayland, which the notes expect to be needed.
 - Windows, iPhone, transfers over the internet, linking without any Wi-Fi, screen mirroring, calls and SMS. The goal leaves these out.
 

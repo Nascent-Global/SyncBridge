@@ -48,6 +48,29 @@ These were said in so many words. They outrank your own taste.
 - Android: `cd android && ./gradlew :app:assembleDebug --offline`. The debug app has a pretend computer behind "Try". `rust/crates/mobile/build-android.sh` rebuilds the engine for the phone.
 - A real phone or the emulator: pair by code link over adb, with a small program on `syncbridge-core` playing the computer. With two devices attached, set `ANDROID_SERIAL` on every `adb` call. On the owner's real phone, look at its state first, because pairing with a stand-in replaces their pairing, and tidy up afterwards.
 
+## Safety: the owner's computer, phone and code
+
+These hold for everyone, with no exceptions for convenience. `.claude/settings.json` blocks the worst commands outright; these rules cover what a list of commands can't.
+
+**The computer**
+- Work only inside this repository and the scratch folder you were given. Read nothing in `~/.ssh`, keychains or signing keys, and write nothing in the home folder, `~/Library` or the system.
+- No `sudo`, no installers, no downloads, no changes to system settings, login items, permissions or other apps. Stop only programs you started, by their process id.
+- **The real SyncBridge data is off limits:** `~/Library/Application Support/SyncBridge` holds the owner's identity and pairing. To run the desktop app or anything on `syncbridge-core`, start it with `HOME` set to a folder in the scratch space, so it makes an identity of its own and saves into its own Downloads. Never press Disconnect, pair, or flip "Open when the Mac starts" in an app that runs on the real home folder.
+- Don't run `build.sh`, `install.sh` or `bundle-mac.sh` unless your task says so: they register the app with macOS.
+
+**The phone**
+- Only the lead uses `adb`. Never uninstall the app, clear its data, reboot a real phone, or change its settings. Installing over the top keeps the data and is the only install allowed.
+- On the owner's real phone, look first and leave it as it was: the same pairing, no test files left in `Download/SyncBridge`.
+
+**The code**
+- Delete nothing with `rm`. A file that should go is removed with `git rm`, so it can come back. No `git reset --hard`, `clean`, `restore`, `rebase`, force anything, or pushing.
+- Builders don't commit. The lead reads every change, runs the checks, and commits it as its own piece, so any one piece can be undone alone.
+- **Never weaken a check to make something pass:** not a test, not a size limit, not the question before a file is taken, not the path cleaning in `receive.rs`, not a fingerprint or checksum comparison. If a check is in the way, say so and stop.
+- Anything that takes input from outside is hostile until checked: bytes from the network, a `syncbridge://` or `syncbridge-send:` address, a file or text shared by another app, a notification's contents. A length is checked before memory is set aside, a path is cleaned before it is opened, and nothing from outside is passed to a shell.
+- Nothing new leaves the device: no logging of clipboard text, file names, notification text or keys, and no new network destination.
+- No secrets, keys or personal details in code, comments, tests or commit messages.
+- A change to `core/src/net`, to an exported Android component, to the manifest, to an `Info.plist` or to anything that opens files from outside gets a second reader for security before it is committed.
+
 ## When several agents work at once
 
 - **One writer per set of files.** Your task names the files you may change. Anything else you want changed goes in your report, not in the code.

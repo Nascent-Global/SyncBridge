@@ -25,10 +25,12 @@ data class Standing(
   val saved: List<Transfer> = emptyList(),
   /** Whether to say so: they came without a question, and the app isn't on screen. */
   val tellsWhatWasSaved: Boolean = false,
+  /** The computer would like this phone's alerts, and the app isn't on screen to ask. */
+  val asksAboutAlerts: Boolean = false,
 )
 
 /**
- * The notifications: a quiet one while connected, one for each file that's offered, and quiet
+ * The notifications: a quiet one while connected, one for each question from the computer, and quiet
  * ones for text that was copied on the computer and for files that were saved without a question.
  */
 class Notices(private val context: Context) {
@@ -43,6 +45,9 @@ class Notices(private val context: Context) {
 
   /** What the quiet one last said. */
   private var said: List<Any?>? = null
+
+  /** Whether the question about alerts is up. */
+  private var isAskingAboutAlerts = false
 
   /** The files that the notification about saved ones counts. */
   private var told = emptyList<Transfer>()
@@ -114,6 +119,33 @@ class Notices(private val context: Context) {
     shown = open.keys
   }
 
+  /** Asks whether this phone's alerts may show on the computer, the way a file's question does. */
+  fun alerts(now: Standing) {
+    if (now.asksAboutAlerts == isAskingAboutAlerts) return
+    isAskingAboutAlerts = now.asksAboutAlerts
+    if (!isAskingAboutAlerts) {
+      manager.cancel(ALERTS_ID)
+      return
+    }
+    val name = now.computer?.name.orEmpty()
+    // Whoever holds the phone while it's locked may not decide this.
+    val allow = Notification.Action.Builder(null, context.getString(R.string.allow), OfferActivity.allowAlerts(context))
+      .setAuthenticationRequired(true)
+      .build()
+    val notice = Notification.Builder(context, OFFERS)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(context.getString(R.string.alerts_asked, name))
+      .setContentText(context.getString(R.string.alerts_teach, name))
+      .setStyle(Notification.BigTextStyle())
+      .setContentIntent(OfferActivity.tap(context))
+      .setCategory(Notification.CATEGORY_MESSAGE)
+      .setAutoCancel(true)
+      .addAction(action(R.string.no_thanks, Answer.noAlerts(context)))
+      .addAction(allow)
+      .build()
+    runCatching { manager.notify(ALERTS_ID, notice) }
+  }
+
   /** Offers text that was copied on the computer, with a button that copies it here. */
   fun clip(now: Standing) {
     val text = now.clip
@@ -175,7 +207,9 @@ class Notices(private val context: Context) {
   }
 
   fun forgetOffers() {
-    offers(Standing(null, Reach.Away, null, emptyList()))
+    val nothing = Standing(null, Reach.Away, null, emptyList())
+    offers(nothing)
+    alerts(nothing)
     manager.cancel(CLIP_ID)
   }
 
@@ -216,6 +250,9 @@ class Notices(private val context: Context) {
     /** Says that the computer disconnected. It stays when the app starts anew, because it's still true. */
     private const val LEFT_ID = 3
 
+    /** The question about this phone's alerts. */
+    private const val ALERTS_ID = 4
+
     /** The one notification about saved files, under [SAVED]. */
     private const val SAVED_ID = 0
     private const val LINK = "link"
@@ -245,7 +282,7 @@ class Notices(private val context: Context) {
         for (old in manager.activeNotifications) {
           val isLeftover = when (old.tag) {
             OFFER, SAVED -> true
-            null -> old.id == CLIP_ID
+            null -> old.id == CLIP_ID || old.id == ALERTS_ID
             else -> false
           }
           if (isLeftover) manager.cancel(old.tag, old.id)

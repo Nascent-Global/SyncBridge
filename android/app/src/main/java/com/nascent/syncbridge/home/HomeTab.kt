@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -48,7 +51,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +66,9 @@ import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Fact
 import com.nascent.syncbridge.link.FactKind
 import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.settings.Need
+import com.nascent.syncbridge.settings.Permissions
+import com.nascent.syncbridge.settings.why
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
@@ -99,7 +107,15 @@ private const val TOO_TALL = .6f
  * colour, and the page slides away under its edge.
  */
 @Composable
-fun HomeTab(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onDisconnect: () -> Unit) {
+fun HomeTab(
+  bridge: Bridge,
+  reach: Reach,
+  permissions: Permissions,
+  /** Leads to everything that isn't allowed yet. */
+  onMissing: () -> Unit,
+  onSettings: () -> Unit,
+  onDisconnect: () -> Unit,
+) {
   val isAway = reach == Reach.Away
   val scroll = rememberScrollState()
   var headerHeight by remember { mutableIntStateOf(0) }
@@ -114,6 +130,7 @@ fun HomeTab(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onDisconnect: 
       ) { away ->
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 20.dp)) {
           if (away) TryAgain(bridge)
+          NotAllowedYet(permissions, bridge.computer?.name.orEmpty(), onMissing)
           Facts(bridge, isOld = away)
         }
       }
@@ -237,6 +254,54 @@ private fun TryAgain(bridge: Bridge) {
     style = MaterialTheme.typography.bodySmall,
     textAlign = TextAlign.Center,
   )
+}
+
+/**
+ * What stands in the way of something that's switched on: the most important thing with its one
+ * button, and how many more there are. It's only there while something is, and says what the
+ * Permissions page says, because both read the same.
+ */
+@Composable
+private fun NotAllowedYet(permissions: Permissions, name: String, onMore: () -> Unit) {
+  val look = LocalLook.current
+  AnimatedContent(
+    permissions.missing,
+    transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) using SizeTransform(clip = false) { _, _ -> Motion.grow } },
+    label = "missing",
+  ) { missing ->
+    val first = missing.firstOrNull()
+    if (first == null) {
+      Box(Modifier.fillMaxWidth())
+      return@AnimatedContent
+    }
+    val isFile = first.need == Need.Notices
+    Column(Modifier.padding(bottom = 24.dp).fillMaxWidth().background(look.soft, RoundedCornerShape(24.dp)).padding(16.dp)) {
+      if (isFile) {
+        // This sentence names what's missing by itself.
+        Text(stringResource(R.string.missing_notices, name), style = MaterialTheme.typography.bodyLarge)
+      } else {
+        // The others are said as on the Permissions page: what it's called, and why.
+        Text(stringResource(first.need.title), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+        Label(permissions.why(first.need, name), Modifier.padding(top = 2.dp))
+      }
+      PillButton(
+        stringResource(if (isFile) R.string.allow else first.button ?: R.string.allow),
+        Modifier.padding(top = 12.dp),
+        height = 48.dp,
+      ) { permissions.allow(first.need) }
+      val more = missing.size - 1
+      if (more > 0) {
+        Row(
+          Modifier.padding(top = 4.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onMore).heightIn(min = 48.dp).padding(end = 8.dp),
+          Arrangement.spacedBy(4.dp),
+          Alignment.CenterVertically,
+        ) {
+          Text(pluralStringResource(R.plurals.and_more, more, more), color = look.accent, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+          Icon(Icons.Caret, null, Modifier.size(16.dp), look.accent)
+        }
+      }
+    }
+  }
 }
 
 /** What the computer says about itself, or said when it was last here if that [isOld], and the app's colours. */

@@ -65,7 +65,9 @@ import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
 import com.nascent.syncbridge.remote.RemoteScreen
-import com.nascent.syncbridge.settings.KeepRunningPage
+import com.nascent.syncbridge.settings.Need
+import com.nascent.syncbridge.settings.Permissions
+import com.nascent.syncbridge.settings.PermissionsPage
 import com.nascent.syncbridge.settings.SettingsPage
 import com.nascent.syncbridge.ui.Detail
 import com.nascent.syncbridge.ui.Icons
@@ -103,10 +105,9 @@ private const val TIME_TO_SEE = 600L
 @Composable
 fun Shell(
   bridge: Bridge,
+  permissions: Permissions,
   theme: ThemeChoice,
   onTheme: (ThemeChoice) -> Unit,
-  /** Opens Android's own page about this app. */
-  onOpenAppSettings: () -> Unit,
   onDark: (Boolean) -> Unit,
 ) {
   val look = LocalLook.current
@@ -114,7 +115,9 @@ fun Shell(
   var tab by rememberSaveable { mutableStateOf(Tab.Home) }
   var inSettings by rememberSaveable { mutableStateOf(false) }
   var isLeaving by rememberSaveable { mutableStateOf(false) }
-  var inKeepRunning by rememberSaveable { mutableStateOf(false) }
+  // Where Settings opens, when something led to one line in it.
+  var atTaking by rememberSaveable { mutableStateOf(false) }
+  var inPermissions by rememberSaveable { mutableStateOf(false) }
   // The apps whose alerts may ring, which is a page of its own inside of Alerts.
   var inApps by rememberSaveable { mutableStateOf(false) }
 
@@ -153,7 +156,7 @@ fun Shell(
   BackHandler(inSettings || isLeaving || tab != Tab.Home) {
     when {
       isLeaving -> isLeaving = false
-      inKeepRunning -> inKeepRunning = false
+      inPermissions -> inPermissions = false
       inSettings -> inSettings = false
       inApps -> inApps = false
       else -> tab = Tab.Home
@@ -161,7 +164,12 @@ fun Shell(
   }
   // The clock and battery at the top turn white where the screen behind them is dark.
   // Leaving Settings also leaves the page inside it.
-  LaunchedEffect(inSettings) { if (!inSettings) inKeepRunning = false }
+  LaunchedEffect(inSettings) {
+    if (!inSettings) {
+      inPermissions = false
+      atTaking = false
+    }
+  }
   // The page with the apps goes when its tab does, and when there's nothing left to choose.
   val hasApps = tab == Tab.Alerts && bridge.showsAlerts
   LaunchedEffect(hasApps) { if (!hasApps) inApps = false }
@@ -180,13 +188,31 @@ fun Shell(
       label = "tab",
     ) { (now, isApps) ->
       when (now) {
-        null -> if (inKeepRunning) {
-          KeepRunningPage(bridge, onOpenAppSettings) { inKeepRunning = false }
+        null -> if (inPermissions) {
+          PermissionsPage(permissions, bridge.computer?.name.orEmpty()) { inPermissions = false }
         } else {
-          SettingsPage(bridge, reach, theme, onTheme, onKeepRunning = { inKeepRunning = true }) { inSettings = false }
+          SettingsPage(bridge, reach, permissions, theme, onTheme, atTaking, onPermissions = { inPermissions = true }) { inSettings = false }
         }
-        Tab.Home -> HomeTab(bridge, reach, open) { isLeaving = true }
-        Tab.Files -> FilesList(bridge, reach, open)
+        Tab.Home -> HomeTab(
+          bridge,
+          reach,
+          permissions,
+          onMissing = {
+            inPermissions = true
+            inSettings = true
+          },
+          open,
+        ) { isLeaving = true }
+        Tab.Files -> FilesList(
+          bridge,
+          reach,
+          onTaking = {
+            atTaking = true
+            inSettings = true
+          },
+          onAskOver = { permissions.allow(Need.Over) },
+          open,
+        )
         Tab.Clipboard -> ClipboardScreen(bridge, reach, open)
         Tab.Alerts -> if (isApps) AppsScreen { inApps = false } else AlertsScreen(bridge, reach, open) { inApps = true }
         // It's still there for a moment while it fades out, but it's not in use any more.

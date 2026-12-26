@@ -114,6 +114,18 @@ interface Wire {
   fun stillDown()
 }
 
+/** How a file came to move. What's explained once under a file goes by this. */
+enum class Way {
+  /** Picked in the app, not shared from another one. */
+  Picked,
+
+  /** The computer asked, and someone answered. */
+  Answered,
+
+  /** The same, but with the app closed. The question was in a notification. */
+  AnsweredLater,
+}
+
 @Immutable
 data class Transfer(
   val id: Long,
@@ -127,6 +139,8 @@ data class Transfer(
   val files: Int? = null,
   /** Where a file from the computer was saved, once it's here. A folder has none. */
   val saved: Uri? = null,
+  /** Null when there's nothing to say about it: it was shared, or taken without a question. */
+  val way: Way? = null,
 )
 
 /**
@@ -181,6 +195,12 @@ interface Bridge : Wire {
   /** They're switched on here, but the phone doesn't let SyncBridge read notifications. */
   val alertsNeedAccess: Boolean get() = false
 
+  /** Whether the phone lets SyncBridge read notifications, switched on here or not. */
+  val canReadAlerts: Boolean get() = false
+
+  /** Someone at the computer would like this phone's alerts there, and nobody here has answered yet. */
+  val alertsAsked: Boolean get() = false
+
   /** Shows that alerts really arrive. Null until the first one went. */
   val lastAlert: LastAlert? get() = null
 
@@ -221,7 +241,7 @@ interface Bridge : Wire {
    */
   fun openRemote()
 
-  /** Whether a question would get through. For a while after a no, the computer says no by itself. */
+  /** Whether a question would get through. For a while after a no, the computer says no by itself. It says how long. */
   val canAskRemote: Boolean get() = true
 
   /** Asks the person at the computer to allow it. Only after a tap. With a yes, it opens. */
@@ -254,7 +274,8 @@ interface Bridge : Wire {
   /** Looks for the computer again, when it was away. */
   fun tryAgain()
 
-  fun send(files: List<Uri>)
+  /** [isPicked] when they were picked in the app, and not shared from another one. */
+  fun send(files: List<Uri>, isPicked: Boolean = false)
 
   /**
    * Sends text that was copied on this phone, to paste on the computer. [copiedAt] is when, if it's
@@ -276,6 +297,12 @@ interface Bridge : Wire {
   fun takeWithoutAsking(on: Boolean)
 
   fun showAlerts(on: Boolean)
+
+  /**
+   * Answers [alertsAsked]. A yes switches alerts on. The computer only hears it once the phone lets
+   * SyncBridge read notifications too, so after a yes without that, the page for it has to be opened.
+   */
+  fun answerAlerts(yes: Boolean) = Unit
 
   fun answerOffer(id: Long, accept: Boolean)
 
@@ -321,7 +348,7 @@ object NoBridge : Bridge {
   override fun setConnectsByItself(always: Boolean) = Unit
   override fun disconnect() = Unit
   override fun tryAgain() = Unit
-  override fun send(files: List<Uri>) = Unit
+  override fun send(files: List<Uri>, isPicked: Boolean) = Unit
   override fun sendClip(text: String, copiedAt: Long?, isPrivate: Boolean) = Unit
   override fun clearClips() = Unit
   override fun syncClipboard(on: Boolean) = Unit

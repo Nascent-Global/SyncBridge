@@ -8,21 +8,21 @@ import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,14 +39,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,7 +59,11 @@ import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.AwayNote
 import com.nascent.syncbridge.ui.ComputerChip
 import com.nascent.syncbridge.ui.Drawings
+import com.nascent.syncbridge.ui.Handset
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
+import com.nascent.syncbridge.ui.LAPTOP_WIDTH
+import com.nascent.syncbridge.ui.Laptop
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.inWords
@@ -213,15 +218,31 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       }
       item {
         if (clips.isEmpty() && waiting == null) {
-          Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.clip_empty), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            Small(stringResource(R.string.clip_empty_detail, computer.inWords()), Modifier.padding(top = 6.dp), TextAlign.Center)
+          Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Between()
+            Text(stringResource(R.string.clip_empty), Modifier.padding(top = 28.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            // What the entry over selected text is called on this phone.
+            val entry = stringResource(if (computer?.isMac == true) R.string.send_to_mac else R.string.send_to_computer)
+            Small(stringResource(R.string.clip_empty_detail, entry), Modifier.padding(top = 6.dp), TextAlign.Center)
           }
         } else {
           Spacer(Modifier.height(12.dp))
         }
       }
     }
+  }
+}
+
+/** The two devices with a note between them, for as long as nothing was copied. A screen reader has the words under it. */
+@Composable
+private fun Between() {
+  val look = LocalLook.current
+  Row(Modifier.clearAndSetSemantics {}, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+    Laptop(Modifier.size(132.dp, (132f * LAPTOP_HEIGHT / LAPTOP_WIDTH).dp))
+    Column(Modifier.background(look.soft, RoundedCornerShape(10.dp)).padding(10.dp, 12.dp), Arrangement.spacedBy(6.dp)) {
+      for (width in listOf(30, 30, 18)) Box(Modifier.size(width.dp, 4.dp).background(look.accent.copy(alpha = .45f), CircleShape))
+    }
+    Handset(92.dp)
   }
 }
 

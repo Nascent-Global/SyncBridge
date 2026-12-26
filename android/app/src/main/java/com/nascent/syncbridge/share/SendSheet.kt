@@ -143,7 +143,7 @@ fun SendSheet(
       for (file in files.take(4)) Going(file, bridge)
       if (files.size > 4) {
         Text(
-          pluralStringResource(R.plurals.sheet_more, files.size - 4, files.size - 4),
+          pluralStringResource(R.plurals.and_more, files.size - 4, files.size - 4),
           Modifier.fillMaxWidth().padding(top = 6.dp),
           color = look.quiet,
           style = MaterialTheme.typography.bodySmall,

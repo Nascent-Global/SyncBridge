@@ -116,6 +116,8 @@ fun Stage(
   access: Access,
   onAskAccess: () -> Unit,
   onOpenSettings: () -> Unit,
+  /** The answer to "Connect by itself from now on?". */
+  onByItself: (Boolean) -> Unit,
   onDark: (Boolean) -> Unit,
 ) {
   val look = LocalLook.current
@@ -300,7 +302,7 @@ fun Stage(
               }
             }
           }
-          Scene.ByItself -> ByItself(computer, bridge::setConnectsByItself)
+          Scene.ByItself -> ByItself(computer, onByItself)
         }
       }
     }

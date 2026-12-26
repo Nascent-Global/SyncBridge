@@ -61,6 +61,8 @@ class LookTest {
     for (look in listOf(LightLook, DarkLook)) {
       val control = look.soft.compositeOver(look.front)
       assertTrue("Search apps", contrast(look.quiet, control) >= 4.5)
+      assertTrue("How many more on Home's card", contrast(look.accent, control) >= 4.5)
+      assertTrue("Why, in a question", contrast(look.quiet, look.raised) >= 4.5)
       assertTrue("Disconnect in its question", contrast(look.danger, look.faint.compositeOver(look.raised)) >= 4.5)
       assertTrue("Danger on a sheet", contrast(look.danger, look.raised) >= 4.5)
       assertTrue("A send icon that's off", contrast(look.accent.copy(alpha = OFF), look.fromPhone) >= 3)

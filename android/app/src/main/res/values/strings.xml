@@ -224,7 +224,7 @@
         <item quantity="one">It arrived</item>
         <item quantity="other">All %d arrived</item>
     </plurals>
-    <plurals name="sheet_more">
+    <plurals name="and_more">
         <item quantity="one">And %d more</item>
         <item quantity="other">And %d more</item>
     </plurals>
@@ -237,24 +237,50 @@
     <string name="sheet_no_computer_detail">Open SyncBridge and connect to your computer first.</string>
     <string name="sheet_no_start_detail">Open SyncBridge to see what to do.</string>
 
-    <!-- Keeping the app running in the background -->
-    <string name="keep_running">Keep SyncBridge running</string>
-    <string name="keep_running_detail">So things arrive while the app is closed</string>
-    <string name="keep_running_why">So files and copied text from %1$s arrive while the app is closed. Some phones stop apps to save battery, and need telling.</string>
-    <string name="keep_allowed">Allowed</string>
-    <string name="keep_background">Run in the background</string>
-    <string name="keep_background_detail">Stays connected with a small notification</string>
-    <string name="keep_turn_on">Turn on</string>
-    <string name="keep_notices">Show notifications</string>
-    <string name="keep_notices_detail">They’re off. A file can’t ask to be taken while the app is closed.</string>
-    <string name="keep_awake">Don’t put it to sleep</string>
-    <string name="keep_awake_detail">Android asks once. It costs a little battery.</string>
-    <string name="keep_allow">Allow</string>
-    <string name="keep_over">Ask over other apps</string>
-    <string name="keep_over_detail">A file’s question pops up with big buttons, instead of waiting in a notification.</string>
+    <!-- Permissions. %1$s is the computer's name, except where it says otherwise -->
+    <string name="permissions">Permissions</string>
+    <string name="permissions_count">%1$d of %2$d allowed</string>
+    <string name="allow">Allow</string>
+    <string name="allowed">Allowed</string>
+    <string name="not_allowed_yet">Not allowed yet</string>
+    <string name="done">Done</string>
+    <string name="perm_later">You’ll find this in Settings</string>
+    <string name="perm_opened">Opened on %1$s</string>
+    <!-- Only read aloud: what the button says, and the line it belongs to -->
+    <string name="perm_label">%1$s, %2$s</string>
+    <string name="perm_group_reach">To reach %1$s</string>
+    <string name="perm_group_closed">While SyncBridge is closed</string>
+    <string name="perm_group_alerts">For alerts</string>
+    <string name="perm_group_code">For scanning a code</string>
+    <string name="perm_group_extra">Nice to have</string>
+    <string name="perm_network">Local network</string>
+    <string name="perm_network_why">SyncBridge uses your Wi‑Fi to reach your computer. Nothing leaves this network.</string>
+    <!-- Android's own names for the two pages that lead there -->
+    <string name="perm_network_where">In Android’s settings: Permissions, then Nearby devices.</string>
+    <string name="perm_by_itself_why">Stays connected with a small notification</string>
+    <string name="perm_background">Run in the background</string>
+    <string name="perm_background_why">This phone is set to stop SyncBridge in the background.</string>
+    <string name="perm_notices">Notifications</string>
+    <string name="perm_notices_why">When SyncBridge is closed, a file from %1$s asks to be taken in a notification.</string>
+    <string name="perm_battery">Not stopped to save battery</string>
+    <string name="perm_battery_why">Some phones stop apps to save battery. This keeps %1$s connected. It costs a little battery.</string>
+    <string name="perm_autostart">Start by itself</string>
+    <!-- %1$s is the maker of the phone -->
+    <string name="perm_autostart_why">%1$s phones need telling that SyncBridge may start by itself.</string>
+    <string name="perm_read">Reading notifications</string>
+    <string name="perm_read_why">To show this phone’s alerts on %1$s, Android has to let SyncBridge read them. You switch SyncBridge on in the list that opens.</string>
+    <string name="perm_camera">Camera</string>
+    <string name="perm_camera_why">The camera reads the code on your computer’s screen. Nothing is recorded.</string>
+    <string name="perm_over">A file’s question over other apps</string>
+    <string name="perm_over_why">A file’s question can come up with big buttons over what you’re doing, instead of waiting in a notification.</string>
+    <!-- Home, while something isn't allowed yet -->
+    <string name="missing_notices">Files from %1$s can’t ask while SyncBridge is closed</string>
+
     <string name="offer_wants">Wants to send you something</string>
-    <string name="keep_autostart">Let it start by itself</string>
-    <string name="keep_autostart_detail">On some phones this is called Autostart, in the phone’s own settings.</string>
+    <!-- Said once, under the file it's about -->
+    <string name="hint_share">From any app: Share, then Send to my computer</string>
+    <string name="hint_take">You can take files from %1$s without asking</string>
+    <string name="hint_over">Next time it can ask with big buttons</string>
 
     <string name="setting_take">Take files without asking</string>
     <string name="setting_take_detail">Only from %1$s</string>
@@ -268,11 +294,14 @@
     <string name="clip_copy">Copy</string>
     <string name="clip_send">Send to %1$s</string>
     <string name="clip_clear">Clear</string>
-    <string name="clip_empty">Nothing copied yet</string>
-    <string name="clip_empty_detail">Copy text on this phone and it waits here to go up. What you copy on %1$s arrives here once “Sync the clipboard” is on there.</string>
+    <string name="clip_empty">Copy on one, paste on the other</string>
+    <!-- %1$s is the entry over selected text: "Send to Mac" or "Send to computer" -->
+    <string name="clip_empty_detail">Android only lets the app in front read what you copy. From other apps, select text and choose %1$s.</string>
 
     <!-- Alerts -->
     <string name="alerts_question">Who gets to ring on %1$s?</string>
+    <!-- The computer asks for them -->
+    <string name="alerts_asked">Show this phone’s alerts on %1$s?</string>
     <string name="alerts_show">Show this phone’s alerts on %1$s</string>
     <string name="alerts_teach">Your phone’s alerts show on %1$s, so you don’t have to pick it up</string>
     <string name="alerts_not_allowed">Not allowed on this phone yet</string>

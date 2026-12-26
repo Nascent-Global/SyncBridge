@@ -103,13 +103,13 @@ fun Paper(drawing: ImageVector, modifier: Modifier, back: Color, tint: Color) {
 
 /** The two answers to a file that's offered, equally wide. With large text one goes below the other. */
 @Composable
-fun OfferAnswers(quiet: Color, height: Dp, modifier: Modifier = Modifier, onAnswer: (Boolean) -> Unit) {
+fun OfferAnswers(quiet: Color, height: Dp, modifier: Modifier = Modifier, yesWords: Int = R.string.take_it, onAnswer: (Boolean) -> Unit) {
   val look = LocalLook.current
   val no = @Composable { room: Modifier ->
     PillButton(stringResource(R.string.no_thanks), room, quiet, look.text, height, side = 8.dp) { onAnswer(false) }
   }
   val yes = @Composable { room: Modifier ->
-    PillButton(stringResource(R.string.take_it), room, height = height, side = 8.dp) { onAnswer(true) }
+    PillButton(stringResource(yesWords), room, height = height, side = 8.dp) { onAnswer(true) }
   }
   if (isTextLarge(1.6f)) {
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

@@ -1,12 +1,15 @@
 package com.nascent.syncbridge.files
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -72,6 +75,7 @@ import com.nascent.syncbridge.ui.ComputerChip
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.Label
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
@@ -89,13 +93,21 @@ import kotlinx.coroutines.launch
  * is away the papers make way for a card that says so.
  */
 @Composable
-fun FilesList(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
+fun FilesList(
+  bridge: Bridge,
+  reach: Reach,
+  /** Leads to "Take files without asking". */
+  onTaking: () -> Unit,
+  /** Leads to where Android lets a file's question come up over other apps. */
+  onAskOver: () -> Unit,
+  onSettings: () -> Unit,
+) {
   val context = LocalContext.current
   val isAway = reach == Reach.Away
   val nudge = remember { Nudge(context) }
   val pick = filePicker {
     nudge.sent()
-    bridge.send(it)
+    bridge.send(it, isPicked = true)
   }
   // What the computer is sending right now, or asking to send. Those are in bubbles under the
   // slot until they're here. Then they join the list like everything else.
@@ -130,6 +142,15 @@ fun FilesList(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
     }
   }
 
+  // One line under a file that moved, once ever each. It stays until Files is left or the file is
+  // gone from the list, and only then the next one can come.
+  val hints = remember { Hints(context) }
+  var hint by remember { mutableStateOf<HintAt?>(null) }
+  LaunchedEffect(files.filter { it.status == Status.Finished }.map { it.id }) {
+    if (files.none { it.id == hint?.file }) hint = null
+    if (hint == null) hint = hints.next(files, bridge.takesWithoutAsking)
+  }
+
   val slot = stringResource(R.string.files_slot, bridge.computer?.name.orEmpty())
   var bottom by remember { mutableStateOf(PAPERS) }
   Column(Modifier.fillMaxSize()) {
@@ -147,7 +168,9 @@ fun FilesList(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       } else {
         Column(Modifier.fillMaxSize().padding(bottom = below).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = atEnd)) {
           for ((i, file) in arriving.withIndex()) key(file.id) { Bubble(file, bridge, hasTail = i == 0) }
-          for (file in files) key(file.id) { Joining(isNew = { known.add(file.time) && isOpen }) { File(file, bridge) } }
+          for (file in files) key(file.id) { Joining(isNew = { known.add(file.time) && isOpen }) {
+            File(file, bridge, hint?.hint.takeIf { file.id == hint?.file }) { if (it == Hint.Take) onTaking() else onAskOver() }
+          } }
         }
       }
       AnimatedContent(
@@ -378,7 +401,7 @@ private fun Papers(lift: Animatable<Float, AnimationVector1D>, onSend: () -> Uni
  * One that came from the computer opens with a tap, unless it would install something.
  */
 @Composable
-private fun File(file: Transfer, bridge: Bridge) {
+private fun File(file: Transfer, bridge: Bridge, hint: Hint?, onHint: (Hint) -> Unit) {
   val look = LocalLook.current
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -439,5 +462,35 @@ private fun File(file: Transfer, bridge: Bridge) {
       }
     }
   }
+  // It makes room for itself while it fades in. When nothing should move, it only fades.
+  AnimatedVisibility(hint != null, enter = expandVertically(Motion.grow) + fadeIn(Motion.fade), exit = shrinkVertically(Motion.grow) + fadeOut(Motion.fade)) {
+    var last by remember { mutableStateOf(hint) }
+    if (hint != null) last = hint
+    last?.let { Said(it, bridge.computer?.name.orEmpty()) { onHint(it) } }
+  }
   Hairline()
+}
+
+/** A hint, under the words of its file. One that leads somewhere is violet and has a caret, and the one that only tells is plain words. */
+@Composable
+private fun Said(hint: Hint, name: String, onClick: () -> Unit) {
+  val look = LocalLook.current
+  if (hint == Hint.Share) {
+    Label(stringResource(R.string.hint_share), Modifier.padding(start = 46.dp, top = 8.dp, bottom = 12.dp))
+    return
+  }
+  Row(
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(start = 46.dp, top = 8.dp, bottom = 12.dp),
+    Arrangement.spacedBy(4.dp),
+    Alignment.CenterVertically,
+  ) {
+    Text(
+      if (hint == Hint.Take) stringResource(R.string.hint_take, name) else stringResource(R.string.hint_over),
+      Modifier.weight(1f, fill = false),
+      color = look.accent,
+      fontWeight = FontWeight.Medium,
+      style = MaterialTheme.typography.bodySmall,
+    )
+    Icon(Icons.Caret, null, Modifier.size(16.dp), look.accent)
+  }
 }

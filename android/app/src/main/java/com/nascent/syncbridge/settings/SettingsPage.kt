@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -25,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,14 +61,19 @@ import com.nascent.syncbridge.ui.theme.ThemeChoice
 fun SettingsPage(
   bridge: Bridge,
   reach: Reach,
+  permissions: Permissions,
   theme: ThemeChoice,
   onTheme: (ThemeChoice) -> Unit,
-  onKeepRunning: () -> Unit,
+  /** Opens with "Take files without asking" in sight, when something led there. */
+  atTaking: Boolean,
+  onPermissions: () -> Unit,
   onBack: () -> Unit,
 ) {
   val look = LocalLook.current
   val context = LocalContext.current
   val name = bridge.computer?.name.orEmpty()
+  val taking = remember { BringIntoViewRequester() }
+  LaunchedEffect(Unit) { if (atTaking) taking.bringIntoView() }
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
       RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, look.text, onClick = onBack)
@@ -101,10 +109,12 @@ fun SettingsPage(
         stringResource(R.string.setting_take),
         stringResource(R.string.setting_take_detail, name),
         bridge.takesWithoutAsking,
+        Modifier.bringIntoViewRequester(taking),
         height = 76.dp,
         onChange = bridge::takeWithoutAsking,
       )
-      Line(stringResource(R.string.keep_running), stringResource(R.string.keep_running_detail), height = 70.dp, onClick = onKeepRunning) {
+      val (allowed, all) = count(permissions.lines)
+      Line(stringResource(R.string.permissions), stringResource(R.string.permissions_count, allowed, all), height = 70.dp, onClick = onPermissions) {
         Icon(Icons.Caret, null, Modifier.size(18.dp), look.quiet)
       }
       Line(stringResource(R.string.setting_received), stringResource(R.string.setting_received_detail), height = 70.dp)

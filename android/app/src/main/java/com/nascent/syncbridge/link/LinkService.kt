@@ -37,6 +37,9 @@ class LinkService : Service() {
   /** The offers that the pop-up was already opened for. */
   private var asked = emptySet<Long>()
 
+  /** Whether the question about alerts was already there, so that it only comes up once. */
+  private var wasAskedAboutAlerts = false
+
   /** What the notification says about the computer. Short gaps aren't in it. */
   private var shown: Reach? = null
 
@@ -71,7 +74,7 @@ class LinkService : Service() {
       // With sync on it's on the clipboard already, so there's nothing to ask.
       val clip = if (app.isWatched || bridge.syncsClipboard) null else bridge.clip
       val saved = files.filter { it.direction == Direction.ToPhone && it.status == Status.Finished }
-      return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking)
+      return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking, !app.isWatched && bridge.alertsAsked)
     }
 
     try {
@@ -83,16 +86,22 @@ class LinkService : Service() {
       return
     }
     scope.launch {
-      snapshotFlow { Triple(standing(), bridge.transfers.any { it.status is Status.Moving || it.status == Status.Waiting }, app.isWatched) }
-        .collect { (now, isBusy, isWatched) ->
+      snapshotFlow {
+        val isBusy = bridge.transfers.any { it.status is Status.Moving || it.status == Status.Waiting }
+        Seen(standing(), isBusy, app.isWatched, bridge.alertsAsked)
+      }
+        .collect { (now, isBusy, isWatched, isAskedAboutAlerts) ->
           shown = now.reach
           val comesBack = isPutAway && isWatched
           if (comesBack) isPutAway = false
           if (!isPutAway) notices.update(now, evenIfSame = comesBack)
           notices.offers(now)
+          notices.alerts(now)
           // If it was allowed, the question also comes up by itself, over whatever is open.
           val unasked = now.offers.map { it.id }.filter { it !in asked }
-          if (unasked.isNotEmpty() && Settings.canDrawOverlays(this@LinkService)) OfferActivity.show(this@LinkService)
+          val asksAnew = unasked.isNotEmpty() || now.asksAboutAlerts && !wasAskedAboutAlerts
+          wasAskedAboutAlerts = isAskedAboutAlerts
+          if (asksAnew && Settings.canDrawOverlays(this@LinkService)) OfferActivity.show(this@LinkService)
           // Everything that's offered, not only what this would ask about now: while the question
           // is open the app counts as on screen, and closing it must not open it a second time.
           asked = bridge.transfers.filter { it.status == Status.Offered }.map { it.id }.toSet()
@@ -120,6 +129,9 @@ class LinkService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 }
+
+/** What the service follows. Whether there's a question about alerts is in it apart from [now], which only has it while nobody is looking. */
+private data class Seen(val now: Standing, val isBusy: Boolean, val isWatched: Boolean, val isAskedAboutAlerts: Boolean)
 
 /**
  * What the notification says about the computer, when it said [before]. At the edge of the Wi-Fi the

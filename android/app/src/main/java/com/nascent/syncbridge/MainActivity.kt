@@ -1,9 +1,7 @@
 package com.nascent.syncbridge
 
-import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -31,15 +29,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.core.content.edit
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
+import com.nascent.syncbridge.alerts.AlertsQuestion
+import com.nascent.syncbridge.alerts.answerAlerts
 import com.nascent.syncbridge.connect.CannotStart
 import com.nascent.syncbridge.connect.LinkQuestion
 import com.nascent.syncbridge.connect.StillPaired
 import com.nascent.syncbridge.link.Bridge
+import com.nascent.syncbridge.link.OfferSheet
 import com.nascent.syncbridge.link.SETTINGS
+import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.localHostOf
+import com.nascent.syncbridge.settings.AfterPairing
+import com.nascent.syncbridge.settings.openAppPage
+import com.nascent.syncbridge.settings.rememberPermissions
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.show
 import com.nascent.syncbridge.ui.theme.LocalLook
@@ -49,7 +55,8 @@ import com.nascent.syncbridge.ui.theme.ThemeChoice
 import kotlinx.coroutines.delay
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
-private const val ASKED_TO_NOTIFY = "asked_to_notify"
+/** Whether the page with what "Connect by itself" needs is still to be read. */
+private const val PERMISSIONS_DUE = "permissions_due"
 private const val HELD_CODE = "held_code"
 
 /** A real code is about 100 letters. Something much longer isn't one, and isn't worth keeping. */
@@ -62,7 +69,7 @@ private const val TIME_TO_READ = 1_000L
 private const val LONGEST_OPENING = 7_000L
 
 /** What the app is showing. */
-private enum class Part { Starting, CannotStart, Connecting, Home }
+private enum class Part { Starting, CannotStart, Connecting, Allowing, Home }
 
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
@@ -95,8 +102,11 @@ class MainActivity : ComponentActivity() {
    */
   var onVolume: ((isUp: Boolean) -> Unit)? = null
 
-  /** Without it, files still arrive. They just wait in the app instead of asking. */
-  private val askToNotify = registerForActivityResult(RequestPermission()) {}
+  /**
+   * After pairing, and after a yes to "Connect by itself?", the page with what that needs is shown
+   * once. It's remembered until "Done", also if the app is closed in between.
+   */
+  private var isPermissionsDue by mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -107,6 +117,11 @@ class MainActivity : ComponentActivity() {
     window.isNavigationBarContrastEnforced = false
     val settings = getSharedPreferences(SETTINGS, MODE_PRIVATE)
     theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }
+    isPermissionsDue = settings.getBoolean(PERMISSIONS_DUE, false)
+    fun permissionsDue(isDue: Boolean) {
+      isPermissionsDue = isDue
+      settings.edit { putBoolean(PERMISSIONS_DUE, isDue) }
+    }
     show {
       val isDark = when (theme) {
         ThemeChoice.System -> isSystemInDarkTheme()
@@ -124,14 +139,14 @@ class MainActivity : ComponentActivity() {
             bridge.setLooking(mayLook)
             onStopOrDispose { bridge.setLooking(false) }
           }
-          // Staying connected by itself comes with a notification, and with one for each file.
-          LaunchedEffect(bridge.connectsByItself == true) { if (bridge.connectsByItself == true) askToNotifyOnce() }
+          val permissions = rememberPermissions(bridge)
           // Until there's a computer, and the question about connecting by itself is answered,
           // the app is all about connecting. After that it's the tabs.
           // Nothing is shown before it's known which, or a paired phone would start with connecting.
           val part = when {
             !bridge.isReady -> Part.Starting
             bridge.cannotStart -> Part.CannotStart
+            bridge.computer != null && bridge.connectsByItself == true && isPermissionsDue -> Part.Allowing
             bridge.computer != null && bridge.connectsByItself != null -> Part.Home
             else -> Part.Connecting
           }
@@ -149,26 +164,41 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(isDark) { setDark(isDark) }
                 CannotStart(bridge::startAgain)
               }
+              Part.Allowing -> {
+                LaunchedEffect(isDark) { setDark(isDark) }
+                BackHandler { permissionsDue(false) }
+                // Kept, so that the name stays while it fades out after a disconnect.
+                val name = remember { bridge.computer?.name.orEmpty() }
+                Box {
+                  AfterPairing(permissions, name) { permissionsDue(false) }
+                  FileQuestion(bridge)
+                }
+              }
               Part.Home -> Shell(
                 bridge,
+                permissions,
                 theme,
                 onTheme = {
                   theme = it
                   settings.edit().putInt(THEME_SETTING, it.ordinal).apply()
                 },
-                onOpenAppSettings = ::openSettings,
                 onDark = setDark,
               )
               Part.Connecting -> Stage(
                 bridge,
                 access,
                 onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
-                onOpenSettings = ::openSettings,
+                onOpenSettings = ::openAppPage,
+                onByItself = { always ->
+                  permissionsDue(always)
+                  bridge.setConnectsByItself(always)
+                },
                 onDark = setDark,
               )
             }
           }
           PairingProblem(bridge)
+          AlertsAsked(bridge)
         }
         ConnectQuestion()
       }
@@ -250,6 +280,35 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  /** The computer would like this phone's alerts. Asked over whatever the app is showing, one question at a time. */
+  @Composable
+  private fun AlertsAsked(bridge: Bridge) {
+    val isAsked = bridge.alertsAsked && bridge.computer != null && bridge.problem == null && heldCode == null
+    // Beside it, or back, means no, like for a link.
+    BackHandler(isAsked) { answerAlerts(bridge, yes = false) }
+    AnimatedContent(
+      isAsked,
+      transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
+      label = "alerts",
+    ) { asks ->
+      Box(Modifier.fillMaxSize()) {
+        if (asks) {
+          Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { answerAlerts(bridge, yes = false) })
+          Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
+            AlertsQuestion(bridge, colour = LocalLook.current.raised) { answerAlerts(bridge, it) }
+          }
+        }
+      }
+    }
+  }
+
+  /** While the page after pairing is open there's no Files to answer in, so a file's question comes up here. */
+  @Composable
+  private fun FileQuestion(bridge: Bridge) {
+    if (bridge.transfers.none { it.status == Status.Offered }) return
+    Box(Modifier.fillMaxSize().background(LocalLook.current.shade)) { OfferSheet(bridge) {} }
+  }
+
   /** Says that another computer couldn't be connected, over whatever the app is showing. Without a computer, `Stage` says so. */
   @Composable
   private fun PairingProblem(bridge: Bridge) {
@@ -274,16 +333,6 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  private fun askToNotifyOnce() {
-    if (Build.VERSION.SDK_INT < 33) return
-    val settings = getSharedPreferences(SETTINGS, MODE_PRIVATE)
-    if (settings.getBoolean(ASKED_TO_NOTIFY, false)) return
-    settings.edit().putBoolean(ASKED_TO_NOTIFY, true).apply()
-    if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-      askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-  }
-
   /**
    * The computer's QR code is a link that opens this app, also from the phone's own camera. So
    * can any web page and any other app, which is why the link is held and asked about, not used.
@@ -301,9 +350,5 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     val isAllowed = Build.VERSION.SDK_INT < 37 || checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
     if (isAllowed) access = Access.Allowed else if (access == Access.Allowed) access = Access.NotAsked
-  }
-
-  private fun openSettings() {
-    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
   }
 }

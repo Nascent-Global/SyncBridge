@@ -1,10 +1,5 @@
 package com.nascent.syncbridge.alerts
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.animation.core.Animatable
@@ -47,10 +42,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.AlertChoices
-import com.nascent.syncbridge.link.AlertListener
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.LastAlert
 import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.settings.openAlertAccess
 import com.nascent.syncbridge.ui.ComputerChip
 import com.nascent.syncbridge.ui.Handset
 import com.nascent.syncbridge.ui.Icons
@@ -139,7 +134,7 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onApps: (
           Alignment.CenterVertically,
         ) {
           Text(stringResource(R.string.alerts_not_allowed), Modifier.padding(end = 12.dp), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
-          PillButton(stringResource(R.string.keep_allow), height = 48.dp) { context.openAlertAccess() }
+          PillButton(stringResource(R.string.allow), height = 48.dp) { context.openAlertAccess() }
         }
         Alerts.On -> {
           SwitchLine(stringResource(R.string.alerts_locked), stringResource(R.string.alerts_locked_detail), onlyLocked) {
@@ -208,17 +203,4 @@ private fun Crossing() {
     }
     Laptop(Modifier.size(132.dp, (132f * LAPTOP_HEIGHT / LAPTOP_WIDTH).dp))
   }
-}
-
-/**
- * Opens the page where the phone may let SyncBridge read notifications: SyncBridge's own one, the
- * list of all apps on a phone without that, or else what Android has about this app.
- */
-private fun Context.openAlertAccess() {
-  val listener = ComponentName(this, AlertListener::class.java).flattenToString()
-  listOf(
-    Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener),
-    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
-  ).any { page -> runCatching { startActivity(page) }.isSuccess }
 }

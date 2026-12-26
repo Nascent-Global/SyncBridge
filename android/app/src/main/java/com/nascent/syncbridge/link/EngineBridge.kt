@@ -1,14 +1,15 @@
 package com.nascent.syncbridge.link
 
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
-import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
@@ -19,22 +20,23 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
-import android.os.SystemClock
 import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.format.Formatter
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.annotation.StringRes
 import com.nascent.syncbridge.MainActivity
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.engine.Computer as EngineComputer
 import com.nascent.syncbridge.engine.Engine
 import com.nascent.syncbridge.engine.EngineEvent
 import com.nascent.syncbridge.engine.EngineException
+import com.nascent.syncbridge.engine.Problem as EngineProblem
 import com.nascent.syncbridge.engine.RemoteAnswer
 import com.nascent.syncbridge.engine.RemoteButton
 import com.nascent.syncbridge.engine.RemoteKey
@@ -55,8 +57,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import com.nascent.syncbridge.engine.Computer as EngineComputer
-import com.nascent.syncbridge.engine.Problem as EngineProblem
 
 private const val TAG = "SyncBridge"
 
@@ -138,7 +138,18 @@ class EngineBridge(private val context: Context) : Bridge {
   private var wantsAlerts by mutableStateOf(false)
 
   /** Whether the phone lets SyncBridge read notifications. [AlertListener] says when that changes. */
-  var canReadAlerts by mutableStateOf(false)
+  override var canReadAlerts: Boolean
+    get() = readsAlerts
+    set(can) {
+      readsAlerts = can
+      tellAboutAlerts()
+    }
+  private var readsAlerts by mutableStateOf(false)
+  private val alerts = AlertsTalk(
+    tell = { isOn -> ask { it.setAlertsOn(isOn) } },
+    answer = { yes -> ask { it.answerAlerts(yes) } },
+  )
+  override val alertsAsked get() = alerts.isAsked
   override val showsAlerts get() = wantsAlerts && canReadAlerts
   override val alertsNeedAccess get() = wantsAlerts && !canReadAlerts
   override var lastAlert by mutableStateOf<LastAlert?>(null)
@@ -196,11 +207,8 @@ class EngineBridge(private val context: Context) : Bridge {
   override var remote by mutableStateOf(Remote.Off)
     private set
 
-  /** Whether the question about the remote is still open on the computer. */
-  private var isAsked = false
-  private val questions = RemoteQuestions(SystemClock::elapsedRealtime)
-  override var canAskRemote by mutableStateOf(true)
-    private set
+  private var question by mutableStateOf(RemoteQuestion())
+  override val canAskRemote get() = question.canAsk
   private var untilCanAsk: Job? = null
   override var isReady by mutableStateOf(false)
     private set
@@ -266,7 +274,7 @@ class EngineBridge(private val context: Context) : Bridge {
     wantsAlerts = settings.getBoolean(SHOWS_ALERTS, false)
     if (settings.contains(LAST_ALERT)) lastAlert = LastAlert(settings.getLong(LAST_ALERT, 0), settings.getString(LAST_ALERT_APP, null).orEmpty())
     // Until the listener says so itself. The phone keeps the apps it allows in one list.
-    canReadAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+    readsAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
       ?.contains(context.packageName + "/") == true
     // What an earlier run of the app left behind can't be answered or finished any more.
     Notices.forgetLeftovers(context)
@@ -297,6 +305,7 @@ class EngineBridge(private val context: Context) : Bridge {
       belongTo(paired?.let(::computerOf))
       isReady = true
       running.complete(engine)
+      tellAboutAlerts()
       if (isLooking) ask { it.look() }
       watchNetwork()
       main.launch { forgetOldClips() }
@@ -361,12 +370,10 @@ class EngineBridge(private val context: Context) : Bridge {
         copiedUpTo = System.currentTimeMillis()
         // Neither is anything that was shared with the one before, or allowed for it: showing this
         // phone's notifications there, and connecting by itself. A new computer is asked about anew.
-        showAlerts(false)
+        forgetAlerts()
         connectsByItself = null
-        isAsked = false
         remember(null)
-        questions.forget()
-        waitToAsk()
+        forgetQuestions()
         settings.edit().remove(BY_ITSELF).apply()
         clips = emptyList()
         details = null
@@ -398,6 +405,9 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       EngineEvent.Away -> waitForComputer()
       is EngineEvent.Stopped -> {
+        // Trying again starts a new connection, and nothing that was open on this one counts there.
+        alerts.over()
+        forgetQuestions()
         Log.w(TAG, "The connection stopped: ${event.reason}")
         givingUp?.cancel()
         reach = Reach.Away
@@ -406,7 +416,7 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       is EngineEvent.Offered -> {
         transfers = listOf(
-          Transfer(event.id, event.name, event.size.toLong(), Direction.ToPhone, Status.Offered, files = event.files?.toInt()),
+          Transfer(event.id, event.name, event.size.toLong(), Direction.ToPhone, Status.Offered, files = event.files?.toInt(), way = wayNow()),
         ) + transfers
         // The yes was given once, for everything from this computer.
         if (takesWithoutAsking) answerOffer(event.id, true)
@@ -451,17 +461,17 @@ class EngineBridge(private val context: Context) : Bridge {
       EngineEvent.RemoteOpened -> if (remote != Remote.Off) remote = Remote.On
       is EngineEvent.RemoteRefused -> if (remote != Remote.Off) remote = when (event.why) {
         // Someone who left the screen and came back is still waiting for the same answer.
-        RemoteProblem.NOT_ALLOWED -> if (isAsked) Remote.Asked else if (questions.isRefused) Remote.SaidNo else Remote.NotAllowed
+        RemoteProblem.NOT_ALLOWED -> question.whyNot
         RemoteProblem.TOO_OLD -> Remote.TooOld
         RemoteProblem.AWAY -> Remote.NoAnswer
       }
       is EngineEvent.RemoteAnswered -> {
-        isAsked = false
-        if (event.answer != RemoteAnswer.AWAY && event.answer != RemoteAnswer.TOO_OLD) questions.answered(isNo = event.answer == RemoteAnswer.NO)
-        waitToAsk()
+        question = question.answered(event.answer, event.wait)
+        waitToAsk(event.wait.toLong())
         // Nothing opens while the screen is gone. It does when it's back.
         if (remote != Remote.Off) when (event.answer) {
-          RemoteAnswer.YES -> openRemote()
+          // It may have opened already, when it was allowed there in another way.
+          RemoteAnswer.YES -> if (remote != Remote.On && remote != Remote.Asking) openRemote()
           RemoteAnswer.NO -> remote = Remote.SaidNo
           RemoteAnswer.NO_ANSWER -> remote = Remote.Unanswered
           RemoteAnswer.TOO_OLD -> remote = Remote.TooOld
@@ -470,7 +480,14 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       // While it's being opened anew, this is still about the one before.
       is EngineEvent.RemoteClosed -> if (remote == Remote.On) remote = if (event.byComputer) Remote.Ended else Remote.Lost
-      is EngineEvent.Details -> details = event
+      is EngineEvent.Details -> {
+        val before = details?.allowsRemote
+        details = event
+        // It was allowed on the computer while the tab here says that it isn't. Then nobody has to ask.
+        if (triesAgain(remote, before, event.allowsRemote)) openRemote()
+      }
+      EngineEvent.AlertsAsked -> alerts.asked(showsAlerts)
+      EngineEvent.AlertsAskOver -> alerts.over()
       is EngineEvent.Clip -> {
         remember(event.text, isFromComputer = true)
         copiedUpTo = System.currentTimeMillis()
@@ -518,6 +535,8 @@ class EngineBridge(private val context: Context) : Bridge {
         if (events.any { it is EngineEvent.Paired }) return@withContext events
         if (engine.computer()?.id == gone.id) {
           runCatching { engine.disconnect() }.onFailure { Log.w(TAG, "The engine couldn't forget the computer", it) }
+          // It forgot this with the computer.
+          runCatching { engine.setAlertsOn(false) }
         }
         emptyList()
       }
@@ -608,14 +627,35 @@ class EngineBridge(private val context: Context) : Bridge {
   override fun showAlerts(on: Boolean) {
     wantsAlerts = on
     settings.edit().putBoolean(SHOWS_ALERTS, on).apply()
+    if (!on) alerts.switchedOff()
+    tellAboutAlerts()
+  }
+
+  /** Says how alerts stand, when that has changed. Before the engine runs there's nobody to tell, and it's told as soon as it does. */
+  private fun tellAboutAlerts() {
+    if (engine != null) alerts.stand(showsAlerts)
+  }
+
+  /** The yes only goes once the phone allows it too. See [AlertsTalk]. */
+  override fun answerAlerts(yes: Boolean) {
+    if (alerts.tapped(yes) && yes) showAlerts(true)
+  }
+
+  /** Alerts were for the computer before. The engine forgets what it heard with it, so it's told anew. */
+  private fun forgetAlerts() {
+    alerts.over()
+    showAlerts(false)
+    alerts.startOver()
   }
 
   /**
    * Passes a notification from this phone to the computer. While the computer is away it's
-   * dropped: hours later it would be no use there. Says whether it was passed on.
+   * dropped: hours later it would be no use there. It's also dropped while another computer is
+   * being paired: that one can be there a moment before this hears of it, and was allowed nothing.
+   * Says whether it was passed on.
    */
   fun sendAlert(key: String, app: String, title: String, text: String): Boolean {
-    if (computer == null || reach != Reach.Here) return false
+    if (computer == null || reach != Reach.Here || isPairing) return false
     ask { it.sendAlert(key, app, title, text) }
     remember(LastAlert(System.currentTimeMillis(), app))
     return true
@@ -637,19 +677,25 @@ class EngineBridge(private val context: Context) : Bridge {
     ask { it.openRemote() }
   }
 
-  /** Keeps [canAskRemote] right until a question gets through again. */
-  private fun waitToAsk() {
+  /** For this many [seconds] the computer would say no by itself, so nothing is asked. */
+  private fun waitToAsk(seconds: Long) {
     untilCanAsk?.cancel()
-    canAskRemote = questions.wait() == 0L
-    if (!canAskRemote) untilCanAsk = main.launch {
-      while (questions.wait() > 0) delay(questions.wait())
-      canAskRemote = true
+    if (seconds > 0) untilCanAsk = main.launch {
+      delay(seconds * 1000)
+      question = question.waited()
     }
+  }
+
+  /** What was asked about the remote, and the wait after a no, were about a connection that's gone. The engine doesn't answer that any more. */
+  private fun forgetQuestions() {
+    untilCanAsk?.cancel()
+    question = RemoteQuestion()
+    remote = afterChange(remote)
   }
 
   override fun askRemote() {
     if (!canAskRemote) return
-    isAsked = true
+    question = question.copy(isOpen = true)
     remote = Remote.Asked
     ask { it.askRemote() }
   }
@@ -685,17 +731,17 @@ class EngineBridge(private val context: Context) : Bridge {
   override fun disconnect() {
     forgetComputer()
     ask { it.disconnect() }
+    // It forgot this with the computer.
+    ask { it.setAlertsOn(false) }
   }
 
   /** Forgets the computer and everything that was about it, except in the engine. */
   private fun forgetComputer() {
     age++
-    isAsked = false
     remember(null)
-    questions.forget()
-    waitToAsk()
+    forgetQuestions()
     takeWithoutAsking(false)
-    showAlerts(false)
+    forgetAlerts()
     belongTo(null)
     number = null
     isPairing = false
@@ -728,8 +774,19 @@ class EngineBridge(private val context: Context) : Bridge {
     ask { it.wake() }
   }
 
-  override fun send(files: List<Uri>) {
-    for (uri in files) offer(uri, null)
+  override fun send(files: List<Uri>, isPicked: Boolean) {
+    for (uri in files) offer(uri, null, if (isPicked) Way.Picked else null)
+  }
+
+  /**
+   * How a file that's offered now comes to be answered. With the app closed the question waits in a
+   * notification, unless notifications are off, or it may come up by itself over other apps.
+   */
+  private fun wayNow(): Way? = when {
+    takesWithoutAsking -> null
+    isWatched || Settings.canDrawOverlays(context) -> Way.Answered
+    context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() -> Way.AnsweredLater
+    else -> Way.Answered
   }
 
   /** How many files that were sent since then aren't on the list yet. */
@@ -748,7 +805,7 @@ class EngineBridge(private val context: Context) : Bridge {
   }
 
   /** Offers one file to the computer. [before] is the try that failed, when this is another one. */
-  private fun offer(uri: Uri, before: Transfer?) {
+  private fun offer(uri: Uri, before: Transfer?, way: Way? = before?.way) {
     // Its own number, until the engine gives it one.
     val waiting = ownIds--
     val pickedAt = System.currentTimeMillis()
@@ -756,7 +813,7 @@ class EngineBridge(private val context: Context) : Bridge {
     fun list(name: String, size: Long) {
       this@EngineBridge.files[waiting] = uri
       unlisted -= waiting
-      transfers = listOf(Transfer(waiting, name, size, Direction.ToComputer, Status.Waiting, pickedAt)) + transfers
+      transfers = listOf(Transfer(waiting, name, size, Direction.ToComputer, Status.Waiting, pickedAt, way = way)) + transfers
     }
     val job = main.launch(start = CoroutineStart.LAZY) {
       try {
@@ -1108,8 +1165,10 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
-  /** The computer is gone for now. Remembers when it was last here. */
+  /** The computer is gone for now. Remembers when it was last here, and forgets what it said about the remote. */
   private fun left() {
+    question = question.left()
+    if (details?.allowsRemote != null) details = details?.copy(allowsRemote = null)
     if (hereSince != null) lastHere = System.currentTimeMillis()
     hereSince = null
   }

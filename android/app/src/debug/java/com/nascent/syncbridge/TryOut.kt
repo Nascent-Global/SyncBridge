@@ -38,6 +38,7 @@ import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.link.Remote
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
+import com.nascent.syncbridge.link.Way
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -79,17 +80,21 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           Chip("Disconnect there") { now.disconnectThere(); isOpen = false }
           Chip("Fail to connect") { now.fail(); isOpen = false }
           Chip("Offer a file") { now.offer("Pretend film.mov"); isOpen = false }
+          Chip("Offer while closed") { now.offer("Pretend later.pdf", way = Way.AnsweredLater); isOpen = false }
           Chip("Offer a long name") { now.offer("Pretend agreement for the house by the river, signed by both and sent once more.pdf"); isOpen = false }
           Chip("Offer an app") { now.offer("Pretend app.apk"); isOpen = false }
           Chip("Offer a folder") { now.offer("Pretend trip", files = 12); isOpen = false }
           Chip("Copy on the computer") { now.copyThere("Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"); isOpen = false }
           Chip("Copy a link there") { now.copyThere("https://example.com/pretend/${System.currentTimeMillis() % 100_000}"); isOpen = false }
           Chip("Alerts not allowed") { now.showsAlerts = false; now.alertsNeedAccess = true; isOpen = false }
+          Chip("Ask for alerts") { now.askForAlerts(); isOpen = false }
+          Chip("Alerts question over") { now.alertsAsked = false; isOpen = false }
           Chip("An alert goes") { now.lastAlert = LastAlert(System.currentTimeMillis(), "Pretend app"); isOpen = false }
           Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
           Chip("Away") { now.leave(); isOpen = false }
           Chip("Here") { now.reach = Reach.Here; isOpen = false }
           Chip("Remote not allowed") { now.allowsRemote = false; now.remote = Remote.NotAllowed; isOpen = false }
+          Chip("Allow the remote there") { now.allowsRemote = true; if (now.remote != Remote.Off) now.openRemote(); isOpen = false }
           Chip("Say yes to the remote") { now.answerRemote(null); isOpen = false }
           Chip("Say no to the remote") { now.answerRemote(Remote.SaidNo); isOpen = false }
           Chip("Don't answer the remote") { now.answerRemote(Remote.Unanswered); isOpen = false }
@@ -138,6 +143,8 @@ private class Pretend(
   override var takesWithoutAsking by mutableStateOf(false)
   override var showsAlerts by mutableStateOf(false)
   override var alertsNeedAccess by mutableStateOf(false)
+  override val canReadAlerts get() = !alertsNeedAccess
+  override var alertsAsked by mutableStateOf(false)
   override var lastAlert by mutableStateOf<LastAlert?>(null)
 
   /** Made up, to see the whole list. The real bridge only has what the computer really said. */
@@ -260,9 +267,9 @@ private class Pretend(
     }
   }
 
-  fun offer(name: String, files: Int? = null) {
+  fun offer(name: String, files: Int? = null, way: Way = Way.Answered) {
     if (computer == null) return
-    val offered = Transfer(nextId++, name, 430_000_000, Direction.ToPhone, Status.Offered, files = files)
+    val offered = Transfer(nextId++, name, 430_000_000, Direction.ToPhone, Status.Offered, files = files, way = way.takeUnless { takesWithoutAsking })
     transfers = listOf(offered) + transfers
     if (takesWithoutAsking) answerOffer(offered.id, true)
   }
@@ -300,14 +307,23 @@ private class Pretend(
     alertsNeedAccess = false
   }
 
+  fun askForAlerts() {
+    if (computer != null && !showsAlerts) alertsAsked = true
+  }
+
+  override fun answerAlerts(yes: Boolean) {
+    alertsAsked = false
+    if (yes) showAlerts(true)
+  }
+
   fun copyThere(text: String) {
     if (computer == null) return
     clips = listOf(Clip(nextId++, text, isFromComputer = true)) + clips
   }
 
-  override fun send(files: List<Uri>) {
+  override fun send(files: List<Uri>, isPicked: Boolean) {
     transfers = files.map { about(it) }.map { (name, size) ->
-      Transfer(nextId++, name, size, Direction.ToComputer, Status.Waiting)
+      Transfer(nextId++, name, size, Direction.ToComputer, Status.Waiting, way = if (isPicked) Way.Picked else null)
     }.reversed() + transfers
     work()
   }

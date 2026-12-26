@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use syncbridge_core::net::{Device, Error, Event, Found, LinkEvent, Paired, Session};
+use syncbridge_core::net::{
+    self, Device, Error, Event, Found, LinkEvent, Paired, RemoteEvent, RemoteRefusal, Session,
+};
 
 use crate::{By, Engine, Shown, State};
 
@@ -106,6 +108,15 @@ pub enum EngineEvent {
     ClipFailed { id: i64, reason: String },
     /// One file didn't make it.
     Failed { id: i64, reason: String },
+    /// The computer said yes to the remote. What the person does from now on arrives there.
+    RemoteOpened,
+    /// The remote didn't open.
+    RemoteRefused { why: RemoteProblem },
+    /// The remote was open and isn't any more. `by_computer` is true when it was ended over there,
+    /// and false when it was closed here or the connection was lost.
+    RemoteClosed { by_computer: bool },
+    /// What became of `Engine::ask_remote`.
+    RemoteAnswered { answer: RemoteAnswer },
     /// The engine gave up connecting. `Engine::wake` starts again.
     Stopped { reason: String },
 }
@@ -122,6 +133,75 @@ pub enum Problem {
     /// The computer couldn't be reached at all.
     Unreachable,
     Other,
+}
+
+/// What the person at the computer said about the remote.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteAnswer {
+    /// It's allowed. Call `Engine::open_remote`.
+    Yes,
+    /// They said no. Asking again within 30 seconds gets the same answer, and they aren't asked.
+    No,
+    /// Nobody answered in time. It's fine to ask again.
+    NoAnswer,
+    /// SyncBridge on the computer is too old for the question.
+    TooOld,
+    /// The computer isn't connected, or the connection was lost before there was an answer.
+    Away,
+}
+
+impl From<net::RemoteAnswer> for RemoteAnswer {
+    fn from(answer: net::RemoteAnswer) -> Self {
+        match answer {
+            net::RemoteAnswer::Yes => Self::Yes,
+            net::RemoteAnswer::No => Self::No,
+            net::RemoteAnswer::NoAnswer => Self::NoAnswer,
+            net::RemoteAnswer::TooOld => Self::TooOld,
+            net::RemoteAnswer::Away => Self::Away,
+        }
+    }
+}
+
+/// Why the remote didn't open.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteProblem {
+    /// The person at the computer hasn't allowed it, or stopped it. See `Engine::ask_remote`.
+    NotAllowed,
+    /// SyncBridge on the computer is too old for it.
+    TooOld,
+    /// The computer isn't connected, or didn't answer.
+    Away,
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteButton {
+    Left,
+    Right,
+}
+
+/// What slides need. There's no way to send any other key.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteKey {
+    Next,
+    Back,
+}
+
+impl From<RemoteButton> for net::RemoteButton {
+    fn from(button: RemoteButton) -> Self {
+        match button {
+            RemoteButton::Left => Self::Left,
+            RemoteButton::Right => Self::Right,
+        }
+    }
+}
+
+impl From<RemoteKey> for net::RemoteKey {
+    fn from(key: RemoteKey) -> Self {
+        match key {
+            RemoteKey::Next => Self::Next,
+            RemoteKey::Back => Self::Back,
+        }
+    }
 }
 
 impl EngineEvent {
@@ -300,6 +380,27 @@ impl Engine {
                 LinkEvent::Clip { text } => EngineEvent::Clip { text },
                 // Only a phone sends these, and the computer isn't one.
                 LinkEvent::Alert { .. } | LinkEvent::AlertGone { .. } => continue,
+                LinkEvent::Remote(event) => match event {
+                    RemoteEvent::Opened => EngineEvent::RemoteOpened,
+                    RemoteEvent::Refused { why } => EngineEvent::RemoteRefused {
+                        why: match why {
+                            RemoteRefusal::NotAllowed => RemoteProblem::NotAllowed,
+                            RemoteRefusal::TooOld => RemoteProblem::TooOld,
+                            RemoteRefusal::Away => RemoteProblem::Away,
+                        },
+                    },
+                    RemoteEvent::Closed { by_computer } => {
+                        EngineEvent::RemoteClosed { by_computer }
+                    }
+                    RemoteEvent::Answered { answer } => EngineEvent::RemoteAnswered {
+                        answer: answer.into(),
+                    },
+                    // Only a computer can be controlled, or asked about it.
+                    RemoteEvent::Started { .. }
+                    | RemoteEvent::Ended
+                    | RemoteEvent::Asked
+                    | RemoteEvent::AskOver => continue,
+                },
                 LinkEvent::Details { details } => EngineEvent::Details {
                     os: details.os,
                     model: details.model,

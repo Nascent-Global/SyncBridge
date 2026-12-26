@@ -18,10 +18,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use syncbridge_core::net::{
     Alert, Code, Details, Device, Error, Event, FileToSend, Found, Identity, Link, Me, Paired,
-    Save, Search, Session, Side,
+    RemoteInput, Save, Search, Session, Side,
 };
 
-pub use events::{Computer, EngineError, EngineEvent, Problem};
+pub use events::{
+    Computer, EngineError, EngineEvent, Problem, RemoteAnswer, RemoteButton, RemoteKey,
+    RemoteProblem,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -291,6 +294,72 @@ impl Engine {
         }
     }
 
+    /// Asks to be the computer's trackpad and slide remote. Call it when the remote screen opens,
+    /// and `close_remote` when it goes away. `RemoteOpened` or `RemoteRefused` follows. If it was
+    /// open already, it starts over.
+    pub fn open_remote(&self) {
+        let mut state = self.lock();
+        match &state.link {
+            Some(link) => link.open_remote(),
+            None => state.unread.push(EngineEvent::RemoteRefused {
+                why: RemoteProblem::Away,
+            }),
+        }
+    }
+
+    /// Asks the person at the computer to allow the remote. `RemoteAnswered` follows, after 2 minutes
+    /// at the latest. After a yes, call `open_remote`. Calling this again before the answer does
+    /// nothing.
+    pub fn ask_remote(&self) {
+        let mut state = self.lock();
+        match &state.link {
+            Some(link) => link.ask_remote(),
+            None => state.unread.push(EngineEvent::RemoteAnswered {
+                answer: RemoteAnswer::Away,
+            }),
+        }
+    }
+
+    /// The remote screen is gone. Everything that's held down on the computer is let go.
+    pub fn close_remote(&self) {
+        if let Some(link) = &self.lock().link {
+            link.close_remote();
+        }
+    }
+
+    /// Moves the computer's pointer this far from where it is, in points. Positive is right and
+    /// down. Nothing happens unless the remote is open, and that goes for all of these. Call them
+    /// as often as there's something new: movements are added up, and each one goes out at once.
+    pub fn remote_move(&self, dx: f32, dy: f32) {
+        self.remote_input(RemoteInput::Move { dx, dy });
+    }
+
+    /// The fingers moved this far, in points. The computer decides which way its page goes.
+    pub fn remote_scroll(&self, dx: f32, dy: f32) {
+        self.remote_input(RemoteInput::Scroll { dx, dy });
+    }
+
+    /// A button went down or up. A click is both.
+    pub fn remote_button(&self, button: RemoteButton, is_down: bool) {
+        let button = button.into();
+        self.remote_input(RemoteInput::Button { button, is_down });
+    }
+
+    /// A finger is still down. Call this every half second for as long as a button or key is held,
+    /// from the screen itself, so that it stops when the screen is stuck. If there was no call and
+    /// no input for a second and a half, everything is let go on the computer.
+    pub fn remote_still_down(&self) {
+        if let Some(link) = &self.lock().link {
+            link.remote_still_down();
+        }
+    }
+
+    /// A key for slides went down or up. A press is both.
+    pub fn remote_key(&self, key: RemoteKey, is_down: bool) {
+        let key = key.into();
+        self.remote_input(RemoteInput::Key { key, is_down });
+    }
+
     /// Tells the computer about this phone, for its sidebar: the system, like "Android 16", and
     /// the battery from 0 to 100. Nothing follows, and while the computer is away it's dropped.
     pub fn send_details(&self, os: Option<String>, battery: Option<u8>, is_charging: bool) {
@@ -346,6 +415,12 @@ impl Engine {
 impl Engine {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remote_input(&self, input: RemoteInput) {
+        if let Some(link) = &self.lock().link {
+            link.remote_input(input);
+        }
     }
 
     fn identity(&self) -> io::Result<Identity> {

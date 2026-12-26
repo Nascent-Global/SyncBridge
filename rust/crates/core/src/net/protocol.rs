@@ -42,6 +42,20 @@
 //!
 //! An older computer doesn't know this one, and refuses it. Then the notification stays there.
 //!
+//! REMOTE, from the phone, while it's a trackpad or a slide remote for the computer:
+//! 1. Phone:    nothing more
+//! 2. Computer: YES or NO. It's NO unless someone switched the remote on there
+//! 3. Phone:    frames of 5 bytes, for as long as it lasts (see `remote.rs`). Nobody answers them
+//!
+//! Either side ends it by ending the stream. An older computer refuses this one too.
+//!
+//! REMOTE ASK, from the phone, when its person would like to use the remote:
+//! 1. Phone:    nothing more
+//! 2. Computer: YES or NO, when the person there has answered. That can take a while. The phone
+//!    takes the question back by resetting the stream
+//!
+//! An older computer refuses this one as well.
+//!
 //! PICKED, from the computer, always the first stream on a connection:
 //! 1. Computer: nothing more. It means "let's use this connection from now on"
 //! 2. Phone:    YES
@@ -89,6 +103,8 @@ pub(super) enum About {
     Details = 6,
     Alert = 7,
     AlertGone = 8,
+    Remote = 9,
+    RemoteAsk = 10,
 }
 
 pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result<()> {
@@ -107,6 +123,8 @@ pub(super) async fn read_about(stream: &mut RecvStream) -> Result<About> {
         About::Details,
         About::Alert,
         About::AlertGone,
+        About::Remote,
+        About::RemoteAsk,
     ];
     all.into_iter()
         .find(|known| *known as u8 == about[0])

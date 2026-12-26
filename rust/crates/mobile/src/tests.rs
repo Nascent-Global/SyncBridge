@@ -889,6 +889,100 @@ fn a_notification_can_be_taken_away() {
     );
 }
 
+/// The phone as a trackpad and slide remote, the whole way.
+#[test]
+fn the_phone_controls_the_computer() {
+    use syncbridge_core::net::{self, RemoteEvent};
+
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-remote");
+    let at_phone = folder.0.join("phone");
+    let computer = TestComputer::new(&folder, "Test Mac");
+    let engine = phone(&at_phone);
+    let refused = |why| [EngineEvent::RemoteRefused { why }];
+    engine.open_remote();
+    assert_eq!(engine.events(), refused(RemoteProblem::Away));
+    engine.ask_remote();
+    let answer = RemoteAnswer::Away;
+    assert_eq!(engine.events(), [EngineEvent::RemoteAnswered { answer }]);
+    drop(engine);
+
+    pair_on_disk(&at_phone, &computer);
+    let engine = phone(&at_phone);
+    let link = computer.link();
+    wait_for(|| engine.events().contains(&EngineEvent::Here).then_some(()));
+    let next_event = || {
+        wait_for(|| {
+            let mut events = engine.events();
+            assert!(events.len() < 2, "{events:?}");
+            events.pop()
+        })
+    };
+    engine.open_remote();
+    assert_eq!([next_event()], refused(RemoteProblem::NotAllowed));
+
+    // So the phone asks, and the person at the computer says yes.
+    engine.ask_remote();
+    wait_for(|| {
+        let mut events = link.events();
+        events.find(|event| matches!(event, LinkEvent::Remote(RemoteEvent::Asked)))
+    });
+    link.allow_remote(true);
+    link.answer_remote(true);
+    let answer = RemoteAnswer::Yes;
+    assert_eq!(next_event(), EngineEvent::RemoteAnswered { answer });
+    engine.open_remote();
+    assert_eq!(next_event(), EngineEvent::RemoteOpened);
+    let remote = wait_for(|| {
+        link.events().find_map(|event| match event {
+            LinkEvent::Remote(RemoteEvent::Started { remote }) => Some(remote),
+            _ => None,
+        })
+    });
+    engine.remote_move(3.5, -1.);
+    engine.remote_button(RemoteButton::Right, true);
+    engine.remote_button(RemoteButton::Right, false);
+    engine.remote_scroll(0., 12.);
+    engine.remote_key(RemoteKey::Back, true);
+    engine.remote_key(RemoteKey::Next, true);
+    engine.remote_still_down();
+    let button = |is_down| RemoteInput::Button {
+        button: net::RemoteButton::Right,
+        is_down,
+    };
+    let key = |key| RemoteInput::Key { key, is_down: true };
+    for expected in [
+        RemoteInput::Move { dx: 3.5, dy: -1. },
+        button(true),
+        button(false),
+        RemoteInput::Scroll { dx: 0., dy: 12. },
+        key(net::RemoteKey::Back),
+        key(net::RemoteKey::Next),
+    ] {
+        assert_eq!(remote.next(), Some(expected));
+    }
+
+    // Someone presses Escape on the computer, and that holds until it's allowed again. Then the
+    // phone starts again, and closes it itself.
+    link.end_remote();
+    assert_eq!(remote.next(), None);
+    assert_eq!(
+        next_event(),
+        EngineEvent::RemoteClosed { by_computer: true }
+    );
+    engine.open_remote();
+    assert_eq!([next_event()], refused(RemoteProblem::NotAllowed));
+    link.allow_remote(true);
+    std::thread::sleep(Duration::from_millis(20));
+    engine.open_remote();
+    assert_eq!(next_event(), EngineEvent::RemoteOpened);
+    engine.close_remote();
+    assert_eq!(
+        next_event(),
+        EngineEvent::RemoteClosed { by_computer: false }
+    );
+}
+
 /// The app has its own words for the usual ways pairing goes wrong.
 #[test]
 fn pairing_problems_have_a_kind() {

@@ -290,6 +290,8 @@ impl Job {
             LinkEvent::AlertGone { key } => {
                 self.log.push(format!("Gone from the phone: {key}"));
             }
+            // It's never allowed here, so there's nothing to do.
+            LinkEvent::Remote(event) => self.log.push(format!("Remote: {event:?}")),
             LinkEvent::Details { details } => {
                 self.log.push(format!("About the computer: {details:?}"))
             }

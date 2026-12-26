@@ -266,7 +266,7 @@ Nothing is queued. `send` fails right away with `Error::Away`. `send_clip` fails
 
 ## Streams on the link
 
-Source: `net/protocol.rs`, `net/send.rs`, `net/receive.rs`, `net/clip.rs`, `net/details.rs`, `net/alert.rs`.
+Source: `net/protocol.rs`, `net/send.rs`, `net/receive.rs`, `net/clip.rs`, `net/details.rs`, `net/alert.rs`, `net/remote.rs`.
 
 Everything on the link gets its own bidirectional QUIC stream, so nothing can hold up anything else. Either side can open one. The first byte says what the stream is about.
 
@@ -280,6 +280,8 @@ Everything on the link gets its own bidirectional QUIC stream, so nothing can ho
 | 6 | DETAILS | Either, about itself | No |
 | 7 | ALERT | The phone | No |
 | 8 | ALERT GONE | The phone | No |
+| 9 | REMOTE | The phone. Refused unless the person at the computer allowed it | With 10 |
+| 10 | REMOTE ASK | The phone | This is the question |
 
 Any other first byte is refused (`Error::BadMessage`).
 
@@ -395,6 +397,55 @@ The line has a limit for a computer that is slow: 50 ALERTs (`MAX_ALERTS`) and 1
 
 The key is tidied and cut to 200 characters like in ALERT, so the two match. An empty one is refused on both ends. It can be about a notification that the computer never got. An older computer doesn't know this byte, refuses the stream, and keeps the notification. The connection goes on.
 
+### REMOTE
+
+The phone as a trackpad and slide remote for the computer. One stream stays open for as long as the phone shows its remote screen.
+
+1. Phone: nothing more than the byte.
+2. Computer: YES, or NO if nobody allowed the remote there (`Link::allow_remote`, off for every new link). When someone at the computer stops the remote (`Link::end_remote`), it's NO again until it is allowed anew. NO also when it was started more than 20 times in 10 seconds.
+3. Phone: frames, until one side ends the stream.
+
+A frame is always 5 bytes: what it is (1 byte), then two signed numbers (2 bytes each).
+
+| First byte | Meaning | First number | Second number |
+|---|---|---|---|
+| 1 | The pointer moved | To the right | Down |
+| 2 | The fingers scrolled | To the right | Down |
+| 3 | A button | `0` left, `1` right | `1` down, `0` up |
+| 4 | A key | `0` next, `1` back | `1` down, `0` up |
+
+Distances are in sixteenths of a point. There is no frame for a letter, or for any other key. That limits what can be said here, and not what can be reached with it: a pointer can do whatever a mouse can. Anything that isn't in the table ends the stream.
+
+How the end is made certain:
+
+- The interface on the computer gets a `Remote` and reads it on a thread of its own. `Remote::next` returns `None` when it is over, on every way out: the phone closed it, a connection or link was lost, the remote was switched off or ended at the computer, the phone sent nonsense, or the program that feeds it crashed. That is the moment to let go of what is held down.
+- While something is held down, the phone sends an empty movement when it has sent nothing else for half a second (`STILL_HOLDING`). After 3 seconds of silence (`HOLD_PATIENCE`) the computer ends the remote. A lost connection alone would take 15 seconds to notice.
+- The phone only does that while its app is alive. The app says every half second that the finger is still down (`Link::remote_still_down`), and any other input says so too. When it was silent for a second and a half (`APP_PATIENCE`), the phone lets go of everything, and the remote stays open.
+- Once it is over, nothing more comes out, also not what had arrived before. So that a last tap still counts, the phone waits 50 milliseconds between its last frame and the end (`LAST_LOOK`).
+
+How it stays quick:
+
+- Nobody answers a frame. The stream goes before files whenever there is room for a packet, and inputs do not pass through the link's own queue. The first movement leaves at once, later ones at most every 5 milliseconds (`SEND_EVERY`).
+- It cannot overtake packets that are already in the air, or waiting in the router. A big file on slow Wi-Fi can still be felt.
+
+How it stays small: movements in a row are added up on both sides, and at most 256 inputs wait on either (`MAX_WAITING`). More than 4,000 frames or 100 presses in a second end the remote (`MAX_FRAMES`, `MAX_PRESSES`).
+
+There is one remote at a time. A new one takes the place of the one before. An older computer does not know the byte and refuses the stream, which the phone reports as `TooOld`.
+
+### REMOTE ASK
+
+The phone's person would like to use the remote, and asks the person at the computer.
+
+1. Phone: nothing more than the byte.
+2. Computer: YES or NO, when the person there has answered.
+
+- The phone waits 2 minutes (`ANSWER_PATIENCE`) and then resets the stream. The computer takes the question away when that happens, when the connection is lost, or after 2 and a half minutes (`QUESTION_LASTS`).
+- There is one question at a time. Asking again while one is open is the same question, and the newest stream gets the answer.
+- If the remote is allowed already, the answer is YES at once and nobody is asked. After a NO, the answer stays NO for 30 seconds (`NO_LASTS`), without a question. More than 6 questions in a minute are answered with NO as well.
+- A YES here allows nothing by itself. The computer's interface calls `Link::allow_remote(true)` and then `Link::answer_remote(true)`, because the system may have to allow it first. The phone then opens a REMOTE stream.
+
+An older computer does not know the byte and refuses the stream, which the phone reports as `TooOld`.
+
 ### PICKED and PING
 
 Both are one byte from the opener and a YES back. PICKED is only valid as the first stream of a connection. A PICKED that arrives later is refused.
@@ -417,6 +468,7 @@ Both are one byte from the opener and a YES back. PICKED is only valid as the fi
 | `ClipSent { id }`, `ClipFailed { id, error }` | How sending a clip went |
 | `Alert { alert }` | A notification showed up on the phone |
 | `AlertGone { key }` | The notification with this key isn't on the phone any more |
+| `Remote(event)` | About the remote. On the computer `Asked`, `AskOver`, `Started { remote }` and `Ended`, on the phone `Answered { answer }`, `Opened`, `Refused { why }` and `Closed { by_computer }` |
 | `Details { details }` | The other device said this about itself |
 | `Stopped(error)` | The link itself cannot work and has given up, for example because its port could not be opened. Start a new one to try again |
 

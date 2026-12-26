@@ -370,6 +370,7 @@ Each line is a key, a space and a value. A line that is not understood is skippe
 | `uptime <seconds>` | Time since the device started |
 | `alerts yes` or `alerts no` | From the phone: whether its notifications are shown on the computer |
 | `remote yes` or `remote no` | From the computer: whether the phone may control it right now |
+| `text yes` or `text no` | From the computer: whether it can type what the phone sends in the remote. Missing from an older computer, which can't |
 
 Names are put on one line and cut to 60 characters (`MAX_NAME`). A `memory` or `disk` line is skipped if the second number is zero or smaller than the first. Details with nothing in them are not sent.
 
@@ -405,13 +406,13 @@ The key is tidied and cut to 200 characters like in ALERT, so the two match. An 
 
 ### REMOTE
 
-The phone as a trackpad and slide remote for the computer. One stream stays open for as long as the phone shows its remote screen.
+The phone as a trackpad, slide remote and keyboard for the computer. One stream stays open for as long as the phone shows its remote screen.
 
 1. Phone: nothing more than the byte.
 2. Computer: YES, or NO if nobody allowed the remote there (`Link::allow_remote`, off for every new link). When someone at the computer stops the remote (`Link::end_remote`), it's NO again until it is allowed anew. NO also when it was started more than 20 times in 10 seconds.
 3. Phone: frames, until one side ends the stream.
 
-A frame is always 5 bytes: what it is (1 byte), then two signed numbers (2 bytes each).
+A frame is always 5 bytes: what it is (1 byte), then two signed numbers (2 bytes each). Only after a text frame something follows: the text itself.
 
 | First byte | Meaning | First number | Second number |
 |---|---|---|---|
@@ -419,8 +420,18 @@ A frame is always 5 bytes: what it is (1 byte), then two signed numbers (2 bytes
 | 2 | The fingers scrolled | To the right | Down |
 | 3 | A button | `0` left, `1` right | `1` down, `0` up |
 | 4 | A key | `0` next, `1` back | `1` down, `0` up |
+| 5 | Text follows | How many bytes of UTF-8, from 1 to 256 | Always `0` |
+| 6 | A key that belongs to typing, pressed and let go | `0` Enter, `1` Backspace | How many times, from 1 to 256 |
 
-Distances are in sixteenths of a point. There is no frame for a letter, or for any other key. That limits what can be said here, and not what can be reached with it: a pointer can do whatever a mouse can. Anything that isn't in the table ends the stream.
+Distances are in sixteenths of a point. There is no frame for Cmd, Ctrl or any shortcut, and nothing is held down while typing. That limits what can be said here, and not what can be reached with it: a pointer can do whatever a mouse can, and text can go into any field, also one that runs it as a command. Anything that isn't in the table ends the stream.
+
+Typing (`RemoteInput::Text`, `RemoteInput::Typing`):
+
+- The computer says in its details whether it can type (`text yes`, from `Link::set_takes_text`, off for every new link). The phone sends no text to a computer that didn't say so, which is every older one, and `Link::remote_text` answers false. Text that still arrives at a computer that can't type is thrown away.
+- Text has no control characters in it and none of the characters a Mac takes for arrows and function keys, so a letter can't stand in for a key that has no frame (`RemoteText`). The phone leaves them out before sending. A new line from the keyboard becomes Enter.
+- The length is checked before anything is read, and there is always room for the longest piece, so nothing is set aside for what a phone claims. A wrong length, text that isn't UTF-8 or has a control character in it ends the remote: after it nobody could tell where the next frame starts.
+- The phone takes at most 4,096 bytes of typing in a second (`MAX_TYPED`), all of a piece or none of it. The computer ends the remote above 16,384 (`MAX_TEXT`). A pressed Backspace or Enter counts as one byte.
+- What was typed isn't kept or logged on either side. `Debug` for a piece of text only says how long it is, and what still waited on the phone is dropped when the remote ends.
 
 How the end is made certain:
 

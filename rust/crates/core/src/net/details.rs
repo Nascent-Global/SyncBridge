@@ -39,6 +39,9 @@ pub struct Details {
     pub alerts_on: Option<bool>,
     /// From a computer: whether the phone may control it right now.
     pub allows_remote: Option<bool>,
+    /// From a computer: whether it can type what the phone sends in the remote. The link fills this
+    /// in as well, from `Link::set_takes_text`.
+    pub takes_text: Option<bool>,
 }
 
 impl Details {
@@ -85,6 +88,9 @@ impl Details {
         if let Some(is_allowed) = self.allows_remote {
             line("remote", yes_or_no(is_allowed));
         }
+        if let Some(takes_text) = self.takes_text {
+            line("text", yes_or_no(takes_text));
+        }
         text
     }
 
@@ -110,6 +116,7 @@ impl Details {
                 "uptime" => details.uptime = value.parse().ok(),
                 "alerts" => details.alerts_on = yes(value),
                 "remote" => details.allows_remote = yes(value),
+                "text" => details.takes_text = yes(value),
                 _ => {}
             }
         }
@@ -183,6 +190,7 @@ mod tests {
             version: Some("0.1.0".into()),
             alerts_on: Some(false),
             allows_remote: Some(true),
+            takes_text: Some(true),
         }
     }
 

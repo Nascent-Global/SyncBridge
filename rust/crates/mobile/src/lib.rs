@@ -23,7 +23,7 @@ use syncbridge_core::net::{
 
 pub use events::{
     Computer, EngineError, EngineEvent, Problem, RemoteAnswer, RemoteButton, RemoteKey,
-    RemoteProblem,
+    RemoteProblem, TypingKey,
 };
 
 uniffi::setup_scaffolding!();
@@ -394,6 +394,26 @@ impl Engine {
     pub fn remote_key(&self, key: RemoteKey, is_down: bool) {
         let key = key.into();
         self.remote_input(RemoteInput::Key { key, is_down });
+    }
+
+    /// Types this on the computer, as the phone's keyboard handed it over. A new line is Enter, and
+    /// anything else that isn't text is left out. It's all or nothing, and false means nothing went:
+    /// the remote isn't open, the computer can't type (see `takes_text` in the details), or it's
+    /// more than 4096 bytes in a second. Nothing of the text is kept or logged.
+    pub fn remote_text(&self, text: String) -> bool {
+        match &self.lock().link {
+            Some(link) => link.remote_text(&text),
+            None => false,
+        }
+    }
+
+    /// Presses Enter or Backspace on the computer, this many times. False means the same as for
+    /// `remote_text`.
+    pub fn remote_typing(&self, key: TypingKey, times: u16) -> bool {
+        match &self.lock().link {
+            Some(link) => link.remote_typing(key.into(), times),
+            None => false,
+        }
     }
 
     /// Tells the computer about this phone, for its sidebar: the system, like "Android 16", and

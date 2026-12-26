@@ -37,7 +37,9 @@ pub use paired::{Device, Me, Paired};
 pub use pairing::Code;
 pub use protocol::MAX_CLIP;
 pub use question::{Answer, Answer as RemoteAnswer, AskEvent};
-pub use remote::{Remote, RemoteButton, RemoteEvent, RemoteInput, RemoteKey, RemoteRefusal};
+pub use remote::{
+    Remote, RemoteButton, RemoteEvent, RemoteInput, RemoteKey, RemoteRefusal, RemoteText, TypingKey,
+};
 pub use send::{FileToSend, FolderToSend};
 pub use session::{CODE_LASTS, Event, Session};
 

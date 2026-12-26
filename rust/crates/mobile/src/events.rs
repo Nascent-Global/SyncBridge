@@ -105,6 +105,9 @@ pub enum EngineEvent {
         /// Whether the computer lets this phone be its remote right now. It says so again as soon
         /// as that changes. `None` from an older one.
         allows_remote: Option<bool>,
+        /// Whether the computer can type what this phone sends in the remote. `None` from an older
+        /// one, which can't. The keyboard is only offered when this is true.
+        takes_text: Option<bool>,
     },
     /// The computer has the text that was sent with `Engine::send_clip`.
     ClipSent { id: i64 },
@@ -198,6 +201,22 @@ pub enum RemoteButton {
 pub enum RemoteKey {
     Next,
     Back,
+}
+
+/// The keys of a phone's keyboard that don't make text. There's no Cmd, Ctrl or shortcut.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypingKey {
+    Enter,
+    Backspace,
+}
+
+impl From<TypingKey> for net::TypingKey {
+    fn from(key: TypingKey) -> Self {
+        match key {
+            TypingKey::Enter => Self::Enter,
+            TypingKey::Backspace => Self::Backspace,
+        }
+    }
 }
 
 impl From<RemoteButton> for net::RemoteButton {
@@ -443,6 +462,7 @@ impl Engine {
                     uptime: details.uptime,
                     version: details.version,
                     allows_remote: details.allows_remote,
+                    takes_text: details.takes_text,
                 },
                 LinkEvent::ClipSent { id } => EngineEvent::ClipSent { id: id as i64 },
                 LinkEvent::ClipFailed { id, error } => EngineEvent::ClipFailed {

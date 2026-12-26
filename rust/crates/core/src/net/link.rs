@@ -33,7 +33,9 @@ use super::number::Visits;
 use super::protocol::{self, About, Outgoing};
 use super::question::{self, ANSWER_PATIENCE, Answer, AskEvent, Asker, Quiet, Reply, Topic};
 use super::receive::Offer;
-use super::remote::{Ask, Outbox, RemoteEvent, RemoteInput, RemoteRefusal, Running};
+use super::remote::{
+    Ask, Outbox, RemoteEvent, RemoteInput, RemoteRefusal, Running, TakesText, TypingKey,
+};
 use super::{
     Connection, Device, Error, FileToSend, Fingerprint, FolderToSend, Identity, Node, Result, Side,
 };
@@ -153,6 +155,7 @@ enum Command {
     Cancel(u64),
     Wake,
     AllowRemote(bool),
+    SetTakesText(bool),
     EndRemote,
     SetAlertsOn(bool),
     Ask(Topic),
@@ -226,6 +229,7 @@ impl Link {
                     alerts: VecDeque::new(),
                     is_sending_alert: false,
                     allows_remote: false,
+                    takes_text: TakesText::default(),
                     remote: None,
                     remotes: Visits::new(MAX_REMOTES, REMOTES_PER),
                     alerts_on: None,
@@ -334,6 +338,13 @@ impl Link {
         self.command(Command::AllowRemote(is_allowed));
     }
 
+    /// On the computer: whether it can type what the phone sends in the remote. Off at first, for
+    /// every new link. The phone hears it with the details, and offers its keyboard only if it's
+    /// on. While it's off, text that still comes is thrown away.
+    pub fn set_takes_text(&self, takes_text: bool) {
+        self.command(Command::SetTakesText(takes_text));
+    }
+
     /// On the computer: someone said stop. It ends the remote that's running, if any, and the phone
     /// can't start another one until `allow_remote(true)`. Otherwise it could be back at once.
     pub fn end_remote(&self) {
@@ -389,6 +400,19 @@ impl Link {
     /// Call it as often as you like, because movements are added up.
     pub fn remote_input(&self, input: RemoteInput) {
         self.outbox.add(input);
+    }
+
+    /// On the phone: types this on the computer, as the keyboard handed it over. A new line is
+    /// Enter, and anything else that isn't text is left out. It's all or nothing, and false means
+    /// nothing: the remote isn't open, the computer can't type, or it's more than 4096 bytes in a
+    /// second. For longer text there's `send_clip`.
+    pub fn remote_text(&self, text: &str) -> bool {
+        self.outbox.add_text(text)
+    }
+
+    /// On the phone: presses a key that belongs to typing, this many times. False means the same.
+    pub fn remote_typing(&self, key: TypingKey, times: u16) -> bool {
+        self.outbox.add_key(key, times)
     }
 
     /// On the phone: a finger is still down, and there's nothing else to say. Call this every half
@@ -552,6 +576,7 @@ struct Hub {
     is_sending_alert: bool,
     /// Only on the computer. Someone has to switch it on there.
     allows_remote: bool,
+    takes_text: TakesText,
     remote: Option<Controlled>,
     remotes: Visits,
     /// Only on the phone. `None` until the app has said.
@@ -649,6 +674,11 @@ impl Hub {
                     self.end_remote();
                 }
             }
+            Command::SetTakesText(takes_text) => {
+                if self.takes_text.swap(takes_text, Ordering::Relaxed) != takes_text {
+                    self.details_changed();
+                }
+            }
             Command::EndRemote => {
                 self.set_allows_remote(false);
                 self.end_remote();
@@ -696,6 +726,7 @@ impl Hub {
             Note::Offered(line, offer) => self.offered(line, offer),
             Note::Clip(text) => self.event(LinkEvent::Clip { text }),
             Note::Details(details) => {
+                self.outbox.set_takes_text(details.takes_text == Some(true));
                 self.event(LinkEvent::Details { details });
                 // These come every minute. So if the other device moved, that's noticed soon.
                 self.announce();
@@ -814,6 +845,8 @@ impl Hub {
         if self.lines.is_empty() {
             // They'd be old by the time the other device is back.
             self.details = None;
+            // It may be another version when it comes back.
+            self.outbox.set_takes_text(false);
         }
         if self.lines.is_empty() && self.calling.is_none() {
             self.call(BREATH);
@@ -956,7 +989,10 @@ impl Hub {
         let mut details = details.clone();
         match self.side {
             Side::Phone => details.alerts_on = self.alerts_on,
-            Side::Computer => details.allows_remote = Some(self.allows_remote),
+            Side::Computer => {
+                details.allows_remote = Some(self.allows_remote);
+                details.takes_text = Some(self.takes_text.load(Ordering::Relaxed));
+            }
         }
         let (connection, notes) = (line.connection.clone(), self.notes.clone());
         tokio::spawn(async move {
@@ -1013,7 +1049,7 @@ impl Hub {
         // connection that nobody has noticed is gone.
         self.end_remote();
         let id = new_id();
-        let (remote, running, work) = ask.accept();
+        let (remote, running, work) = ask.accept(self.takes_text.clone());
         let notes = self.notes.clone();
         tokio::spawn(async move {
             work.await;
@@ -1816,8 +1852,8 @@ mod tests {
             key(RemoteKey::Back, true),
             key(RemoteKey::Back, false),
         ];
-        for input in inputs {
-            at_phone.remote_input(input);
+        for input in &inputs {
+            at_phone.remote_input(input.clone());
         }
         // Closing right away loses nothing of what was done.
         at_phone.close_remote();
@@ -1931,6 +1967,72 @@ mod tests {
         (at_computer, at_phone, remote)
     }
 
+    /// Everything that's read until it's over, with text as it is.
+    fn typed(remote: &Remote) -> Vec<String> {
+        std::iter::from_fn(|| remote.next_soon())
+            .map(|input| match input {
+                RemoteInput::Text(text) => text.as_str().to_owned(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn details_from_computer(at_computer: &Link, at_phone: &Link) {
+        at_computer.send_details(Details::default());
+        wait_for(at_phone, |event| {
+            matches!(event, LinkEvent::Details { .. }).then_some(())
+        });
+    }
+
+    #[test]
+    fn what_is_typed_arrives_in_order() {
+        let folder = Folder::new("remote-typing");
+        let (at_computer, at_phone, remote) = controlled(&folder);
+        // A computer that hasn't said it can type, like an older one. Nothing is sent, and that
+        // doesn't end the remote either.
+        details_from_computer(&at_computer, &at_phone);
+        assert!(!at_phone.remote_text("too early"));
+        assert!(!at_phone.remote_typing(TypingKey::Enter, 1));
+        at_phone.remote_input(RemoteInput::Move { dx: 1., dy: 0. });
+        assert!(matches!(remote.next_soon(), Some(RemoteInput::Move { .. })));
+
+        at_computer.set_takes_text(true);
+        details_from_computer(&at_computer, &at_phone);
+        at_phone.remote_input(button(true));
+        at_phone.remote_input(button(false));
+        assert!(at_phone.remote_text("Zoë’s 📷"));
+        assert!(at_phone.remote_typing(TypingKey::Backspace, 3));
+        assert!(at_phone.remote_text("photo\n"));
+        at_phone.remote_input(RemoteInput::Move { dx: 1., dy: 0. });
+        assert!(at_phone.remote_text("bye"));
+        at_phone.close_remote();
+        assert!(!at_phone.remote_text("too late"));
+        assert_eq!(
+            typed(&remote),
+            [
+                "Button { button: Left, is_down: true }",
+                "Button { button: Left, is_down: false }",
+                "Zoë’s 📷",
+                "Typing { key: Backspace, times: 3 }",
+                "photo",
+                "Typing { key: Enter, times: 1 }",
+                "Move { dx: 1.0, dy: 0.0 }",
+                "bye",
+            ]
+        );
+        // It's over, and what's typed now goes nowhere, also not into the next one.
+        assert!(!closed_by_computer(&at_phone));
+        assert!(!at_phone.remote_text("too late"));
+        at_phone.open_remote();
+        let remote = started(&at_computer);
+        opened(&at_phone);
+        assert!(at_phone.remote_text("new"));
+        at_computer.end_remote();
+        assert!(typed(&remote).iter().all(|text| text == "new"));
+        closed_by_computer(&at_phone);
+        assert!(!at_phone.remote_text("stopped"));
+    }
+
     #[test]
     fn a_stop_at_the_computer_holds() {
         let folder = Folder::new("remote-stop");
@@ -1996,7 +2098,8 @@ mod tests {
         at_phone.remote_input(button(false));
         let step = RemoteInput::Move { dx: 1., dy: 0. };
         at_phone.remote_input(step);
-        assert_eq!(remote.next_soon(), Some(step));
+        let next = remote.next_soon();
+        assert_eq!(next, Some(RemoteInput::Move { dx: 1., dy: 0. }));
     }
 
     fn answered(link: &Link) -> Answer {
@@ -2163,6 +2266,7 @@ mod tests {
         from_phone.alerts_on = Some(false);
         let mut from_computer = about("macOS 27.3");
         from_computer.allows_remote = Some(false);
+        from_computer.takes_text = Some(false);
         assert_eq!(next(&at_computer), from_phone);
         assert_eq!(next(&at_phone), from_computer);
 
@@ -2172,6 +2276,9 @@ mod tests {
         assert_eq!(next(&at_computer), from_phone);
         at_computer.allow_remote(true);
         from_computer.allows_remote = Some(true);
+        assert_eq!(next(&at_phone), from_computer);
+        at_computer.set_takes_text(true);
+        from_computer.takes_text = Some(true);
         assert_eq!(next(&at_phone), from_computer);
         // Stopping the remote is a change too.
         at_computer.end_remote();
@@ -2494,6 +2601,72 @@ mod tests {
         link.answer_remote(false);
         assert!(!protocol::read_answer(&mut from).await.unwrap());
         drop((to, from));
+        assert!(connection.0.close_reason().is_none());
+    }
+
+    /// Text from a phone that doesn't keep to the rules. Each of these ends the remote, and nothing
+    /// of it is typed. What came before still is.
+    #[tokio::test]
+    async fn broken_text_ends_the_remote() {
+        let folder = Folder::new("remote-broken-text");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = phone_by_hand(&computer, &phone).await;
+        link.allow_remote(true);
+        sleep(Duration::from_millis(20)).await;
+        let text = |length: u16, text: &[u8]| {
+            let [a, b] = length.to_be_bytes();
+            [&[5, a, b, 0, 0], text].concat()
+        };
+        // A computer that can't type throws good text away, and goes on with what comes after it.
+        let (mut to, _from) = ask_by_hand(&connection).await;
+        to.write_all(&text(2, b"no")).await.unwrap();
+        to.write_all(&[6, 0, 0, 0, 1, 1, 0, 16, 0, 0])
+            .await
+            .unwrap();
+        let read = tokio::task::spawn_blocking(move || (started(&link).next_soon(), link));
+        let (first, link) = read.await.unwrap();
+        assert_eq!(first, Some(RemoteInput::Move { dx: 1., dy: 0. }));
+
+        link.set_takes_text(true);
+        sleep(Duration::from_millis(20)).await;
+        let mut link = link;
+        for (number, broken) in [
+            // Longer than a piece may be, and as long as it can say.
+            text(257, &[b'x'; 257]),
+            text(u16::MAX, b"x"),
+            text(0, b""),
+            // Not UTF-8, cut in the middle of a letter, and a key in disguise.
+            text(3, &[0xff, 0xfe, b'x']),
+            text(1, &"é".as_bytes()[..1]),
+            text(1, &[3]),
+            // More than anyone types in a second.
+            text(256, &[b'x'; 256]).repeat(100),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut to, mut from) = ask_by_hand(&connection).await;
+            to.write_all(&text(2, b"ok")).await.unwrap();
+            let read = tokio::task::spawn_blocking(move || {
+                let remote = started(&link);
+                let first = match remote.next_soon() {
+                    Some(RemoteInput::Text(text)) => text.as_str().to_owned(),
+                    other => panic!("{other:?}"),
+                };
+                (first, remote, link)
+            });
+            let (first, remote, back) = read.await.unwrap();
+            link = back;
+            assert_eq!(first, "ok");
+            let _ = to.write_all(&broken).await;
+            let rest = tokio::task::spawn_blocking(move || typed(&remote));
+            let rest = rest.await.unwrap();
+            assert!(
+                rest.is_empty() || number == 6 && rest.concat().len() <= 16 * 1024,
+                "{number}"
+            );
+            assert!(from.read_exact(&mut [0]).await.is_err(), "{number}");
+        }
         assert!(connection.0.close_reason().is_none());
     }
 

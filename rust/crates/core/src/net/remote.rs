@@ -1,19 +1,25 @@
 //! The phone as a trackpad and as a slide remote for the computer.
 //!
 //! One stream stays open for as long as the phone shows its remote screen. The phone says hello,
-//! the computer says yes or no, and from then on only the phone talks, in frames of five bytes.
-//! Nobody answers a frame, so none of them ever waits for the one before.
+//! the computer says yes or no, and from then on only the phone talks, in frames of five bytes. A
+//! frame can say that text follows. Nobody answers a frame, so none of them ever waits for the one
+//! before.
 //!
 //! This is the only way one device can act on the other, so it's kept narrow. A frame can move the
-//! pointer, press one of two buttons, scroll, or press one of two keys. There's no frame for a
-//! letter. That's a limit on what's said here, and not on what can be reached with it: a pointer
-//! can do whatever a mouse can, also click the keys of a keyboard that's on the screen.
+//! pointer, press one of two buttons, scroll, press one of four keys, or bring text. There's no
+//! frame for Cmd, Ctrl or any shortcut, and text can't smuggle one in: see `RemoteText`. That's a
+//! limit on what's said here, and not on what can be reached with it: a pointer can do whatever a
+//! mouse can, and text can go into any field, also one that runs it as a command.
+//!
+//! What's typed is nobody else's business. It isn't kept or logged anywhere, and even `Debug` only
+//! says how long it is.
 //!
 //! What has to be certain is the end. A button that's held down on the computer stays down until
 //! someone lets go, and the phone may be gone by then. So the computer gets a `Remote`, and
 //! `Remote::next` returns `None` on every way out, whatever went wrong.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -50,6 +56,15 @@ const MAX_WAITING: usize = 256;
 const MAX_FRAMES: u32 = 4000;
 /// The same for buttons and keys going down or up.
 const MAX_PRESSES: u32 = 100;
+/// The longest piece of text in one frame, in bytes. A word or a sentence fits, longer text goes in
+/// several, and there's never more than this to set aside before it's checked.
+const MAX_PIECE: usize = 256;
+/// The most text in a second, in bytes. A pressed Backspace counts as one. It's far more than
+/// anyone dictates, and has room for what bad Wi-Fi held up.
+const MAX_TEXT: usize = 16 * 1024;
+/// The phone itself takes less than that, so a computer never has a reason to cut it off. For
+/// longer text there's the clipboard.
+const MAX_TYPED: usize = 4 * 1024;
 /// The furthest that one movement goes, in points. No screen is this big.
 const MAX_DISTANCE: f32 = 10_000.;
 
@@ -58,7 +73,7 @@ const STEPS: f32 = 16.;
 const FRAME: usize = 5;
 
 /// Something the person did on the phone.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RemoteInput {
     /// The pointer goes this far from where it is, in points. Positive is right and down.
     Move {
@@ -79,6 +94,77 @@ pub enum RemoteInput {
         key: RemoteKey,
         is_down: bool,
     },
+    /// Text that was typed, to go wherever the computer is typing. Only after `Link::set_takes_text`,
+    /// like the next one.
+    Text(RemoteText),
+    /// A key that belongs to typing, pressed this many times and let go again.
+    Typing {
+        key: TypingKey,
+        times: u16,
+    },
+}
+
+/// The keys of a phone's keyboard that don't make text. Its arrows are `RemoteKey`. Nothing here is
+/// ever held down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypingKey {
+    Enter,
+    Backspace,
+}
+
+/// A piece of text from the phone's keyboard. It's at least one byte and at most 256.
+///
+/// There are no control characters in it. To a terminal the character 3 is Ctrl+C, and 27 is Esc, so
+/// with those a phone could press what it has no frame for. The Mac also has characters of its own
+/// that mean arrows and function keys, and those are left out for the same reason.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RemoteText(String);
+
+impl RemoteText {
+    /// `None` if it's too long, empty, or has something in it that isn't text.
+    pub fn new(text: &str) -> Option<Self> {
+        let is_fine = (1..=MAX_PIECE).contains(&text.len()) && text.chars().all(is_text);
+        is_fine.then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Leaves out the text, so it can't end up in a log by accident.
+impl std::fmt::Debug for RemoteText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
+fn is_text(letter: char) -> bool {
+    let is_mac_key = ('\u{f700}'..='\u{f8ff}').contains(&letter);
+    // The two that Unicode has for a new line and a new paragraph. Some programs take them for
+    // Enter, and Enter has a frame of its own.
+    let is_new_line = matches!(letter, '\u{2028}' | '\u{2029}');
+    !letter.is_control() && !is_mac_key && !is_new_line
+}
+
+/// What the keyboard handed over, as text and Enter. Everything else that isn't text is left out.
+fn read_typed(typed: &str) -> Vec<RemoteInput> {
+    let mut inputs = Vec::new();
+    for (number, line) in typed.replace("\r\n", "\n").split(['\n', '\r']).enumerate() {
+        if number > 0 {
+            let (key, times) = (TypingKey::Enter, 1);
+            inputs.push(RemoteInput::Typing { key, times });
+        }
+        let line: String = line.chars().filter(|letter| is_text(*letter)).collect();
+        let mut rest = line.as_str();
+        while !rest.is_empty() {
+            // Never in the middle of a letter.
+            let (piece, after) = rest.split_at(rest.floor_char_boundary(MAX_PIECE));
+            inputs.extend(RemoteText::new(piece).map(RemoteInput::Text));
+            rest = after;
+        }
+    }
+    inputs
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +173,7 @@ pub enum RemoteButton {
     Right,
 }
 
-/// What slides need. There's no frame for any other key.
+/// What slides need. They're also the arrows to the right and left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteKey {
     Next,
@@ -150,11 +236,15 @@ impl Held {
     }
 
     /// False if it's like that already, which happens when messages are repeated.
-    fn change(&mut self, input: RemoteInput) -> bool {
-        let (index, is_down) = match input {
+    fn change(&mut self, input: &RemoteInput) -> bool {
+        let (index, is_down) = match *input {
             RemoteInput::Button { button, is_down } => (button as usize, is_down),
             RemoteInput::Key { key, is_down } => (2 + key as usize, is_down),
-            RemoteInput::Move { .. } | RemoteInput::Scroll { .. } => return true,
+            // Nothing of these is ever held.
+            RemoteInput::Move { .. }
+            | RemoteInput::Scroll { .. }
+            | RemoteInput::Text(_)
+            | RemoteInput::Typing { .. } => return true,
         };
         std::mem::replace(&mut self.0[index], is_down) != is_down
     }
@@ -174,9 +264,9 @@ impl Waiting {
     }
 
     /// Movements in a row become one, so a slow reader gets one big step and not a thousand small
-    /// ones. False if there's too much that can't be added up.
+    /// ones. The same goes for text, up to the length of a piece. False if there's too much that can't be added up.
     fn add(&mut self, input: RemoteInput) -> bool {
-        use RemoteInput::{Move, Scroll};
+        use RemoteInput::{Move, Scroll, Text, Typing};
 
         let sum = |a: f32, b: f32| (a + b).clamp(-MAX_DISTANCE, MAX_DISTANCE);
         let is_full = self.inputs.len() >= MAX_WAITING;
@@ -188,7 +278,19 @@ impl Waiting {
             | (Some(Scroll { dx, dy }), Scroll { dx: x, dy: y }) => {
                 (*dx, *dy) = (sum(*dx, x), sum(*dy, y));
             }
-            (_, input) if !self.held.change(input) => {}
+            (Some(Text(last)), Text(more)) if last.0.len() + more.0.len() <= MAX_PIECE => {
+                last.0.push_str(&more.0);
+            }
+            (
+                Some(Typing { key, times }),
+                Typing {
+                    key: more,
+                    times: by,
+                },
+            ) if *key == more && usize::from(*times + by) <= MAX_PIECE => {
+                *times += by;
+            }
+            (_, input) if !self.held.change(&input) => {}
             _ if is_full => return false,
             (_, Move { dx, dy }) => self.inputs.push_back(Move {
                 dx: sum(dx, 0.),
@@ -222,6 +324,9 @@ struct Shared {
     /// Nobody reads any more.
     left: Notify,
 }
+
+/// Whether this computer can type what the phone sends. It can change while the remote is open.
+pub(super) type TakesText = Arc<AtomicBool>;
 
 impl Shared {
     /// From here on nothing goes in or comes out. What nobody has read yet is thrown away, so that
@@ -342,13 +447,13 @@ impl Ask {
     }
 
     /// Says yes. The future does the work, and is done when the remote is over.
-    pub fn accept(mut self) -> (Remote, Running, impl Future<Output = ()>) {
+    pub fn accept(mut self, takes_text: TakesText) -> (Remote, Running, impl Future<Output = ()>) {
         let shared = Arc::<Shared>::default();
         let feed = Feed(shared.clone());
         let work = async move {
             let left = feed.0.clone();
             let is_done = tokio::select! {
-                result = self.listen(&feed) => result.is_ok(),
+                result = self.listen(&feed, &takes_text) => result.is_ok(),
                 () = left.left.notified() => false,
             };
             drop(feed);
@@ -361,29 +466,57 @@ impl Ask {
     }
 
     /// Goes on until the phone closes it, which is `Ok`, or something is wrong.
-    async fn listen(&mut self, feed: &Feed) -> Result<()> {
+    async fn listen(&mut self, feed: &Feed, takes_text: &AtomicBool) -> Result<()> {
         protocol::write_answer(&mut self.to, true).await?;
         let mut pace = Pace::new(Instant::now());
         loop {
             let mut frame = [0; FRAME];
-            let read = self.from.read_exact(&mut frame);
-            let read = if feed.is_holding() {
-                timeout(HOLD_PATIENCE, read)
-                    .await
-                    .map_err(|_| Error::NoAnswer)?
-            } else {
-                read.await
-            };
+            let read = self.read(&mut frame, feed).await?;
             // An end between two frames is how the phone says that it's done.
             if let Err(quinn::ReadExactError::FinishedEarly(0)) = read {
                 return Ok(());
             }
             read?;
 
-            let input = read_frame(frame).ok_or(Error::BadMessage)?;
-            if !pace.allows(input, Instant::now()) || !feed.add(input) {
+            // Whatever isn't right ends the remote. After a wrong length nobody could tell any more
+            // where the next frame starts, and our own phones never send one.
+            let input = if frame[0] == TEXT {
+                let length = read_length(frame).ok_or(Error::BadMessage)?;
+                // There's always room for this much, so nothing is set aside for what comes.
+                let mut text = [0; MAX_PIECE];
+                let text = &mut text[..length];
+                self.read(text, feed).await??;
+                let text = std::str::from_utf8(text).ok().and_then(RemoteText::new);
+                RemoteInput::Text(text.ok_or(Error::BadMessage)?)
+            } else {
+                read_frame(frame).ok_or(Error::BadMessage)?
+            };
+            if !pace.allows(&input, Instant::now()) {
                 return Err(Error::BadMessage);
             }
+            let is_typed = matches!(input, RemoteInput::Text(_) | RemoteInput::Typing { .. });
+            if is_typed && !takes_text.load(Ordering::Relaxed) {
+                // The phone knew better a moment ago.
+                continue;
+            }
+            if !feed.add(input) {
+                return Err(Error::BadMessage);
+            }
+        }
+    }
+
+    /// Fills all of `buffer`. While something is held down, that can't take long.
+    async fn read(
+        &mut self,
+        buffer: &mut [u8],
+        feed: &Feed,
+    ) -> Result<std::result::Result<(), quinn::ReadExactError>> {
+        let read = self.from.read_exact(buffer);
+        if feed.is_holding() {
+            let read = timeout(HOLD_PATIENCE, read).await;
+            read.map_err(|_| Error::NoAnswer)
+        } else {
+            Ok(read.await)
         }
     }
 }
@@ -393,6 +526,8 @@ struct Pace {
     since: Instant,
     frames: u32,
     presses: u32,
+    /// In bytes.
+    text: usize,
 }
 
 impl Pace {
@@ -401,19 +536,23 @@ impl Pace {
             since,
             frames: 0,
             presses: 0,
+            text: 0,
         }
     }
 
     /// False when it's more than a person can do.
-    fn allows(&mut self, input: RemoteInput, now: Instant) -> bool {
+    fn allows(&mut self, input: &RemoteInput, now: Instant) -> bool {
         if now - self.since >= Duration::from_secs(1) {
             *self = Self::new(now);
         }
         self.frames += 1;
-        if let RemoteInput::Button { .. } | RemoteInput::Key { .. } = input {
-            self.presses += 1;
+        match input {
+            RemoteInput::Move { .. } | RemoteInput::Scroll { .. } => {}
+            RemoteInput::Button { .. } | RemoteInput::Key { .. } => self.presses += 1,
+            RemoteInput::Text(text) => self.text += text.0.len(),
+            RemoteInput::Typing { times, .. } => self.text += usize::from(*times),
         }
-        self.frames <= MAX_FRAMES && self.presses <= MAX_PRESSES
+        self.frames <= MAX_FRAMES && self.presses <= MAX_PRESSES && self.text <= MAX_TEXT
     }
 }
 
@@ -425,6 +564,9 @@ impl Pace {
 pub(super) struct Outbox {
     state: Mutex<Out>,
     changed: Notify,
+    /// The computer said that it can type. An older one never does, and would end the remote at the
+    /// first letter.
+    takes_text: AtomicBool,
 }
 
 struct Out {
@@ -435,6 +577,8 @@ struct Out {
     is_open: bool,
     /// The person closed it, or there was more than fits.
     is_closing: bool,
+    /// How much was typed since when, in bytes.
+    typed: (Instant, usize),
 }
 
 impl Default for Out {
@@ -444,6 +588,7 @@ impl Default for Out {
             heard_app: Instant::now(),
             is_open: false,
             is_closing: false,
+            typed: (Instant::now(), 0),
         }
     }
 }
@@ -461,6 +606,50 @@ impl Outbox {
             state.is_closing = !state.waiting.add(input);
             self.changed.notify_one();
         }
+    }
+
+    pub fn set_takes_text(&self, takes_text: bool) {
+        self.takes_text.store(takes_text, Ordering::Relaxed);
+    }
+
+    /// Text from the keyboard, however long. All of it goes, or nothing does and this is false.
+    pub fn add_text(&self, text: &str) -> bool {
+        // Looked at first, so that a whole book isn't even taken apart.
+        text.len() <= MAX_TYPED && self.add_typed(read_typed(text), text.len())
+    }
+
+    /// Enter or Backspace, this many times.
+    pub fn add_key(&self, key: TypingKey, times: u16) -> bool {
+        let mut inputs = Vec::new();
+        let mut left = times;
+        while left > 0 && usize::from(times) <= MAX_TYPED {
+            let times = left.min(MAX_PIECE as u16);
+            inputs.push(RemoteInput::Typing { key, times });
+            left -= times;
+        }
+        usize::from(times) <= MAX_TYPED && self.add_typed(inputs, times.into())
+    }
+
+    fn add_typed(&self, inputs: Vec<RemoteInput>, length: usize) -> bool {
+        let mut state = lock(&self.state);
+        state.heard_app = Instant::now();
+        if state.typed.0.elapsed() >= Duration::from_secs(1) {
+            state.typed = (Instant::now(), 0);
+        }
+        let has_room = state.waiting.inputs.len() + inputs.len() <= MAX_WAITING;
+        let is_fine = state.is_open
+            && !state.is_closing
+            && self.takes_text.load(Ordering::Relaxed)
+            && has_room
+            && state.typed.1 + length <= MAX_TYPED;
+        if is_fine {
+            state.typed.1 += length;
+            for input in inputs {
+                state.waiting.add(input);
+            }
+            self.changed.notify_one();
+        }
+        is_fine
     }
 
     pub fn close(&self) {
@@ -504,7 +693,12 @@ impl Outbox {
             // The computer says nothing more, so whatever this hears is the end.
             result = from.read_exact(&mut nothing) => result.map_err(Error::from),
         };
-        lock(&self.state).is_open = false;
+        {
+            let mut state = lock(&self.state);
+            state.is_open = false;
+            // Nothing of what was typed stays behind.
+            state.waiting = Waiting::default();
+        }
         let by_computer = matches!(ended, Err(Error::Cancelled | Error::BadMessage));
         tell(RemoteEvent::Closed { by_computer });
         if ended.is_ok() {
@@ -535,7 +729,7 @@ impl Outbox {
             };
             let mut frames = Vec::new();
             for input in &inputs {
-                writer.write(*input, &mut frames);
+                writer.write(input, &mut frames);
             }
             // Counted from what was really said. A finger that trembles wakes this all the time, and
             // moves too little for a frame.
@@ -579,6 +773,9 @@ async fn ask(connection: &Connection) -> Result<Option<(Outgoing, RecvStream)>> 
 
 // ---- Frames: what it is (1 byte), then two numbers (2 bytes each)
 
+/// The only one that something comes after: as many bytes of text as the first number says.
+const TEXT: u8 = 5;
+
 /// Turns inputs into frames. A movement hardly ever ends on a whole step, so what's left over goes
 /// with the next one.
 #[derive(Default)]
@@ -588,8 +785,8 @@ struct Writer {
 }
 
 impl Writer {
-    fn write(&mut self, input: RemoteInput, frames: &mut Vec<u8>) {
-        let (kind, rest, (dx, dy)) = match input {
+    fn write(&mut self, input: &RemoteInput, frames: &mut Vec<u8>) {
+        let (kind, rest, (dx, dy)) = match *input {
             RemoteInput::Move { dx, dy } => (1, &mut self.moved, (dx, dy)),
             RemoteInput::Scroll { dx, dy } => (2, &mut self.scrolled, (dx, dy)),
             RemoteInput::Button { button, is_down } => {
@@ -598,6 +795,15 @@ impl Writer {
             }
             RemoteInput::Key { key, is_down } => {
                 frames.extend(write_frame(4, key as i16, is_down.into()));
+                return;
+            }
+            RemoteInput::Text(ref text) => {
+                frames.extend(write_frame(TEXT, text.0.len() as i16, 0));
+                frames.extend(text.0.as_bytes());
+                return;
+            }
+            RemoteInput::Typing { key, times } => {
+                frames.extend(write_frame(6, key as i16, times as i16));
                 return;
             }
         };
@@ -617,6 +823,12 @@ impl Writer {
 fn write_frame(kind: u8, a: i16, b: i16) -> [u8; FRAME] {
     let ([a, b], [c, d]) = (a.to_be_bytes(), b.to_be_bytes());
     [kind, a, b, c, d]
+}
+
+/// How much text comes after a `TEXT` frame, if that's a length of ours.
+fn read_length([_, a, b, c, d]: [u8; FRAME]) -> Option<usize> {
+    let length = usize::from(u16::from_be_bytes([a, b]));
+    ((1..=MAX_PIECE).contains(&length) && [c, d] == [0, 0]).then_some(length)
 }
 
 /// `None` for everything that isn't exactly one of ours.
@@ -653,6 +865,16 @@ fn read_frame([kind, a, b, c, d]: [u8; FRAME]) -> Option<RemoteInput> {
             },
             is_down: is_down()?,
         },
+        6 => RemoteInput::Typing {
+            key: match a {
+                0 => TypingKey::Enter,
+                1 => TypingKey::Backspace,
+                _ => return None,
+            },
+            times: u16::try_from(b)
+                .ok()
+                .filter(|times| (1..=MAX_PIECE as u16).contains(times))?,
+        },
         _ => return None,
     })
 }
@@ -685,12 +907,18 @@ mod tests {
                 inputs.push(RemoteInput::Key { key, is_down });
             }
         }
+        for key in [TypingKey::Enter, TypingKey::Backspace] {
+            for times in [1, 256] {
+                inputs.push(RemoteInput::Typing { key, times });
+            }
+        }
         for input in inputs {
             let mut frames = Vec::new();
-            Writer::default().write(input, &mut frames);
+            Writer::default().write(&input, &mut frames);
             assert_eq!(read_frame(frames.try_into().unwrap()), Some(input));
         }
 
+        // Text isn't one of these, and a computer that doesn't know it takes it for nothing else.
         // Another kind, a third button or key, and something between down and up.
         for (kind, a, b) in [
             (0, 0, 0),
@@ -702,9 +930,130 @@ mod tests {
             (4, 2, 1),
             (4, 65, 1),
             (4, 0, -1),
+            (6, 2, 1),
+            (6, 0, 0),
+            (6, 1, 257),
+            (6, 1, -1),
+            (7, 0, 1),
         ] {
             assert_eq!(read_frame(write_frame(kind, a, b)), None, "{kind} {a} {b}");
         }
+    }
+
+    #[test]
+    fn text_has_no_keys_in_it() {
+        for text in ["a", "Zoë’s 📷", "👩‍👩‍👧 مرحبا", " ", &"x".repeat(256)] {
+            let read = RemoteText::new(text).unwrap();
+            assert_eq!(read.as_str(), text);
+            // What was typed doesn't show up where someone prints an input.
+            let shown = format!("{:?}", RemoteInput::Text(read));
+            assert_eq!(shown, format!("Text({} bytes)", text.len()));
+        }
+        // Ctrl+C, Esc, a new line, Tab, Backspace, and what a Mac takes for an arrow.
+        for bad in [
+            "",
+            "\u{3}",
+            "a\u{1b}",
+            "a\nb",
+            "\t",
+            "\u{8}",
+            "\u{7f}",
+            "\u{85}",
+            "\u{f700}",
+            "a\u{2028}b",
+            "\u{2029}",
+        ] {
+            assert_eq!(RemoteText::new(bad), None, "{bad:?}");
+        }
+        assert_eq!(RemoteText::new(&"x".repeat(257)), None);
+
+        for (length, second, expected) in [
+            (1, 0, Some(1)),
+            (256, 0, Some(256)),
+            (0, 0, None),
+            (257, 0, None),
+            (-1, 0, None),
+            (5, 1, None),
+        ] {
+            assert_eq!(read_length(write_frame(TEXT, length, second)), expected);
+        }
+    }
+
+    #[test]
+    fn a_keyboard_hands_over_text_and_enter() {
+        let enter = || RemoteInput::Typing {
+            key: TypingKey::Enter,
+            times: 1,
+        };
+        let text = |text: &str| RemoteInput::Text(RemoteText::new(text).unwrap());
+        assert_eq!(
+            read_typed("one\r\ntwo\n"),
+            [text("one"), enter(), text("two"), enter()]
+        );
+        assert_eq!(read_typed("a\tb\u{1b}[A\u{f700}"), [text("ab[A")]);
+        assert_eq!(read_typed("\u{3}"), []);
+        // Long text is cut between letters, and nothing is lost.
+        let long = "é📷".repeat(200);
+        let pieces = read_typed(&long);
+        assert_eq!(pieces.len(), 5);
+        let whole: String = pieces
+            .iter()
+            .map(|piece| match piece {
+                RemoteInput::Text(text) => text.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(whole, long);
+    }
+
+    #[test]
+    fn text_waits_in_order_and_has_a_limit() {
+        let text = |text: &str| RemoteInput::Text(RemoteText::new(text).unwrap());
+        let (key, times) = (TypingKey::Backspace, 200);
+        let mut waiting = Waiting::default();
+        for input in [
+            text("Hel"),
+            text("lo"),
+            move_by(1., 0.),
+            text("there"),
+            RemoteInput::Typing { key, times },
+            RemoteInput::Typing { key, times: 1 },
+            RemoteInput::Typing { key, times },
+            text(&"x".repeat(200)),
+            text(&"y".repeat(57)),
+        ] {
+            assert!(waiting.add(input));
+        }
+        let expected = [
+            text("Hello"),
+            move_by(1., 0.),
+            text("there"),
+            RemoteInput::Typing { key, times: 201 },
+            RemoteInput::Typing { key, times },
+            text(&"x".repeat(200)),
+            text(&"y".repeat(57)),
+        ];
+        assert_eq!(waiting.inputs, expected);
+        assert!(!waiting.held.is_any());
+
+        // On the way in.
+        let (now, piece) = (Instant::now(), text(&"x".repeat(256)));
+        let mut pace = Pace::new(now);
+        assert!((0..64).all(|_| pace.allows(&piece, now)));
+        assert!(!pace.allows(&RemoteInput::Typing { key, times: 1 }, now));
+        // On the way out it's less, and too much is refused as a whole.
+        let outbox = Outbox::default();
+        assert!(!outbox.add_text("closed"));
+        lock(&outbox.state).is_open = true;
+        assert!(!outbox.add_text("the computer can't type"));
+        outbox.set_takes_text(true);
+        assert!(!outbox.add_text(&"x".repeat(MAX_TYPED + 1)));
+        assert!(!outbox.add_text(&"x\n".repeat(200)));
+        assert!(!outbox.add_key(key, MAX_TYPED as u16 + 1));
+        assert!(lock(&outbox.state).waiting.inputs.is_empty());
+        assert!(outbox.add_key(key, 300) && outbox.add_text(&"x".repeat(MAX_TYPED - 300)));
+        assert!(!outbox.add_text("x"));
+        assert!(!lock(&outbox.state).is_closing);
     }
 
     #[test]
@@ -712,7 +1061,7 @@ mod tests {
         let total = |inputs: &[RemoteInput]| {
             let (mut writer, mut frames) = (Writer::default(), Vec::new());
             for input in inputs {
-                writer.write(*input, &mut frames);
+                writer.write(input, &mut frames);
             }
             let frames =
                 frames
@@ -724,7 +1073,7 @@ mod tests {
             frames.fold((0., 0.), |sum, by| (sum.0 + by.0, sum.1 + by.1))
         };
         // Far less than one step each time, and still not lost.
-        assert_eq!(total(&[move_by(0.015625, 0.); 64]), (1., 0.));
+        assert_eq!(total(&vec![move_by(0.015625, 0.); 64]), (1., 0.));
         assert_eq!(total(&[move_by(-9000., 5000.)]), (-9000., 5000.));
     }
 
@@ -759,9 +1108,9 @@ mod tests {
             // As much as is allowed, every second, and then one more.
             for second in 0..3 {
                 let now = start + Duration::from_secs(second);
-                assert!((0..most).all(|_| pace.allows(input, now)));
+                assert!((0..most).all(|_| pace.allows(&input, now)));
             }
-            assert!(!pace.allows(input, start + Duration::from_millis(2999)));
+            assert!(!pace.allows(&input, start + Duration::from_millis(2999)));
         }
     }
 
@@ -793,7 +1142,9 @@ mod tests {
         assert_eq!(waiting.inputs, expected);
 
         let presses = [LEFT_DOWN, LEFT_UP].into_iter().cycle();
-        let fitted = presses.take_while(|input| waiting.add(*input)).count();
+        let fitted = presses
+            .take_while(|input| waiting.add(input.clone()))
+            .count();
         assert_eq!(fitted + expected.len(), MAX_WAITING);
     }
 }

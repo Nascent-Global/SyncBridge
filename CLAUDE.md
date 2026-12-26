@@ -15,7 +15,8 @@ Your Android phone and your Mac or Linux computer feel like one device. One phon
 | `docs/features.md` | How every feature behaves today, with its switches and limits |
 | `docs/architecture.md`, `docs/protocol.md` | The pieces, the threads, what goes over the network |
 | `design/android/BUILD.md`, `design/desktop/BUILD.md` | Why each app is built the way it is, and its look, motion and words |
-| `PRODUCT.md` | Who it is for and how it should feel, once written |
+| `PRODUCT.md` | Who it is for and how it should feel |
+| `DESIGN.md` | The design specification: every ruling with its source (section 0), the flows and every permission, where each feature is found, each screen with its states, the colours, type, spacing and motion, and the open questions for the owner. Pictures and builds are held to it |
 
 Code: `rust/crates/core` (the shared engine, no interface code), `rust/crates/desktop` (GPUI 0.3.0, macOS and Linux), `rust/crates/mobile` (the UniFFI bridge), `rust/crates/cli` (a test terminal app), `android/` (Kotlin, Jetpack Compose, minimum SDK 31).
 

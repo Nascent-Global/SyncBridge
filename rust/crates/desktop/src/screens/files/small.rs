@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use gpui::Context;
-use syncbridge_core::Transfer;
+use syncbridge_core::{Direction, Transfer};
 
 use super::FilesScreen;
 
@@ -20,6 +20,13 @@ impl FilesScreen {
     /// `None` once it was taken off the list.
     pub fn transfer(&self, id: u64) -> Option<&Transfer> {
         self.transfers.iter().find(|transfer| transfer.id == id)
+    }
+
+    /// What to show when the phone has just offered something: the question, or without one what's
+    /// arriving. If that's already over, it's still the newest thing from the phone.
+    pub fn news(&self) -> Option<&Transfer> {
+        let newest = || self.all(Direction::FromPhone).next();
+        self.offer().or_else(|| self.arriving()).or_else(newest)
     }
 
     pub fn has_phone(&self) -> bool {

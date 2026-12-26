@@ -3,6 +3,7 @@
 //! handed over by the Finder.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::{
     ActivationPolicy, App, Bounds, Entity, Global, KeyBinding, Menu, MenuItem, QuitMode,
@@ -14,6 +15,7 @@ use crate::app::{PhoneStatus, SyncBridge};
 use crate::outside::{Arrivals, Handed, Service};
 use crate::screens::{FileOffered, Screen};
 use crate::small::{Bubble, Sending};
+use crate::startup;
 use crate::tray::{Choice, Tray};
 
 actions!(
@@ -26,9 +28,14 @@ actions!(
     ]
 );
 
+/// How long macOS gets to put the icon in the menu bar before anyone asks whether it's there.
+const ICON_APPEARS: Duration = Duration::from_secs(2);
+
 /// Lives as long as the app, unlike its windows.
 struct Running {
     app: Entity<SyncBridge>,
+    /// The big window was asked for, and isn't there yet.
+    is_opening: bool,
     /// `None` where there's no icon to bring the window back with.
     tray: Option<Tray>,
     /// The small windows. Like the app, they're there whether they're open or not.
@@ -44,6 +51,10 @@ impl Global for Running {}
 /// handed over along with starting the app, which get a small window of their own, and the
 /// computer starting the app by itself (`quietly`), when nobody asked to see it.
 pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool) {
+    // The name on notifications. Only Linux needs it: GPUI does nothing with it on a Mac, where
+    // the app bundle says who's talking.
+    cx.set_app_identity("com.nascent.syncbridge", "SyncBridge");
+    startup::catch_up();
     let app = cx.new(SyncBridge::new);
     let files = app.read(cx).files.clone();
     let bubble = cx.new(|cx| Bubble::new(files.clone(), cx));
@@ -66,7 +77,10 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
 
     let (choices, mut picked) = futures_channel::mpsc::unbounded();
     let tray = Tray::new(choices);
-    let has_icon = tray.is_some();
+    // Linux may have nowhere to show the icon yet, and says so right away. When a panel shows up
+    // later, `IconIsBack` follows.
+    let has_panel = !matches!(picked.try_recv(), Ok(Choice::IconIsGone));
+    let has_icon = tray.is_some() && has_panel;
     set_can_hide(has_icon, cx);
     cx.spawn(async move |cx| {
         while let Ok(choice) = picked.recv().await {
@@ -87,6 +101,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     .detach();
     cx.set_global(Running {
         app,
+        is_opening: false,
         tray,
         bubble,
         sending,
@@ -126,25 +141,54 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     if !(are_files_coming || quietly && has_icon) {
         open_window(cx);
     } else {
-        show_in_dock(false, cx);
+        // It started out of the Dock (`main.rs`), and stays out if the icon shows up.
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(ICON_APPEARS).await;
+            cx.update(|cx| {
+                if !is_window_open(cx) {
+                    show_in_dock(false, cx);
+                }
+            });
+        })
+        .detach();
     }
 }
 
 /// SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's
-/// closed. Without an icon in the menu bar it stays in the Dock, or there'd be no way back to it.
-/// Only a Mac has a Dock.
+/// closed. When macOS isn't showing the icon there, as when the menu bar is full, SyncBridge stays
+/// in the Dock, or there'd be no way back to it. Only a Mac has a Dock.
 fn show_in_dock(show: bool, cx: &mut App) {
-    let has_icon = cx.global::<Running>().tray.is_some();
-    cx.set_activation_policy(if show || !has_icon {
+    let tray = cx.global::<Running>().tray.as_ref();
+    let is_icon_there = tray.and_then(Tray::icon_place).is_some();
+    cx.set_activation_policy(if show || !is_icon_there {
         ActivationPolicy::Regular
     } else {
         ActivationPolicy::Accessory
     });
 }
 
-/// The phone wants to send something. If the window is in front and showing files, the question
-/// is already there to see. Otherwise it goes in a bubble under the icon, and the window stays
-/// as it is.
+/// Where something that the phone offers shows up, besides the Files screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    /// In the bubble under the icon. The window stays as it is.
+    InBubble,
+    /// In the big window, which opens for it.
+    InWindow,
+}
+
+/// `None` if there's nothing to do: it's already there to see, or there's no bubble and nothing to
+/// ask, because files are taken without asking.
+fn where_it_shows(is_in_front: bool, has_icon: bool, is_asking: bool) -> Option<Shows> {
+    if is_in_front {
+        None
+    } else if has_icon {
+        Some(Shows::InBubble)
+    } else {
+        is_asking.then_some(Shows::InWindow)
+    }
+}
+
+/// The phone wants to send something, or is already sending it if nobody has to be asked.
 fn file_offered(cx: &mut App) {
     let running = cx.global::<Running>();
     let (app, bubble) = (running.app.clone(), running.bubble.clone());
@@ -155,22 +199,26 @@ fn file_offered(cx: &mut App) {
         let is_in_front = window.update(cx, |_, window, _| window.is_window_active());
         is_in_front.unwrap_or(false)
     });
-    if is_in_front && app.read(cx).screen == Screen::Files {
-        return;
-    }
-    // Taken without asking, there's no question that needs somewhere to be asked.
+    let is_in_front = is_in_front && app.read(cx).screen == Screen::Files;
     let is_asking = app.read(cx).files.read(cx).offer().is_some();
-    match icon {
-        Some(icon) => bubble.update(cx, |bubble, cx| bubble.show(icon, cx)),
-        None if is_asking => ask_in_window(cx),
+    match where_it_shows(is_in_front, icon.is_some(), is_asking) {
+        Some(Shows::InBubble) => {
+            if let Some(icon) = icon {
+                bubble.update(cx, |bubble, cx| bubble.show(icon, cx));
+            }
+        }
+        Some(Shows::InWindow) => ask_in_window(cx),
         None => {}
     }
 }
 
 /// Asks about the phone's file in the big window, where there's no bubble to ask in: on Linux,
-/// and when macOS isn't showing the icon.
+/// and when macOS isn't showing the icon. Without a question, nothing opens.
 pub fn ask_in_window(cx: &mut App) {
     let app = cx.global::<Running>().app.clone();
+    if app.read(cx).files.read(cx).offer().is_none() {
+        return;
+    }
     app.update(cx, |app, cx| app.open(Screen::Files, cx));
     // The app may be running without a window, and the phone is waiting for an answer.
     if !is_window_open(cx) {
@@ -248,6 +296,10 @@ pub fn open_window(cx: &mut App) {
         let _ = window.update(cx, |_, window, _| window.activate_window());
         return;
     }
+    // Asked for twice before it's there, as with a double click on the icon, it's still one.
+    if std::mem::replace(&mut cx.global_mut::<Running>().is_opening, true) {
+        return;
+    }
 
     let bounds = Bounds::centered(None, size(px(900.), px(680.)), cx);
     let options = WindowOptions {
@@ -269,8 +321,18 @@ pub fn open_window(cx: &mut App) {
         app.update(cx, |app, cx| app.window_opened(window, cx));
         app
     });
-    cx.spawn(async move |_| window.await.expect("failed to open window"))
-        .detach();
+    cx.spawn(async move |cx| {
+        let opened = window.await;
+        cx.update(|cx| {
+            cx.global_mut::<Running>().is_opening = false;
+            if let Err(error) = opened {
+                // Files still come and go, and the icon can try again.
+                eprintln!("The window didn’t open: {error:#}");
+                show_in_dock(false, cx);
+            }
+        });
+    })
+    .detach();
 }
 
 fn update_tray(cx: &mut App) {
@@ -282,5 +344,24 @@ fn update_tray(cx: &mut App) {
             Some(phone) => format!("Connected to {}", phone.name),
             None => "No phone yet".into(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_only_opens_when_there_is_something_to_ask() {
+        // The question is on the screen already, or the file is.
+        for (has_icon, is_asking) in [(true, true), (true, false), (false, true), (false, false)] {
+            assert_eq!(where_it_shows(true, has_icon, is_asking), None);
+        }
+        // The bubble asks, and also shows what's taken without asking.
+        assert_eq!(where_it_shows(false, true, true), Some(Shows::InBubble));
+        assert_eq!(where_it_shows(false, true, false), Some(Shows::InBubble));
+        // Without an icon there's no bubble.
+        assert_eq!(where_it_shows(false, false, true), Some(Shows::InWindow));
+        assert_eq!(where_it_shows(false, false, false), None);
     }
 }

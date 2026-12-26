@@ -37,6 +37,8 @@ pub struct Bubble {
     height: f32,
     /// Where the tail points, from the left of the window.
     tail: f32,
+    /// The pointer is on it, so someone may be reading or about to click.
+    is_hovered: bool,
     /// Waiting to close. It gives up when there's something new to say.
     closing: Option<Task<()>>,
     _watching: Subscription,
@@ -60,6 +62,12 @@ impl Says {
             Status::Finished { .. } => Says::Saved,
             Status::Failed { .. } => Says::Failed,
         }
+    }
+
+    /// Whether the bubble goes away by itself. Something that went wrong stays until someone has
+    /// seen it, and nothing goes away under the pointer.
+    fn leaves(self, is_hovered: bool) -> bool {
+        self == Says::Saved && !is_hovered
     }
 
     /// How tall the bubble is, without its tail.
@@ -102,27 +110,36 @@ impl Bubble {
             window: None,
             height: 0.,
             tail: 0.,
+            is_hovered: false,
             closing: None,
         }
     }
 
-    /// Opens under the icon to ask about the file that the phone offers. If it's already open,
-    /// the question takes the place of what it said.
+    /// Opens under the icon to ask about the file that the phone offers, or to show it arriving
+    /// when files are taken without asking. If it's already open, a question takes the place of
+    /// what it said, and anything new takes the place of a file that's over.
     pub fn show(&mut self, icon: IconPlace, cx: &mut Context<Self>) {
+        let files = self.files.read(cx);
+        let Some(news) = files.news().cloned() else {
+            return;
+        };
         if self.is_open {
+            let shown = self.file.and_then(|id| files.transfer(id));
+            if shown.is_none_or(Transfer::is_over) {
+                self.file = Some(news.id);
+            }
             return self.follow(cx);
         }
         let mut screens = cx.displays().into_iter();
         let screen = screens.find(|screen| u64::from(screen.id()) == u64::from(icon.screen));
-        let offer = self.files.read(cx).offer().cloned();
-        let (Some(screen), Some(offer)) = (screen, offer) else {
+        let Some(screen) = screen else {
             // Asked in the big window instead, as it is without a bubble.
             return background::ask_in_window(cx);
         };
 
         let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
-        self.file = Some(offer.id);
-        self.height = TAIL.1 + Says::about(&offer).height();
+        self.file = Some(news.id);
+        self.height = TAIL.1 + Says::about(&news).height();
         self.tail = tail;
         self.is_open = true;
         let bounds = Bounds::new(
@@ -174,6 +191,7 @@ impl Bubble {
         self.file = None;
         self.is_open = false;
         self.window = None;
+        self.is_hovered = false;
         self.closing = None;
     }
 
@@ -191,11 +209,11 @@ impl Bubble {
         } else if shown(self.file).is_none() {
             self.file = files.arriving().map(|file| file.id);
         }
-        match shown(self.file).map(Transfer::is_over) {
+        match shown(self.file).map(Says::about) {
             // Declined or stopped, and nothing else is coming.
             None => self.close(cx),
-            Some(true) => self.close_soon(cx),
-            Some(false) => self.closing = None,
+            Some(says) if says.leaves(self.is_hovered) => self.close_soon(cx),
+            Some(_) => self.closing = None,
         }
         cx.notify();
     }
@@ -216,12 +234,21 @@ impl Bubble {
         self.closing = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STAYS).await;
             let _ = this.update(cx, |this, cx| {
-                // Done with this file. Another one may still be arriving.
                 this.closing = None;
-                this.file = None;
-                this.follow(cx);
+                this.done(cx);
             });
         }));
+    }
+
+    /// Done with this file. Another one may still be arriving.
+    fn done(&mut self, cx: &mut Context<Self>) {
+        self.file = None;
+        self.follow(cx);
+    }
+
+    fn hover(&mut self, is_hovered: bool, cx: &mut Context<Self>) {
+        self.is_hovered = is_hovered;
+        self.follow(cx);
     }
 
     fn answer(&mut self, accept: bool, cx: &mut Context<Self>) {
@@ -237,7 +264,12 @@ impl Render for Bubble {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::light();
         let files = self.files.read(cx);
-        let bubble = div().size_full().text_size(px(13.)).text_color(theme.text);
+        let bubble = div()
+            .id("bubble")
+            .size_full()
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .on_hover(cx.listener(|this, hovered, _, cx| this.hover(*hovered, cx)));
         // Between a file going away and the window closing, there's nothing to say.
         let Some(file) = self.file.and_then(|id| files.transfer(id)).cloned() else {
             return bubble;
@@ -289,7 +321,10 @@ impl Render for Bubble {
                     this.close(cx);
                 }))
             }))),
-            Says::Failed => card.child(row),
+            // It stays until it's dismissed, so there's a cross to do that with.
+            Says::Failed => card.child(
+                row.child(stop_button().on_click(cx.listener(|this, _, _, cx| this.done(cx)))),
+            ),
         };
 
         bubble
@@ -353,7 +388,7 @@ fn under(icon: f32, screen: f32) -> (f32, f32) {
     (left, (icon - left).clamp(reach, WIDTH - reach))
 }
 
-/// The small cross that stops a file.
+/// The small cross that stops a file, or takes away what went wrong with it.
 fn stop_button() -> Stateful<Div> {
     let theme = theme::light();
 
@@ -435,6 +470,17 @@ mod tests {
             says(&file(None, failed)),
             (Says::Failed, "The other device stopped it".into())
         );
+    }
+
+    #[test]
+    fn only_goes_away_when_nobody_needs_it() {
+        assert!(Says::Saved.leaves(false));
+        // The pointer is on it.
+        assert!(!Says::Saved.leaves(true));
+        // Someone has to see what went wrong, and the phone waits for an answer.
+        for says in [Says::Failed, Says::Asking, Says::Arriving] {
+            assert!(!says.leaves(false) && !says.leaves(true), "{says:?}");
+        }
     }
 
     #[test]

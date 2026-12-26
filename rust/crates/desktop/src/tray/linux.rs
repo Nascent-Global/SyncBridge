@@ -11,13 +11,16 @@ const SIZE: i32 = 48;
 pub struct Tray(Handle<Item>);
 
 impl Tray {
-    /// `None` if this desktop has nowhere to show it. GNOME needs an extension for that.
+    /// Also when there's nowhere to show it yet, because SyncBridge can start before the panel
+    /// does. Then `Choice::IconIsGone` is sent before this returns, and `Choice::IconIsBack` once
+    /// there's a panel. On GNOME that takes an extension, and without one it never comes. `None`
+    /// if the desktop can't be asked at all.
     pub fn new(choices: Choices) -> Option<Self> {
         let item = Item {
             status: String::new(),
             choices,
         };
-        item.spawn().ok().map(Self)
+        item.assume_sni_available(true).spawn().ok().map(Self)
     }
 
     /// The first line of the menu.
@@ -111,7 +114,7 @@ impl ksni::Tray for Item {
         self.choose(Choice::IconIsBack);
     }
 
-    /// The panel stopped or restarted. Keep going, in case it comes back.
+    /// The panel stopped or restarted, or it isn't there yet. Keep going, in case it comes back.
     fn watcher_offline(&self, _: OfflineReason) -> bool {
         self.choose(Choice::IconIsGone);
         true

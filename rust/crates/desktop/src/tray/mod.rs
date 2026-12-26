@@ -31,7 +31,7 @@ pub struct IconPlace {
 pub enum Choice {
     Open,
     Quit,
-    /// Linux panels can stop and start again.
+    /// Linux panels can stop and start again, or start after SyncBridge.
     #[cfg_attr(target_os = "macos", expect(dead_code))]
     IconIsGone,
     #[cfg_attr(target_os = "macos", expect(dead_code))]

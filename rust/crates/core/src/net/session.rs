@@ -3,24 +3,29 @@
 //! The interface starts a session, reads its events whenever it likes, and drops it to stop. Once
 //! two devices are paired, a `Link` takes over.
 
+use std::cell::Cell;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use tokio::sync::mpsc as answers;
+use tokio::sync::mpsc as inside;
 
 use super::background::Background;
 use super::nearby::Beacon;
 use super::node::{BY_CODE, BY_NUMBER};
+use super::number::Visits;
 use super::trust::Guests;
 use super::{Code, Device, Error, Found, Me, Node, Paired, Result, Side, number, pairing};
 
 /// How long a pairing code works.
 pub const CODE_LASTS: Duration = Duration::from_secs(5 * 60);
 
-type Answers = answers::UnboundedReceiver<bool>;
+/// A yes or no, and which number it's about. The first number is 1.
+type Answer = (u32, bool);
+type Answers = inside::UnboundedReceiver<Answer>;
 
 #[derive(Debug)]
 pub enum Event {
@@ -36,13 +41,17 @@ pub enum Event {
     },
     /// Both devices trust each other from now on.
     Paired(Device),
-    /// It didn't work. With `Session::be_found`, others can still try.
+    /// It didn't work. With `Session::be_found`, others can still try, and this is only about
+    /// someone whose number was shown.
     Failed(Error),
 }
 
 pub struct Session {
     background: Background<Event>,
-    answers: answers::UnboundedSender<bool>,
+    answers: inside::UnboundedSender<Answer>,
+    /// How many numbers the interface has read from the events.
+    numbers_read: Cell<u32>,
+    is_paused: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -99,7 +108,7 @@ impl Session {
         Self::start(open, async move |node, events, answers| {
             let connection = node.connect(device.address).await?;
             let show = show_number(events);
-            let device = number::ask(&connection, &me, show, next_answer(answers)).await?;
+            let device = number::ask(&connection, &me, show, answer_about(1, answers)).await?;
             Paired::load(&list)?.add(device.clone())?;
             let _ = events.send(Event::Paired(device));
             Ok(())
@@ -108,46 +117,109 @@ impl Session {
 
     /// Lets the other kind of device find this one on the network, and ask to pair with it.
     pub fn be_found(me: Me, side: Side, address: SocketAddr, list: PathBuf) -> io::Result<Self> {
+        Self::be_found_by(Visits::default(), me, side, address, list)
+    }
+
+    /// The same, with a limit on visits that a test can pick.
+    fn be_found_by(
+        mut visits: Visits,
+        me: Me,
+        side: Side,
+        address: SocketAddr,
+        list: PathBuf,
+    ) -> io::Result<Self> {
         let me = Arc::new(me);
+        let is_paused = Arc::<AtomicBool>::default();
+        let paused = is_paused.clone();
         let open = {
             let me = me.clone();
             move || Node::open_for_pairing(address, &me.identity, Guests::Anyone, BY_NUMBER)
         };
-        Self::start(open, async move |node, events, answers| {
+        let session = Self::start(open, async move |node, events, answers| {
             let port = node.address()?.port();
             let _beacon = Beacon::for_everyone(side, &me, port)?;
             let _ = events.send(Event::Waiting);
-            while let Some(connection) = node.accept().await {
-                let show = show_number(events);
-                let paired = number::answer(&connection, &me, show, next_answer(answers)).await;
-                let saved = paired.and_then(|device| {
-                    Paired::load(&list)?.add(device.clone())?;
-                    Ok(device)
-                });
-                let _ = events.send(match saved {
-                    Ok(device) => Event::Paired(device),
-                    Err(error) => Event::Failed(error),
-                });
+            // Everyone is heard at the same time, but answered one by one.
+            let (line, mut waiting) = inside::channel::<number::Visitor>(1);
+            let answer_all = async {
+                let mut numbers = 0;
+                loop {
+                    while let Some(pause) = visits.pause() {
+                        paused.store(true, Ordering::Relaxed);
+                        tokio::time::sleep(pause).await;
+                    }
+                    paused.store(false, Ordering::Relaxed);
+                    let Some(visitor) = waiting.recv().await else {
+                        return;
+                    };
+                    // It never got our random value, so it wasn't a try.
+                    if visitor.has_left() {
+                        continue;
+                    }
+                    visits.count();
+                    let mut is_shown = false;
+                    let show = |device: &Device, number| {
+                        is_shown = true;
+                        show_number(events)(device, number);
+                    };
+                    let agree = answer_about(numbers + 1, answers);
+                    let paired = number::answer(visitor, &me, show, agree).await;
+                    numbers += u32::from(is_shown);
+                    let saved = paired.and_then(|device| {
+                        Paired::load(&list)?.add(device.clone())?;
+                        Ok(device)
+                    });
+                    match saved {
+                        Ok(device) => {
+                            let _ = events.send(Event::Paired(device));
+                        }
+                        Err(error) if is_shown => {
+                            let _ = events.send(Event::Failed(error));
+                        }
+                        // Left before there was a number, so nobody has seen anything of it.
+                        Err(_) => {}
+                    }
+                }
+            };
+            tokio::select! {
+                () = number::greet(node, line) => {}
+                () = answer_all => {}
             }
             Ok(())
+        })?;
+        Ok(Self {
+            is_paused,
+            ..session
         })
+    }
+
+    /// True while pairing by number has to wait, because too many devices asked within a few
+    /// minutes. That can be someone playing tricks. Pairing with a code still works, so an interface
+    /// can suggest that.
+    pub fn is_paused(&self) -> bool {
+        self.is_paused.load(Ordering::Relaxed)
     }
 
     /// Everything that has happened since last time.
     pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
-        self.background.events()
+        self.background.events().inspect(|event| {
+            if let Event::Number { .. } = event {
+                self.numbers_read.set(self.numbers_read.get() + 1);
+            }
+        })
     }
 
-    /// Says if the other device shows the same number.
+    /// Says if the other device shows the same number: the last one that `events` returned. If
+    /// that one is over by now, nothing happens. The answer never counts for the next one.
     pub fn answer(&self, accept: bool) {
-        let _ = self.answers.send(accept);
+        let _ = self.answers.send((self.numbers_read.get(), accept));
     }
 
     fn start(
         open: impl FnOnce() -> Result<Node> + Send + 'static,
         work: impl AsyncFnOnce(&Node, &mpsc::Sender<Event>, &mut Answers) -> Result<()> + Send + 'static,
     ) -> io::Result<Self> {
-        let (sender, mut answers) = answers::unbounded_channel();
+        let (sender, mut answers) = inside::unbounded_channel();
         let background = Background::start(
             "pairing",
             Event::Failed,
@@ -157,6 +229,8 @@ impl Session {
         Ok(Self {
             background,
             answers: sender,
+            numbers_read: Cell::new(0),
+            is_paused: Arc::default(),
         })
     }
 }
@@ -176,10 +250,15 @@ fn any_port(other: SocketAddr) -> SocketAddr {
     }
 }
 
-/// Waits for a yes or no. Call it before asking, because it throws away earlier answers.
-fn next_answer(answers: &mut Answers) -> impl Future<Output = bool> {
-    while answers.try_recv().is_ok() {}
-    async { answers.recv().await.unwrap_or(false) }
+/// Waits for a yes or no about one number. Someone can tap "yes" just when that number is replaced
+/// by another one, and that yes must not count for a number they never saw.
+async fn answer_about(number: u32, answers: &mut Answers) -> bool {
+    while let Some((about, accept)) = answers.recv().await {
+        if about == number {
+            return accept;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -303,6 +382,193 @@ mod tests {
             );
         }
         drop(waiting);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A phone that waits to be found, and how to reach it.
+    fn waiting_phone(folder: &std::path::Path) -> (Session, Found) {
+        waiting_phone_with(Visits::default(), folder)
+    }
+
+    fn waiting_phone_with(visits: Visits, folder: &std::path::Path) -> (Session, Found) {
+        let phone = Me::test("Phone");
+        let found = Found {
+            fingerprint: phone.identity.fingerprint(),
+            address: free_address(),
+            name: "Phone".into(),
+            model: "Test".into(),
+        };
+        let list = folder.join("phone");
+        let waiting =
+            Session::be_found_by(visits, phone, Side::Phone, found.address, list).unwrap();
+        wait_for(&waiting, |event| {
+            matches!(event, Event::Waiting).then_some(())
+        });
+        (waiting, found)
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        let mut builder = tokio::runtime::Builder::new_current_thread();
+        builder.enable_all().build().unwrap()
+    }
+
+    /// Someone in the middle, trying their luck once. Says if they got the random value, which is
+    /// all it takes to work out the number. They leave before showing their own value, or after.
+    async fn try_luck(found: &Found, reveals: bool) -> bool {
+        let me = Me::test("Trickster");
+        let guests = Guests::Only(vec![found.fingerprint]);
+        let node = Node::open_for_pairing(HERE, &me.identity, guests, BY_NUMBER).unwrap();
+        let connection = node.connect(found.address).await.unwrap();
+        let (mut to, mut from) = connection.0.open_bi().await.unwrap();
+        let mine = [7; 32];
+        to.write_all(blake3::hash(&mine).as_bytes()).await.unwrap();
+        me.introduce(&mut to).await.unwrap();
+        let theirs = super::super::protocol::read_random(&mut from);
+        let theirs = tokio::time::timeout(Duration::from_secs(1), theirs).await;
+        let got_it = matches!(theirs, Ok(Ok(_)));
+        if got_it && reveals {
+            to.write_all(&mine).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        node.close().await;
+        got_it
+    }
+
+    #[test]
+    fn someone_who_keeps_trying_gets_five_tries() {
+        for reveals in [false, true] {
+            let name = format!("syncbridge-tries-{reveals}-{}", std::process::id());
+            let (waiting, found) = waiting_phone(&std::env::temp_dir().join(name));
+            assert!(!waiting.is_paused());
+            let tries = [(); 8].map(|()| runtime().block_on(try_luck(&found, reveals)));
+            let expected = [true, true, true, true, true, false, false, false];
+            assert_eq!(tries, expected, "reveals: {reveals}");
+            assert!(waiting.is_paused());
+            let numbers = waiting.events().filter_map(|event| match event {
+                Event::Number { .. } => Some(()),
+                _ => None,
+            });
+            assert_eq!(numbers.count(), if reveals { 5 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn a_real_device_gets_in_after_four_that_left() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-fifth-{}", std::process::id()));
+        let (waiting, found) = waiting_phone(&folder);
+        for _ in 0..4 {
+            assert!(runtime().block_on(try_luck(&found, false)));
+        }
+        let asking = Session::ask(Me::test("Laptop"), found, folder.join("laptop")).unwrap();
+        assert_eq!(wait_for(&asking, number).0, wait_for(&waiting, number).0);
+    }
+
+    #[test]
+    fn the_pause_ends() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-pause-{}", std::process::id()));
+        let visits = Visits::new(2, Duration::from_secs(3));
+        let (waiting, found) = waiting_phone_with(visits, &folder);
+        // The third leaves without an answer, and that doesn't use up a visit.
+        let tries = [(); 3].map(|()| runtime().block_on(try_luck(&found, false)));
+        assert_eq!(tries, [true, true, false]);
+        assert!(waiting.is_paused());
+        let start = Instant::now();
+        while waiting.is_paused() {
+            assert!(start.elapsed() < Duration::from_secs(5), "still paused");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let tries = [(); 2].map(|()| runtime().block_on(try_luck(&found, false)));
+        assert_eq!(tries, [true, true]);
+    }
+
+    fn number(event: Event) -> Option<(String, String)> {
+        match event {
+            Event::Number { number, name } => Some((number, name)),
+            Event::Failed(error) => panic!("{error}"),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn silent_visitors_do_not_keep_the_real_one_out() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-silent-{}", std::process::id()));
+        let (waiting, found) = waiting_phone(&folder);
+        let runtime = runtime();
+        // They connect, and that's all they do.
+        let silent = [(); 5].map(|()| {
+            runtime.block_on(async {
+                let guests = Guests::Only(vec![found.fingerprint]);
+                let me = Identity::create().unwrap();
+                let node = Node::open_for_pairing(HERE, &me, guests, BY_NUMBER).unwrap();
+                let connection = node.connect(found.address).await.unwrap();
+                (node, connection)
+            })
+        });
+
+        let start = Instant::now();
+        let asking =
+            Session::ask(Me::test("Laptop"), found.clone(), folder.join("laptop")).unwrap();
+        let (at_laptop, _) = wait_for(&asking, number);
+        let (at_phone, name) = wait_for(&waiting, number);
+        assert!(start.elapsed() < Duration::from_secs(3), "had to wait");
+        assert_eq!((at_laptop, &*name), (at_phone, "Laptop"));
+
+        // The silent ones leave while the number is showing. That's no reason to take it away.
+        runtime.block_on(async {
+            for (node, _connection) in &silent {
+                node.close().await;
+            }
+        });
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(waiting.events().count(), 0);
+        asking.answer(true);
+        waiting.answer(true);
+        let paired = wait_for(&waiting, |event| match event {
+            Event::Paired(device) => Some(device),
+            Event::Failed(error) => panic!("{error}"),
+            _ => None,
+        });
+        assert_eq!(paired.name, "Laptop");
+        drop((asking, waiting));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn numbers_are_shown_one_at_a_time() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-line-{}", std::process::id()));
+        let (waiting, found) = waiting_phone(&folder);
+        let ask =
+            |name: &str| Session::ask(Me::test(name), found.clone(), folder.join(name)).unwrap();
+        let first = ask("First");
+        wait_for(&first, number);
+        assert_eq!(wait_for(&waiting, number).1, "First");
+
+        // The second one is in line, and neither side has a number for it yet.
+        let second = ask("Second");
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(second.events().count() + waiting.events().count(), 0);
+
+        // The first one leaves, and its yes comes too late. It must not count for the second one,
+        // which nobody has looked at yet.
+        drop(first);
+        wait_for(&second, number);
+        second.answer(true);
+        thread::sleep(Duration::from_millis(100));
+        waiting.answer(true);
+        thread::sleep(Duration::from_millis(300));
+        let events: Vec<_> = waiting.events().collect();
+        assert!(
+            matches!(&events[..], [Event::Failed(_), Event::Number { name, .. }] if name == "Second"),
+            "{events:?}"
+        );
+
+        waiting.answer(true);
+        for session in [&waiting, &second] {
+            wait_for(session, |event| {
+                matches!(event, Event::Paired(_)).then_some(())
+            });
+        }
+        drop((second, waiting));
         fs::remove_dir_all(folder).unwrap();
     }
 }

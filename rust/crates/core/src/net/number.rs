@@ -5,6 +5,9 @@
 //! computer first sends a hash of its random value. That locks it in: neither side can pick its
 //! value after seeing the other's.
 //!
+//! One hole is left: whoever goes first knows the number before the other side sees it, and can
+//! leave and come back for a better one. So only a few visits are allowed: see `Visits`.
+//!
 //! 1. Computer: hash of its random value, name, model
 //! 2. Phone:    its random value, name, model
 //! 3. Computer: its random value
@@ -13,17 +16,35 @@
 //! This is written for a computer that picked a phone from its list. When a phone picks a computer,
 //! they swap places: whoever asks goes first.
 
+use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
 
-use tokio::time::timeout;
+use quinn::{RecvStream, SendStream};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout};
 
 use super::pairing::{device, random};
-use super::{Connection, Device, Error, Fingerprint, Me, Result, protocol};
+use super::{Connection, Device, Error, Fingerprint, Me, Node, Result, protocol};
 
 /// For everything that doesn't wait for a person.
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long the other device gets to show the random value it locked in. It does that by itself, and
+/// everyone behind it in line has to wait. So this is shorter than `PATIENCE`, which is all the
+/// time that they have.
+const TIME_TO_REVEAL: Duration = Duration::from_secs(5);
+
+/// Visitors to listen to at the same time, with the ones waiting in line. More would only come from
+/// someone playing tricks.
+const MAX_VISITORS: usize = 16;
+
+/// How many visitors get our random value in how much time. The time is longer than any number
+/// stays on a screen, and few people need five tries in three minutes.
+const MAX_VISITS: usize = 5;
+const VISITS_PER: Duration = Duration::from_secs(3 * 60);
 
 /// How long people get to compare.
 const TIME_TO_COMPARE: Duration = Duration::from_secs(2 * 60);
@@ -54,17 +75,126 @@ pub(super) async fn ask(
     Ok(phone)
 }
 
-/// The side that was picked.
+/// Counts visits, and says when there were too many.
+///
+/// Someone in the middle wants the numbers on both screens to be the same. While one screen shows
+/// its number, they could visit the other device again and again, work out the number of each visit,
+/// and only stay for one that fits. Hundreds of tries a second would make that likely enough to
+/// worry about. A handful in all doesn't. Every visit counts, whatever became of it: hanging up,
+/// and showing a number and then leaving, are both a try.
+pub(super) struct Visits {
+    most: usize,
+    per: Duration,
+    /// When the latest ones started, oldest first.
+    started: VecDeque<Instant>,
+}
+
+impl Default for Visits {
+    fn default() -> Self {
+        Self::new(MAX_VISITS, VISITS_PER)
+    }
+}
+
+impl Visits {
+    pub fn new(most: usize, per: Duration) -> Self {
+        Self {
+            most,
+            per,
+            started: VecDeque::new(),
+        }
+    }
+
+    /// How long until the next visitor may be answered. `None` means right now.
+    pub fn pause(&mut self) -> Option<Duration> {
+        self.started.retain(|started| started.elapsed() < self.per);
+        let oldest = self
+            .started
+            .front()
+            .filter(|_| self.started.len() >= self.most)?;
+        Some(self.per.saturating_sub(oldest.elapsed()))
+    }
+
+    /// Call this before the visitor gets our random value.
+    pub fn count(&mut self) {
+        self.started.push_back(Instant::now());
+    }
+}
+
+/// Someone who asked to pair and locked in their random value. They don't have ours yet.
+pub(super) struct Visitor {
+    connection: Connection,
+    to: SendStream,
+    from: RecvStream,
+    locked_in: [u8; 32],
+    computer: Device,
+}
+
+impl Visitor {
+    /// Gave up while waiting in line.
+    pub fn has_left(&self) -> bool {
+        self.connection.0.close_reason().is_some()
+    }
+}
+
+/// Listens to everyone who connects at the same time, so one who says nothing doesn't hold up the
+/// real device. Whoever asks to pair goes to `line`, to be answered one by one. It's not a cure for
+/// everything: `MAX_VISITORS` silent ones together still fill all places, for as long as `PATIENCE`.
+pub(super) async fn greet(node: &Node, line: mpsc::Sender<Visitor>) {
+    let mut visitors = JoinSet::new();
+    loop {
+        tokio::select! {
+            connection = node.accept(), if visitors.len() < MAX_VISITORS => {
+                let Some(connection) = connection else { return };
+                let line = line.clone();
+                let wait = async move {
+                    let visitor = hear(&connection).await?;
+                    tokio::select! {
+                        _ = line.send(visitor) => {}
+                        () = connection.closed() => {}
+                    }
+                    Ok::<_, Error>(())
+                };
+                // The other device gives up after this long too, so nobody stays in line for ever.
+                visitors.spawn(timeout(PATIENCE, wait));
+            }
+            Some(_) = visitors.join_next() => {}
+        }
+    }
+}
+
+/// The first step of someone who asks to pair. Nothing is said back yet.
+async fn hear(connection: &Connection) -> Result<Visitor> {
+    let (to, mut from) = connection.0.accept_bi().await?;
+    let locked_in = protocol::read_random(&mut from).await?;
+    let computer = device(connection, &mut from).await?;
+    Ok(Visitor {
+        connection: connection.clone(),
+        to,
+        from,
+        locked_in,
+        computer,
+    })
+}
+
+/// The side that was picked. Finish with one visitor before answering the next.
+///
+/// That's not only because people can compare just one number at a time. Our random value is what
+/// makes the number, so a visitor who has it knows the number before anyone sees it. Someone in the
+/// middle who had many of them at once could pick the visit whose number happens to match.
 pub(super) async fn answer(
-    connection: &Connection,
+    visitor: Visitor,
     me: &Me,
     show: impl FnOnce(&Device, String),
     agree: impl Future<Output = bool>,
 ) -> Result<Device> {
-    let greeting = async {
-        let (mut to, mut from) = connection.0.accept_bi().await?;
-        let locked_in = protocol::read_random(&mut from).await?;
-        let computer = device(connection, &mut from).await?;
+    let Visitor {
+        connection: _connection,
+        mut to,
+        mut from,
+        locked_in,
+        computer,
+    } = visitor;
+    let reveal = async {
         let mine = random()?;
         to.write_all(&mine).await?;
         me.introduce(&mut to).await?;
@@ -72,15 +202,14 @@ pub(super) async fn answer(
         if blake3::hash(&theirs) != locked_in {
             return Err(Error::NotTrusted);
         }
-        let number = number(
+        Ok(number(
             computer.fingerprint,
             me.identity.fingerprint(),
             theirs,
             mine,
-        );
-        Ok((to, from, computer, number))
+        ))
     };
-    let (to, from, computer, number) = timeout(PATIENCE, greeting)
+    let number = timeout(TIME_TO_REVEAL, reveal)
         .await
         .map_err(|_| Error::NoAnswer)??;
     show(&computer, number);
@@ -128,7 +257,8 @@ async fn compare(
         .map_err(|_| Error::NoAnswer)?
 }
 
-/// Six digits, like "482 913". An attacker gets one try, with a chance of one in a million.
+/// Six digits, like "482 913". Each try of an attacker has a chance of one in a million, and
+/// `Visits` allows only a few.
 fn number(computer: Fingerprint, phone: Fingerprint, a: [u8; 32], b: [u8; 32]) -> String {
     let mut hasher = blake3::Hasher::new_derive_key("syncbridge 2026 pairing number");
     for part in [computer.as_bytes(), phone.as_bytes(), &a, &b] {
@@ -145,8 +275,8 @@ mod tests {
     use std::future::{pending, ready};
     use std::sync::Mutex;
 
+    use super::super::node::BY_NUMBER;
     use super::super::node::tests::HERE;
-    use super::super::node::{BY_NUMBER, Node};
     use super::super::trust::Guests;
     use super::*;
 
@@ -158,6 +288,16 @@ mod tests {
         let address = b.address().unwrap();
         let (to_b, to_a) = tokio::join!(a.connect(address), b.accept());
         (a, b, to_b.unwrap(), to_a.unwrap())
+    }
+
+    /// Both steps of the side that was picked, for a single visitor.
+    async fn answer(
+        connection: &Connection,
+        me: &Me,
+        show: impl FnOnce(&Device, String),
+        agree: impl Future<Output = bool>,
+    ) -> Result<Device> {
+        super::answer(hear(connection).await?, me, show, agree).await
     }
 
     #[tokio::test]

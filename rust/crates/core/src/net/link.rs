@@ -53,6 +53,13 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(30);
 /// Addresses to try in one round. More would only come from someone playing tricks.
 const MAX_TRIES: usize = 8;
 
+/// The next id for a file, a clip or a line. All links share it, so an interface that starts a new
+/// link never gets an id it already knows from the one before.
+fn new_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Debug)]
 pub enum LinkEvent {
     /// The other device is connected. Also when it turns up at another address, so remember that
@@ -105,7 +112,6 @@ pub enum Save {
 pub struct Link {
     background: Background<LinkEvent>,
     commands: UnboundedSender<Command>,
-    ids: Arc<AtomicU64>,
 }
 
 enum Command {
@@ -145,8 +151,6 @@ impl Link {
         beacon: impl FnOnce(u16) -> io::Result<Beacon> + Send + 'static,
     ) -> io::Result<Self> {
         let (commands, commanded) = unbounded_channel();
-        let ids = Arc::<AtomicU64>::default();
-        let hub_ids = ids.clone();
         let my_fingerprint = me.fingerprint();
         let background = Background::start(
             "link",
@@ -163,7 +167,6 @@ impl Link {
                     places,
                     events,
                     notes,
-                    ids: hub_ids,
                     lines: Vec::new(),
                     announced: None,
                     transfers: HashMap::new(),
@@ -175,7 +178,6 @@ impl Link {
         Ok(Self {
             background,
             commands,
-            ids,
         })
     }
 
@@ -197,7 +199,7 @@ impl Link {
     }
 
     fn send_from(&self, source: Source) -> u64 {
-        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let id = new_id();
         self.command(Command::Send(id, source));
         id
     }
@@ -205,7 +207,7 @@ impl Link {
     /// Sends copied text, for pasting on the other device. `ClipSent` or `ClipFailed` follows,
     /// with the id that this returns. While the other device is away it fails right away.
     pub fn send_clip(&self, text: String) -> u64 {
-        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let id = new_id();
         self.command(Command::Clip(id, text));
         id
     }
@@ -330,8 +332,6 @@ struct Hub {
     places: Places,
     events: mpsc::Sender<LinkEvent>,
     notes: UnboundedSender<Note>,
-    /// For files and lines. Nothing ever gets the same one.
-    ids: Arc<AtomicU64>,
     /// The last one is in use. Others are left over, and close when nothing uses them.
     lines: Vec<Line>,
     /// What the interface knows: where the other device is, or `None` when it's away.
@@ -385,6 +385,7 @@ impl Hub {
             }
             Command::Wake if self.lines.is_empty() => self.call(Duration::ZERO),
             Command::Wake => {
+                self.announce();
                 for line in &self.lines {
                     let connection = line.connection.clone();
                     tokio::spawn(async move {
@@ -404,7 +405,11 @@ impl Hub {
             Note::CheckSpare(id) => self.check_spare(id),
             Note::Offered(line, offer) => self.offered(line, offer),
             Note::Clip(text) => self.event(LinkEvent::Clip { text }),
-            Note::Details(details) => self.event(LinkEvent::Details { details }),
+            Note::Details(details) => {
+                self.event(LinkEvent::Details { details });
+                // These come every minute. So if the other device moved, that's noticed soon.
+                self.announce();
+            }
             Note::Alert(alert) => self.event(LinkEvent::Alert { alert }),
             Note::Over(id) => {
                 self.transfers.remove(&id);
@@ -414,10 +419,6 @@ impl Hub {
 
     fn event(&self, event: LinkEvent) {
         let _ = self.events.send(event);
-    }
-
-    fn new_id(&self) -> u64 {
-        self.ids.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Calls the other device until one of the calls works.
@@ -447,7 +448,7 @@ impl Hub {
     }
 
     fn add_line(&mut self, connection: Connection, caller: Caller) {
-        let id = self.new_id();
+        let id = new_id();
         let line = Line {
             id,
             connection: connection.clone(),
@@ -494,7 +495,9 @@ impl Hub {
         self.announce();
     }
 
-    /// Tells the interface, if something changed for it.
+    /// Tells the interface, if something changed for it. The other device can get another address
+    /// while the connection goes on, and nothing says so when it happens. So this is also called
+    /// now and then, just to look.
     fn announce(&mut self) {
         let address = self.lines.last().map(|line| line.connection.address());
         if let Some(address) = address {
@@ -518,7 +521,8 @@ impl Hub {
         });
     }
 
-    fn check_spare(&self, id: u64) {
+    fn check_spare(&mut self, id: u64) {
+        self.announce();
         let Some(index) = self.lines.iter().position(|line| line.id == id) else {
             return;
         };
@@ -606,7 +610,7 @@ impl Hub {
     }
 
     fn offered(&mut self, line: u64, mut offer: Offer) {
-        let id = self.new_id();
+        let id = new_id();
         let (name, size, folder) = (offer.name.clone(), offer.size, offer.folder);
         let (answer, answered) = oneshot::channel();
         let (events, notes) = (self.events.clone(), self.notes.clone());
@@ -784,7 +788,7 @@ fn report_progress(id: u64, size: u64, events: mpsc::Sender<LinkEvent>) -> impl 
 
 #[cfg(test)]
 mod tests {
-    use std::net::UdpSocket;
+    use std::net::{Ipv6Addr, UdpSocket};
     use std::sync::atomic::AtomicBool;
     use std::{fs, thread};
 
@@ -1273,6 +1277,113 @@ mod tests {
     }
 
     #[test]
+    fn says_so_when_the_other_device_moved_without_leaving() {
+        let folder = Folder::new("moved-along");
+        let (computer, phone) = TestDevice::pair(&folder);
+        // The computer can be reached in two ways, "127.0.0.1" and "::1". The phone goes through
+        // this relay, which first uses one and then the other. To the computer it's a phone that
+        // got another address.
+        let to_phone = UdpSocket::bind(HERE).unwrap();
+        let relay = to_phone.local_addr().unwrap();
+        let has_moved = Arc::<AtomicBool>::default();
+        let stop = Arc::<AtomicBool>::default();
+        let port = computer.address.port();
+        let ways: [(UdpSocket, SocketAddr); 2] = [
+            (
+                UdpSocket::bind(HERE).unwrap(),
+                (Ipv4Addr::LOCALHOST, port).into(),
+            ),
+            (
+                UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).unwrap(),
+                (Ipv6Addr::LOCALHOST, port).into(),
+            ),
+        ];
+        let mut threads = Vec::new();
+        for (way, _) in &ways {
+            let (way, to_phone) = (way.try_clone().unwrap(), to_phone.try_clone().unwrap());
+            let (stop, phone) = (stop.clone(), phone.address);
+            way.set_read_timeout(Some(Duration::from_millis(50)))
+                .unwrap();
+            threads.push(thread::spawn(move || {
+                let mut buffer = [0; 65536];
+                while !stop.load(Ordering::Relaxed) {
+                    if let Ok((length, _)) = way.recv_from(&mut buffer) {
+                        let _ = to_phone.send_to(&buffer[..length], phone);
+                    }
+                }
+            }));
+        }
+        to_phone
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let (moved, stopped) = (has_moved.clone(), stop.clone());
+        threads.push(thread::spawn(move || {
+            let mut buffer = [0; 65536];
+            while !stopped.load(Ordering::Relaxed) {
+                if let Ok((length, _)) = to_phone.recv_from(&mut buffer) {
+                    let (way, target) = &ways[usize::from(moved.load(Ordering::Relaxed))];
+                    let _ = way.send_to(&buffer[..length], target);
+                }
+            }
+        }));
+
+        // Only the phone knows where to call, and nobody answers questions.
+        let nowhere = || UdpSocket::bind(HERE).unwrap();
+        let (no_questions, unused) = (nowhere(), nowhere());
+        let start = |device: &TestDevice, listen, other: &TestDevice, address| {
+            let places = Places {
+                listen,
+                other: address,
+                ask: no_questions.local_addr().unwrap(),
+            };
+            let theirs = other.identity().fingerprint();
+            let questions = nowhere();
+            Link::start_at(places, device.identity(), device.side, theirs, move |_| {
+                Beacon::on(questions, |_| None)
+            })
+            .unwrap()
+        };
+        let everywhere = (Ipv6Addr::UNSPECIFIED, port).into();
+        let unused = unused.local_addr().unwrap();
+        let at_computer = start(&computer, everywhere, &phone, unused);
+        let at_phone = start(&phone, phone.address, &computer, relay);
+        let address = |event| match event {
+            LinkEvent::Here { address } => Some(address.to_canonical()),
+            LinkEvent::Away => panic!("the connection was lost"),
+            _ => None,
+        };
+        assert_eq!(wait_for(&at_computer, address), Ipv4Addr::LOCALHOST);
+        here(&at_phone);
+
+        for (moves_to, is_wake) in [(1, true), (0, false)] {
+            has_moved.store(moves_to == 1, Ordering::Relaxed);
+            if is_wake {
+                // The phone says something, so the computer can see where that comes from.
+                at_phone.wake();
+                thread::sleep(Duration::from_millis(500));
+                at_computer.wake();
+            } else {
+                at_phone.send_details(Details {
+                    os: Some("Android 16".into()),
+                    ..Details::default()
+                });
+            }
+            let expected: IpAddr = if is_wake {
+                Ipv6Addr::LOCALHOST.into()
+            } else {
+                Ipv4Addr::LOCALHOST.into()
+            };
+            assert_eq!(wait_for(&at_computer, address), expected);
+        }
+
+        drop((at_computer, at_phone));
+        stop.store(true, Ordering::Relaxed);
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
     fn both_calling_at_once_ends_in_one_connection() {
         let folder = Folder::new("both-call");
         for round in 0..8 {
@@ -1391,6 +1502,18 @@ mod tests {
         here(&at_phone);
         thread::sleep(Duration::from_millis(300));
         assert_eq!(at_phone.events().count(), 0);
+    }
+
+    #[test]
+    fn a_new_link_uses_new_ids() {
+        let folder = Folder::new("ids");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let mut ids = HashSet::new();
+        for _ in 0..3 {
+            let link = computer.link(&phone, phone.address);
+            assert!(ids.insert(link.send(folder.file("a", 10))));
+            assert!(ids.insert(link.send_clip("Dinner at 7".into())));
+        }
     }
 
     #[test]

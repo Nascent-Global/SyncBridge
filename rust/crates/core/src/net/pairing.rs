@@ -9,12 +9,13 @@
 //! can learn it.
 
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use quinn::RecvStream;
+use quinn::{RecvStream, SendStream};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -91,49 +92,92 @@ impl FromStr for Code {
                 .ok_or(Error::BadCode)?,
             secret: text::decode(next()?).ok_or(Error::BadCode)?,
         };
-        if parts.next().is_some() {
+        // Anyone can make a code, and the link would call its address from then on. So it can't
+        // lead out of the local network.
+        if parts.next().is_some() || !is_local(code.address.ip()) {
             return Err(Error::BadCode);
         }
         Ok(code)
     }
 }
 
+/// Whether an address can only belong to this device, or to one on the same local network.
+fn is_local(address: IpAddr) -> bool {
+    // An IPv4 address can be written as an IPv6 one, like "::ffff:8.8.8.8". This turns it back.
+    match address.to_canonical() {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
+        IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local() || ip.is_loopback(),
+    }
+}
+
 /// The computer's side: waits for one phone that knows the secret.
 ///
-/// Everyone who connects is checked at the same time, so nobody can block the real phone.
+/// Everyone who connects is checked at the same time, so a slow stranger can't hold up the real
+/// phone. The first one that knows the secret uses it up. If pairing with that one still goes wrong,
+/// this ends with an error, because the code is no good to anyone else.
 pub(super) async fn host(node: &Node, code: &Code, me: Arc<Me>) -> Result<Device> {
+    let is_spent = Arc::<AtomicBool>::default();
     let mut visitors = JoinSet::new();
     loop {
         tokio::select! {
             connection = node.accept() => {
                 let connection = connection.ok_or(Error::Connection("stopped".into()))?;
-                let (secret, me) = (code.secret, me.clone());
+                let (secret, is_spent, me) = (code.secret, is_spent.clone(), me.clone());
+                // `None` is a visitor who couldn't use the code.
                 visitors.spawn(async move {
-                    timeout(PATIENCE, welcome(&connection, secret, &me)).await
+                    let checked = check(&connection, secret, &is_spent);
+                    let visitor = timeout(PATIENCE, checked).await.ok()?.ok()?;
+                    let paired = timeout(PATIENCE, welcome(visitor, &me)).await;
+                    Some(paired.unwrap_or(Err(Error::NoAnswer)))
                 });
             }
             Some(checked) = visitors.join_next() => {
-                if let Ok(Ok(Ok(device))) = checked {
-                    return Ok(device);
+                if let Ok(Some(paired)) = checked {
+                    return paired;
                 }
             }
         }
     }
 }
 
-async fn welcome(connection: &Connection, secret: [u8; 16], me: &Me) -> Result<Device> {
+/// The one phone that may pair, waiting to hear so.
+struct Visitor {
+    to: SendStream,
+    from: RecvStream,
+    phone: Device,
+}
+
+/// Finds out if a visitor knows the secret, and is the first who does.
+async fn check(
+    connection: &Connection,
+    secret: [u8; 16],
+    is_spent: &AtomicBool,
+) -> Result<Visitor> {
     let (mut to, mut from) = connection.0.accept_bi().await?;
     let mut told = [0; 16];
     from.read_exact(&mut told).await?;
     let phone = device(connection, &mut from).await?;
 
     // Comparing BLAKE3 hashes always takes the same time, so timing gives no hints.
-    if blake3::hash(&told) != blake3::hash(&secret) {
+    let is_right = blake3::hash(&told) == blake3::hash(&secret);
+    // `swap` marks the secret as spent and says if it already was, in one step. This comes before
+    // the yes, so two phones can never both hear one.
+    if !is_right || is_spent.swap(true, Ordering::Relaxed) {
         protocol::write_answer(&mut to, false).await?;
         let _ = to.finish();
         let _ = to.stopped().await;
         return Err(Error::BadCode);
     }
+    Ok(Visitor { to, from, phone })
+}
+
+/// Says yes, and waits until the phone has remembered us.
+async fn welcome(visitor: Visitor, me: &Me) -> Result<Device> {
+    let Visitor {
+        mut to,
+        mut from,
+        phone,
+    } = visitor;
     protocol::write_answer(&mut to, true).await?;
     me.introduce(&mut to).await?;
     // The phone has saved us, so now we can save it.
@@ -234,6 +278,69 @@ mod tests {
         }
     }
 
+    #[test]
+    fn codes_only_lead_to_the_local_network() {
+        let read = |address: &str| {
+            let fingerprint = text::encode(&[7; 32]);
+            let secret = text::encode(&[9; 16]);
+            format!("{START}{address}/{fingerprint}/{secret}").parse::<Code>()
+        };
+        for local in [
+            "10.0.0.1:1",
+            "10.255.255.255:1",
+            "172.16.0.1:1",
+            "172.31.255.255:1",
+            "192.168.1.5:48372",
+            "169.254.7.7:1",
+            "127.0.0.1:1",
+            "[::1]:1",
+            "[fe80::1]:1",
+            "[febf::1]:1",
+            "[fc00::1]:1",
+            "[fd12:3456::1]:1",
+            "[::ffff:192.168.1.5]:1",
+        ] {
+            assert!(read(local).is_ok(), "{local}");
+        }
+        for bad in [
+            // Somewhere on the internet, some of them only just.
+            "8.8.8.8:1",
+            "9.255.255.255:1",
+            "11.0.0.0:1",
+            "172.15.255.255:1",
+            "172.32.0.0:1",
+            "192.167.255.255:1",
+            "192.169.0.0:1",
+            "169.253.1.1:1",
+            "128.0.0.1:1",
+            "[2001:4860:4860::8888]:1",
+            "[fec0::1]:1",
+            "[fe00::1]:1",
+            // The same, written in another way.
+            "[::ffff:8.8.8.8]:1",
+            "[::ffff:808:808]:1",
+            "[::8.8.8.8]:1",
+            "[64:ff9b::8.8.8.8]:1",
+            // Everyone, or nobody.
+            "0.0.0.0:1",
+            "[::]:1",
+            "255.255.255.255:1",
+            "239.255.83.66:1",
+            "[ff02::1]:1",
+            // Not an address.
+            "",
+            "192.168.1.5",
+            "192.168.1:1",
+            "192.168.1.05:1",
+            "192.168.1.5:99999",
+            "::1:1",
+            "localhost:1",
+            "192.168.1.5@8.8.8.8:1",
+        ] {
+            assert!(matches!(read(bad), Err(Error::BadCode)), "{bad}");
+        }
+    }
+
     #[tokio::test]
     async fn both_sides_learn_who_the_other_is() {
         let (laptop, phone) = (device("Laptop"), device("Phone"));
@@ -267,6 +374,49 @@ mod tests {
         };
         let (paired, ()) = tokio::join!(host(&node, &code, laptop.clone()), visitors);
         assert_eq!(paired.unwrap().fingerprint, phone.identity.fingerprint());
+    }
+
+    /// Tells the secret and hears yes, but doesn't say yet that it saved the computer.
+    async fn tell_secret(node: &Node, code: &Code, me: &Me) -> (SendStream, RecvStream) {
+        let connection = node.connect(code.address).await.unwrap();
+        let (mut to, mut from) = connection.0.open_bi().await.unwrap();
+        to.write_all(&code.secret).await.unwrap();
+        me.introduce(&mut to).await.unwrap();
+        assert!(protocol::read_answer(&mut from).await.unwrap());
+        (to, from)
+    }
+
+    #[tokio::test]
+    async fn only_one_of_two_phones_hears_yes() {
+        let (laptop, first, second) = (device("Laptop"), device("First"), device("Second"));
+        let (node, code) = show_code(&laptop);
+        let phones = async {
+            let at_first = knock(&first, &code);
+            let (mut to, _from) = tell_secret(&at_first, &code, &first).await;
+            // The first one isn't done, and the second one already hears that it's too late.
+            let refused = join_with(&code, &second).await;
+            assert!(matches!(refused, Err(Error::BadCode)), "{refused:?}");
+            protocol::write_answer(&mut to, true).await.unwrap();
+            let _ = to.finish();
+            let _ = to.stopped().await;
+        };
+        let (paired, ()) = tokio::join!(host(&node, &code, laptop.clone()), phones);
+        assert_eq!(paired.unwrap().fingerprint, first.identity.fingerprint());
+    }
+
+    #[tokio::test]
+    async fn a_code_is_spent_even_if_pairing_fails() {
+        let (laptop, phone) = (device("Laptop"), device("Phone"));
+        let (node, code) = show_code(&laptop);
+        let leaves = async {
+            let at_phone = knock(&phone, &code);
+            drop(tell_secret(&at_phone, &code, &phone).await);
+            at_phone.close().await;
+        };
+        // It has to end, so that the interface can show a new code.
+        let hosting = timeout(Duration::from_secs(5), host(&node, &code, laptop.clone()));
+        let (paired, ()) = tokio::join!(hosting, leaves);
+        assert!(paired.expect("still waiting with a spent code").is_err());
     }
 
     #[tokio::test]

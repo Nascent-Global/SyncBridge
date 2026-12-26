@@ -140,7 +140,9 @@ These follow from the code and from what its comments and the notes say.
 
 **A pairing code is a key for five minutes.** Anyone who sees the code can pair, once. "Copy link" puts the same code on the clipboard as text.
 
-**Pairing by number depends on people comparing.** If both people say yes without looking, someone in the middle can pair. The chance of the numbers matching by luck is one in a million per try.
+**Pairing by number depends on people comparing.** If both people say yes without looking, someone in the middle can pair. The chance of the numbers matching by luck is one in a million per try, and a device answers at most five such visits in three minutes, whatever becomes of them. A stranger can use those five up and block pairing by number meanwhile. The code still works.
+
+**Strangers can get in the way while a device waits to be paired.** They get 16 KB each and 128 connections in all, so they can't fill its memory. But with enough silent connections they can hold up pairing for about 10 seconds at a time.
 
 **Trust does not expire.** A paired device stays trusted until "Disconnect". Disconnecting forgets the other device on this device only. Nothing tells the other device, which keeps its record until it is disconnected there too.
 
@@ -156,7 +158,7 @@ These follow from the code and from what its comments and the notes say.
 
 **The macOS app is signed without a certificate.** `bundle-mac.sh` signs the app and its extension ad hoc. That works on the computer it was built on. Giving the app to someone else needs a real certificate.
 
-**Only a pairing code's address is checked for being local, and only on the phone.** The phone refuses a code that points anywhere but a local address. After pairing, the link connects to the address it saved or learned from an answer on the local network, and nothing in the engine refuses an address because it is not a local one. The multicast questions do not leave the local network. The check goes by the kind of address. A network that hands out public addresses to its own devices is refused too.
+**Only a pairing code's address is checked for being local.** The engine refuses a code that points anywhere but a local address, and the phone looks before that too. After pairing, the link connects to the address it saved or learned from an answer on the local network, and nothing in the engine refuses an address because it is not a local one. The multicast questions do not leave the local network. The check goes by the kind of address. A network that hands out public addresses to its own devices is refused too.
 
 **Some networks stop devices from finding each other.** The notes list this as a risk. Scanning the code can still work, unless the network blocks all traffic between devices.
 

@@ -32,13 +32,15 @@ QUIC connections name the protocol they speak (ALPN). The two sides must name th
 
 Pairing has its own names so that a pairing port, which lets strangers knock, can never be used for anything else.
 
+A pairing node also takes in much less than one for the link, so a stranger cannot fill the memory: one two-way stream, no one-way streams, no datagrams, at most 16 KB that nobody has read yet (`PAIRING_WINDOW`), and at most 128 connections at once (`PAIRING_CONNECTIONS`). More are refused.
+
 ## Identity and fingerprints
 
 Source: `net/identity.rs`, `net/trust.rs`, `net/node.rs`.
 
 Every device makes a self-signed certificate and a private key the first time it starts (`Identity::create`). The **fingerprint** is the BLAKE3 hash of the certificate, 32 bytes. It is written as 64 hexadecimal characters, and as 43 characters of base64url inside a pairing code.
 
-The identity is saved in one file: the length of the certificate (4 bytes, big-endian), the certificate, then the key. On Unix the file is created readable only by its owner (mode `0600`). A damaged identity file is an error. It is never silently replaced, because every paired device would stop trusting this one.
+The identity is saved in one file: the length of the certificate (4 bytes, big-endian), the certificate, then the key. On Unix the file is created readable only by its owner (mode `0600`). A damaged identity file is an error. It is never silently replaced, because every paired device would stop trusting this one. It is first written to a file named `identity.new` beside it, with the same mode, and then renamed, so a crash cannot leave half an identity.
 
 QUIC includes TLS. SyncBridge configures it like this:
 
@@ -113,7 +115,7 @@ Here the mark uses the context `syncbridge 2026 here I am` and covers the answer
 |---|---|
 | How often it is asked (`ASK_PAIRED_EVERY`) | Every second, during a round of calling |
 | Questions a beacon remembers having answered (`REMEMBER`) | 64. A repeated question is not answered again |
-| How often a beacon looks for new networks to listen on (`CHECK_NETWORKS_EVERY`) | Every 3 seconds |
+| How often a beacon looks for new networks to listen on (`CHECK_NETWORKS_EVERY`) | Every 3 seconds. In between it sleeps until a question arrives |
 
 The code comments are plain about the limit of this: fingerprints are not secret. Someone who already learned both fingerprints could recognise the question. It gives nothing away to anyone else, and nobody can use it to get in, because the connection that follows still checks the certificate.
 
@@ -143,10 +145,12 @@ syncbridge://<address>:<port>/<fingerprint>/<secret>
 
 The fingerprint is 32 bytes and the secret is 16 random bytes, both as base64url without padding (`net/text.rs`). The Android app registers the `syncbridge` scheme, so the phone's own camera app can open the link too.
 
+Anyone can make a code, and the link calls its address from then on. So a code only works if the address is a local one (`is_local`): `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, or the device itself. An IPv4 address written as an IPv6 one is judged as the IPv4 address it is. Anything else is `Error::BadCode`. A computer on a network that hands out public addresses still shows a code, but the phone refuses it.
+
 1. The computer opens a pairing node on a free port. It accepts connections from anyone. It makes a code with a new secret.
 2. The phone reads the code. It opens a node that trusts only the fingerprint in the code, and connects to the address in the code. If something else answers there with another certificate, TLS fails and the secret is never sent.
 3. The phone opens a stream and sends the secret (16 bytes), then its name and its model.
-4. The computer compares the secret with its own, by comparing BLAKE3 hashes of the two so that timing gives no hints. If it is wrong, it answers NO and the phone reports `Error::BadCode`. If it is right, it answers YES and sends its name and model.
+4. The computer compares the secret with its own, by comparing BLAKE3 hashes of the two so that timing gives no hints. If it is wrong, it answers NO and the phone reports `Error::BadCode`. If it is right, the computer marks the secret as spent, then answers YES and sends its name and model. A second phone with the same code gets a NO, even while the first one is still busy.
 5. The phone saves the computer, then answers YES.
 6. The computer saves the phone.
 
@@ -154,9 +158,9 @@ The fingerprint is 32 bytes and the secret is 16 random bytes, both as base64url
 |---|---|
 | How long a code works (`CODE_LASTS` in `net/session.rs`) | 5 minutes. After that the session fails with `Error::CodeExpired`. The desktop app then shows a new code |
 | How long each visitor gets (`PATIENCE` in `net/pairing.rs`) | 10 seconds |
-| How often a code works | Once. The secret is never used again |
+| How often a code works | Once. The secret is never used again, also when pairing goes wrong after the YES. Then the session fails, and the desktop app shows a new code |
 
-Everyone who connects to the pairing node is checked at the same time, so a stranger who connects and says nothing cannot block the real phone.
+Everyone who connects to the pairing node is checked at the same time, so a stranger who connects and says nothing does not hold up the real phone. Only 128 of them together would.
 
 ### By comparing a number
 
@@ -168,17 +172,28 @@ One device picks the other from a list of devices found on the network. Both scr
 2. The device that asks (`ask`) opens a node that trusts only the fingerprint from the answer it got, and connects. The comment in the code notes that anyone could have sent that fingerprint, but at least it has to be the same device.
 3. The asker opens a stream and sends the BLAKE3 hash of a 32-byte random value, then its name and model. Sending the hash first locks the value in.
 4. The answerer sends its own 32-byte random value, then its name and model.
-5. The asker sends its random value. The answerer checks it against the hash. If it does not fit, pairing stops with `Error::NotTrusted`.
+5. The asker sends its random value. The answerer checks it against the hash. If it does not fit, pairing stops and no number is shown.
 6. Both work out the number: a BLAKE3 hash in key-derivation mode (context `syncbridge 2026 pairing number`) of the asker's fingerprint, the answerer's fingerprint, the asker's value and the answerer's value, reduced to six digits and shown like `482 913`.
 7. Both show the number. Each sends YES or NO when its person has answered. One NO is enough to stop, with `Error::Declined`.
 8. If both said YES, both save the other device.
 
-The number is made from both certificates. Someone in the middle would have to use a different certificate towards each side, and that produces two different numbers. Because the random values are locked in first, an attacker gets one try, with a chance of one in a million.
+The number is made from both certificates. Someone in the middle would have to use a different certificate towards each side, and that produces two different numbers. Because the random values are locked in first, nobody can pick a value that makes the numbers match, and each try has a chance of one in a million.
+
+There can be more than one try, though. The asker knows the number as soon as step 4 has arrived, before the answerer's screen shows anything. Someone in the middle could let one device show its number, and meanwhile visit the other one again and again until a visit has the same number. So the answerer gives its random value to at most 5 visitors in 3 minutes (`Visits`), which is longer than a number stays on a screen. Every visit that got the value counts, whatever became of it. At five, the next visitor waits until the oldest visit is 3 minutes old. That leaves someone in the middle a chance of about five in a million while a number is showing.
+
+The cost is that a stranger can use up the five visits, and so block pairing by number for 3 minutes at a time. Pairing with a code still works then, and `Session::is_paused` tells the interface when to suggest that.
 
 | Constant | Value |
 |---|---|
 | Time for everything that does not wait for a person (`PATIENCE`) | 10 seconds |
+| Time for the asker to send its random value, step 5 (`TIME_TO_REVEAL`) | 5 seconds |
 | Time for people to compare (`TIME_TO_COMPARE`) | 2 minutes |
+| Visitors listened to at the same time, with those in line (`MAX_VISITORS`) | 16. More have to wait |
+| Visitors who get the answerer's random value (`MAX_VISITS`, `VISITS_PER`) | 5 in 3 minutes |
+
+The device that waits listens to everyone who connects at the same time (`greet`), so one who connects and says nothing does not hold up the real device. Sixteen of them together still can, for 10 seconds at a time. Steps 4 to 8 happen with one visitor at a time. That keeps one number on the screen, and it is needed for safety: whoever has the answerer's random value can work out the number before anyone sees it. A visitor waits in line for at most 10 seconds, which is when the asker gives up too.
+
+The interface hears `Failed` only about a visitor whose number was shown. An answer from the person counts only for the last number the interface has read, never for the next one.
 
 The protocol lets either kind of device ask. In the apps today, the phone asks and the computer waits: the Android engine never calls `Session::be_found`. The desktop app does look for phones and can ask one, but the only thing that answers as a phone is the CLI's "Be a phone nearby".
 
@@ -215,7 +230,7 @@ Because both devices call, there can be two connections for a moment. The comput
 
 ### Here and away
 
-The link reports `Here { address }` when a connection is agreed, and also when the other device turns up at another address. It reports `Away` when the last connection is gone. A link starts out away, without an event.
+The link reports `Here { address }` when a connection is agreed, and also when the other device turns up at another address. A connection can survive such a move without anything saying so, so the link looks at the address again on every wake, when a DETAILS arrives, and when it checks a spare connection. It reports `Away` when the last connection is gone. A link starts out away, without an event.
 
 The link does not save the new address itself. The interface does that with `Paired::moved` on `Here`, so that a late event cannot bring back a device that was just disconnected.
 
@@ -273,10 +288,11 @@ Stopping halfway: either side can stop a stream without ending the connection. T
 
 Details:
 
-- The sender reads the file in pieces of up to 64 KiB (`CHUNK`). If the file got shorter while it was being sent, the sender stops with `Error::FileChanged`.
+- The sender reads the file in pieces of up to 64 KiB (`CHUNK`). If the file got shorter or longer while it was being sent, the sender stops with `Error::FileChanged`, before the checksum, so the receiver keeps nothing.
 - While the receiver has not answered, the sender can take the offer back by resetting the stream.
-- The receiver keeps only the last part of the name it was sent, so a sender cannot choose a folder. Control characters are removed. A name made only of dots is refused and becomes "Unnamed file". A name longer than 200 bytes is shortened in the middle so the extension survives (`safe_name`, `safe_part`).
-- The receiver writes to a hidden file named `.syncbridge-<process id>-<count>.part` in the target folder. After the checksum fits and the file is flushed to the disk, it is renamed. If the name is taken, it becomes `name (2).ext`, `name (3).ext` and so on. Nothing that is already there is replaced. A partial file deletes itself when the transfer fails or is cancelled.
+- The receiver keeps only the last part of the name it was sent, so a sender cannot choose a folder. Control characters are removed. A name made only of dots is refused and becomes "Unnamed file". A name that looks exactly like one of the hidden names below loses its dot, because it would be cleared away a day later. A name longer than 200 bytes is shortened in the middle so the extension survives (`safe_name`, `safe_part`).
+- The receiver writes to a hidden file named `.syncbridge-<process id>-<count>.part` in the target folder. After the checksum fits and the file is flushed to the disk, it is renamed. A write that fails, on a full disk for example, counts as not saved. If the name is taken, it becomes `name (2).ext`, `name (3).ext` and so on. Nothing that is already there is replaced. A partial file deletes itself when the transfer fails or is cancelled.
+- If the app was killed, a partial file or folder stays behind. Saving something into the same folder clears those away (`remove_leftovers`), but only what is directly in that folder, has exactly such a name with another process id, is a real file or folder and not a symbolic link, and has not changed for 24 hours. For a folder, everything in it counts. Anything uncertain stays.
 - The receiver can also write into a file that is already open (`Save::To`). Android hands out open files instead of folders. Then what to do with half a file is up to whoever opened it.
 - Progress is reported at most every 30 milliseconds (`PROGRESS_EVERY`), and once more at the end.
 
@@ -295,11 +311,12 @@ On the sending side (`FolderToSend` in `net/send.rs`):
 
 - The folder is looked through before anything is sent. Symbolic links, empty folders and files named `.DS_Store` are left out. An empty folder cannot be sent.
 - Files are listed in name order.
-- At most 100,000 files (`MAX_FILES`). A path inside the folder can be at most 1024 bytes.
+- At most 100,000 files (`MAX_FILES` in `net/protocol.rs`). A path inside the folder can be at most 1024 bytes.
 - Only one file is open at a time.
 
 On the receiving side (`Offer::accept_folder` in `net/receive.rs`):
 
+- An offer of more than `MAX_FILES` files is refused before anyone is asked.
 - Files go into a hidden folder named `.syncbridge-<process id>-<count>.folder`. It gets its real name once every file is there and checked. If the name is taken it becomes `name (2)`. A partial folder deletes itself when the transfer fails or is cancelled.
 - Every part of a path is cleaned like a file name. A path with a part made only of dots (such as `..`) is refused. A path can have at most 40 parts (`MAX_DEPTH`).
 - A file is created only if nothing is there yet, so two files with the same path cannot replace each other.
@@ -372,7 +389,7 @@ Both are one byte from the opener and a YES back. PICKED is only valid as the fi
 | `Details { details }` | The other device said this about itself |
 | `Stopped(error)` | The link itself cannot work and has given up, for example because its port could not be opened. Start a new one to try again |
 
-Several files can move at once, so events and answers carry an id. Ids come from one counter per link and are never reused.
+Several files can move at once, so events and answers carry an id. Ids come from one counter that all links in the app share (`new_id`), so they are never reused while it runs, also not by a new link.
 
 ## The saved list of paired devices
 

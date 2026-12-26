@@ -22,6 +22,13 @@ pub(super) const BY_NUMBER: &[u8] = b"syncbridge-pair-number/1";
 /// How long to wait for a device to answer.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Pairing lets strangers in, so they may not take much. What two devices say while pairing fits in
+/// far less than this, and the rest isn't even received.
+const PAIRING_WINDOW: u32 = 16 * 1024;
+/// The most connections a pairing node has at once, with those that are still being set up. More
+/// are refused.
+const PAIRING_CONNECTIONS: usize = 128;
+
 /// This computer's address on the local network.
 pub fn local_address() -> io::Result<IpAddr> {
     // Nothing is sent. This only asks the system which address it would use to get out.
@@ -43,7 +50,7 @@ impl Node {
         identity: &Identity,
         trusted: Vec<Fingerprint>,
     ) -> Result<Self> {
-        Self::open_as(address, identity, Guests::Only(trusted), PROTOCOL)
+        Self::open_as(address, identity, Guests::Only(trusted), PROTOCOL, false)
     }
 
     pub(super) fn open_for_pairing(
@@ -52,7 +59,7 @@ impl Node {
         guests: Guests,
         way: &[u8],
     ) -> Result<Self> {
-        Self::open_as(address, identity, guests, way)
+        Self::open_as(address, identity, guests, way, true)
     }
 
     fn open_as(
@@ -60,6 +67,7 @@ impl Node {
         identity: &Identity,
         guests: Guests,
         protocol: &[u8],
+        is_for_pairing: bool,
     ) -> Result<Self> {
         let crypto = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let trust = Arc::new(Trust {
@@ -97,11 +105,23 @@ impl Node {
                 .try_into()
                 .map_err(io::Error::other)?,
         ));
+        if is_for_pairing {
+            // Pairing is one conversation. Without these, a stranger could send a lot more than
+            // that, and it would all wait in memory for someone to read it.
+            transport.max_concurrent_uni_streams(0u32.into());
+            transport.max_concurrent_bidi_streams(1u32.into());
+            transport.stream_receive_window(PAIRING_WINDOW.into());
+            transport.receive_window(PAIRING_WINDOW.into());
+            transport.datagram_receive_buffer_size(None);
+        }
         let transport = Arc::new(transport);
 
         let server = QuicServerConfig::try_from(server).map_err(io::Error::other)?;
         let mut server = quinn::ServerConfig::with_crypto(Arc::new(server));
         server.transport_config(transport.clone());
+        if is_for_pairing {
+            server.max_incoming(PAIRING_CONNECTIONS);
+        }
 
         let client = QuicClientConfig::try_from(client).map_err(io::Error::other)?;
         let mut client = quinn::ClientConfig::new(Arc::new(client));
@@ -111,7 +131,12 @@ impl Node {
         endpoint.set_default_client_config(client);
 
         let (arrived, arrivals) = mpsc::channel(8);
-        tokio::spawn(greet(endpoint.clone(), arrived));
+        let most = if is_for_pairing {
+            PAIRING_CONNECTIONS
+        } else {
+            usize::MAX
+        };
+        tokio::spawn(greet(endpoint.clone(), arrived, most));
         Ok(Self {
             endpoint,
             arrivals: Mutex::new(arrivals),
@@ -152,8 +177,13 @@ impl Drop for Node {
 }
 
 /// Checks everyone who knocks at the same time, so a slow stranger can't hold up a friend.
-async fn greet(endpoint: quinn::Endpoint, arrived: mpsc::Sender<Connection>) {
+/// With `most` connections open, the next ones are refused.
+async fn greet(endpoint: quinn::Endpoint, arrived: mpsc::Sender<Connection>, most: usize) {
     while let Some(knock) = endpoint.accept().await {
+        if endpoint.open_connections() >= most {
+            knock.refuse();
+            continue;
+        }
         let arrived = arrived.clone();
         tokio::spawn(async move {
             if let Ok(connection) = knock.await {
@@ -201,6 +231,81 @@ pub(super) mod tests {
         let address = node_b.address().unwrap();
         let (to_b, to_a) = tokio::join!(node_a.connect(address), node_b.accept());
         (node_a, node_b, to_b.unwrap(), to_a.unwrap())
+    }
+
+    /// Sends as much as the other side lets in, up to a megabyte, and says how much that was.
+    async fn flood(connection: &Connection) -> usize {
+        const PLENTY: usize = 1024 * 1024;
+        let (mut to, _from) = connection.0.open_bi().await.unwrap();
+        let mut sent = 0;
+        let quick = Duration::from_millis(300);
+        while sent < PLENTY {
+            match tokio::time::timeout(quick, to.write(&[7; 4096])).await {
+                Ok(length) => sent += length.unwrap(),
+                Err(_) => break,
+            }
+        }
+        sent
+    }
+
+    /// Whether anyone gets to open this many two-way streams, without a word from the other side.
+    async fn can_open(connection: &Connection, count: usize) -> bool {
+        let open = async {
+            for _ in 0..count {
+                let (mut to, from) = connection.0.open_bi().await.unwrap();
+                to.write_all(&[1]).await.unwrap();
+                // Dropping them would end them, and make room for the next.
+                std::mem::forget((to, from));
+            }
+        };
+        let quick = Duration::from_millis(300);
+        tokio::time::timeout(quick, open).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn strangers_cannot_fill_the_memory_while_pairing() {
+        let (a, b) = (Identity::create().unwrap(), Identity::create().unwrap());
+        let open = |me| Node::open_for_pairing(HERE, me, Guests::Anyone, BY_NUMBER).unwrap();
+        let (stranger, waiting) = (open(&a), open(&b));
+        let address = waiting.address().unwrap();
+        // Nobody reads any of this.
+        let connection = stranger.connect(address).await.unwrap();
+        assert_eq!(flood(&connection).await, PAIRING_WINDOW as usize);
+        let quick = Duration::from_millis(300);
+        let one_way = tokio::time::timeout(quick, connection.0.open_uni()).await;
+        assert!(one_way.is_err());
+        assert!(connection.0.send_datagram(vec![7; 100].into()).is_err());
+        let connection = stranger.connect(address).await.unwrap();
+        assert!(can_open(&connection, 1).await);
+        assert!(!can_open(&connection, 1).await);
+
+        // The link between paired devices keeps its room.
+        let (_a, _b, to_b, _to_a) = pair().await;
+        assert_eq!(flood(&to_b).await, 1024 * 1024);
+        assert!(can_open(&to_b, 50).await);
+    }
+
+    #[tokio::test]
+    async fn only_so_many_strangers_at_once() {
+        let (a, b) = (Identity::create().unwrap(), Identity::create().unwrap());
+        let open = |me| Node::open_for_pairing(HERE, me, Guests::Anyone, BY_CODE).unwrap();
+        let (strangers, waiting) = (open(&a), open(&b));
+        let address = waiting.address().unwrap();
+        let mut inside = Vec::new();
+        for _ in 0..PAIRING_CONNECTIONS {
+            inside.push(strangers.connect(address).await.unwrap());
+        }
+        assert!(strangers.connect(address).await.is_err());
+
+        // There's room again when they leave.
+        for connection in inside {
+            connection.0.close(0u32.into(), b"");
+        }
+        let start = std::time::Instant::now();
+        while strangers.connect(address).await.is_err() {
+            assert!(start.elapsed() < Duration::from_secs(5), "still full");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     #[tokio::test]

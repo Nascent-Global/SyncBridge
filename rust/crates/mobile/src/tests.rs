@@ -8,6 +8,9 @@ use syncbridge_core::net::{
 
 use super::*;
 
+/// Tests with a link use the real ports, so only one of them runs at a time.
+static PORTS: Mutex<()> = Mutex::new(());
+
 struct Folder(PathBuf);
 
 impl Folder {
@@ -49,6 +52,7 @@ fn phone(folder: &Path) -> Arc<Engine> {
 /// It uses the real ports, so it can't run while SyncBridge itself is open on this computer.
 #[test]
 fn pairs_connects_and_moves_files() {
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
     let (at_phone, at_computer) = (Folder::new("mobile-phone"), Folder::new("mobile-computer"));
     let engine = phone(&at_phone.0);
     assert_eq!(engine.computer(), None);
@@ -280,6 +284,58 @@ fn pairs_connects_and_moves_files() {
     assert_eq!(engine.computer(), None);
     drop(engine);
     assert_eq!(phone(&at_phone.0).computer(), None);
+}
+
+/// The app keeps rows of files by id, also after the engine gave up and started again.
+#[test]
+fn ids_are_never_used_again() {
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-ids");
+    let path = folder.0.join("a.txt");
+    std::fs::write(&path, "hello").unwrap();
+    // Two computers that aren't there, one after the other.
+    let computers = ["First", "Second"].map(|name| {
+        let identity = Identity::load_or_create(&folder.0.join(name)).unwrap();
+        Device {
+            fingerprint: identity.fingerprint(),
+            address: [127, 0, 0, 1].into(),
+            name: name.into(),
+            model: "Mac".into(),
+        }
+    });
+    let pair = |computer: &Device| {
+        let mut list = Paired::load(&folder.0.join("paired")).unwrap();
+        list.replace(Some(computer.clone())).unwrap();
+    };
+    let mut ids = Vec::new();
+    let mut send = |engine: &Engine| {
+        let fd = File::open(&path).unwrap().into_raw_fd();
+        ids.push(engine.send(fd, "a.txt".into(), 5).unwrap());
+        ids.push(engine.send_clip("Dinner at 7".into()).unwrap());
+    };
+
+    // The port is taken, so the link gives up.
+    let taken = std::net::UdpSocket::bind(("0.0.0.0", Side::Phone.port())).unwrap();
+    pair(&computers[0]);
+    let engine = phone(&folder.0);
+    send(&engine);
+    wait_for(|| {
+        let mut events = engine.events().into_iter();
+        events.find(|event| matches!(event, EngineEvent::Stopped { .. }))
+    });
+    drop(taken);
+    engine.wake().unwrap();
+    send(&engine);
+
+    // And with another computer.
+    drop(engine);
+    pair(&computers[1]);
+    send(&phone(&folder.0));
+
+    let count = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!((ids.len(), count), (6, 6));
 }
 
 /// The app has its own words for the usual ways pairing goes wrong.

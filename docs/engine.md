@@ -44,7 +44,7 @@ Rust names are given here. In Kotlin they are in camel case: `stop_looking` is `
 | `nearby()` | The computers that answered lately, in the order they were found |
 | `is_blocked()` | True when the network cannot be searched: no connection, or no permission. The Kotlin app does not call it today |
 | `connect(id)` | Asks a computer from `nearby` to pair. Both then show a number. Can fail |
-| `use_code(code)` | Pairs with the computer whose QR code said `code`. Can fail |
+| `use_code(code)` | Pairs with the computer whose QR code said `code`. Can fail, also when the address in the code is not on a local network |
 | `answer_number(matches)` | Says whether the computer shows the same number |
 | `stop_pairing()` | Drops the pairing that is under way |
 | `disconnect()` | Forgets the computer. It has to be paired again afterwards. Can fail |
@@ -85,14 +85,14 @@ There is no function for sending a folder from the phone.
 
 ## Events
 
-`EngineEvent` in `rust/crates/mobile/src/events.rs`. Ids are signed 64-bit numbers here, because that is what Kotlin has.
+`EngineEvent` in `rust/crates/mobile/src/events.rs`. Ids are signed 64-bit numbers here, because that is what Kotlin has. An id is never used again while the app runs, also not after `Stopped` and `wake` or after pairing with another computer.
 
 | Event | Fields | Meaning |
 |---|---|---|
 | `Number` | `number` | Ask the person whether the computer shows the same number. Answer with `answer_number` |
 | `Paired` | `computer` | Both trust each other from now on. The engine has replaced any earlier computer and started connecting |
 | `PairingFailed` | `why`, `reason` | Pairing did not work. `why` is a `Problem`. `reason` is English text for the log |
-| `Here` | | The computer is connected. The engine has saved its address, so next time it calls there first |
+| `Here` | | The computer is connected. The engine has saved its address, so next time it calls there first. Also comes again when the computer has another address |
 | `Away` | | The connection is gone. The engine keeps trying. Nothing can be sent until `Here` |
 | `Offered` | `id`, `name`, `size`, `files` | The computer wants to send this. `files` is the number of files when it is a folder, and then `size` is all of them together. Answer with `accept`, `accept_folder` or `decline` |
 | `Progress` | `id`, `bytes`, `size` | How far a file is, in either direction |
@@ -150,4 +150,4 @@ For the tools this needs and the exact steps, see the [README at the top of the 
 
 ## Tests
 
-`rust/crates/mobile/src/tests.rs` has two tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.
+`rust/crates/mobile/src/tests.rs` has three tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `ids_are_never_used_again` checks that a new link never repeats an id. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.

@@ -52,6 +52,12 @@ These were decided, some of them twice. A picture or a change that goes against 
 | The Alerts tab's look is not good enough | 2026-12-26 |
 | The remote (trackpad and slides) works | 2026-12-26 |
 | No Quick Settings tile | Set aside after round 8 |
+| On the phone's empty Files screen there's a drawing of nothing-here-yet, in the app's own motifs. No sentence like "Nothing has moved yet" | 2026-12-26, on round 12 |
+| The send button on Files carries its words, "Send files", at the normal size drawn in round 12 | 2026-12-26, on round 12 (question 10) |
+| The phone's Alerts tab doesn't list the apps. One row leads to a screen of its own with the apps and a search that filters while typing | 2026-12-26, on round 12 |
+| The phone asks the computer for the remote with a button ("Ask (name)") | 2026-12-26, on round 12: "great" |
+| Dark is set B of `DESIGN.md` 5.2 in both apps | 2026-12-26, on round 12 (question 1) |
+| The desktop is built as round 12 proposes. Nothing on it may be there and not work | 2026-12-26, on round 12 |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 
 ## Rules of the craft

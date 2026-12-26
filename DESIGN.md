@@ -42,6 +42,22 @@ Everything the owner has decided about the interface, and where it was said. Sec
 | 18 | One word for each thing, the same in both apps | The table of words in `CLAUDE.md` |
 | 19 | Nothing arrives without a yes, nothing leaves the network, nothing is queued for later. Every state has a screen. Every gesture also has a button. 48 dp targets, 4.5:1 text, text at twice the size fits, "Remove animations" gives short fades, a screen reader reads every state. Springs that can turn around, 150 to 250 ms for ordinary changes, nothing moving at rest | "Rules of the craft" |
 
+### 0.1a The owner's answers on round twelve, 2026-12-26
+
+These overrule anything further down that says otherwise.
+
+| # | Ruling | Changes |
+|---|---|---|
+| R1 | The phone's empty Files screen shows a drawing of nothing-here-yet in the app's own motifs, instead of the sentence "Nothing has moved yet" | 4.3 |
+| R2 | The send button on Files carries "Send files", at the size drawn in round 12 | Question 10 |
+| R3 | The long list on Files, as proposed | 4.3 |
+| R4 | The phone's Alerts tab has no list of apps. One row, "Apps", leads to its own screen with the apps and a search that filters while typing | 4.5 |
+| R5 | "Ask (name)" for the remote, as proposed | 4.6, question 5 |
+| R6 | Dark is set B | 5.2, question 1 |
+| R7 | The desktop as proposed in round 12, with nothing on it that doesn't work | 4.8 to 4.16 |
+
+Not answered, so they stay as they are in the app today: the chosen tab's icon (question 2: regular), the mark on a tab (3: none), the battery question (4: as today), turning sideways (6: upright), the bar's words at large text (8: as today), the row of colours on Home (9: kept), and the fill of a quiet button on the desktop (grey). The words of question 7 are used, because the approved pictures have them.
+
 ### 0.2 Decided in the history, and not in CLAUDE.md
 
 Each was *read* in the file named. Whether the owner said yes in so many words is only recorded where the notes say "built from".

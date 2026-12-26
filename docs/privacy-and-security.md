@@ -20,7 +20,8 @@ This page says what leaves each device and when, where it goes, what is kept and
 | The question "where are you?" | While a phone is paired and not connected, every second during each round of calling | Anyone on the local network can see it. Only the paired phone can tell it is meant for it |
 | Files and folders | When the person drops, picks or hands them in | The paired phone, over the link |
 | Copied text | While "Sync the clipboard" is on: every new copy of text. With it off: only a card the person sends again by hand | The paired phone, over the link |
-| System, model, chip, memory, disk, battery, uptime, SyncBridge version | When the phone connects, and every minute while it is connected. There is no switch | The paired phone, over the link |
+| System, model, chip, memory, disk, battery, uptime, SyncBridge version, and whether the phone may control this computer right now | When the phone connects, and every minute while it is connected. Sent again right away when the last one changes. There is no switch | The paired phone, over the link |
+| The question whether the phone will show its alerts here. It carries nothing else | When someone presses "Ask (phone)" on the Alerts screen | The paired phone, over the link |
 
 The computer's name is what the system calls it: the computer name on macOS, the host name on Linux (`rust/crates/core/src/user.rs`).
 
@@ -34,11 +35,13 @@ The computer's name is what the system calls it: the computer name on macOS, the
 | Files | When the person picks or shares them | The paired computer, over the link |
 | Copied text | With sync on: what the phone copied, each time the app is in front. Also when the person taps send, shares text, or picks "Send to Mac" over selected text | The paired computer, over the link |
 | Notifications: a key, the app's name, the title and the text | Only when the switch on the Alerts tab is on and Android's notification access was granted. Then every notification that passes the filter | The paired computer, over the link |
-| The Android version and the battery | When the computer connects, and every minute while it is connected. There is no switch | The paired computer, over the link |
+| The Android version and the battery, and whether this phone's alerts are shown on the computer | When the computer connects, and every minute while it is connected. Sent again right away when the alerts switch or Android's access changes. There is no switch | The paired computer, over the link |
+| The question whether the phone may be the computer's remote. It carries nothing else | When the person taps "Ask (name)" on the Remote tab | The paired computer, over the link |
+| Pointer movement, the two mouse buttons, scrolling, and "next" and "back" | While the Remote tab is in front, after the computer said yes | The paired computer, over the link |
 
-The phone's name is Android's device name, or the model if there is none. The model is the maker and the model (`link/EngineBridge.kt`). The code comment on `tellAboutThisPhone` says the phone tells nothing more about itself than the system and the battery.
+The phone's name is Android's device name, or the model if there is none. The model is the maker and the model (`link/EngineBridge.kt`). The app itself sends the system and the battery (`tellAboutThisPhone`). Whether alerts are on is added by the engine, from what the app last told it (`set_alerts_on`).
 
-The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own notifications, ongoing ones, group headers, anything the posting app marked as secret, and repeats. So does everything from an app that was switched off on the Alerts tab. The app's name is read from the notification. A name that an app puts there to stand in for its own is only believed from apps that Android allows to do so, and a package name is never sent in place of a name. Android's placeholder for sensitive content that it hid from SyncBridge is passed on like any other text.
+The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own notifications, ongoing ones, group headers, anything the posting app marked as secret, and repeats. So does everything from an app that was switched off on the page behind "Apps" on the Alerts tab. The app's name is read from the notification. A name that an app puts there to stand in for its own is only believed from apps that Android allows to do so, and a package name is never sent in place of a name. Android's placeholder for sensitive content that it hid from SyncBridge is passed on like any other text.
 
 ## What is kept, and for how long
 
@@ -48,11 +51,11 @@ The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own no
 |---|---|---|
 | Identity: certificate and private key | `identity` in the data folder, readable only by the user | Until the file is deleted |
 | The paired phone: fingerprint, last address, name, model | `paired` in the data folder | Until "Disconnect" |
-| Three switches | `settings` in the data folder | Until changed |
+| Four switches, whether macOS was already asked about the remote, and whether Permissions came up after the first pairing | `settings` in the data folder | Until changed. "Take files without asking" and the remote's switch go off when the phone changes |
 | Received files | `Downloads/SyncBridge` | Until the person deletes them |
 | Copied text, from both devices | Memory only, at most 50 | Three hours each, or until the app quits |
 | Notifications from the phone | Memory only, at most 100 | Until the app quits |
-| The list of transfers, the phone's battery | Memory only | Until the app quits. The battery is cleared when the phone goes away |
+| The list of transfers, the phone's battery, whether the phone says its alerts are on | Memory only | Until the app quits. The battery is cleared when the phone goes away |
 | The login item, if switched on | A LaunchAgent on macOS, an autostart entry on Linux | Until switched off |
 
 While clipboard sync is on, text from the phone is also placed on the computer's clipboard. Notifications from the phone are also handed to the system's notification centre. What the system does with them after that is outside SyncBridge.
@@ -63,7 +66,8 @@ While clipboard sync is on, text from the phone is also placed on the computer's
 |---|---|---|
 | Identity: certificate and private key | `engine/identity` in the app's private files. Left out of cloud backups and device transfers | Until the app's data is cleared |
 | The paired computer: fingerprint, last address, name, model | `engine/paired`, in the same folder | Until "Disconnect" |
-| When the last notification went to the computer, and from which app | `SharedPreferences`, so the Alerts tab can say that it works. Cleared on disconnect | Until the next one, or disconnecting |
+| When the last notification went to the computer, and the name of the app it came from. Not its title or text | `SharedPreferences`, so the Alerts tab can say that it works. Left out of backups like the switches | Until the next one. Removed on disconnect and when another computer is paired |
+| What was shown or asked once: that the Permissions page after pairing is still due, which permissions Android no longer asks about, when the phone maker's "start by itself" page was opened, which lines of help under a file were shown, and how often the paper on Files lifted | `SharedPreferences` | Until the app's data is cleared |
 | Switches | `SharedPreferences`. Left out of cloud backups and device transfers, so a restored phone is asked again | Until changed. "Connect by itself" and "Take files without asking" are reset on disconnect |
 | Received files | `Download/SyncBridge` in shared storage | Until the person deletes them |
 | Copied text, from both devices | Memory only, at most 50. Never written to storage | Three hours each, or until the app closes |
@@ -80,7 +84,8 @@ The app writes this phone's fingerprint to Android's system log when the engine 
 |---|---|
 | A file or folder | Yes, each time, unless "Take files without asking" is on for this partner. That switch is off at first and goes off again when the partner changes |
 | Copied text | No. With sync on, it is placed on the clipboard directly. With sync off, it is only listed, and a tap copies it |
-| A notification from the phone | No, on the computer. The computer's switch is on at first. The phone has to opt in twice before anything is sent: its own switch, and Android's notification access |
+| A notification from the phone | No, on the computer. The computer's switch is on at first. The phone has to opt in twice before anything is sent: its own switch, and Android's notification access. The computer can ask for it, and then the phone asks its person: only "Allow" on a question that is still showing switches it on |
+| The phone as the computer's remote | Yes, on the computer. Its switch is off at first and goes off again when the phone changes, and macOS has to allow it too. The phone can ask, and then the computer asks its person |
 | Device details | No, and there is no switch |
 
 ## Permissions and system prompts
@@ -94,7 +99,9 @@ The app writes this phone's fingerprint to Android's system log when the engine 
 | The Share menu extension | Has to be switched on once in System Settings. The extension is sandboxed and never opens the files it is handed |
 | Login item | "Open when the Mac starts" writes a LaunchAgent into the user's `Library/LaunchAgents` |
 
-The app asks for Accessibility when someone allows the phone to control the computer, because macOS wants that for moving the pointer. It's used for nothing else. To notice Esc pressed twice, it asks macOS whether that one key is down, a hundred times a second and only while the phone is in control. It never reads what is typed.
+The app asks for Accessibility for the remote, because macOS wants that for moving the pointer. Flipping the remote's switch doesn't make macOS ask. The line under the switch says that macOS hasn't allowed it yet, and "Continue" there asks. It's used for nothing else. To notice Esc pressed twice, it asks macOS whether that one key is down, a hundred times a second and only while the phone is in control. It never reads what is typed.
+
+On a Mac, Settings has a Permissions page with a line for the local network, notifications, controlling this computer and the Share menu. Each says how it stands and has one button. The page comes up once by itself after the first phone was connected, and nothing on it asks by itself.
 
 To notice a new copy, the app asks macOS how often the clipboard has changed, which does not read the clipboard. It reads the text only when that number moved, and only while sync is on.
 
@@ -104,7 +111,7 @@ The desktop app shows notifications through the desktop's notification service a
 
 ### Android
 
-The full list with reasons is in [android.md](android.md#permissions). In short: local network access (Android 17 and later) and the camera are asked when first needed. Notifications are asked once. The battery exemption and showing over other apps are asked only when the person taps for them. Notification access is granted on a page of Android's own settings.
+The full list with reasons is in [android.md](android.md#permissions). In short: local network access (Android 17 and later) and the camera are asked when first needed. Notifications, the battery exemption and showing over other apps are asked only after a tap, on the Permissions page or on Home's card. Notification access is granted on a page of Android's own settings, which the app opens after a tap. The Permissions page lists all of them with one sentence of why and whether each is allowed, and comes once after "Yes, every time".
 
 ## How trust works
 
@@ -153,7 +160,9 @@ These follow from the code and from what its comments and the notes say.
 
 **Clipboard sync is on by default and sends what is copied.** On macOS, text that a password manager marked as concealed or transient is skipped. On Android, text marked as sensitive is not sent by itself, and that mark exists from Android 13 on. On Linux there is no such mark to read, so everything copied as text is sent while sync is on. Text only ever goes to the paired device.
 
-**Notifications are passed on with their text.** Once the phone's switch and Android's access are both on, every notification that passes the filter is sent, including what a message says. It then shows in the computer's notification centre, where anyone looking at the computer can read it. Which apps may pass is chosen on the Alerts tab. The switch goes off when the computer is disconnected or replaced.
+**Notifications are passed on with their text.** Once the phone's switch and Android's access are both on, every notification that passes the filter is sent, including what a message says. It then shows in the computer's notification centre, where anyone looking at the computer can read it. Which apps may pass is chosen on the page behind "Apps" on the Alerts tab. The switch goes off when the computer is disconnected or replaced.
+
+**The paired computer can put a question on the phone.** "Show this phone's alerts on (name)?" comes up over the app, or as a notification while the app is closed. Nothing is switched on without a tap on "Allow" while the question is still showing. On the sheet, a tap in the first 0.6 seconds doesn't count. "Allow" on the notification needs the phone unlocked. While a control that allows something shows (the pairing number, a pairing link's question, a file's or the alerts question, the Alerts tab, Settings and Permissions), SyncBridge hides other apps' windows, so none can take that tap (`ui/InPlainSight.kt`). It doesn't hide them on the other screens, because screen dimmers and filters are such windows too. A question that was taken away is never answered. After a no the phone says no by itself for 30 seconds, and more than 6 questions in a minute get a no too. The same limits hold the other way round, for the phone's question about the remote.
 
 **The `syncbridge-send:` address is open to any app.** On macOS, any app or web page can ask the system to open such an address. All this can do is offer a file to the user's own phone, in a window the user sees. What it may name is limited: nothing hidden, nothing in a Library folder except what is inside a cloud's folder, not the home folder or anything above it, and at most 100 files. A folder it may name is sent with the hidden files in it.
 

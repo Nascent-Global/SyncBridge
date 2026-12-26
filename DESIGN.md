@@ -81,7 +81,7 @@ Each was *read* in the file named. Whether the owner said yes in so many words i
 | P13 | Settings has "Look": System, Light, Dark | `round2.py`. `BUILD.md` |
 | P14 | Sending from outside the app is a small sheet over the other app. The main app doesn't open | `round9.py`. Built from it |
 | P15 | A file's question with big buttons is the same kind of sheet | `round10.py`. Built from it |
-| P16 | "Keep SyncBridge running" is a page in Settings. Each line shows whether it's done | `round9.py`. Built from it |
+| P16 | "Keep SyncBridge running" is a page in Settings. Each line shows whether it's done | `round9.py`. Built from it. Since round twelve the page is "Permissions" (4.7) |
 | P17 | Every feature has the computer small at the top, with its state in words and the way to Settings | `default.py`. `BUILD.md` |
 | P18 | Trackpad and Slides share the Remote tab, "because six tabs don't fit" | `BUILD.md` |
 | P19 | Scanning, Trackpad and Slides are always dark | `BUILD.md`, "Look" |
@@ -180,7 +180,7 @@ Apple's pre-prompt rule (one button, no cancel, never the word "Allow") is writt
 | Notifications (Android 13 and later) | Permissions page, after "Yes, every time" | "When SyncBridge is closed, a file from (name) asks to be taken in a notification." | "Continue": Android's prompt for `POST_NOTIFICATIONS`. After two refusals: Android's page for this app's notifications (`ACTION_APP_NOTIFICATION_SETTINGS`) | `areNotificationsEnabled()` | Files still arrive and wait in the app. Home shows one line: "Files from (name) can't ask while SyncBridge is closed" with "Allow" |
 | Not being stopped to save battery | Permissions page, under notifications | "Some phones stop apps to save battery. This keeps (name) connected. It costs a little battery." | "Allow": Android's own yes-or-no question (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`). See question 4 in section 7 | `isIgnoringBatteryOptimizations()` | The line stays "Not allowed". Nothing else changes. If the link then drops while the app is closed, Home says so once it's opened |
 | Running in the background being restricted by the person | Looked at when the app opens, and on the Permissions page | "This phone is set to stop SyncBridge in the background." | "Open settings": the app's page in Android's settings, where battery use is. *Not checked* which call reports this on each Android version | *Not checked* | The same line, on Home and on the page |
-| Starting by itself (phone makers with their own page) | Permissions page, last line, only on phones whose maker is known to have one | "(Maker) phones need telling that SyncBridge may start by itself." | "Open": that maker's page (`autostartPages` in `KeepRunningPage.kt`). If none opens: the app's page in settings | It can't be known. The line never claims "Allowed". It says "Opened on (date)" after a visit | Nothing. The risk is in section 6 |
+| Starting by itself (phone makers with their own page) | Permissions page, last line, only on phones whose maker is known to have one | "(Maker) phones need telling that SyncBridge may start by itself." | "Open": that maker's page (`autostartPages` in `settings/Permissions.kt`). If none opens: the app's page in settings | It can't be known. The line never claims "Allowed". It says "Opened on (date)" after a visit | Nothing. The risk is in section 6 |
 | Reading notifications | The Alerts switch is turned on | "To show this phone's alerts on (name), Android has to let SyncBridge read them. You switch SyncBridge on in the list that opens." | "Continue": Android's page for this one listener (`ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS`), or the list of all of them where that's missing | The bridge's `alertsNeedAccess` | The switch stays off and says "Not allowed on this phone yet" with "Allow". Never "look for it in settings", which is what `alerts_no_page` says today |
 | Showing over other apps | Offered, never pushed: a line on the Permissions page, and once under the first file that had to wait in a notification | "A file's question can come up with big buttons over what you're doing, instead of waiting in a notification." | "Open settings": `ACTION_MANAGE_OVERLAY_PERMISSION`. On newer Android this may open the list of apps, not this app's line. *Not checked* | `Settings.canDrawOverlays` | Nothing is lost. The question stays in the notification |
 
@@ -602,10 +602,12 @@ New. Its row comes back to the sidebar when it works (D5).
 |---|---|
 | Never asked | The switch off, the sentence, the drawing still |
 | The phone asks | The same question as a file gets, in the bubble or the window: "Let (phone) move the pointer and press keys here?", **No thanks**, **Allow**. It never has the focus by itself (D10) |
-| Allowed here, macOS not yet | The switch shows "Not allowed on this Mac yet", and "Continue". The system's prompt and page follow |
+| Allowed here, macOS not yet | The switch is on, because that's what the person chose, and can be switched off again. The line under it says "Not allowed on this Mac yet", with "Continue". The system's prompt and page follow |
 | Allowed | "Allowed", and "In use" while the phone is moving the pointer |
 | Away | "(phone) is away" |
 | Can't (a Linux desktop that won't let it) | The sentence that says so. No switch |
+
+The switch shows what the person chose, and what macOS allows is the line under it. A switch that drew macOS's state could not be turned off again: it would look off while the choice was on, and every click would say yes once more.
 
 The switch is off until someone turns it on, because a phone that can click anything on the computer is the largest thing this app can do, and nothing arrives without a yes (`design/GOAL.md`). It belongs to the phone it was switched on for, like "Take files without asking" (P9). See question 5.
 

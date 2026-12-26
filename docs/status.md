@@ -10,7 +10,7 @@ For how each feature behaves, see [features.md](features.md).
 |---|---|
 | Android | Supported. Minimum SDK 31. Tried on an emulator, and partly with a real phone |
 | macOS | Supported. The notes say the desktop app was tested with GPUI 0.3.0 on macOS |
-| Linux | The code is written. The notes list trying it as still to do, and say the Linux half of `about.rs` was never run |
+| Linux | The code is written. The notes list trying it as still to do, and say the Linux half of `about.rs` was never run. Round twelve of the desktop was not compiled for Linux |
 | Windows | Not supported. `core`'s network code is Unix-only, and the desktop app has no tray for it. `design/GOAL.md` leaves Windows out |
 | iPhone | Not supported. `design/GOAL.md` leaves it out |
 
@@ -28,8 +28,8 @@ Where the code is:
 | Stage | State |
 |---|---|
 | 1. Connected | Built on both apps. Still open: trying it on real phones with battery savers, on the phone's hotspot and on Linux, and the items under "Known gaps" |
-| 2. Shared | Clipboard text is built on both apps. The phone's notifications are built on both apps, with a switch for each app, and reach a Mac from a real phone. Pictures on the clipboard and dismissing notifications are not built |
-| 3. In control | The remote is built on both apps and in the engine. Tried from a phone on an emulator to a stand-in computer. Still open: a real Mac moving its pointer, Linux, and the Remote screen on the desktop, which is a switch in Settings for now |
+| 2. Shared | Clipboard text is built on both apps. The phone's notifications are built on both apps, with a switch for each app, and reach a Mac from a real phone. The computer can ask the phone to show them: the phone's side was tried on an emulator, the desktop's "Ask (phone)" is built, not tried. Pictures on the clipboard and dismissing notifications are not built |
+| 3. In control | The remote is built on both apps and in the engine. Tried from a phone on an emulator to a stand-in computer. The desktop has a Remote screen with a row in the sidebar: built, not tried. Still open: a real Mac moving its pointer, and Linux |
 | 4. Public | Not started. There is no licence file at the top of the repository |
 
 The goal also makes promises: one phone with one computer, pair once, works while closed, nothing arrives without your yes, no account, no server, nothing leaves the network. [privacy-and-security.md](privacy-and-security.md) says how the code stands against them.
@@ -56,6 +56,10 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | Staying connected after the app was swiped away; staying stopped after a force stop, "Stop" in the list of active apps, and a killed process; opening it again; and the notification staying away and unchanged while the computer comes and goes | The same emulator, on 2026-12-26. Not tried on a phone maker's own list of background apps, which may leave other words behind |
 | "Send what I copied" on the phone's quiet notification, also for text that came from the computer; starting it from outside, which Android refused; and a code that fails while a computer is paired | The same emulator and stand-in, on 2026-12-26. Not tried: the locked phone, a picture, a password |
 | Pairing through a link with the new question, a file to the phone and opening it, copied text to the phone, a notification arriving, being updated and leaving again, and disconnecting from either side with the phone app open and closed | An emulator (Android 16) against a stand-in computer, on 2026-12-26 |
+| Round twelve on the phone: dark set B on every tab, Home with the "Disconnect" button, the drawing on an empty Files, "Send files", the Alerts tab, the page with the apps and its search (matches, and "No app called …"), and Clipboard's empty screen | An emulator (Android 16) on 2026-12-26, with the debug app's pretend computer or a stand-in computer built on the engine. Not tried: a real phone, larger text, TalkBack |
+| The phone's Permissions page, after pairing and from Settings, and Home's card while something isn't allowed | The same emulator, on 2026-12-26. Not tried: a real phone |
+| The computer asking for the phone's alerts. With the app open: "No thanks" gives a 30 second wait, and asking again too soon shows nothing. With the app swiped away: the question is in a notification, "Allow" there switches alerts on, and the computer hears yes | The same emulator, on 2026-12-26. Not tried: "Allow" leading to Android's page for notification access, because the emulator already had access. Not tried: a real phone |
+| The remote's pad opening when the computer allows it, and the line of help after a first file | The same emulator, on 2026-12-26. Not tried: a real phone |
 
 ## Built, and not tried or not recorded as tried
 
@@ -63,7 +67,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 |---|---|
 | Pairing by comparing a number | No test recorded |
 | Copied text from the phone landing on the computer's clipboard | It didn't at first. That was fixed, and no test is recorded since |
-| A switch for one app on the Alerts tab, and notifications passing while the phone is locked | No test recorded |
+| One app switched off on the page behind "Apps" holding its notifications back, and notifications passing while the phone is locked | No test recorded |
 | Details each device tells about itself | No test recorded. The Linux half was never run |
 | The phone's battery in the computer's sidebar | No test recorded |
 | The small sending window, "Send to phone" and "Open With" on a Mac | "Built, not looked at yet" |
@@ -79,7 +83,12 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | Everything on Linux: tray, autostart, notifications, clipboard watching, "Open With" | Trying it on Linux is still to do |
 | The phone's own hotspot as the network | Meant to work, not tried |
 | Real phones with battery savers | Not tried |
-| "Keep SyncBridge running" and the offer sheet over other apps | No test recorded |
+| The offer sheet coming up by itself over other apps | No test recorded |
+| On the phone's Permissions page: Android no longer asking after two refusals, "Run in the background", and "Start by itself" on a phone maker's own page | Built, not tried. Unit tests cover what each line says. The line for the maker's page is only there on phones whose maker is known to have one |
+| On the phone: "Allow" on the computer's question about alerts opening Android's page for notification access | Built, not tried: the emulator already had access |
+| Round twelve on the phone with larger text and with TalkBack, and all of it on a real phone | Not tried |
+| Round twelve on the desktop: dark set B, the Remote screen and its row in the sidebar, the Permissions page and "What you can do", "Disconnect" as a button, "Send files…" in the menu bar icon's menu, Settings without a phone, file rows with "Show", and "Ask (phone)" on Alerts | Built, not tried. Its unit tests pass (137). Nobody has seen any of it on a real screen. Not compiled for Linux |
+| Either device asking the other, and each telling the other whether alerts are on and whether the remote is allowed | Unit tests in the engine go the whole way on one computer. The phone's side was tried on an emulator. The desktop's side: built, not tried |
 | "Send to Mac" over selected text | No test recorded |
 | On the phone: the question before a `syncbridge://` link is used, and refusing a code that points outside the local network | Built and compiled. The address check has unit tests. On an emulator (Android 16), a tap right after the link opened did nothing, a second link started the wait again, and a public address was refused. Not tried on a real phone |
 | On the phone: emptying the list of files when pairing replaces the computer | Built and compiled. Not tried on a phone |
@@ -115,13 +124,13 @@ From reading the code, not stated in the notes:
 
 - **A phone's own cleaner can stop SyncBridge for good.** When a phone maker's battery saver kills it without saying why, that looks the same as a person stopping it, so it stays stopped until it's opened.
 - **"Connect" on the question about a link can take up to 7 seconds to count** when the app was opened only just before, as seen twice right after installing it. It's the guard against taps that were meant for something else, and it waits that long when Android doesn't say that the screen has opened.
-- **A Mac shows the phone's notifications without a banner until someone allows banners.** macOS asks whether SyncBridge may show notifications when the first one arrives, in a small prompt that leaves after a few seconds. Unanswered, notifications still land in the notification centre and in SyncBridge's list, silently. The fix is in System Settings, under Notifications, SyncBridge. The empty Alerts screen says so; once there are alerts in the list, nothing does.
+- **A Mac shows the phone's notifications without a banner until someone allows banners.** macOS asks whether SyncBridge may show notifications when the first one arrives, in a small prompt that leaves after a few seconds. Unanswered, notifications still land in the notification centre and in SyncBridge's list, silently. The fix is in System Settings, under Notifications, SyncBridge. A line above the list on the Alerts screen says how macOS stands, with "Show me one" or "Open settings". That line is built, not tried.
 
 ## Risks
 
 From the notes:
 
-- **Some phone brands stop background apps** whatever an app does. The app explains the setting to change.
+- **Some phone brands stop background apps** whatever an app does. The phone's Permissions page has a line for the battery exemption and, on phones whose maker is known to have one, for the maker's own "start by itself" page.
 - **Battery.** The connection checks in every 5 seconds. It needs to be slower when idle, tuned by measuring on a phone.
 - **Some Wi-Fi networks stop devices from finding each other.** Scanning the code can still work, unless the network blocks all traffic between devices.
 - **Speed depends on the Wi-Fi band.** A transfer that took under a second with both devices on 5 GHz took about 20 seconds towards a phone on 2.4 GHz. The notes conclude this was the network, and suggest trying a crowded 2.4 GHz network to see if anything can be done.
@@ -138,11 +147,11 @@ Tests live next to the code they test.
 
 | Where | What they cover |
 |---|---|
-| `rust/crates/core/src/net/` | Identity, the paired list, pairing with a code and by number, finding devices, listing networks, the link (connecting, both calling, reconnecting, files both ways), sending and receiving files and folders, clips, details, alerts, the text encoding |
+| `rust/crates/core/src/net/` | Identity, the paired list, pairing with a code and by number, finding devices, listing networks, the link (connecting, both calling, reconnecting, files both ways), sending and receiving files and folders, clips, details, alerts, the remote, the questions either device can ask the other, the text encoding |
 | `rust/crates/core/src/` | `format`, `clip`, `transfer`, `user` |
 | `rust/crates/mobile/src/tests.rs` | The whole way through the engine, on one computer |
 | `rust/crates/desktop/src/` | The settings file, the login item, files from outside, the macOS Service, the wording of notifications, reading the system's details, the clipboard watch, and parts of the small windows and the tray |
 | `rust/crates/cli/src/job.rs` | Reading a path that was dragged into the terminal |
-| `android/app/src/test/` | The QR code reader, and which pairing codes may be used: only ones that point at a local address |
+| `android/app/src/test/` | The QR code reader, and which pairing codes may be used: only ones that point at a local address. Also the lines of the Permissions page and Home's card, what the computer hears about alerts and the wait after a no to the remote, the states of the Alerts tab and the search for apps, the help under a file, and the contrast of the colours. The full list is in [android.md](android.md#tests) |
 
 The link and engine tests use real network ports on the local computer. The engine test cannot run while SyncBridge itself is open on the same computer.

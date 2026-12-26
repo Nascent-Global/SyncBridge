@@ -14,9 +14,9 @@ on:
   push:
     branches:
       - main
+    # Only the code. A change to this file alone builds nothing new: start it by hand to try it.
     paths:
       - "rust/**"
-      - ".github/workflows/linux.yml"
 
 # One build at a time for a branch: a newer push stops the one that's still running, so the same
 # work is never done twice.

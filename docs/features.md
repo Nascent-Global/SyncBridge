@@ -48,7 +48,7 @@ When pairing fails, the phone has a screen for each reason: the computer said no
 
 Pairing with another computer empties the phone's lists, as disconnecting does. What was allowed for the computer before isn't carried over: "Take files without asking" and "Show this phone's alerts" are off again, and the phone asks anew whether to connect by itself.
 
-After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Only while SyncBridge is open" does not. "Stay connected" comes with a small notification, and the question says so.
+After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Only while SyncBridge is open" does not. Staying connected comes with a small notification, and the question says so.
 
 **Disconnecting.** On the computer: "Disconnect" under the phone in the sidebar, or in Settings. On the phone: on Home. Both ask first. Disconnecting forgets the other device on this device only. The protocol has no message that tells the other device, so the other one keeps its record and shows its partner as away until it is disconnected there too. This follows from the code and is not stated in the notes.
 

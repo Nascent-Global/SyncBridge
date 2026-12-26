@@ -63,7 +63,7 @@ The screens only know `Bridge`. It has everything they can show and everything t
 | `sendClip`, `clearClips`, `syncClipboard` | Copied text |
 | `takeWithoutAsking`, `showAlerts` | Switches |
 
-There are two implementations: `EngineBridge` (the real one), and `Pretend` in the debug app.
+There are three implementations: `EngineBridge` (the real one), `NoBridge` (nothing around, for previews), and `Pretend` in the debug app.
 
 ## EngineBridge
 

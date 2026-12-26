@@ -74,13 +74,13 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | Real phones with battery savers | Not tried |
 | "Keep SyncBridge running" and the offer sheet over other apps | No test recorded |
 | "Send to Mac" over selected text | No test recorded |
-| On the phone: the question before a `syncbridge://` link is used, and refusing a code that points outside the local network | Built and compiled. The address check has unit tests. Not tried on a phone |
+| On the phone: the question before a `syncbridge://` link is used, and refusing a code that points outside the local network | Built and compiled. The address check has unit tests. On an emulator (Android 16), a tap right after the link opened did nothing, a second link started the wait again, and a public address was refused. Not tried on a real phone |
 | On the phone: emptying the list of files when pairing replaces the computer | Built and compiled. Not tried on a phone |
 | On the phone: the offer sheet opening once for each offer, taking away an earlier run's notifications at start, and the quiet channels for copied text and saved files with one notice that counts them | Built and compiled. Not tried on a phone |
 | On the phone: opening files beside the engine's thread, "No room for it", deleting the hidden entry when saving fails, and clearing an earlier run's unfinished entries at start | Built and compiled. Not tried on a phone |
 | On the phone: the phone's own sentences for failures, and "Share it again from the app it came from" | Built and compiled. Not tried on a phone |
 | On the phone: the app's name on a notification taken from the notification itself | Built and compiled. Not tried on a phone |
-| Round eleven on the phone: Home with something to do, the question about a file with its whole name, opening received files and web addresses, why sending is off, "SyncBridge couldn't start", larger text, screen readers and "Remove animations" | Built and compiled. Unit tests for addresses, files that install something, and phones that start apps by themselves. Not tried on a phone |
+| Round eleven on the phone: Home with something to do, the question about a file with its whole name, opening received files and web addresses, why sending is off, "SyncBridge couldn't start", larger text, screen readers and "Remove animations" | Built and compiled. Unit tests for addresses, files that install something, and phones that start apps by themselves. Looked at on an emulator (Android 16) with the pretend computer, light and dark. Not tried: opening a real file, larger text, a screen reader, a narrow phone, a real phone |
 | On the phone: both preference files left out of backups | Built and compiled. No restore was tried |
 
 ## Not built

@@ -6,7 +6,7 @@ mod radar;
 
 use std::io;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, EventEmitter, MouseButton, Task, Window, div, prelude::*, px};
@@ -34,6 +34,10 @@ pub const CONTENT: f32 = 640.;
 
 /// A phone was connected or disconnected.
 pub struct PhoneChanged;
+
+/// Whether the phone is remembered couldn't be changed on the disk, and this is what to say about
+/// it. This screen isn't there with a phone, so the window says it.
+pub struct NotSaved(pub String);
 
 pub struct ConnectScreen {
     title: String,
@@ -67,11 +71,19 @@ struct Asking {
 }
 
 impl EventEmitter<PhoneChanged> for ConnectScreen {}
+impl EventEmitter<NotSaved> for ConnectScreen {}
 
 impl ConnectScreen {
     pub fn new(first_name: Option<&str>) -> Self {
-        let (phone, problem) = match list().and_then(|path| Paired::load(&path)) {
-            Ok(paired) => (paired.devices().last().cloned(), None),
+        // A damaged list is put aside right here. Pairing starts from the list as it is, and with
+        // a damaged one no phone could be paired at all.
+        let (phone, problem) = match list().and_then(|path| load_or_put_aside(&path)) {
+            Ok((paired, was_damaged)) => (
+                paired.devices().last().cloned(),
+                was_damaged.then(|| {
+                    "The list of paired phones was damaged. Connect your phone again".into()
+                }),
+            ),
             Err(error) => (None, Some(error.to_string())),
         };
         Self {
@@ -231,8 +243,13 @@ impl ConnectScreen {
     fn set_phone(&mut self, phone: Device, cx: &mut Context<Self>) {
         self.stop(cx);
         // Only one phone at a time, even if two of them were quick.
-        let saved = remember(Some(phone.clone()));
-        self.problem = saved.err().map(|error| error.to_string());
+        self.problem = None;
+        if let Err(error) = remember(Some(phone.clone())) {
+            let name = &phone.name;
+            cx.emit(NotSaved(format!(
+                "{name} couldn’t be saved, so you may have to connect it again later: {error}"
+            )));
+        }
         self.phone = Some(phone);
         cx.emit(PhoneChanged);
     }
@@ -305,7 +322,9 @@ impl ConnectScreen {
                 cx.emit(PhoneChanged);
                 self.start(cx);
             }
-            Err(error) => self.problem = Some(error.to_string()),
+            Err(error) => {
+                cx.emit(NotSaved(format!("That didn’t disconnect: {error}")));
+            }
         }
         cx.notify();
     }
@@ -428,5 +447,69 @@ fn list() -> io::Result<PathBuf> {
 
 /// Remembers this phone and no other.
 fn remember(phone: Option<Device>) -> io::Result<()> {
-    Paired::load(&list()?)?.replace(phone)
+    remember_in(&list()?, phone)
+}
+
+fn remember_in(path: &Path, phone: Option<Device>) -> io::Result<()> {
+    load_or_put_aside(path)?.0.replace(phone)
+}
+
+/// The list, and whether it was damaged. Then it starts out empty, and the damaged file stays
+/// beside it under another name. A list that just can't be read is still an error: it may be fine.
+fn load_or_put_aside(path: &Path) -> io::Result<(Paired, bool)> {
+    match Paired::load(path) {
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            let names = (1..).map(|number| path.with_extension(format!("damaged-{number}")));
+            // One from an earlier time stays too.
+            let free = names.into_iter().find(|name| !name.exists());
+            std::fs::rename(path, free.ok_or(error)?)?;
+            Ok((Paired::load(path)?, true))
+        }
+        paired => Ok((paired?, false)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_list_is_put_aside_and_not_lost() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-paired-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("paired");
+        let phone = Device {
+            fingerprint: "ab".repeat(32).parse().unwrap(),
+            address: [192, 168, 1, 5].into(),
+            name: "Zoë’s phone".into(),
+            model: "Test".into(),
+        };
+        let saved = || Paired::load(&path).unwrap().devices().to_vec();
+
+        // Nothing there yet, and then an ordinary list.
+        remember_in(&path, Some(phone.clone())).unwrap();
+        assert_eq!(saved(), std::slice::from_ref(&phone));
+        assert!(!load_or_put_aside(&path).unwrap().1);
+
+        // Twice, and the second time it isn't even text.
+        for (number, damage) in [(1, &b"half a li"[..]), (2, &[0xff, 0xfe, 0])] {
+            std::fs::write(&path, damage).unwrap();
+            remember_in(&path, Some(phone.clone())).unwrap();
+            assert_eq!(saved(), std::slice::from_ref(&phone));
+            let aside = folder.join(format!("paired.damaged-{number}"));
+            assert_eq!(std::fs::read(aside).unwrap(), damage);
+        }
+        // Damaged when the app starts.
+        std::fs::write(&path, "half a li").unwrap();
+        let (paired, was_damaged) = load_or_put_aside(&path).unwrap();
+        assert!(paired.devices().is_empty() && was_damaged);
+        assert!(!path.exists() && folder.join("paired.damaged-3").exists());
+
+        // Something else is wrong: a folder is in its place. That's left alone.
+        std::fs::create_dir(&path).unwrap();
+        assert!(remember_in(&path, Some(phone)).is_err());
+        assert!(path.is_dir() && !folder.join("paired.damaged-4").exists());
+
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

@@ -61,11 +61,12 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - `surroundings.rs` notices when the computer changed networks or woke up, and tells the link.
 - **To try it without a phone:** in debug builds, connect the pretend phone (`pretend.rs`). It takes everything you send, and "Debug: send me something" makes it send. The test CLI can play the phone too.
 - Movement that can change its mind halfway uses `Spring` in `ui/motion.rs`.
-- **A folder goes as one thing.** Drop it or pick it like a file. The row shows how many files are in it and their size together, and the phone is asked once.
+- **A folder goes as one thing.** Drop it or pick it like a file. The row shows at once, and how many files are in it and their size together once that's known. What was added after it waits its turn. The phone is asked once.
 
 ## Step 3: one phone at a time (done)
 
 - **Without a phone there's only one screen**, in `screens/connect/`: `mod.rs` (searching and pairing), `code.rs` (the QR code), `nearby.rs` (phones on the Wi-Fi) and `radar.rs` (the signal).
+- **A damaged list of paired phones** is put aside as `paired.damaged-1` when the app starts or saves, and a new one begins. If the phone can't be saved or forgotten, a few words float over the bottom of the window, in the same shape as "Press again to quit".
 - While it's open, phones can find this computer too. When one asks to pair, its number appears just like when you click a phone.
 - With a phone, everything else appears. "Disconnect" in the sidebar forgets it, and only then can another one be added.
 - The mockups are `images/pair-*.png`. The `connect-*` ones are older.
@@ -81,7 +82,7 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 
 - Closing the window (Cmd+W) keeps the app running. The menu bar icon and the Dock bring it back, with everything as it was, because the app's state lives in `background.rs` and not in the window.
 - Cmd+Q has to be pressed twice, or held.
-- On Linux the icon uses `ksni` (`tray/linux.rs`). If the desktop has nowhere to show it, as on GNOME without an extension, closing the window quits the app.
+- On Linux the icon uses `ksni` (`tray/linux.rs`). If the desktop has nowhere to show it, as on GNOME without an extension, closing the window quits the app. A panel that starts later still gets the icon.
 - Files keep arriving in the background.
 - **The app has more than one window now**, so nothing asks "is any window open?" any more. `SyncBridge::window` is the big one, and each small window knows its own. `background.rs` tells all three when a window closed, and Cmd+W closes only the one in front.
 
@@ -89,11 +90,11 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 
 - `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show the phone's notifications", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Notifications and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
 - **"Take files without asking"** answers yes to what the phone offers (`transfers.rs`). It belongs to the phone it was switched on for: after disconnecting, or with another phone, it's off again. The bubble still shows the file arriving.
-- **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. Without a menu bar icon it stays in the Dock, or there'd be no way back.
+- **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. While macOS isn't showing the menu bar icon it stays in the Dock, or there'd be no way back.
 - `settings.rs` remembers choices in a text file called `settings` beside the identity, one per line, like `sync-clipboard no`. Lines it doesn't know are skipped, which is also what happens to `show-in-dock` from when that was a switch.
 - **"Open when the Mac starts"** isn't remembered anywhere. The system's own file is what counts, and the switch shows whether that file is there (`startup.rs`). On a Mac it's a LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist`. On Linux it's `~/.config/autostart/syncbridge.desktop`.
 - Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway, or nobody could reach the app.
-- The file names the program where it is right now. If the app is moved, switch it off and on again.
+- The file names the program where it is right now. If the app is moved, it puts that right the next time it starts. Debug builds don't.
 - Not tried yet: logging in with the LaunchAgent in place.
 
 ## The small windows (built, not looked at yet)
@@ -104,7 +105,8 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 - When the phone offers a file, `background::file_offered` decides where to ask. If the big window is in front and showing Files, the question is already there. Otherwise `small/bubble.rs` opens a bubble under the icon, and the big window stays as it is.
 - `Tray::icon_place` (`tray/mac.rs`) says where the icon is. Linux panels don't say, and macOS hides the icon when the menu bar is full. Then the question opens the big window, as it used to.
 - The bubble follows one file: the question, then "2.4 MB of 3.8 MB" with a line that fills up, then "Saved in SyncBridge" with "Show". A new question goes first, because the phone is waiting.
-- It closes 4 seconds after there's nothing left to do, and at once after "No thanks".
+- It closes 4 seconds after a file was saved, but not under the pointer, and at once after "No thanks". What went wrong stays until someone clicks its cross, or something new comes.
+- With "Take files without asking" on there's no question, and the bubble starts with the file arriving. The big window never opens when there's nothing to ask.
 - The window is a GPUI `PopUp` with no title bar and a see-through background, so it doesn't take the keyboard away from what you're doing. It's resized to fit what it says, and macOS keeps its top where it is.
 
 ### Sending from the Finder
@@ -120,7 +122,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 - It's offered when everything that's shared is a file or a folder, and not for links or text.
 - **It shows nothing.** macOS wants something with a view, so there is one with no size, and the extension says it's done before that could be shown. It was first written with no view at all. The files still went through, but macOS told the app that shared them that it had gone wrong.
 - **It hands the files to the app as one address**, like `syncbridge-send:?file=%2FUsers%2Fme%2FBeach%2Ejpg&file=...`, opened with the app the extension is inside. `Info.plist` says such addresses are for SyncBridge (`CFBundleURLTypes`), and `outside/mod.rs` reads them. They arrive the same way as "Open With", so the app also starts without its big window. The extension never opens the files. It's shut in a sandbox, and needs no permission for that.
-- Any app or web page can open such an address. All it can do is offer a file to your own phone, in a window you see.
+- Any app or web page can open such an address, so it can't name just anything: nothing hidden, nothing in `~/Library`, not the home folder or what's above it, and at most 100 files. What's inside iCloud Drive and other cloud folders is fine, though macOS keeps those in `~/Library`.
 - **Extensions must be signed.** `bundle-mac.sh` signs the extension and then the app, with no certificate (`codesign --sign -`). That works on the computer it was built on. Giving the app to someone else needs a real certificate.
 - **It has to be switched on once**: System Settings, General, Login Items & Extensions, and there under Extensions. "Edit Extensions…" at the end of the Finder's Share menu leads to the same place. `pluginkit -e use -i com.nascent.syncbridge.share` does it from a terminal. `pluginkit -m -v -p com.apple.share-services` lists it with a `+` once it's on.
 - The first time it's used after a build, macOS can report that it went wrong and flash an empty sheet. The files still go, and the next time it's fine.
@@ -140,6 +142,8 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 - What this app puts on the clipboard itself isn't sent back.
 - The connection belongs to the Files screen. The Clipboard screen says `ClipCopied`, the Files screen says `ClipArrived`, and `app.rs` passes them on.
 - Copied text is forgotten after three hours, as on the phone, and when SyncBridge quits.
+- **When the phone comes back**, the last text goes again only if it's the newest in the list, it's from this computer, and the phone never confirmed it (`to_send_again`). Otherwise old text would take the place of what's on the phone's clipboard by now.
+- The clipboard is only watched while a phone is paired and the switch is on.
 - The switch is on until someone turns it off, and that's remembered (`sync-clipboard` in the settings file). What a password manager copies is skipped either way.
 - Only text for now. Pictures aren't sent yet.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.

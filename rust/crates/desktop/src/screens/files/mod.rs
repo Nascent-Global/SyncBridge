@@ -10,6 +10,8 @@ mod small;
 mod surroundings;
 mod transfers;
 
+use std::collections::HashMap;
+use std::io;
 use std::net::IpAddr;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -40,6 +42,9 @@ pub struct FileOffered;
 /// The phone copied this text, and offers it for pasting here.
 pub struct ClipArrived(pub String);
 
+/// The phone has the text that `FilesScreen::send_clip` sent and gave this id.
+pub struct ClipReached(pub u64);
+
 /// A notification showed up on the phone.
 pub struct AlertArrived(pub Alert);
 
@@ -69,7 +74,11 @@ pub struct FilesScreen {
     sending: Option<Moving>,
     /// Files that are arriving, or waiting for a yes. Oldest first.
     arriving: Vec<Moving>,
+    /// Folders that are still being looked through, to find out how much is in them.
+    looking: HashMap<u64, Task<()>>,
     checking: Option<Task<()>>,
+    /// When something last happened that may bring the phone back in a moment.
+    expected: Option<Instant>,
     send_problem: Option<String>,
     receive_problem: Option<String>,
 
@@ -100,6 +109,7 @@ struct Moving {
 impl EventEmitter<FileOffered> for FilesScreen {}
 impl EventEmitter<PhoneSeen> for FilesScreen {}
 impl EventEmitter<ClipArrived> for FilesScreen {}
+impl EventEmitter<ClipReached> for FilesScreen {}
 impl EventEmitter<AlertArrived> for FilesScreen {}
 impl EventEmitter<PhoneDetails> for FilesScreen {}
 
@@ -116,7 +126,9 @@ impl FilesScreen {
             surroundings: Surroundings::now(),
             sending: None,
             arriving: Vec::new(),
+            looking: HashMap::new(),
             checking: None,
+            expected: None,
             send_problem: None,
             receive_problem: None,
             share: Spring::new(0.5),
@@ -140,20 +152,13 @@ impl FilesScreen {
                 continue;
             };
             let name = name.to_string_lossy().into_owned();
+            // How much is in a folder is found out later, because that can take a while.
             let (size, files) = if about.is_dir() {
-                // Looked through here to show how much it is. It's looked through again when it's
-                // sent, because that can be much later.
-                match FolderToSend::look_through(path) {
-                    Ok(folder) => (folder.size(), Some(folder.files() as u32)),
-                    Err(error) => {
-                        self.send_problem = Some(format!("{name}: {error}"));
-                        continue;
-                    }
-                }
+                (0, Some(0))
             } else {
                 (about.len(), None)
             };
-            self.insert(
+            let id = self.insert(
                 name,
                 size,
                 files,
@@ -161,8 +166,42 @@ impl FilesScreen {
                 Status::Waiting,
                 Some(path.clone()),
             );
+            if about.is_dir() {
+                self.look_through(id, path.clone(), cx);
+            }
         }
-        self.send_next(cx);
+        self.send_now(cx);
+        cx.notify();
+    }
+
+    /// Finds out how much is in a folder, away from the screen. It isn't sent before that's
+    /// known, and what was added after it waits too. When it's sent it's looked through again,
+    /// because that can be much later.
+    fn look_through(&mut self, id: u64, path: PathBuf, cx: &mut Context<Self>) {
+        let look = async move { FolderToSend::look_through(&path) };
+        let look = cx.background_executor().spawn(look);
+        let looking = cx.spawn(async move |this, cx| {
+            let found = look.await;
+            let _ = this.update(cx, |this, cx| this.looked_through(id, found, cx));
+        });
+        self.looking.insert(id, looking);
+    }
+
+    fn looked_through(&mut self, id: u64, found: io::Result<FolderToSend>, cx: &mut Context<Self>) {
+        self.looking.remove(&id);
+        if let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) {
+            match found {
+                Ok(folder) => {
+                    transfer.size = folder.size();
+                    transfer.files = Some(folder.files() as u32);
+                }
+                Err(error) => {
+                    let reason = error.to_string();
+                    transfer.status = Status::Failed { reason };
+                }
+            }
+        }
+        self.send_now(cx);
         cx.notify();
     }
 

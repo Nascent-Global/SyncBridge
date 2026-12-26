@@ -68,10 +68,13 @@ Trackpad and Slides are not in the list. `Screen::FEATURES` holds Files, Clipboa
 `screens/files/transfers.rs` is the part of the Files screen that is not about drawing. It:
 
 - starts and holds the `Link` (`start_link`), and starts over when the phone changes (`set_phone`);
-- polls the link every 40 milliseconds while something moves and every 200 milliseconds otherwise (`check`);
+- polls the link every 40 milliseconds while something moves, every 200 milliseconds while the phone is here, and once a second while it is away (`check`, `pause`). For 15 seconds after the computer started, woke up, changed networks or opened its window it stays at 200 milliseconds, because the phone may be back any moment;
 - turns `LinkEvent`s into changes on its list of transfers, or into GPUI events for other screens (`handle`);
-- sends one file at a time (`send_next`), answers offers (`answer`), stops and retries transfers;
-- sends clips and details for the other screens (`send_clip`, `send_details`), because everything shares the one link.
+- sends one file at a time, in the order they were added (`send_next`), answers offers (`answer`), stops and retries transfers;
+- marks everything unfinished as failed before it lets go of a link (`give_up`), so nothing asks a question nobody can answer;
+- sends clips and details for the other screens (`send_clip`, `send_details`), because everything shares the one link. `ClipReached` says that the phone has a clip.
+
+A folder's row is there at once. How much is in it is found out on the background executor (`look_through` in `mod.rs`), and until that is known the folder and what was added after it wait.
 
 `surroundings.rs` notices when the computer changed networks or woke from sleep, by comparing its address and by comparing the clock against a timer that stands still during sleep. It checks every 2 seconds. When something changed, the Files screen calls `Link::wake`.
 
@@ -89,6 +92,8 @@ When the phone is away for more than 2 seconds, the sidebar dims it and both sid
 | With the phone | "Take files without asking" | The Files screen |
 | Files | Where received files are saved, with a "Show" button | Fixed: `Downloads/SyncBridge` |
 | About | The version, the name this computer shows as, and "Disconnect" | Nothing to keep |
+
+The computer's name is asked for once, when the screen is made, and the login item each time the screen is opened. Nothing is read or started while drawing.
 
 Most switches belong to another screen, which also keeps them. Settings holds those screens and watches them, so a switch flipped in either place shows in both.
 
@@ -122,9 +127,9 @@ On a Mac, SyncBridge is in the Dock while its big window is open, and only in th
 
 - `main.rs` starts the app out of the Dock (`WindowingRequest::Headless`), so the icon does not flash when the app starts without a window.
 - `open_window` calls `show_in_dock(true)` before it opens or raises the window.
-- When a window closes and the big window is no longer open, `show_in_dock(false)` runs.
+- When a window closes and the big window is no longer open, `show_in_dock(false)` runs. After starting without a window it runs once, 2 seconds later, when macOS has had time to show the icon.
 - `show_in_dock` switches GPUI's activation policy between `Regular` and `Accessory`.
-- Without a tray icon, the app always stays in the Dock, or there would be no way back to it.
+- When macOS isn't showing the icon (`Tray::icon_place` returns `None`), as when the menu bar is full, the app stays in the Dock, or there would be no way back to it. That is only looked at in the moments above, not when the icon goes away later.
 
 The two small windows do not count as "a window is open".
 
@@ -143,11 +148,11 @@ The two small windows do not count as "a window is open".
 | Made with | AppKit's status item, through `objc2` | The `ksni` crate |
 | Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same |
 | Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No |
-| Can vanish while running | No | Yes, when the panel stops. The app is told, and opens the big window if none is open |
+| Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open |
 
 The status line reads "Connected to (name)", "(name) is away" or "No phone yet" (`update_tray` in `background.rs`).
 
-On Linux, if the desktop has nowhere to show the icon, as on GNOME without an extension, there is no tray. Then closing the window quits the app, so that it never runs where nobody can find it (`set_can_hide`).
+On Linux, if the desktop has nowhere to show the icon, as on GNOME without an extension, closing the window quits the app, so that it never runs where nobody can find it (`set_can_hide`). If a panel shows up later, the icon does too, and from then on closing the window keeps the app running. When SyncBridge starts before the panel at login, the window opens.
 
 ## The small windows
 
@@ -157,15 +162,15 @@ Both are in `small/`. Like the app, they live outside their windows: `Running` k
 
 Source: `small/bubble.rs`, `background::file_offered`.
 
-When the phone offers a file, `file_offered` decides where to ask:
+When the phone offers a file, `file_offered` decides where it shows up (`where_it_shows`):
 
 1. If the big window is in front and showing Files, the question is already there. Nothing else happens.
-2. Otherwise, if the tray says where its icon is, a bubble opens under the icon. The big window stays as it is.
+2. Otherwise, if the tray says where its icon is, a bubble opens under the icon. The big window stays as it is. If files are taken without asking, the bubble shows the file arriving.
 3. Otherwise, the big window opens on Files to ask. If files are taken without asking, there is no question and nothing opens.
 
 Only macOS says where the icon is, so the bubble is macOS-only in practice.
 
-The bubble follows one file: the question, then how far it is with a line that fills up, then where it was saved or why it failed. A new question goes first, because the phone is waiting. It closes 4 seconds after there is nothing left to do, and at once after a no.
+The bubble follows one file: the question, then how far it is with a line that fills up, then where it was saved or why it failed. A new question goes first, because the phone is waiting. After a file was saved it closes in 4 seconds, but not while the pointer is on it. After a no it closes at once. A failure stays until someone clicks its cross or the phone offers something new.
 
 The window is a GPUI `PopUp`, 300 points wide, with no title bar and a transparent background. It does not take the keyboard focus. On macOS the system's own shadow for the window is turned off, because it would show as a frame around the empty strip beside the bubble's tail.
 
@@ -200,7 +205,8 @@ The macOS Share menu only lists extensions: small programs inside an app, which 
 - It is offered when everything that is shared is a file or a folder, and not for links or text.
 - It shows nothing. macOS wants a view, so there is one with no size.
 - It never opens the files. It hands their paths to the app as one address, like `syncbridge-send:?file=%2FUsers%2Fmaya%2FBeach%2Ejpg&file=...`, and opens that address with the app it is inside. `Info.plist` registers the `syncbridge-send` scheme for the app, and `shared_paths` in `outside/mod.rs` reads it.
-- Only full paths are taken from such an address. The notes point out that any app or web page can open one, and that all it can do is offer a file to the user's own phone, in a window the user sees.
+- Any app can open such an address, and a web page can after the browser asked. So what it may name is limited (`allowed` and `may_offer` in `outside/mod.rs`): files and folders that exist, by their full path, at most 100 in one address. Left out are paths with a hidden part, anything in `~/Library`, and `/`, what is right on it, the home folder and every folder that has the home folder in it. Shortcuts are followed first, and where they end up has to pass too. When nothing is left, the sending window says "That can't be sent".
+- What is inside iCloud Drive and other cloud folders may be named, although macOS keeps those in `~/Library` (`is_in_the_cloud`). "Send to phone", "Open With" and dropping aren't limited, because those are only used by hand.
 - Extensions must be signed and sandboxed. `bundle-mac.sh` signs the extension and then the app without a certificate. That works on the computer it was built on. Giving the app to someone else needs a real certificate.
 - It has to be switched on once in System Settings. `design/desktop/BUILD.md` has the steps and two `pluginkit` commands for checking.
 
@@ -233,7 +239,7 @@ Source: `startup.rs`.
 | macOS | A LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist` |
 | Linux | An autostart entry, `syncbridge.desktop` in `$XDG_CONFIG_HOME/autostart` or `~/.config/autostart` |
 
-Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If the app is moved, the switch has to be turned off and on again. The notes say logging in with the LaunchAgent in place has not been tried.
+Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If that program is gone when SyncBridge starts, the file gets the place where it is now (`catch_up`), and until then the switch shows off. A file that isn't there is never made, and debug builds leave it alone. The notes say logging in with the LaunchAgent in place has not been tried.
 
 ## What the computer says about itself
 

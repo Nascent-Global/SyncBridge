@@ -13,10 +13,10 @@ use crate::theme;
 use crate::ui::{between, during, window_drag_area};
 
 pub use clipboard::{ClipCopied, ClipboardScreen};
-pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, PhoneChanged};
+pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChanged};
 pub use files::{
-    AlertArrived, ClipArrived, FileOffered, FilesScreen, PhoneDetails, PhoneSeen, file_art,
-    how_much, waiting_text,
+    AlertArrived, ClipArrived, ClipReached, FileOffered, FilesScreen, PhoneDetails, PhoneSeen,
+    file_art, how_much, waiting_text,
 };
 pub use notifications::NotificationsScreen;
 pub use settings::{AskToDisconnect, SettingsScreen};

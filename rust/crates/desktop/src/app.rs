@@ -5,13 +5,13 @@ use gpui::{
     ExternalPaths, FocusHandle, KeyDownEvent, PlatformInput, Task, Window, WindowId, actions, div,
     point, prelude::*, px,
 };
-use syncbridge_core::{Direction, Phone, user};
+use syncbridge_core::{Phone, user};
 
 use crate::about;
 use crate::screens::{
     AlertArrived, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
-    ClipboardScreen, ConnectScreen, FilesScreen, NotificationsScreen, PhoneChanged, PhoneDetails,
-    PhoneSeen, Screen, SettingsScreen,
+    ClipReached, ClipboardScreen, ConnectScreen, FilesScreen, NotSaved, NotificationsScreen,
+    PhoneChanged, PhoneDetails, PhoneSeen, Screen, SettingsScreen,
 };
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED};
@@ -22,6 +22,8 @@ actions!(syncbridge, [ToggleSidebar]);
 
 /// How soon the second press has to come.
 const QUIT_AGAIN: Duration = Duration::from_secs(2);
+/// How long there is to read what went wrong.
+const PROBLEM_STAYS: Duration = Duration::from_secs(10);
 
 /// How long the QR code takes to become the phone in the sidebar.
 const CONNECTING: Duration = Duration::from_millis(900);
@@ -63,6 +65,10 @@ pub struct SyncBridge {
     /// The question before disconnecting.
     question: Motion,
     quit_hint: Motion,
+    /// What went wrong with remembering the phone, for a moment.
+    problem: String,
+    problem_shown: Motion,
+    problem_fades: Option<Task<()>>,
     pub collapsed: bool,
     /// Counts sidebar toggles, so each one starts a fresh animation.
     pub toggles: usize,
@@ -82,6 +88,10 @@ impl SyncBridge {
             this.update_phone(cx)
         })
         .detach();
+        cx.subscribe(&connect, |this, _, problem: &NotSaved, cx| {
+            this.show_problem(problem.0.clone(), cx)
+        })
+        .detach();
         let files = cx.new(|_| FilesScreen::new());
         cx.subscribe(&files, |this, _, seen: &PhoneSeen, cx| {
             this.phone_seen(seen, cx)
@@ -92,6 +102,11 @@ impl SyncBridge {
             let text = arrived.0.clone();
             this.clipboard
                 .update(cx, |clips, cx| clips.arrived(text, cx));
+        })
+        .detach();
+        cx.subscribe(&files, |this, _, reached: &ClipReached, cx| {
+            this.clipboard
+                .update(cx, |clips, _| clips.reached(reached.0));
         })
         .detach();
         let notifications = cx.new(|_| NotificationsScreen::new(first_name));
@@ -119,10 +134,11 @@ impl SyncBridge {
         cx.subscribe(&clipboard, |this, _, copied: &ClipCopied, cx| {
             let text = copied.0.clone();
             // It's only listed if it could be sent. While the phone is away, nothing is.
-            if this.files.read(cx).send_clip(text.clone()) {
-                this.clipboard
-                    .update(cx, |clips, cx| clips.add(text, Direction::ToPhone, cx));
-            }
+            let sent_as = this.files.read(cx).send_clip(text.clone());
+            this.clipboard.update(cx, |clips, cx| match sent_as {
+                Some(sent_as) => clips.sent(text, sent_as, cx),
+                None => clips.missed(&text),
+            });
         })
         .detach();
         let mut this = Self {
@@ -144,6 +160,9 @@ impl SyncBridge {
             away: Motion::new(false, FADE),
             question: Motion::new(false, FADE),
             quit_hint: Motion::new(false, FADE),
+            problem: String::new(),
+            problem_shown: Motion::new(false, FADE),
+            problem_fades: None,
             collapsed: false,
             toggles: 0,
             focus: cx.focus_handle(),
@@ -161,8 +180,12 @@ impl SyncBridge {
         if self.screen == Screen::Notifications {
             self.notifications.update(cx, |list, cx| list.seen(cx));
         }
+        if self.screen == Screen::Settings {
+            self.settings.update(cx, |settings, cx| settings.opened(cx));
+        }
         self.focus.focus(window, cx);
         self.connect.update(cx, |connect, cx| connect.start(cx));
+        self.files.update(cx, |files, cx| files.expect_phone(cx));
         cx.notify();
     }
 
@@ -202,6 +225,19 @@ impl SyncBridge {
         cx.notify();
     }
 
+    fn show_problem(&mut self, problem: String, cx: &mut Context<Self>) {
+        self.problem = problem;
+        self.problem_shown.set(true);
+        self.problem_fades = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PROBLEM_STAYS).await;
+            let _ = this.update(cx, |this, cx| {
+                this.problem_shown.set(false);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
         if screen != self.screen {
             self.previous = self.screen;
@@ -212,6 +248,9 @@ impl SyncBridge {
         if screen == Screen::Notifications && self.window.is_some() {
             self.notifications.update(cx, |list, cx| list.seen(cx));
         }
+        if screen == Screen::Settings {
+            self.settings.update(cx, |settings, cx| settings.opened(cx));
+        }
         cx.notify();
     }
 
@@ -219,6 +258,8 @@ impl SyncBridge {
         let device = self.connect.read(cx).phone.clone();
         self.files
             .update(cx, |files, cx| files.set_phone(device.clone(), cx));
+        self.clipboard
+            .update(cx, |clips, cx| clips.phone_changed(device.is_some(), cx));
         self.phone = device.map(|phone| Phone {
             name: phone.name.clone(),
             model: phone.model.clone(),
@@ -237,10 +278,13 @@ impl SyncBridge {
         if let Some(address) = seen.0 {
             self.connect
                 .update(cx, |connect, _| connect.phone_moved(address));
-            // It may have been asleep when something was copied here. The phone shows the same
-            // text only once, so sending it again does no harm.
-            if let Some(text) = self.clipboard.read(cx).last_copied() {
-                self.files.read(cx).send_clip(text);
+            // It may have been asleep when something was copied here. If it got it after all, that
+            // does no harm: the phone shows the same text only once.
+            if let Some(text) = self.clipboard.read(cx).to_send_again()
+                && let Some(sent_as) = self.files.read(cx).send_clip(text)
+            {
+                self.clipboard
+                    .update(cx, |clips, _| clips.sent_again(sent_as));
             }
             self.tell_about_this_computer(cx);
         }
@@ -319,6 +363,7 @@ impl Render for SyncBridge {
         let away = self.away.follow(window, cx);
         let question = self.question.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
+        let problem = self.problem_shown.follow(window, cx);
         let switched = self.switched.follow(window, cx);
         let row = row_top(self.screen, window.viewport_size().height / px(1.));
         let highlight = Highlight {
@@ -348,6 +393,10 @@ impl Render for SyncBridge {
             })
             .when(question > 0., |window| {
                 window.child(self.disconnect_question(question, cx))
+            })
+            // One at a time, because they'd be in the same place.
+            .when(problem > 0. && quit_hint == 0., |window| {
+                window.child(draw_hint(self.problem.clone(), problem))
             })
             .when(quit_hint > 0., |window| {
                 window.child(draw_quit_hint(quit_hint))
@@ -504,12 +553,17 @@ impl SyncBridge {
 }
 
 fn draw_quit_hint(progress: f32) -> impl IntoElement {
-    let theme = theme::light();
     let keys = if cfg!(target_os = "macos") {
         "⌘Q"
     } else {
         "Ctrl+Q"
     };
+    draw_hint(format!("Press {keys} again to quit"), progress)
+}
+
+/// A few words that float over the bottom of the window for a moment.
+fn draw_hint(words: String, progress: f32) -> impl IntoElement {
+    let theme = theme::light();
 
     div()
         .absolute()
@@ -526,7 +580,7 @@ fn draw_quit_hint(progress: f32) -> impl IntoElement {
                 .bg(theme.text)
                 .text_color(theme.pane)
                 .shadow_lg()
-                .child(format!("Press {keys} again to quit")),
+                .child(words),
         )
 }
 

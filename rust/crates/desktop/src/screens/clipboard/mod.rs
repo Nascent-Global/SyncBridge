@@ -41,35 +41,54 @@ pub struct ClipboardScreen {
     /// The last one copied from this screen, to confirm it worked.
     copied: Option<u64>,
     next_id: u64,
-    /// `Some` while syncing is on, which it is until someone switches it off. What a password
-    /// manager copies is left alone either way (see `watch.rs`).
+    /// The last clip that went to the phone, and the id it was sent with. `None` once the phone
+    /// has it.
+    unconfirmed: Option<Unconfirmed>,
+    /// On until someone switches it off.
+    syncs: bool,
+    has_phone: bool,
+    /// `Some` while syncing is on and there's a phone. What a password manager copies is left
+    /// alone either way (see `watch.rs`).
     watch: Option<Watch>,
     watching: Option<Task<()>>,
     _forgetting: Task<()>,
     empty: Entity<Empty>,
 }
 
+struct Unconfirmed {
+    clip: u64,
+    sent_as: u64,
+}
+
 impl EventEmitter<ClipCopied> for ClipboardScreen {}
 
 impl ClipboardScreen {
     pub fn new(first_name: Option<&str>, cx: &mut Context<Self>) -> Self {
-        let mut this = Self {
+        Self {
             clips: Vec::new(),
             copied: None,
             next_id: 0,
+            unconfirmed: None,
+            syncs: Settings::load().sync_clipboard,
+            // `phone_changed` says so, and then the watching starts.
+            has_phone: false,
             watch: None,
             watching: None,
             _forgetting: Self::forget_old_clips(cx),
             empty: cx.new(|_| Empty::new(first_name)),
-        };
-        if Settings::load().sync_clipboard {
-            this.send_what_i_copy(true, cx);
         }
-        this
     }
 
     pub fn is_syncing(&self) -> bool {
-        self.watch.is_some()
+        self.syncs
+    }
+
+    /// Another phone was connected, or none is left. What the last one didn't get is none of this
+    /// one's business.
+    pub fn phone_changed(&mut self, has_phone: bool, cx: &mut Context<Self>) {
+        self.unconfirmed = None;
+        self.has_phone = has_phone;
+        self.watch_clipboard(cx);
     }
 
     /// The switch was clicked, here or in Settings. It's remembered for the next time the app
@@ -79,11 +98,40 @@ impl ClipboardScreen {
         settings.sync_clipboard = on;
         // If it can't be saved it still changes for now.
         let _ = settings.save();
-        self.send_what_i_copy(on, cx);
+        self.syncs = on;
+        self.watch_clipboard(cx);
+    }
+
+    /// Text from this computer went to the phone, with this id.
+    pub fn sent(&mut self, text: String, sent_as: u64, cx: &mut Context<Self>) {
+        self.add(text, Direction::ToPhone, cx);
+        self.unconfirmed = self.clips.first().map(|clip| Unconfirmed {
+            clip: clip.id,
+            sent_as,
+        });
+    }
+
+    /// The same clip went once more.
+    pub fn sent_again(&mut self, sent_as: u64) {
+        if let Some(unconfirmed) = &mut self.unconfirmed {
+            unconfirmed.sent_as = sent_as;
+        }
+    }
+
+    /// The phone has what was sent with this id.
+    pub fn reached(&mut self, sent_as: u64) {
+        self.unconfirmed.take_if(|clip| clip.sent_as == sent_as);
+    }
+
+    /// This was copied here while the phone was away, so it's only here. If it's something new,
+    /// what came before it is old now.
+    pub fn missed(&mut self, text: &str) {
+        self.unconfirmed
+            .take_if(|_| self.clips.first().is_none_or(|clip| clip.text != text));
     }
 
     /// Puts a clip at the top of the list: one that came from the phone, or one that went there.
-    pub fn add(&mut self, text: String, direction: Direction, cx: &mut Context<Self>) {
+    fn add(&mut self, text: String, direction: Direction, cx: &mut Context<Self>) {
         // The same thing again only moves up.
         self.clips
             .retain(|clip| clip.text != text || clip.direction != direction);
@@ -113,15 +161,11 @@ impl ClipboardScreen {
         self.add(text, Direction::FromPhone, cx);
     }
 
-    /// The last thing that was copied here and sent, while sending is on. The phone gets it again
-    /// when it comes back, in case it was away when it was copied.
-    pub fn last_copied(&self) -> Option<String> {
-        self.watch.as_ref()?;
-        let sent = self
-            .clips
-            .iter()
-            .find(|clip| clip.direction == Direction::ToPhone);
-        sent.map(|clip| clip.text.clone())
+    /// What the phone gets once more when it's back, while syncing is on. It may have been asleep
+    /// when that was sent, before anyone noticed it was gone.
+    pub fn to_send_again(&self) -> Option<String> {
+        let unconfirmed = self.unconfirmed.as_ref().filter(|_| self.syncs)?;
+        to_send_again(&self.clips, unconfirmed.clip).map(|clip| clip.text.clone())
     }
 
     /// Drops what was copied more than three hours ago, for as long as the screen lives.
@@ -143,8 +187,10 @@ impl ClipboardScreen {
         })
     }
 
-    /// Starts or stops sending what's copied on this computer.
-    fn send_what_i_copy(&mut self, on: bool, cx: &mut Context<Self>) {
+    /// Starts or stops looking for what's copied on this computer. Without a phone there's nobody
+    /// to send it to.
+    fn watch_clipboard(&mut self, cx: &mut Context<Self>) {
+        let on = self.syncs && self.has_phone;
         self.watch = on.then(|| Watch::start(cx));
         self.watching = on.then(|| {
             cx.spawn(async move |this, cx| {
@@ -168,8 +214,8 @@ impl ClipboardScreen {
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         pane_header("Clipboard")
             .child(
-                switch("Sync the clipboard", self.watch.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.sync(this.watch.is_none(), cx))),
+                switch("Sync the clipboard", self.syncs)
+                    .on_click(cx.listener(|this, _, _, cx| this.sync(!this.syncs, cx))),
             )
             .when(!self.clips.is_empty(), |header| {
                 header.child(icon_button("trash").on_click(cx.listener(|this, _, _, cx| {
@@ -262,6 +308,15 @@ impl ClipboardScreen {
     }
 }
 
+/// The clip to send again when the phone is back: the newest of all, if it's the one that the
+/// phone never confirmed. Anything older would take the place of what's on the phone's clipboard
+/// by now. `clips` has the newest first.
+fn to_send_again(clips: &[Clip], unconfirmed: u64) -> Option<&Clip> {
+    clips
+        .first()
+        .filter(|newest| newest.direction == Direction::ToPhone && newest.id == unconfirmed)
+}
+
 /// Whether something was copied less than three hours ago. A clock that was set back doesn't
 /// make anything old.
 fn is_fresh(clip: &Clip, now: SystemTime) -> bool {
@@ -309,6 +364,30 @@ impl Render for ClipboardScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_again_only_what_the_phone_may_have_missed() {
+        let clip = |id, direction| Clip {
+            id,
+            text: format!("text {id}"),
+            direction,
+            copied_at: SystemTime::now(),
+        };
+        let from_here = |id| clip(id, Direction::ToPhone);
+        let again = |clips: &[Clip], id| to_send_again(clips, id).map(|clip| clip.id);
+
+        assert_eq!(again(&[from_here(4), from_here(3)], 4), Some(4));
+        // The phone copied something after it.
+        assert_eq!(
+            again(&[clip(5, Direction::FromPhone), from_here(4)], 4),
+            None
+        );
+        // Something newer went from here, and that one is confirmed.
+        assert_eq!(again(&[from_here(5), from_here(4)], 4), None);
+        // The list was emptied, or it was forgotten after three hours.
+        assert_eq!(again(&[], 4), None);
+        assert_eq!(again(&[from_here(3)], 4), None);
+    }
 
     #[test]
     fn forgets_after_three_hours() {

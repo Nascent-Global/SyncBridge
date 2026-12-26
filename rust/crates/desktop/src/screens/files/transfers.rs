@@ -6,14 +6,22 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui::Context;
 use syncbridge_core::net::{Details, Device, Error, Link, LinkEvent, Save, Side};
-use syncbridge_core::{Direction, Status, folders};
+use syncbridge_core::{Direction, Status, Transfer, folders};
 
-use super::{AlertArrived, ClipArrived, FileOffered, FilesScreen, Moving, PhoneDetails, PhoneSeen};
+use super::{
+    AlertArrived, ClipArrived, ClipReached, FileOffered, FilesScreen, Moving, PhoneDetails,
+    PhoneSeen,
+};
 use crate::screens::connect::{drop_later, me};
 
-/// How often to look for news, while something moves and otherwise.
+/// How often to look for news: while something moves, while the phone is here, and while it's
+/// away.
 const CHECK_BUSY: Duration = Duration::from_millis(40);
 const CHECK_QUIET: Duration = Duration::from_millis(200);
+const CHECK_AWAY: Duration = Duration::from_secs(1);
+/// How long the phone is expected any moment, after this computer started, woke up, changed
+/// networks or opened its window.
+const EXPECT_FOR: Duration = Duration::from_secs(15);
 
 /// Shorter drops aren't worth mentioning.
 const SAY_AWAY_AFTER: Duration = Duration::from_secs(2);
@@ -31,6 +39,8 @@ impl FilesScreen {
             // What was meant for the last phone is none of this one's business.
             self.transfers.clear();
         }
+        // Nobody is left to answer, or to be asked.
+        self.give_up(&format!("You disconnected {}", self.phone_name()));
         // Neither is trusting it blindly. When the app starts there was no phone before, and
         // the choice stays as it was saved.
         if self.phone.is_some() && self.takes_without_asking {
@@ -41,18 +51,35 @@ impl FilesScreen {
         #[cfg(debug_assertions)]
         self.set_pretend(cx);
 
+        self.keep_checking(cx);
+        cx.notify();
+    }
+
+    /// Looks for news from the link right now, and from then on as often as makes sense. Only
+    /// with a phone.
+    fn keep_checking(&mut self, cx: &mut Context<Self>) {
         self.checking = self.phone.is_some().then(|| {
             cx.spawn(async move |this, cx| {
                 loop {
-                    let Ok(is_busy) = this.update(cx, |this, cx| this.check(cx)) else {
+                    let Ok(pause) = this.update(cx, |this, cx| this.check(cx)) else {
                         return;
                     };
-                    let pause = if is_busy { CHECK_BUSY } else { CHECK_QUIET };
                     cx.background_executor().timer(pause).await;
                 }
             })
         });
-        cx.notify();
+    }
+
+    /// Someone is looking, so news about the phone should show right away.
+    pub fn expect_phone(&mut self, cx: &mut Context<Self>) {
+        self.expected = Some(Instant::now());
+        self.keep_checking(cx);
+    }
+
+    /// Nothing that isn't over yet will still happen.
+    fn give_up(&mut self, reason: &str) {
+        self.looking.clear();
+        fail_unfinished(&mut self.transfers, reason);
     }
 
     /// Where received files go.
@@ -64,16 +91,12 @@ impl FilesScreen {
         folders::received()
     }
 
-    /// Sends copied text to the phone. Returns false while the phone is away: nothing is kept for
-    /// later. The link is here because files were first, and everything shares the one link.
-    pub fn send_clip(&self, text: String) -> bool {
-        match &self.link {
-            Some(link) if self.away_since.is_none() => {
-                link.send_clip(text);
-                true
-            }
-            _ => false,
-        }
+    /// Sends copied text to the phone. Returns the id that `ClipReached` has once it's there, or
+    /// `None` while the phone is away: nothing is kept for later. The link is here because files
+    /// were first, and everything shares the one link.
+    pub fn send_clip(&self, text: String) -> Option<u64> {
+        let link = self.link.as_ref()?;
+        self.away_since.is_none().then(|| link.send_clip(text))
     }
 
     /// Tells the phone about this computer, for its Home screen. Nothing happens while it's away.
@@ -87,6 +110,7 @@ impl FilesScreen {
 
     /// Lets go of the old link, and starts a new one if there's a phone.
     pub(super) fn start_link(&mut self, cx: &mut Context<Self>) {
+        self.give_up("The connection was started again");
         if let Some(old) = self.link.take() {
             // The new one waits until this one has let go of the port.
             drop_later(old, cx);
@@ -96,6 +120,7 @@ impl FilesScreen {
         self.receive_problem = None;
         self.away_since = Some(Instant::now());
         self.is_away = false;
+        self.expected = self.away_since;
 
         if let Some(phone) = &self.phone {
             match me().and_then(|me| Link::start(me.identity, Side::Computer, phone)) {
@@ -106,14 +131,21 @@ impl FilesScreen {
         cx.notify();
     }
 
+    /// The same as `send_next`, for when someone just asked for it: what comes of it shows right
+    /// away.
+    pub(super) fn send_now(&mut self, cx: &mut Context<Self>) {
+        self.send_next(cx);
+        self.keep_checking(cx);
+    }
+
     /// Sends the oldest file that's still waiting, unless one is on its way. While the phone is
     /// away, the link lets each of them fail right away. Nothing is kept for later.
     pub(super) fn send_next(&mut self, cx: &mut Context<Self>) {
         while self.sending.is_none() {
-            let next = self.transfers.iter_mut().rev().find(|transfer| {
-                transfer.direction == Direction::ToPhone && transfer.status == Status::Waiting
-            });
-            let Some(next) = next else { return };
+            let next = next_to_send(&self.transfers, |id| self.looking.contains_key(&id));
+            let Some(next) = next.and_then(|index| self.transfers.get_mut(index)) else {
+                return;
+            };
             if let Some(link) = &self.link {
                 next.status = Status::Asking;
                 self.sending = Some(Moving {
@@ -130,8 +162,9 @@ impl FilesScreen {
         }
     }
 
-    /// Catches up with what happened in the background. Returns whether something is moving.
-    fn check(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Catches up with what happened in the background. Returns how long to wait before the next
+    /// time.
+    fn check(&mut self, cx: &mut Context<Self>) -> Duration {
         #[cfg(debug_assertions)]
         if let Some(pretend) = &mut self.pretend {
             pretend.check();
@@ -140,6 +173,7 @@ impl FilesScreen {
             && let Some(link) = &self.link
         {
             link.wake();
+            self.expected = Some(Instant::now());
         }
         let events: Vec<_> = self.link.iter().flat_map(Link::events).collect();
         for event in events {
@@ -154,7 +188,11 @@ impl FilesScreen {
             cx.emit(PhoneSeen(None));
             cx.notify();
         }
-        self.sending.is_some() || !self.arriving.is_empty()
+        let is_moving = self.sending.is_some() || !self.arriving.is_empty();
+        let is_expected = self
+            .expected
+            .is_some_and(|since| since.elapsed() < EXPECT_FOR);
+        pause(is_moving, self.is_away, is_expected)
     }
 
     fn handle(&mut self, event: LinkEvent, cx: &mut Context<Self>) {
@@ -202,7 +240,9 @@ impl FilesScreen {
             }
             LinkEvent::Clip { text } => cx.emit(ClipArrived(text)),
             // Whether it arrived isn't shown. If it didn't, the phone is away, and that is shown.
-            LinkEvent::ClipSent { .. } | LinkEvent::ClipFailed { .. } => {}
+            LinkEvent::ClipSent { id } => cx.emit(ClipReached(id)),
+            // So nobody hears that it's there, and it goes again when the phone is back.
+            LinkEvent::ClipFailed { .. } => {}
             LinkEvent::Details { details } => cx.emit(PhoneDetails(details)),
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
             LinkEvent::Saved { id, path } => {
@@ -294,6 +334,10 @@ impl FilesScreen {
             }
             self.send_next(cx);
         }
+        // What was added after a folder waited until it was looked through.
+        if self.looking.remove(&id).is_some() {
+            self.send_now(cx);
+        }
         if let Some(index) = self.arriving.iter().position(|moving| moving.id == id) {
             let moving = self.arriving.remove(index);
             match &self.link {
@@ -307,11 +351,16 @@ impl FilesScreen {
 
     pub(super) fn retry(&mut self, id: u64, cx: &mut Context<Self>) {
         self.set_status(id, Status::Waiting);
-        self.send_next(cx);
+        // A folder that could never be looked through may be fine by now.
+        let unknown = self.transfer(id).filter(|file| file.files == Some(0));
+        if let Some(path) = unknown.and_then(|folder| folder.path.clone()) {
+            self.look_through(id, path, cx);
+        }
+        self.send_now(cx);
         cx.notify();
     }
 
-    fn find(&mut self, id: u64) -> Option<&mut syncbridge_core::Transfer> {
+    fn find(&mut self, id: u64) -> Option<&mut Transfer> {
         self.transfers.iter_mut().find(|transfer| transfer.id == id)
     }
 
@@ -363,5 +412,109 @@ impl Moving {
 fn finished() -> Status {
     Status::Finished {
         at: SystemTime::now(),
+    }
+}
+
+/// Which file goes next: the oldest that's waiting, as its place in `transfers`, where the newest
+/// is first. `None` while that's a folder that's still being looked through, so that everything
+/// goes in the order it was added.
+fn next_to_send(transfers: &[Transfer], is_looked_through: impl Fn(u64) -> bool) -> Option<usize> {
+    let next = transfers.iter().rposition(|transfer| {
+        transfer.direction == Direction::ToPhone && transfer.status == Status::Waiting
+    });
+    next.filter(|index| !is_looked_through(transfers[*index].id))
+}
+
+/// What was waiting, asked or moving failed, in both directions. What was over stays as it was.
+fn fail_unfinished(transfers: &mut [Transfer], reason: &str) {
+    for transfer in transfers.iter_mut().filter(|transfer| !transfer.is_over()) {
+        let reason = reason.to_owned();
+        transfer.status = Status::Failed { reason };
+    }
+}
+
+/// How long to wait before looking for news again. In the first two seconds without the phone it
+/// doesn't count as away yet.
+fn pause(is_moving: bool, is_away: bool, is_expected: bool) -> Duration {
+    if is_moving {
+        CHECK_BUSY
+    } else if is_away && !is_expected {
+        CHECK_AWAY
+    } else {
+        CHECK_QUIET
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transfer(id: u64, direction: Direction, status: Status) -> Transfer {
+        Transfer {
+            id,
+            name: "Beach.jpg".into(),
+            size: 3_800_000,
+            files: None,
+            direction,
+            status,
+            path: None,
+        }
+    }
+
+    #[test]
+    fn files_go_in_the_order_they_were_added() {
+        let waiting = |id| transfer(id, Direction::ToPhone, Status::Waiting);
+        // Newest first, as on the screen.
+        let mut transfers = vec![
+            waiting(3),
+            waiting(2),
+            transfer(1, Direction::FromPhone, Status::Asking),
+            transfer(0, Direction::ToPhone, finished()),
+        ];
+        assert_eq!(next_to_send(&transfers, |_| false), Some(1));
+        // A folder that's still being looked through holds up what was added after it.
+        assert_eq!(next_to_send(&transfers, |id| id == 2), None);
+        assert_eq!(next_to_send(&transfers, |id| id == 3), Some(1));
+        // Stopped, or it turned out to be empty.
+        transfers.remove(1);
+        assert_eq!(next_to_send(&transfers, |id| id == 2), Some(0));
+        assert_eq!(next_to_send(&transfers[1..], |_| false), None);
+    }
+
+    #[test]
+    fn nothing_is_left_asking_after_disconnecting() {
+        let active = Status::Active {
+            bytes_done: 5,
+            seconds_left: None,
+        };
+        let stopped = Status::Failed {
+            reason: "The other device stopped it".into(),
+        };
+        let done = finished();
+        let mut transfers = vec![
+            transfer(5, Direction::FromPhone, Status::Asking),
+            transfer(4, Direction::FromPhone, active.clone()),
+            transfer(3, Direction::ToPhone, Status::Waiting),
+            transfer(2, Direction::ToPhone, active),
+            transfer(1, Direction::ToPhone, stopped.clone()),
+            transfer(0, Direction::FromPhone, done.clone()),
+        ];
+        fail_unfinished(&mut transfers, "You disconnected Zoë’s phone");
+
+        let reason = "You disconnected Zoë’s phone".to_owned();
+        let statuses: Vec<_> = transfers.into_iter().map(|file| file.status).collect();
+        let mut expected = vec![Status::Failed { reason }; 4];
+        expected.extend([stopped, done]);
+        assert_eq!(statuses, expected);
+    }
+
+    #[test]
+    fn looks_less_often_while_the_phone_is_away() {
+        assert_eq!(pause(false, true, false), CHECK_AWAY);
+        // It may be back any moment.
+        assert_eq!(pause(false, true, true), CHECK_QUIET);
+        assert_eq!(pause(false, false, false), CHECK_QUIET);
+        assert_eq!(pause(true, false, false), CHECK_BUSY);
+        assert_eq!(pause(true, true, false), CHECK_BUSY);
     }
 }

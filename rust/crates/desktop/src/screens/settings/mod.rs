@@ -22,6 +22,10 @@ pub struct SettingsScreen {
     clipboard: Entity<ClipboardScreen>,
     notifications: Entity<NotificationsScreen>,
     files: Entity<FilesScreen>,
+    /// What this computer is called. The system has to be asked for it, so that's done once.
+    computer: String,
+    /// Whether the system opens SyncBridge by itself, when this screen was last opened.
+    at_start: bool,
     /// Why the last choice couldn't be kept, if it couldn't.
     problem: Option<String>,
 }
@@ -43,12 +47,22 @@ impl SettingsScreen {
             clipboard,
             notifications,
             files,
+            computer: user::computer_name(),
+            at_start: startup::is_on(),
             problem: None,
         }
     }
 
+    /// Someone opened this screen. The system's own entry may have changed since last time.
+    pub fn opened(&mut self, cx: &mut Context<Self>) {
+        self.at_start = startup::is_on();
+        cx.notify();
+    }
+
     fn open_at_start(&mut self, on: bool, cx: &mut Context<Self>) {
         self.problem = startup::set(on).err().map(|error| error.to_string());
+        // Not what was asked for, but what the system will do.
+        self.at_start = startup::is_on();
         cx.notify();
     }
 }
@@ -56,8 +70,7 @@ impl SettingsScreen {
 impl Render for SettingsScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::light();
-        // Asked every time, so it's never out of step with what the system will do.
-        let at_start = startup::is_on();
+        let at_start = self.at_start;
         let at_start_title = if cfg!(target_os = "macos") {
             "Open when the Mac starts"
         } else {
@@ -143,9 +156,7 @@ impl Render for SettingsScreen {
                     .child(
                         line(
                             version,
-                            Some(
-                                format!("This computer shows as {}", user::computer_name()).into(),
-                            ),
+                            Some(format!("This computer shows as {}", self.computer).into()),
                         )
                         .child(
                             button("Disconnect")

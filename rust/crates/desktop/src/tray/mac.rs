@@ -14,6 +14,8 @@ use super::{Choice, Choices, IconPlace};
 pub struct Tray {
     item: Retained<NSStatusItem>,
     status: Retained<NSMenuItem>,
+    /// Only there while the phone controls this computer.
+    stop_remote: Retained<NSMenuItem>,
     /// The menu doesn't keep this alive by itself.
     _target: Retained<Target>,
 }
@@ -28,7 +30,7 @@ impl Tray {
         // Otherwise macOS decides what's enabled.
         menu.setAutoenablesItems(false);
         let add = |title: &NSString, action| {
-            // SAFETY: `target` has both actions, and it lives as long as the menu.
+            // SAFETY: `target` has all of these actions, and it lives as long as the menu.
             unsafe {
                 let item =
                     menu.addItemWithTitle_action_keyEquivalent(title, action, ns_string!(""));
@@ -38,6 +40,8 @@ impl Tray {
         };
         let status = add(ns_string!(""), None);
         status.setEnabled(false);
+        let stop_remote = add(ns_string!("Stop the remote"), Some(sel!(stopRemote:)));
+        stop_remote.setHidden(true);
         menu.addItem(&NSMenuItem::separatorItem(main));
         add(ns_string!("Open SyncBridge"), Some(sel!(open:)));
         menu.addItem(&NSMenuItem::separatorItem(main));
@@ -56,6 +60,7 @@ impl Tray {
         Some(Self {
             item,
             status,
+            stop_remote,
             _target: target,
         })
     }
@@ -63,6 +68,11 @@ impl Tray {
     /// The first line of the menu.
     pub fn set_status(&self, status: &str) {
         self.status.setTitle(&NSString::from_str(status));
+    }
+
+    /// Whether the menu has a way to stop the phone.
+    pub fn set_controlled(&self, is_controlled: bool) {
+        self.stop_remote.setHidden(!is_controlled);
     }
 
     /// Where the icon is right now. `None` if macOS isn't showing it, as when the menu bar is too
@@ -127,6 +137,11 @@ define_class!(
         #[unsafe(method(open:))]
         fn open(&self, _: Option<&AnyObject>) {
             let _ = self.ivars().unbounded_send(Choice::Open);
+        }
+
+        #[unsafe(method(stopRemote:))]
+        fn stop_remote(&self, _: Option<&AnyObject>) {
+            let _ = self.ivars().unbounded_send(Choice::StopRemote);
         }
 
         #[unsafe(method(quit:))]

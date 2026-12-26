@@ -15,6 +15,9 @@ pub struct Settings {
     /// Whether files from the phone are taken without a question. It belongs to the phone it was
     /// switched on for, and is off again after disconnecting.
     pub take_without_asking: bool,
+    /// Whether the phone may move the pointer, click, scroll and turn slides. It belongs to the
+    /// phone too, like the one above.
+    pub let_phone_control: bool,
 }
 
 impl Default for Settings {
@@ -23,6 +26,7 @@ impl Default for Settings {
             sync_clipboard: true,
             show_alerts: true,
             take_without_asking: false,
+            let_phone_control: false,
         }
     }
 }
@@ -66,6 +70,8 @@ impl Settings {
                 Some(("show-alerts", "no")) => settings.show_alerts = false,
                 Some(("take-without-asking", "yes")) => settings.take_without_asking = true,
                 Some(("take-without-asking", "no")) => settings.take_without_asking = false,
+                Some(("let-phone-control", "yes")) => settings.let_phone_control = true,
+                Some(("let-phone-control", "no")) => settings.let_phone_control = false,
                 _ => {}
             }
         }
@@ -75,10 +81,11 @@ impl Settings {
     fn write(&self) -> String {
         let answer = |on: bool| if on { "yes" } else { "no" };
         format!(
-            "sync-clipboard {}\nshow-alerts {}\ntake-without-asking {}\n",
+            "sync-clipboard {}\nshow-alerts {}\ntake-without-asking {}\nlet-phone-control {}\n",
             answer(self.sync_clipboard),
             answer(self.show_alerts),
             answer(self.take_without_asking),
+            answer(self.let_phone_control),
         )
     }
 }
@@ -100,11 +107,13 @@ mod tests {
         // Nothing was chosen yet.
         assert_eq!(Settings::load_from(&file), Settings::default());
         assert!(Settings::default().sync_clipboard);
+        assert!(!Settings::default().let_phone_control);
 
         let off = Settings {
             sync_clipboard: false,
             show_alerts: false,
             take_without_asking: true,
+            let_phone_control: true,
         };
         off.save_to(&file).unwrap();
         assert_eq!(Settings::load_from(&file), off);

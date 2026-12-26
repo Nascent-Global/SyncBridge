@@ -6,6 +6,7 @@
 mod item;
 mod presence;
 mod receive;
+mod remote;
 mod send;
 mod small;
 mod surroundings;
@@ -34,6 +35,7 @@ use surroundings::Surroundings;
 
 pub use item::{file_art, how_much};
 pub use presence::Whereabouts;
+pub use remote::{Question, may_it_control};
 pub use send::waiting_text;
 
 /// How far the edge leans to each side of its middle.
@@ -46,7 +48,11 @@ const PROBLEM_STAYS: Duration = Duration::from_secs(6);
 pub struct FileOffered;
 
 /// The phone copied this text, and offers it for pasting here.
-pub struct ClipArrived(pub String);
+pub struct ClipArrived {
+    pub text: String,
+    /// The phone was in control of this computer when it came.
+    pub is_controlled: bool,
+}
 
 /// The phone has the text that `FilesScreen::send_clip` sent and gave this id.
 pub struct ClipReached(pub u64);
@@ -73,6 +79,15 @@ pub struct PhoneDetails(pub Details);
 /// The phone is connected at this address.
 pub struct PhoneSeen(pub IpAddr);
 
+/// The phone's person would like to control this computer, and someone has to say yes.
+pub struct RemoteAsked;
+
+/// Someone said yes to that, and macOS has to allow it first.
+pub struct PermissionMissing;
+
+/// The phone took control of this computer, or let go: see `FilesScreen::is_controlled`.
+pub struct RemoteChanged;
+
 /// `FilesScreen::whereabouts` says something else now.
 pub struct WhereaboutsChanged;
 
@@ -89,6 +104,7 @@ pub struct FilesScreen {
     /// Whether what the phone sends is taken without a question. It belongs to the phone it was
     /// switched on for.
     takes_without_asking: bool,
+    controlled: remote::Controlled,
     /// Whether the phone is here. Files wait while nobody knows.
     presence: Presence,
     surroundings: Surroundings,
@@ -143,6 +159,9 @@ impl EventEmitter<ClipReached> for FilesScreen {}
 impl EventEmitter<ClipNotSent> for FilesScreen {}
 impl EventEmitter<AlertArrived> for FilesScreen {}
 impl EventEmitter<AlertGone> for FilesScreen {}
+impl EventEmitter<RemoteChanged> for FilesScreen {}
+impl EventEmitter<RemoteAsked> for FilesScreen {}
+impl EventEmitter<PermissionMissing> for FilesScreen {}
 impl EventEmitter<PhoneForgot> for FilesScreen {}
 impl EventEmitter<PhoneDetails> for FilesScreen {}
 
@@ -155,6 +174,7 @@ impl FilesScreen {
             link: None,
             links: 0,
             takes_without_asking: Settings::load().take_without_asking,
+            controlled: remote::Controlled::load(),
             presence: Presence::looking(Instant::now()),
             surroundings: Surroundings::now(),
             sending: None,
@@ -330,7 +350,7 @@ impl FilesScreen {
     /// Where the edge should be right now. Under "Reduce motion" (`is_still`) it doesn't follow the
     /// pointer.
     fn wanted_share(&self, is_dragging: bool, is_still: bool) -> f32 {
-        let is_asking = self.offer().is_some();
+        let is_asking = self.question().is_some();
         if is_dragging {
             0.68
         } else if is_asking {

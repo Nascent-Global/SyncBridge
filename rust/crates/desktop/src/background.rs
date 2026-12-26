@@ -11,10 +11,12 @@ use gpui::{
     point, prelude::*, px, size,
 };
 
-use crate::app::{PhoneStatus, SyncBridge};
+use crate::app::{PhoneStatus, SyncBridge, controls};
 use crate::outside::{Arrivals, Handed, Service};
-use crate::screens::{FileOffered, Screen, Whereabouts};
-use crate::small::{Bubble, Sending};
+use crate::screens::{
+    FileOffered, PermissionMissing, Question, RemoteAsked, RemoteChanged, Screen, Whereabouts,
+};
+use crate::small::{Bubble, Sending, raise_window_called};
 use crate::startup;
 use crate::tray::{Choice, Tray};
 use crate::ui::{follow_reduce_motion, set_tab_keys};
@@ -35,6 +37,9 @@ actions!(
 
 /// How long macOS gets to put the icon in the menu bar before anyone asks whether it's there.
 const ICON_APPEARS: Duration = Duration::from_secs(2);
+
+/// What the big window is called. No other window of the app is.
+const TITLE: &str = "SyncBridge";
 
 /// How soon the second press of the quit shortcut has to come.
 const QUIT_AGAIN: Duration = Duration::from_secs(2);
@@ -71,8 +76,17 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     let files = app.read(cx).files.clone();
     let bubble = cx.new(|cx| Bubble::new(files.clone(), cx));
     let sending = cx.new(|cx| Sending::new(files.clone(), cx));
-    cx.subscribe(&files, |_, _: &FileOffered, cx| file_offered(cx))
+    cx.subscribe(&files, |_, _: &FileOffered, cx| something_came(cx))
         .detach();
+    cx.subscribe(&files, |_, _: &RemoteAsked, cx| something_came(cx))
+        .detach();
+    cx.subscribe(&files, |_, _: &RemoteChanged, cx| remote_changed(cx))
+        .detach();
+    // Where the line about it is, with the button to the right page.
+    cx.subscribe(&files, |_, _: &PermissionMissing, cx| {
+        show(Screen::Settings, cx)
+    })
+    .detach();
 
     // What came along with starting the app is already there.
     let mut came_along = Vec::new();
@@ -99,6 +113,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
             cx.update(|cx| match choice {
                 Choice::Open => open_window(cx),
                 Choice::Quit => cx.quit(),
+                Choice::StopRemote => stop_remote(cx),
                 Choice::IconIsBack => set_can_hide(true, cx),
                 Choice::IconIsGone => {
                     set_can_hide(false, cx);
@@ -128,6 +143,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     .detach();
 
     set_shortcuts(cx);
+    let_go_when_quitting(cx);
     cx.on_window_closed(|cx, closed| {
         let running = cx.global::<Running>();
         let (app, bubble, sending) = (
@@ -176,6 +192,31 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     }
 }
 
+fn stop_remote(cx: &mut App) {
+    let files = cx.global::<Running>().app.read(cx).files.clone();
+    files.update(cx, |files, cx| files.stop_remote(cx));
+}
+
+/// A button that the phone holds down would stay down after the program is gone. So quitting waits
+/// the few milliseconds it takes to let go. GPUI gives it 200 at most.
+fn let_go_when_quitting(cx: &mut App) {
+    const LOOK_EVERY: Duration = Duration::from_millis(5);
+    cx.on_app_quit(|cx| {
+        let files = cx.global::<Running>().app.read(cx).files.clone();
+        let control = files.update(cx, |files, _| files.let_go_of_remote());
+        let executor = cx.background_executor().clone();
+        async move {
+            while control
+                .as_ref()
+                .is_some_and(|control| !control.has_let_go())
+            {
+                executor.timer(LOOK_EVERY).await;
+            }
+        }
+    })
+    .detach();
+}
+
 /// SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's
 /// closed. When macOS isn't showing the icon there, as when the menu bar is full, SyncBridge stays
 /// in the Dock, or there'd be no way back to it. Only a Mac has a Dock.
@@ -210,14 +251,20 @@ fn where_it_shows(is_in_front: bool, has_icon: bool, is_asking: bool) -> Option<
     }
 }
 
-/// The phone wants to send something, or is already sending it if nobody has to be asked.
-fn file_offered(cx: &mut App) {
+/// There's something to see from the phone: it wants to send something or to control this computer,
+/// or it's already sending because nobody has to be asked.
+fn something_came(cx: &mut App) {
     let running = cx.global::<Running>();
     let (app, bubble) = (running.app.clone(), running.bubble.clone());
     let icon = running.tray.as_ref().and_then(Tray::icon_place);
 
     let is_in_front = is_showing_files(cx);
-    let is_asking = app.read(cx).files.read(cx).offer().is_some();
+    let files = app.read(cx).files.read(cx);
+    if files.is_controlled() && files.offer().is_some() {
+        // It's asked about once the phone lets go: see `remote_changed`.
+        return;
+    }
+    let is_asking = files.question().is_some();
     match where_it_shows(is_in_front, icon.is_some(), is_asking) {
         Some(Shows::InBubble) => {
             if let Some(icon) = icon {
@@ -226,6 +273,14 @@ fn file_offered(cx: &mut App) {
         }
         Some(Shows::InWindow) => ask_in_window(cx),
         None => {}
+    }
+}
+
+/// The phone let go of this computer, so what waited for that is asked now.
+fn remote_changed(cx: &mut App) {
+    let files = cx.global::<Running>().app.read(cx).files.read(cx);
+    if files.question().is_some() {
+        something_came(cx);
     }
 }
 
@@ -240,17 +295,21 @@ pub fn is_showing_files(cx: &mut App) -> bool {
     is_in_front && app.read(cx).screen == Screen::Files
 }
 
-/// Asks about the phone's file in the big window, where there's no bubble to ask in: on Linux,
-/// and when macOS isn't showing the icon. Without a question, nothing opens.
+/// Asks in the big window, where there's no bubble to ask in: on Linux, and when macOS isn't showing
+/// the icon. Without a question, nothing opens.
 pub fn ask_in_window(cx: &mut App) {
     let app = cx.global::<Running>().app.clone();
-    if app.read(cx).files.read(cx).offer().is_none() {
+    let question = app.read(cx).files.read(cx).question();
+    let Some(question) = question else {
         return;
-    }
+    };
     app.update(cx, |app, cx| app.open(Screen::Files, cx));
-    // The app may be running without a window, and the phone is waiting for an answer.
-    if !is_window_open(cx) {
-        open_window(cx);
+    match question {
+        // It shows up in front, and whoever is typing goes on typing where they were.
+        Question::Remote => open_quietly(cx),
+        // The app may be running without a window, and the phone is waiting for an answer.
+        Question::File(_) if !is_window_open(cx) => open_window(cx),
+        Question::File(_) => {}
     }
 }
 
@@ -423,11 +482,26 @@ pub fn open_window(cx: &mut App) {
     // First, so that it comes to the front as an app that has a Dock icon and menus.
     show_in_dock(true, cx);
     cx.activate(true);
-    let app = cx.global::<Running>().app.clone();
-    if let Some(window) = app.read(cx).window() {
+    if let Some(window) = cx.global::<Running>().app.read(cx).window() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
         return;
     }
+    make_window(true, cx);
+}
+
+/// The same, but whatever someone is doing keeps the keyboard.
+fn open_quietly(cx: &mut App) {
+    show_in_dock(true, cx);
+    if is_window_open(cx) {
+        // Later, when nothing is busy with the app: the system may answer right away.
+        cx.spawn(async move |_| raise_window_called(TITLE)).detach();
+    } else {
+        make_window(false, cx);
+    }
+}
+
+fn make_window(takes_focus: bool, cx: &mut App) {
+    let app = cx.global::<Running>().app.clone();
     // Asked for twice before it's there, as with a double click on the icon, it's still one.
     if std::mem::replace(&mut cx.global_mut::<Running>().is_opening, true) {
         return;
@@ -438,10 +512,11 @@ pub fn open_window(cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(760.), px(640.))),
         titlebar: Some(TitlebarOptions {
-            title: Some("SyncBridge".into()),
+            title: Some(TITLE.into()),
             appears_transparent: cfg!(target_os = "macos"),
             traffic_light_position: Some(point(px(10.), px(12.))),
         }),
+        focus: takes_focus,
         // We move the window ourselves (see `ui::window_drag_area`). Otherwise macOS
         // delays clicks on buttons near the top of the window.
         app_owns_titlebar_drag: true,
@@ -455,6 +530,9 @@ pub fn open_window(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let opened = window.await;
+        if !takes_focus {
+            raise_window_called(TITLE);
+        }
         cx.update(|cx| {
             cx.global_mut::<Running>().is_opening = false;
             if let Err(error) = opened {
@@ -471,13 +549,27 @@ fn update_tray(cx: &mut App) {
     let running = cx.global::<Running>();
     if let Some(tray) = &running.tray {
         let app = running.app.read(cx);
+        let files = app.files.read(cx);
+        let is_controlled = files.is_controlled();
+        tray.set_controlled(is_controlled);
         tray.set_status(&match &app.phone {
-            Some(phone) => match app.files.read(cx).whereabouts() {
-                Whereabouts::Here => format!("Connected to {}", phone.name),
-                _ => app.about_phone(phone, cx),
-            },
+            Some(phone) => status(
+                &phone.name,
+                files.whereabouts(),
+                is_controlled,
+                app.about_phone(phone, cx),
+            ),
             None => without_phone(app.left.as_deref()),
         });
+    }
+}
+
+/// What the tray says about a connected phone. `about` is what the sidebar says.
+fn status(name: &str, whereabouts: Whereabouts, is_controlled: bool, about: String) -> String {
+    match whereabouts {
+        _ if is_controlled => controls(name),
+        Whereabouts::Here => format!("Connected to {name}"),
+        _ => about,
     }
 }
 
@@ -507,6 +599,18 @@ mod tests {
         assert_eq!(where_to_ask(None, &[Bubble], true), Some(Bubble));
         assert_eq!(where_to_ask(None, &[], true), Some(Big));
         assert_eq!(where_to_ask(None, &[], false), None);
+    }
+
+    #[test]
+    fn the_tray_says_who_controls_this_computer() {
+        use Whereabouts::{Away, Here};
+        let says = |whereabouts, is_controlled| {
+            let about = "Zoë’s phone is away".to_owned();
+            status("Zoë’s phone", whereabouts, is_controlled, about)
+        };
+        assert_eq!(says(Here, false), "Connected to Zoë’s phone");
+        assert_eq!(says(Away, false), "Zoë’s phone is away");
+        assert_eq!(says(Here, true), "Zoë’s phone is controlling this computer");
     }
 
     #[test]

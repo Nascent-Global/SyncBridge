@@ -1,10 +1,11 @@
 //! A bubble under the menu bar icon, when the phone sends a file. It asks, shows the file
-//! arriving, and says where it went. The big window stays as it is.
+//! arriving, and says where it went. It also asks whether the phone may control this computer. The
+//! big window stays as it is.
 
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, SharedString,
+    AnyWindowHandle, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, SharedString,
     Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind,
     WindowOptions, div, point, prelude::*, px, size, svg,
 };
@@ -12,12 +13,13 @@ use syncbridge_core::{Status, Transfer};
 
 use super::{ROW, ROW_WITH_LINE, file_row, how_far, wide};
 use crate::app::PRESS_AGAIN;
-use crate::screens::{FilesScreen, how_much, short};
+use crate::background;
+use crate::screens::{FilesScreen, Question, how_much, may_it_control, short};
+use crate::theme::{self, Theme};
 use crate::tray::IconPlace;
 use crate::ui::{
-    button, follow_reduce_motion, follow_tab, follow_window, primary_button, row_button,
+    artwork, button, follow_reduce_motion, follow_tab, follow_window, primary_button, row_button,
 };
-use crate::{background, theme};
 
 const WIDTH: f32 = 320.;
 /// Room for the drawing beside the words, and for the cross or "Show" after them.
@@ -40,6 +42,8 @@ pub struct Bubble {
     files: Entity<FilesScreen>,
     /// The file it's about. `None` while it's closed.
     file: Option<u64>,
+    /// It asks about the remote. The file, if there is one, comes back after that.
+    asks_about_remote: bool,
     /// From when it was asked to open, also while the window isn't there yet.
     is_open: bool,
     window: Option<AnyWindowHandle>,
@@ -129,6 +133,7 @@ impl Bubble {
             _watching: cx.observe(&files, |this, _, cx| this.follow(cx)),
             files,
             file: None,
+            asks_about_remote: false,
             is_open: false,
             window: None,
             height: 0.,
@@ -145,13 +150,15 @@ impl Bubble {
     /// what it said, and anything new takes the place of a file that's over.
     pub fn show(&mut self, icon: IconPlace, cx: &mut Context<Self>) {
         let files = self.files.read(cx);
-        let Some(news) = files.news().cloned() else {
+        let asks_about_remote = files.question() == Some(Question::Remote);
+        let news = files.news().cloned();
+        if news.is_none() && !asks_about_remote {
             return;
-        };
+        }
         if self.is_open {
             let shown = self.file.and_then(|id| files.transfer(id));
             if shown.is_none_or(Transfer::is_over) {
-                self.file = Some(news.id);
+                self.file = news.map(|news| news.id);
             }
             return self.follow(cx);
         }
@@ -164,8 +171,11 @@ impl Bubble {
 
         follow_reduce_motion(cx);
         let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
-        self.file = Some(news.id);
-        self.height = TAIL.1 + Says::about(&news).height(1);
+        self.asks_about_remote = asks_about_remote;
+        // Drawing it makes this right, whatever it turns out to need.
+        let says = news.as_ref().map_or(Says::Asking, Says::about);
+        self.file = news.map(|news| news.id);
+        self.height = TAIL.1 + says.height(1);
         self.tail = tail;
         self.is_open = true;
         let bounds = Bounds::new(
@@ -226,6 +236,7 @@ impl Bubble {
 
     fn forget(&mut self) {
         self.file = None;
+        self.asks_about_remote = false;
         self.is_open = false;
         self.window = None;
         self.is_hovered = false;
@@ -241,13 +252,18 @@ impl Bubble {
         let files = self.files.read(cx);
         let shown = |file: Option<u64>| file.and_then(|id| files.transfer(id));
         // A question goes first, because the phone is waiting. Otherwise the bubble stays with
-        // its file to the end, and after that with one that's still arriving.
-        if let Some(offer) = files.offer() {
-            self.file = Some(offer.id);
-        } else if shown(self.file).is_none() {
-            self.file = files.arriving().map(|file| file.id);
+        // its file to the end, and after that with one that's still arriving. A file that isn't
+        // asked about right now (`FilesScreen::question`) isn't shown either.
+        let question = files.question();
+        let can_stay = |file: &&Transfer| Says::about(file) != Says::Asking;
+        if let Some(Question::File(id)) = question {
+            self.file = Some(id);
+        } else if shown(self.file).filter(can_stay).is_none() {
+            self.file = files.arriving().filter(can_stay).map(|file| file.id);
         }
+        self.asks_about_remote = question == Some(Question::Remote);
         match shown(self.file).map(Says::about) {
+            _ if self.asks_about_remote => self.closing = None,
             // Declined or stopped, and nothing else is coming.
             None => self.close(cx),
             Some(says) if says.leaves(self.is_hovered) => self.close_soon(cx),
@@ -289,8 +305,103 @@ impl Bubble {
         self.follow(cx);
     }
 
-    fn answer(&mut self, accept: bool, cx: &mut Context<Self>) {
-        self.files.update(cx, |files, cx| files.answer(accept, cx));
+    fn answer(&mut self, to: Question, accept: bool, cx: &mut Context<Self>) {
+        self.files
+            .update(cx, |files, cx| files.answer(to, accept, cx));
+    }
+
+    /// The two answers to a question. They belong to this one, so the keyboard doesn't stay at a
+    /// yes when the next one is asked.
+    fn answers(theme: &Theme, to: Question, yes: &'static str, cx: &mut Context<Self>) -> Div {
+        let id = |answer: &str| SharedString::from(format!("{answer} {to:?}"));
+        div()
+            .mt(px(12.))
+            .flex()
+            .gap(px(8.))
+            .child(
+                wide(button(theme, "No thanks"))
+                    .id(id("no"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(to, false, cx))),
+            )
+            .child(
+                wide(primary_button(theme, yes))
+                    .id(id("yes"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(to, true, cx))),
+            )
+    }
+
+    /// The question about the remote, and how tall that is.
+    fn remote_question(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, f32) {
+        // Someone wants to quit, and has to see that first.
+        let asks = if self.asks_to_quit {
+            PRESS_AGAIN.into()
+        } else {
+            may_it_control(&self.files.read(cx).phone_name())
+        };
+        let lines = lines(&asks, 14., WIDTH - 2. - PADDING * 2. - BESIDE, window);
+        let words = ROW.max(LINE * lines.min(MOST_LINES) as f32);
+        let row = div()
+            .h(px(words))
+            .flex()
+            .items_center()
+            .gap(px(BETWEEN))
+            .child(artwork("device-mobile", 30., theme.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(14.))
+                    .line_height(px(LINE))
+                    .line_clamp(MOST_LINES)
+                    .child(asks),
+            );
+        let height = words + 12. + 32. + PADDING * 2. + 2.;
+        let card = div().child(row).when(!self.asks_to_quit, |card| {
+            card.child(Self::answers(theme, Question::Remote, "Allow", cx))
+        });
+        (card, height)
+    }
+
+    /// The shape of the bubble around what it says, with its point at the top.
+    fn around(&self, theme: &Theme, inside: Div, height: f32) -> Div {
+        // The line around it keeps it apart from a white window behind it.
+        let card = inside
+            .h(px(height))
+            .p(px(PADDING))
+            .rounded(px(ROUND))
+            .border_1()
+            .border_color(theme.line)
+            .bg(theme.pane);
+        div()
+            .size_full()
+            .relative()
+            .pt(px(TAIL.1))
+            .child(card)
+            // After the card and a little into it, so the card's line doesn't cut it off.
+            .child(
+                svg()
+                    .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 8"><path d="M0 8L7.2 1.1Q9-.6 10.8 1.1L18 8Z"/></svg>"#)
+                    .absolute()
+                    .top(px(1.5))
+                    .left(px(self.tail - TAIL.0 / 2.))
+                    .w(px(TAIL.0))
+                    .h(px(TAIL.1))
+                    .text_color(theme.pane),
+            )
+    }
+
+    fn fit(&mut self, height: f32, window: &mut Window) {
+        // The window is as tall as what's in it. It keeps its top, so it stays under the icon.
+        let height = TAIL.1 + height;
+        if height != self.height {
+            self.height = height;
+            window.resize(size(px(WIDTH), px(height)));
+        }
     }
 
     fn stop(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -308,6 +419,11 @@ impl Render for Bubble {
             .text_size(px(13.))
             .text_color(theme.text)
             .on_hover(cx.listener(|this, hovered, _, cx| this.hover(*hovered, cx)));
+        if self.asks_about_remote {
+            let (inside, height) = self.remote_question(theme, window, cx);
+            self.fit(height, window);
+            return bubble.child(self.around(theme, inside, height));
+        }
         // Between a file going away and the window closing, there's nothing to say.
         let Some(file) = self.file.and_then(|id| files.transfer(id)).cloned() else {
             return bubble;
@@ -319,16 +435,17 @@ impl Render for Bubble {
             says.detail(&file, &files.phone_name())
         };
 
-        // The window is as tall as what's in it. It keeps its top, so it stays under the icon.
         let lines = match says {
-            Says::Failed => lines(&detail, window),
+            Says::Failed => lines(
+                &detail,
+                12.,
+                WIDTH - 2. - PADDING * 2. - BESIDE - BETWEEN - CROSS,
+                window,
+            ),
             _ => 1,
         };
-        let height = TAIL.1 + says.height(lines);
-        if height != self.height {
-            self.height = height;
-            window.resize(size(px(WIDTH), px(height)));
-        }
+        let height = says.height(lines);
+        self.fit(height, window);
 
         let progress = (says == Says::Arriving).then(|| file.progress());
         let detail = match says {
@@ -336,35 +453,12 @@ impl Render for Bubble {
             _ => div().truncate().child(detail),
         };
         let row = file_row(theme, &file, detail, progress).gap(px(BETWEEN));
-        // The line around it keeps it apart from a white window behind it.
-        let card = div()
-            .h(px(says.height(lines)))
-            .p(px(PADDING))
-            .rounded(px(ROUND))
-            .border_1()
-            .border_color(theme.line)
-            .bg(theme.pane);
+        let card = div();
         let card = match says {
             Says::Asking => {
-                // The answers belong to this one file, so the keyboard doesn't stay at "Take it"
-                // when the next one is asked about.
-                let id = |answer: &str| SharedString::from(format!("{answer} {}", file.id));
-                card.child(row).child(
-                    div()
-                        .mt(px(12.))
-                        .flex()
-                        .gap(px(8.))
-                        .child(
-                            wide(button(theme, "No thanks"))
-                                .id(id("no"))
-                                .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
-                        )
-                        .child(
-                            wide(primary_button(theme, "Take it"))
-                                .id(id("yes"))
-                                .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
-                        ),
-                )
+                let to = Question::File(file.id);
+                card.child(row)
+                    .child(Self::answers(theme, to, "Take it", cx))
             }
             Says::Arriving => {
                 let id = file.id;
@@ -393,21 +487,7 @@ impl Render for Bubble {
             ),
         };
 
-        bubble
-            .relative()
-            .pt(px(TAIL.1))
-            .child(card)
-            // After the card and a little into it, so the card's line doesn't cut it off.
-            .child(
-                svg()
-                    .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 8"><path d="M0 8L7.2 1.1Q9-.6 10.8 1.1L18 8Z"/></svg>"#)
-                    .absolute()
-                    .top(px(1.5))
-                    .left(px(self.tail - TAIL.0 / 2.))
-                    .w(px(TAIL.0))
-                    .h(px(TAIL.1))
-                    .text_color(theme.pane),
-            )
+        bubble.child(self.around(theme, card, height))
     }
 }
 
@@ -416,10 +496,13 @@ impl Render for Bubble {
 /// of its own around it, so the system's is turned off.
 #[cfg(target_os = "macos")]
 fn plain_window() {
-    super::with_native_window(WIDTH, |window| {
-        // SAFETY: `setHasShadow:` takes yes or no.
-        let _: () = unsafe { objc2::msg_send![window, setHasShadow: false] };
-    });
+    super::with_native_windows(
+        |window| super::is_wide(window, WIDTH),
+        |window| {
+            // SAFETY: `setHasShadow:` takes yes or no.
+            let _: () = unsafe { objc2::msg_send![window, setHasShadow: false] };
+        },
+    );
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -437,14 +520,13 @@ fn under(icon: f32, screen: f32) -> (f32, f32) {
     (left, (icon - left).clamp(reach, WIDTH - reach))
 }
 
-/// How many lines it takes to say this beside the cross.
-fn lines(text: &str, window: &Window) -> usize {
-    let width = WIDTH - 2. - PADDING * 2. - BESIDE - BETWEEN - CROSS;
+/// How many lines this takes in so much room.
+fn lines(text: &str, size: f32, width: f32, window: &Window) -> usize {
     let run = window.text_style().to_run(text.len());
     let text = SharedString::from(text.to_string());
     let shaped = window
         .text_system()
-        .shape_text(text, px(12.), &[run], Some(px(width)), None);
+        .shape_text(text, px(size), &[run], Some(px(width)), None);
     let lines = shaped.map(|lines| {
         let wrapped = lines.iter().map(|line| line.wrap_boundaries().len() + 1);
         wrapped.sum()

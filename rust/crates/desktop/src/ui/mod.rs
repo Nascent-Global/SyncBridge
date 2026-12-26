@@ -22,4 +22,4 @@ pub use keyboard::{NextControl, PreviousControl, follow_tab, follow_window, set_
 pub use motion::{Glide, Motion, Spring, between, during, follow_reduce_motion};
 pub use progress_line::progress_line;
 pub use qr::Qr;
-pub use switch::{switch, switch_in};
+pub use switch::{switch, switch_in, switch_out_of_reach};

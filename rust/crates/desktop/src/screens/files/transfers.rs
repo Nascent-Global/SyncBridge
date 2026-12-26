@@ -41,6 +41,7 @@ impl FilesScreen {
         }
         // Nobody is left to answer, or to be asked.
         self.give_up(&why_unfinished(why, &self.phone_name()));
+        self.no_link_for_remote(cx);
         if tells_the_phone(why)
             && let Some(link) = self.link.take()
         {
@@ -53,7 +54,11 @@ impl FilesScreen {
         if self.phone.is_some() && self.takes_without_asking {
             self.take_without_asking(false, cx);
         }
+        if self.phone.is_some() && self.lets_phone_control() {
+            self.let_phone_control(false, cx);
+        }
         self.phone = phone;
+        self.watch_permission(cx);
         self.start_link(cx);
         #[cfg(debug_assertions)]
         self.set_pretend(cx);
@@ -123,6 +128,7 @@ impl FilesScreen {
     /// Lets go of the old link, and starts a new one if there's a phone.
     pub(super) fn start_link(&mut self, cx: &mut Context<Self>) {
         self.give_up("The connection was started again");
+        self.no_link_for_remote(cx);
         if let Some(old) = self.link.take() {
             // The new one waits until this one has let go of the port.
             drop_later(old, cx);
@@ -138,6 +144,7 @@ impl FilesScreen {
                 Ok(link) => {
                     self.link = Some(link);
                     self.links += 1;
+                    self.tell_link_about_remote();
                 }
                 Err(error) => {
                     let name = self.phone_name();
@@ -232,6 +239,7 @@ impl FilesScreen {
             cx.notify();
         }
         self.presence_changes(cx, Presence::check);
+        self.look_at_question();
         let is_moving = self.sending.is_some() || !self.arriving.is_empty();
         let is_expected = self
             .expected
@@ -279,7 +287,7 @@ impl FilesScreen {
                     None,
                 );
                 if self.takes_without_asking {
-                    self.answer(true, cx);
+                    self.settle(true, cx);
                 }
                 cx.emit(FileOffered);
             }
@@ -294,7 +302,13 @@ impl FilesScreen {
                     self.set_status(id, status);
                 }
             }
-            LinkEvent::Clip { text } => cx.emit(ClipArrived(text)),
+            LinkEvent::Clip { text } => {
+                let is_controlled = self.is_controlled();
+                cx.emit(ClipArrived {
+                    text,
+                    is_controlled,
+                });
+            }
             LinkEvent::ClipSent { id } => cx.emit(ClipReached(id)),
             // Nobody hears that it's there, so it goes again when the phone is back. The reason is
             // for whoever sent it by hand.
@@ -305,6 +319,7 @@ impl FilesScreen {
             LinkEvent::Details { details } => cx.emit(PhoneDetails(details)),
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
             LinkEvent::AlertGone { key } => cx.emit(AlertGone(key)),
+            LinkEvent::Remote(event) => self.remote_event(event, cx),
             // The app forgets the phone, and comes back here with `set_phone`.
             LinkEvent::Forgotten => cx.emit(PhoneForgot(self.links)),
             LinkEvent::Saved { id, path } => {
@@ -340,6 +355,7 @@ impl FilesScreen {
             LinkEvent::Stopped(error) => {
                 let reason = problem::words(error, During::Listening, &self.phone_name());
                 self.link = None;
+                self.no_link_for_remote(cx);
                 self.presence_changes(cx, Presence::left);
                 let unfinished = self.sending.take().into_iter();
                 for moving in unfinished.chain(std::mem::take(&mut self.arriving)) {
@@ -366,8 +382,8 @@ impl FilesScreen {
         Some(id)
     }
 
-    /// Accepts or declines the file that the phone offers.
-    pub fn answer(&mut self, accept: bool, cx: &mut Context<Self>) {
+    /// Accepts or declines the oldest file that the phone offers.
+    pub(super) fn settle(&mut self, accept: bool, cx: &mut Context<Self>) {
         let Some(id) = self.offer().map(|offer| offer.id) else {
             return;
         };

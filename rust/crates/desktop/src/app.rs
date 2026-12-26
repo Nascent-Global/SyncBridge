@@ -8,10 +8,11 @@ use gpui::{
 use syncbridge_core::{Phone, user};
 
 use crate::about;
+use crate::alerts;
 use crate::screens::{
     AlertArrived, AlertGone, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
     ClipNotSent, ClipReached, ClipboardScreen, ConnectScreen, FilesScreen, NotSaved,
-    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneForgot, PhoneSeen, Screen,
+    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneForgot, PhoneSeen, RemoteChanged, Screen,
     SettingsScreen, Stage, Whereabouts, WhereaboutsChanged,
 };
 use crate::sidebar::{Highlight, row_top};
@@ -27,6 +28,10 @@ pub const PRESS_AGAIN: &str = if cfg!(target_os = "macos") {
 } else {
     "Press Ctrl+Q again to quit"
 };
+/// How to end the remote, which works in any app.
+const STOP_IT: &str = "Press Esc twice to stop";
+/// How long there is to read that the phone took over.
+const REMOTE_STAYS: Duration = Duration::from_secs(6);
 /// How long there is to read what went wrong.
 const PROBLEM_STAYS: Duration = Duration::from_secs(10);
 
@@ -68,10 +73,13 @@ pub struct SyncBridge {
     /// The question before disconnecting.
     question: Motion,
     quit_hint: Motion,
-    /// What went wrong with remembering the phone, for a moment.
-    problem: String,
-    problem_shown: Motion,
-    problem_fades: Option<Task<()>>,
+    /// A few words over the bottom of the window, for a moment: what went wrong with remembering
+    /// the phone, or that it controls this computer.
+    said: String,
+    said_shown: Motion,
+    said_fades: Option<Task<()>>,
+    /// Those words are about the remote, so they go when it's over.
+    is_saying_who_controls: bool,
     /// The window's own. It has the focus while no control has it.
     focus: FocusHandle,
     /// The two answers to the question before disconnecting.
@@ -97,7 +105,8 @@ impl SyncBridge {
         })
         .detach();
         cx.subscribe(&connect, |this, _, problem: &NotSaved, cx| {
-            this.show_problem(problem.0.clone(), cx)
+            this.is_saying_who_controls = false;
+            this.say(problem.0.clone(), PROBLEM_STAYS, cx)
         })
         .detach();
         let files = cx.new(|_| FilesScreen::new());
@@ -109,15 +118,21 @@ impl SyncBridge {
             this.phone_forgot(forgot, cx)
         })
         .detach();
+        cx.subscribe(&files, |this, _, _: &RemoteChanged, cx| {
+            this.remote_changed(cx)
+        })
+        .detach();
         cx.subscribe(&files, |this, _, _: &WhereaboutsChanged, cx| {
             this.whereabouts_changed(cx)
         })
         .detach();
         let clipboard = cx.new(|cx| ClipboardScreen::new(first_name, cx));
         cx.subscribe(&files, |this, _, arrived: &ClipArrived, cx| {
-            let text = arrived.0.clone();
+            let text = arrived.text.clone();
+            // Or by now: the phone may have taken over right after sending it.
+            let is_controlled = arrived.is_controlled || this.files.read(cx).is_controlled();
             this.clipboard
-                .update(cx, |clips, cx| clips.arrived(text, cx));
+                .update(cx, |clips, cx| clips.arrived(text, is_controlled, cx));
         })
         .detach();
         cx.subscribe(&files, |this, _, reached: &ClipReached, cx| {
@@ -186,9 +201,10 @@ impl SyncBridge {
             away: Motion::new(false, FADE),
             question: Motion::new(false, FADE),
             quit_hint: Motion::new(false, FADE),
-            problem: String::new(),
-            problem_shown: Motion::new(false, FADE),
-            problem_fades: None,
+            said: String::new(),
+            said_shown: Motion::new(false, FADE),
+            said_fades: None,
+            is_saying_who_controls: false,
             focus: cx.focus_handle(),
             disconnects: cx.focus_handle(),
             stays: cx.focus_handle(),
@@ -249,17 +265,45 @@ impl SyncBridge {
         cx.notify();
     }
 
-    fn show_problem(&mut self, problem: String, cx: &mut Context<Self>) {
-        self.problem = problem;
-        self.problem_shown.set(true);
-        self.problem_fades = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PROBLEM_STAYS).await;
+    fn say(&mut self, words: String, stays: Duration, cx: &mut Context<Self>) {
+        self.said = words;
+        self.said_shown.set(true);
+        self.said_fades = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(stays).await;
             let _ = this.update(cx, |this, cx| {
-                this.problem_shown.set(false);
+                this.said_shown.set(false);
                 cx.notify();
             });
         }));
         cx.notify();
+    }
+
+    /// The phone took control of this computer, or let go. That has to be plain, whatever someone
+    /// is doing: over the window if it's in front, and otherwise as one of the system's own
+    /// notifications. The tray says so all the time.
+    fn remote_changed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(PhoneStatus);
+        let phone = self.phone.as_ref();
+        let Some(phone) = phone.filter(|_| self.files.read(cx).is_controlled()) else {
+            alerts::remote_is_over(cx);
+            if self.is_saying_who_controls {
+                self.is_saying_who_controls = false;
+                self.said_shown.set(false);
+                cx.notify();
+            }
+            return;
+        };
+        let who = controls(&phone.name);
+        let is_in_front = self.window.is_some_and(|window| {
+            let is_active = window.update(cx, |_, window, _| window.is_window_active());
+            is_active.unwrap_or(false)
+        });
+        if is_in_front {
+            self.is_saying_who_controls = true;
+            self.say(format!("{who}. {STOP_IT}"), REMOTE_STAYS, cx);
+        } else {
+            alerts::remote_started(who, STOP_IT, cx);
+        }
     }
 
     pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
@@ -452,7 +496,7 @@ impl Render for SyncBridge {
         let away = self.away.follow(window, cx);
         let question = self.question.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
-        let problem = self.problem_shown.follow(window, cx);
+        let said = self.said_shown.follow(window, cx);
         let row = row_top(self.screen, window.viewport_size().height / px(1.));
         let highlight = Highlight {
             top: self.highlight.pull(row, window, cx),
@@ -491,8 +535,8 @@ impl Render for SyncBridge {
                 window.child(self.disconnect_question(theme, question, cx))
             })
             // One at a time, because they'd be in the same place.
-            .when(problem > 0. && quit_hint == 0., |window| {
-                window.child(draw_hint(theme, self.problem.clone(), problem))
+            .when(said > 0. && quit_hint == 0., |window| {
+                window.child(draw_hint(theme, self.said.clone(), said))
             })
             .when(quit_hint > 0., |window| {
                 window.child(draw_hint(theme, PRESS_AGAIN.into(), quit_hint))
@@ -651,6 +695,11 @@ impl SyncBridge {
                     ),
             )
     }
+}
+
+/// What everyone is told while the phone controls this computer.
+pub fn controls(phone: &str) -> String {
+    format!("{phone} is controlling this computer")
 }
 
 /// A few words that float over the bottom of the window for a moment.

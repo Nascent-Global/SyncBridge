@@ -476,10 +476,7 @@ fn bring_in_front(window: AnyWindowHandle, cx: &mut Context<Sending>) {
 /// in front.
 #[cfg(target_os = "macos")]
 fn raise() {
-    super::with_native_window(WIDTH, |window| {
-        // SAFETY: `orderFrontRegardless` takes nothing and returns nothing.
-        let _: () = unsafe { objc2::msg_send![window, orderFrontRegardless] };
-    });
+    super::with_native_windows(|window| super::is_wide(window, WIDTH), super::put_in_front);
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -31,6 +31,9 @@ pub struct IconPlace {
 pub enum Choice {
     Open,
     Quit,
+    /// The phone controls this computer, and shouldn't any more. Only a Mac can be controlled.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
+    StopRemote,
     /// Linux panels can stop and start again, or start after SyncBridge.
     #[cfg_attr(target_os = "macos", expect(dead_code))]
     IconIsGone,

@@ -1,36 +1,35 @@
 //! The phone as this computer's trackpad and slide clicker: moving the pointer, its two buttons,
 //! scrolling, and the two keys that turn slides.
 //!
-//! What to do is decided here, and `mac.rs` tells macOS. That happens on a thread of its own, so
-//! nobody waits for it. What the phone says is checked here too: a number can be anything.
+//! What to do is decided here, and `mac.rs` tells macOS. That happens on a thread of its own
+//! (`control.rs`), so nobody waits for it. What the phone says is checked here too: a number can be
+//! anything.
 //!
 //! macOS only lets SyncBridge do this with the Accessibility permission (`permissions/`). Without
 //! it nothing happens, and what's held is still let go. Linux can't do it yet.
 
-// The engine's part and the screens come next, and they use all of this.
-#![allow(dead_code)]
+// What decides is the same everywhere, but only a Mac has anything to tell.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+mod control;
 #[cfg(target_os = "macos")]
 mod mac;
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use syncbridge_core::net::{RemoteButton as Button, RemoteInput, RemoteKey as Key};
+
+pub use control::{Control, is_locked};
 
 /// What to say where there's no remote. It's not shown as something that does nothing.
 pub const NOT_HERE: &str = "The remote doesn’t work on Linux yet";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Left,
-    Right,
-}
-
-/// The right and the left arrow key, which turn slides everywhere.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    Next,
-    Back,
-}
+/// How far the pointer goes for each point that the finger does. A finger has about 250 points of a
+/// phone's glass to move on comfortably, and a laptop's screen is about 1,500 wide: like this, three
+/// swipes cross it, and a click on something small is still easy. Everyone gets the same for now.
+const SPEED: f32 = 2.;
 
 /// A place, or a way to go, in points. Down is more.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -55,66 +54,86 @@ enum Act {
     LetGo,
 }
 
-/// Does what it's told on a thread of its own. None of its calls waits, and none of them can fail:
-/// what's impossible right now doesn't happen. Dropping it lets go of everything.
-pub struct Remote {
-    acts: Sender<Act>,
-}
-
-impl Remote {
-    /// `None` where this can't be done: on Linux, and if there's no room for a thread.
-    pub fn start() -> Option<Self> {
-        #[cfg(target_os = "macos")]
-        {
-            // The system is asked here, because AppKit wants to be asked on the main thread.
-            let again = mac::double_click_time();
-            let (acts, told) = std::sync::mpsc::channel();
-            std::thread::Builder::new()
-                .name("remote".into())
-                .spawn(move || run(&told, Hand::new(again), &mut mac::Mac::new()))
-                .ok()?;
-            Some(Self { acts })
+impl From<RemoteInput> for Act {
+    fn from(input: RemoteInput) -> Self {
+        match input {
+            RemoteInput::Move { dx, dy } => Act::Move(sane(dx * SPEED, dy * SPEED)),
+            // As if what's on the screen were a paper under the fingers: it goes the way they go.
+            RemoteInput::Scroll { dx, dy } => Act::Scroll(sane(dx, dy)),
+            RemoteInput::Button { button, is_down } => Act::Button(button, is_down),
+            RemoteInput::Key { key, is_down } => Act::Key(key, is_down),
         }
-        #[cfg(not(target_os = "macos"))]
-        None
-    }
-
-    /// Moves the pointer this many points. With a button held, that drags.
-    pub fn move_by(&self, dx: f32, dy: f32) {
-        self.tell(Act::Move(sane(dx, dy)));
-    }
-
-    pub fn button(&self, button: Button, is_down: bool) {
-        self.tell(Act::Button(button, is_down));
-    }
-
-    /// Scrolls as if what's on the screen were a paper under the fingers: it goes the way they go.
-    pub fn scroll_by(&self, dx: f32, dy: f32) {
-        self.tell(Act::Scroll(sane(dx, dy)));
-    }
-
-    pub fn key(&self, key: Key, is_down: bool) {
-        self.tell(Act::Key(key, is_down));
-    }
-
-    /// Lets go of every button and key. For when the phone leaves, the remote is closed, or the
-    /// permission is gone. It does no harm at any time, also twice.
-    pub fn let_go(&self) {
-        self.tell(Act::LetGo);
-    }
-
-    fn tell(&self, act: Act) {
-        // The thread only ends after this is dropped.
-        let _ = self.acts.send(act);
     }
 }
 
-/// Goes on until the `Remote` is dropped.
-fn run(told: &Receiver<Act>, mut hand: Hand, system: &mut impl System) {
-    while let Ok(act) = told.recv() {
-        hand.act(act, Instant::now(), system);
+/// Does what the phone says, until it's stopped. Several threads have it: what's said is done by the
+/// one that hears it, and any of them can stop it. There's no queue in here: what waits, waits in
+/// the engine, which adds up movements and never keeps many.
+struct Remote<S> {
+    hand: Mutex<(Hand, S)>,
+    is_stopped: AtomicBool,
+    /// Someone at this computer said stop.
+    is_refused: AtomicBool,
+    has_let_go: AtomicBool,
+}
+
+impl<S: System> Remote<S> {
+    fn new(hand: Hand, system: S) -> Self {
+        Self {
+            hand: Mutex::new((hand, system)),
+            is_stopped: AtomicBool::new(false),
+            is_refused: AtomicBool::new(false),
+            has_let_go: AtomicBool::new(false),
+        }
     }
-    hand.act(Act::LetGo, Instant::now(), system);
+
+    /// False once it's stopped, and then nothing happens.
+    fn act(&self, act: Act) -> bool {
+        // After a panic, what's held is still known.
+        let mut locked = self.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        // Only now: it may have been stopped while this waited for the lock.
+        if self.is_stopped() {
+            return false;
+        }
+        let (hand, system) = &mut *locked;
+        hand.act(act, Instant::now(), system);
+        true
+    }
+
+    /// From now on nothing is done any more. It never waits. Letting go of what's held follows in
+    /// a moment, on another thread: see `Ending`.
+    fn stop(&self) {
+        self.is_stopped.store(true, Ordering::SeqCst);
+    }
+
+    /// The same, because someone at this computer wants it to stay that way.
+    fn refuse(&self) {
+        self.is_refused.store(true, Ordering::SeqCst);
+        self.stop();
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.is_stopped.load(Ordering::SeqCst)
+    }
+
+    /// Stops it and lets go of every button and key. It does no harm at any time, also twice.
+    fn let_go(&self) {
+        self.stop();
+        let mut locked = self.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        let (hand, system) = &mut *locked;
+        hand.act(Act::LetGo, Instant::now(), system);
+        self.has_let_go.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Each thread that has to do with a remote has one of these. Whichever way the thread ends, also
+/// with a panic, everything is let go of, and the others stop too.
+struct Ending<'a, S: System>(&'a Remote<S>);
+
+impl<S: System> Drop for Ending<'_, S> {
+    fn drop(&mut self) {
+        self.0.let_go();
+    }
 }
 
 /// The phone can say anything. Nobody moves further than this at once, on any screen.
@@ -358,8 +377,6 @@ fn onto_screen(wanted: Point, screens: &[Screen]) -> Option<Point> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::channel;
-
     use super::*;
 
     const AGAIN: Duration = Duration::from_millis(500);
@@ -577,14 +594,83 @@ mod tests {
         assert_eq!(sane(1.5, -2.), at(1.5, -2.));
     }
 
+    fn told(remote: &Remote<Pretend>) -> Vec<Event> {
+        let locked = remote.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        locked.1.told.clone()
+    }
+
+    const PRESS: Act = Act::Button(Button::Left, true);
+
+    fn pressed_and_released() -> [Event; 2] {
+        [true, false].map(|is_down| button(Button::Left, is_down, at(100., 100.), 1))
+    }
+
     #[test]
-    fn everything_is_let_go_when_the_remote_ends() {
-        let (acts, told) = channel();
-        acts.send(Act::Button(Button::Left, true)).unwrap();
-        drop(acts);
-        let (hand, mut system, _) = start();
-        run(&told, hand, &mut system);
-        let last = button(Button::Left, false, at(100., 100.), 1);
-        assert_eq!(system.told.last(), Some(&last));
+    fn nothing_can_be_pressed_after_stopping() {
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        assert!(remote.act(PRESS));
+        remote.stop();
+        // It's still held, and nothing new comes in the meantime.
+        assert!(!remote.act(Act::Button(Button::Right, true)));
+        assert!(!remote.act(Act::Move(at(5., 5.))));
+        remote.let_go();
+        remote.let_go();
+        assert!(!remote.act(Act::Key(Key::Next, true)));
+        assert_eq!(told(&remote), pressed_and_released());
+    }
+
+    #[test]
+    fn only_a_person_stops_it_for_good() {
+        let remote = || {
+            let (hand, system, _) = start();
+            Remote::new(hand, system)
+        };
+        let is_refused = |remote: &Remote<Pretend>| {
+            assert!(remote.is_stopped());
+            remote.is_refused.load(Ordering::SeqCst)
+        };
+        // The screen was locked, or the phone left.
+        let ended = remote();
+        ended.stop();
+        assert!(!is_refused(&ended));
+        // Esc twice.
+        let ended = remote();
+        ended.refuse();
+        ended.let_go();
+        assert!(is_refused(&ended));
+    }
+
+    #[test]
+    fn a_thread_that_panics_lets_go() {
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        let ended = std::thread::scope(|scope| {
+            let thread = scope.spawn(|| {
+                let _ending = Ending(&remote);
+                remote.act(PRESS);
+                // While nobody else can get at it, which is the worst moment.
+                let _locked = remote.hand.lock().unwrap();
+                panic!("on purpose, for a test");
+            });
+            thread.join()
+        });
+        assert!(ended.is_err());
+        assert!(remote.is_stopped() && remote.has_let_go.load(Ordering::SeqCst));
+        assert_eq!(told(&remote), pressed_and_released());
+    }
+
+    #[test]
+    fn the_pointer_goes_further_than_the_finger() {
+        let (dx, dy) = (10., -4.);
+        assert_eq!(
+            Act::from(RemoteInput::Move { dx, dy }),
+            Act::Move(at(20., -8.))
+        );
+        // A page stays under the fingers.
+        assert_eq!(
+            Act::from(RemoteInput::Scroll { dx, dy }),
+            Act::Scroll(at(10., -4.))
+        );
     }
 }

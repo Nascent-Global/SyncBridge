@@ -30,7 +30,7 @@ All paths are under `rust/crates/desktop/src/`.
 | `settings.rs` | The choices remembered between runs, in a small text file |
 | `startup.rs` | Opening SyncBridge when the computer starts |
 | `permissions/` | What macOS has to allow: whether it does, and the page of System Settings for each. See [Permissions](#permissions) |
-| `remote/` | Moving the pointer, clicking, scrolling and turning slides. `mac.rs` tells macOS. Nothing uses it yet. See [The remote](#the-remote) |
+| `remote/` | Moving the pointer, clicking, scrolling and turning slides. `mac.rs` tells macOS. See [The remote](#the-remote) |
 | `outside/` | Files handed in from outside the app. `mod.rs` turns every way in into paths on one channel. `service.rs` is the macOS Service |
 | `tray/` | The icon in the menu bar or system tray. `mac.rs` and `linux.rs` |
 | `small/` | The two small windows. `bubble.rs` hangs under the menu bar icon. `sending.rs` shows files handed in from outside |
@@ -144,6 +144,7 @@ Why something can't be sent at all stays for 6 seconds on the Send side, or unti
 | With the phone | "Sync the clipboard" | The Clipboard screen |
 | With the phone | "Show alerts on this computer" | The Alerts screen |
 | With the phone | "Take files without asking" | The Files screen |
+| With the phone | "Let this phone control it" | The Files screen, because it has the link |
 | Files | Where received files are saved, with a "Show" button | Fixed: `Downloads/SyncBridge` |
 | About | The version, the name this computer shows as, and "Disconnect" | Nothing to keep |
 
@@ -206,9 +207,46 @@ macOS remembers Accessibility for one exact build, because the app is signed wit
 
 ## The remote
 
-`Remote` in `remote/mod.rs` moves the pointer, presses its buttons, scrolls, and presses the arrow keys that turn slides, on a thread of its own. The pointer stays on the screens there are, and a second click soon after the first and in the same place is a double click. Nothing starts without the Accessibility permission. `let_go` releases whatever is held, and works at any time. The engine and the screens don't use it yet.
+The phone can be this Mac's trackpad and slide clicker, once "Let this phone control it" is on in Settings. That's off at first, and off again for another phone.
 
-On Linux `Remote::start` returns nothing. The screens have to say so (`NOT_HERE`) instead of showing something that does nothing.
+The link says yes to the phone only while the switch is on and macOS allows it (`screens/files/remote.rs`). When someone flips the switch and macOS hasn't allowed it, macOS asks at that moment, and a line under the switch has "Open settings". The line goes and comes by itself.
+
+While the phone is in control:
+
+| Where | What it says |
+|---|---|
+| The tray | "(name) is controlling this computer", and "Stop the remote" in its menu |
+| The big window, if it's in front | For 6 seconds: "(name) is controlling this computer. Press Esc twice to stop" |
+| Otherwise | The same as one of the system's notifications, until it's over |
+
+`Control` in `remote/control.rs` has two threads: one reads what the phone does and does it, and one watches for a reason to stop. There's no queue of its own. What waits, waits in `core`, which never keeps many.
+
+| It ends when | Afterwards |
+|---|---|
+| Someone presses Esc twice within a second, in any app | The switch is off, and the phone can't start again before someone here says yes |
+| Someone picks "Stop the remote", or flips the switch | The same |
+| The screen is locked or goes to sleep, or someone else logs in | The switch stays on |
+| macOS doesn't allow it any more, noticed within a second or two | The switch stays on, and the line under it is back |
+| The phone ends it, the link is lost, or the app quits | The switch stays on. Quitting waits for it, 200 milliseconds at most |
+
+For Esc it only looks whether that one key is down, 100 times a second, and never sees what anyone types. The app in front gets the Esc too.
+
+However it ends, also when one of the threads panics, every button and key that's held is let go of, and nothing the phone said is done after that. Without the permission, or on the lock screen, nothing new is posted. Letting go still is. If macOS takes the permission away while a button is held, it may ignore that too.
+
+Text that the phone copies while it's in control is only listed, as with syncing off. Otherwise it could put something on this computer's clipboard and paste it with a right click.
+
+### When the phone asks
+
+Someone can ask from the phone. Then this computer asks "Let (name) move the pointer and press keys here?", with "No thanks" and "Allow", in the bubble, or in the big window where there's no bubble. That window comes in front without taking the keyboard.
+
+- "Allow" flips the switch. If macOS allows it already, the phone hears yes at once. If not, macOS asks, the big window opens on Settings, and the phone hears yes the moment it's allowed. The phone waits 2 minutes.
+- There's one question at a time, about the remote or about a file. The one that came first stays until it's answered, so that nothing changes under a click (`question` in `screens/files/remote.rs`).
+- A yes counts only half a second after its question appeared, and only for the question the button was drawn for.
+- While the phone is in control nothing is asked, because its own pointer could say yes. A file that's offered then waits, and is asked about once the remote is over. "Take files without asking" still takes them.
+
+The pointer goes 2 points for each point of the finger (`SPEED`). It stays on the screens there are, and a second click soon after the first and in the same place is a double click.
+
+On Linux the line in Settings can't be switched on, and says that the remote doesn't work there yet.
 
 ## Running in the background
 
@@ -334,6 +372,7 @@ A text file named `settings` in the data folder, beside the identity. One choice
 | `sync-clipboard yes` or `no` | `yes` | Whether copied text goes both ways by itself |
 | `show-alerts yes` or `no` | `yes` | Whether the phone's notifications are shown and listed |
 | `take-without-asking yes` or `no` | `no` | Whether files from the phone are taken without a question. It is switched off again when the phone changes |
+| `let-phone-control yes` or `no` | `no` | Whether the phone may move the pointer, click, scroll and turn slides. It is switched off again when the phone changes |
 
 Lines the app does not know are skipped. That is also what happens to `show-in-dock`, from when the Dock was a switch. The file is written by making a new file and renaming it over the old one.
 

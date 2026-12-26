@@ -6,6 +6,10 @@ use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
 use std::time::{Duration, Instant};
 
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::AnyObject;
+use objc2_foundation::NSString;
+
 use super::{Button, Event, Key, Point, Screen, System};
 use crate::permissions::accessibility;
 
@@ -45,6 +49,10 @@ unsafe extern "C" {
     fn CGEventPost(tap: u32, event: Ref);
     fn CGGetActiveDisplayList(most: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(display: u32) -> CGRect;
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayIsAsleep(display: u32) -> u32;
+    fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+    fn CGSessionCopyCurrentDictionary() -> Ref;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -56,6 +64,10 @@ unsafe extern "C" {
 const LIKE_A_MOUSE: u32 = 0;
 /// `kCGEventSourceStatePrivate`: a key someone holds on the real keyboard doesn't mix with ours.
 const PRIVATE: i32 = -1;
+/// `kCGEventSourceStateHIDSystemState`: the real keyboards.
+const REAL_KEYS: i32 = 1;
+/// `kVK_Escape`.
+const ESCAPE: u16 = 0x35;
 /// `kCGScrollEventUnitPixel`.
 const PIXELS: u32 = 0;
 /// `kCGMouseEventClickState`, `kCGMouseEventDeltaX` and `kCGMouseEventDeltaY`.
@@ -64,6 +76,8 @@ const BY_X: u32 = 4;
 const BY_Y: u32 = 5;
 /// How long the answer about the permission is good for. Asking for every step would be a lot.
 const ASK_AGAIN: Duration = Duration::from_secs(1);
+/// The same about the lock. That's cheaper to ask, and matters more.
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
 /// Something CoreGraphics made and handed over. It gives it back.
 struct Owned(NonNull<c_void>);
@@ -87,10 +101,15 @@ impl Drop for Owned {
     }
 }
 
-/// Lives on the remote's own thread.
+// SAFETY: CoreGraphics' objects can be used on any thread, one at a time, and `Remote` has a lock
+// around the only one that's kept.
+unsafe impl Send for Owned {}
+
+/// One thread at a time has it.
 pub(super) struct Mac {
     source: Option<Owned>,
     allowed: Option<(bool, Instant)>,
+    locked: Option<(bool, Instant)>,
 }
 
 impl Mac {
@@ -99,6 +118,7 @@ impl Mac {
             // SAFETY: takes one of its own numbers. Without a source, events have none.
             source: Owned::new(unsafe { CGEventSourceCreate(PRIVATE) }),
             allowed: None,
+            locked: None,
         }
     }
 
@@ -151,15 +171,10 @@ impl Mac {
 }
 
 impl System for Mac {
+    /// Never on the lock or the login window, whatever the permission says.
     fn is_allowed(&mut self) -> bool {
-        match self.allowed {
-            Some((is_allowed, when)) if when.elapsed() < ASK_AGAIN => is_allowed,
-            _ => {
-                let is_allowed = accessibility::is_allowed();
-                self.allowed = Some((is_allowed, Instant::now()));
-                is_allowed
-            }
-        }
+        !remembered(&mut self.locked, LOOK_AGAIN, is_locked)
+            && remembered(&mut self.allowed, ASK_AGAIN, accessibility::is_allowed)
     }
 
     fn pointer(&mut self) -> Option<Point> {
@@ -205,6 +220,58 @@ impl System for Mac {
             unsafe { CGEventPost(LIKE_A_MOUSE, event.get()) }
         }
     }
+}
+
+/// The last answer if it's still good, and otherwise a new one.
+fn remembered(
+    last: &mut Option<(bool, Instant)>,
+    good_for: Duration,
+    ask: impl FnOnce() -> bool,
+) -> bool {
+    match *last {
+        Some((answer, when)) if when.elapsed() < good_for => answer,
+        _ => {
+            let answer = ask();
+            *last = Some((answer, Instant::now()));
+            answer
+        }
+    }
+}
+
+/// Only looks at this one key, and never sees what anyone types.
+pub(super) fn escape_is_down() -> bool {
+    // SAFETY: takes two numbers of its own.
+    unsafe { CGEventSourceKeyState(REAL_KEYS, ESCAPE) }
+}
+
+/// The screen goes to sleep shortly before the whole computer does.
+pub(super) fn is_asleep() -> bool {
+    // SAFETY: takes nothing, and then the number that came from it.
+    unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+}
+
+/// Whether the lock or the login window is in front, or someone else's session. If macOS doesn't
+/// say, it counts as locked.
+pub(super) fn is_locked() -> bool {
+    autoreleasepool(|_| {
+        // SAFETY: it's ours, and checked before it's asked.
+        let Some(session) = Owned::new(unsafe { CGSessionCopyCurrentDictionary() }) else {
+            return true;
+        };
+        let says = |name: &str| {
+            let name = NSString::from_str(name);
+            // SAFETY: a CFDictionary is an NSDictionary, and both of these are numbers or missing.
+            unsafe {
+                let session = &*session.get().cast::<AnyObject>();
+                let value: Option<Retained<AnyObject>> =
+                    objc2::msg_send![session, objectForKey: &*name];
+                value.is_some_and(|value| objc2::msg_send![&*value, boolValue])
+            }
+        };
+        // The first is `kCGSessionOnConsoleKey`. The second is in no header, but it's the only
+        // place where macOS says it, and it's missing while nothing is locked.
+        !says("kCGSSessionOnConsoleKey") || says("CGSSessionScreenIsLocked")
+    })
 }
 
 /// # Safety
@@ -314,6 +381,22 @@ mod tests {
             let press = made(Event::Key { key, is_down });
             assert_eq!((kind(&press), field(&press, KEY_CODE)), (expected, code));
         }
+    }
+
+    /// Only asks. The answers depend on what's going on while the tests run.
+    #[test]
+    fn macos_can_be_asked_about_the_screen_and_esc() {
+        let _ = (is_locked(), is_asleep());
+        assert!(!escape_is_down(), "nobody presses Esc during a test");
+    }
+
+    #[test]
+    fn an_answer_is_good_for_a_while() {
+        let mut last = None;
+        let hour = Duration::from_secs(3600);
+        assert!(remembered(&mut last, hour, || true));
+        assert!(remembered(&mut last, hour, || false));
+        assert!(!remembered(&mut last, Duration::ZERO, || false));
     }
 
     #[test]

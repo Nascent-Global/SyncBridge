@@ -50,6 +50,19 @@ pub fn switch_in(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+/// The same row with a switch that can't be flipped. The keyboard passes it by.
+pub fn switch_out_of_reach(theme: &Theme, row: Div, name: &'static str) -> Stateful<Div> {
+    row.id(name)
+        .role(Role::Switch)
+        .aria_label(name)
+        .aria_toggled(Toggled::False)
+        .child(
+            div()
+                .opacity(0.45)
+                .child(toggle(theme, false, "out of reach", false)),
+        )
+}
+
 /// Only the switch itself. It answers to the pointer anywhere on the row called `group`. Pressed,
 /// its knob gets a little wider.
 fn toggle(

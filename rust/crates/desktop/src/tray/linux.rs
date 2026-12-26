@@ -30,6 +30,9 @@ impl Tray {
         self.0.update(|item| item.status = status);
     }
 
+    /// A phone can't control a computer with Linux yet.
+    pub fn set_controlled(&self, _: bool) {}
+
     /// Panels don't say where they put the icon, so there's no bubble under it on Linux.
     pub fn icon_place(&self) -> Option<IconPlace> {
         None

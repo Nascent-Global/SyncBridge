@@ -6,7 +6,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::time::Duration;
 
 use gpui::{App, Task};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool};
 
 type Ref = *const c_void;
@@ -59,9 +59,12 @@ fn news(before: &mut Option<bool>, now: bool) -> bool {
 }
 
 fn is_trusted(asks: bool) -> bool {
-    let options = options(asks);
-    // SAFETY: a dictionary with the keys and values that the header names, or none.
-    unsafe { AXIsProcessTrustedWithOptions(Retained::as_ptr(&options).cast()) != 0 }
+    // It's also asked on threads that nobody else cleans up after.
+    autoreleasepool(|_| {
+        let options = options(asks);
+        // SAFETY: a dictionary with the keys and values that the header names.
+        unsafe { AXIsProcessTrustedWithOptions(Retained::as_ptr(&options).cast()) != 0 }
+    })
 }
 
 /// Since macOS 27.3 an app can be allowed to control only some others, and a plain question is

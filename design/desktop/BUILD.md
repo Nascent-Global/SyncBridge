@@ -90,10 +90,17 @@ The pictures are `round11.html`, made by `round11.py`. Built from them, with the
 - Files slide in when they're added, and not again each time the screen is opened.
 - "Ring my phone" isn't built. It's not decided.
 
-### The remote and the permissions (built, not used by a screen yet)
+### The remote and the permissions (works without a screen of its own)
 
 - `remote/` declares CoreGraphics' functions by hand, as they are in C, so no library is added. What to do is decided in `remote/mod.rs` and tested with a pretend computer. `remote/mac.rs` only passes it on, and its tests make events without posting them.
 - **After moving the pointer, its own place counts for a tenth of a second.** The system can still name the place before, and quick small steps would be lost.
+- The switch is in Settings, and `screens/files/remote.rs` is where the link, the switch and the permission come together. The proper Remote screen waits for its picture.
+- **Esc is looked at, not listened to.** An event tap would see every key that's typed. `CGEventSourceKeyState` only says whether this one key is down. A hot key would take Esc away from every other app.
+- **A stop by a person switches it off.** Otherwise the phone was back in control 8 milliseconds after Esc. A locked screen isn't a no, so it leaves the switch alone.
+- **When the phone ended it, the link isn't told to end anything:** the phone may have started again by now.
+- **The lock on the hand is the only gate.** Whether it's stopped is looked at behind it, so nothing can slip in after letting go.
+- **The first question stays, and a yes needs half a second.** A question that takes another one's place, or shows up under a double click, would get an answer that was meant for something else.
+- `CGSSessionScreenIsLocked` is in no header of Apple's, but there's no other way to know. If macOS stops saying it, the login window still counts.
 - `permissions/` has every address of System Settings in one place. macOS changes them, so look them up again with a new macOS.
 - The answer about notifications comes through a C block, written out by hand in `permissions/mac.rs` for the same reason.
 

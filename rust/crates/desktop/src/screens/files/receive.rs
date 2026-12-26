@@ -5,7 +5,7 @@ use syncbridge_core::{Direction, Transfer};
 
 use super::item::{file_art, how_much};
 use super::send::{side_title, trail};
-use super::{FilesScreen, Whereabouts};
+use super::{FilesScreen, Question, Whereabouts, may_it_control};
 use crate::theme::Theme;
 use crate::ui::{artwork, between, button, link, primary_button};
 
@@ -46,6 +46,7 @@ impl FilesScreen {
         let can_clear = self
             .all(Direction::FromPhone)
             .any(|transfer| transfer.is_over());
+        self.look_at_question();
         let below = self.below_slot(theme, offer.as_ref(), cx);
         let asked = offer.as_ref().map(|offer| offer.id);
         let (items, focused) = self.items(theme, Direction::FromPhone, asked, window, cx);
@@ -125,27 +126,29 @@ impl FilesScreen {
         let hint = |hint: String| div().max_w_full().text_color(theme.muted).child(hint);
         let words = |title: String, detail: String| headline(title).child(hint(detail).truncate());
 
+        let question = self.question();
+        if question == Some(Question::Remote) {
+            let asks = may_it_control(&self.phone_name());
+            return div()
+                .w_full()
+                .px(px(18.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(div().text_size(px(17.)).text_center().child(asks))
+                .child(self.answers(theme, Question::Remote, "Allow", cx));
+        }
         if let Some(offer) = offer {
-            let hint = format!("{} from {}", how_much(offer), self.phone_name());
-            // The answers belong to this one file. When another one is offered right after it, the
-            // keyboard isn't at its answers, so pressing Enter twice doesn't take both.
-            let id = |answer: &str| SharedString::from(format!("{answer} {}", offer.id));
-            return words(offer.name.clone(), hint).child(
-                div()
-                    .mt(px(14.))
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        button(theme, "No thanks")
-                            .id(id("no"))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
-                    )
-                    .child(
-                        primary_button(theme, "Take it")
-                            .id(id("yes"))
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
-                    ),
-            );
+            let is_asked = question == Some(Question::File(offer.id));
+            let hint = if is_asked {
+                format!("{} from {}", how_much(offer), self.phone_name())
+            } else {
+                // The phone's own pointer could take it.
+                "You can take it once the remote is off".into()
+            };
+            return words(offer.name.clone(), hint).when(is_asked, |asks| {
+                asks.child(self.answers(theme, Question::File(offer.id), "Take it", cx))
+            });
         }
         if let Some(problem) = &self.receive_problem {
             // All of it can be read, because it says what to do.
@@ -184,6 +187,32 @@ impl FilesScreen {
                     }
                 })),
         )
+    }
+
+    /// The two answers to a question. They belong to this one. When another one follows right after
+    /// it, the keyboard isn't at its answers, so pressing Enter twice doesn't say yes to both.
+    fn answers(
+        &self,
+        theme: &Theme,
+        to: Question,
+        yes: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = |answer: &str| SharedString::from(format!("{answer} {to:?}"));
+        div()
+            .mt(px(14.))
+            .flex()
+            .gap(px(8.))
+            .child(
+                button(theme, "No thanks")
+                    .id(id("no"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(to, false, cx))),
+            )
+            .child(
+                primary_button(theme, yes)
+                    .id(id("yes"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(to, true, cx))),
+            )
     }
 
     #[cfg(not(debug_assertions))]

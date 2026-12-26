@@ -78,15 +78,16 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     });
 }
 
-/// Does something with the system's own window for a small one, which is this wide. No other window
-/// of the app is.
+/// Does something with the system's own window for each window of the app that `is_it` picks.
 #[cfg(target_os = "macos")]
-fn with_native_window(width: f32, act: impl Fn(&objc2::runtime::AnyObject)) {
+fn with_native_windows(
+    is_it: impl Fn(&objc2::runtime::AnyObject) -> bool,
+    act: impl Fn(&objc2::runtime::AnyObject),
+) {
     use objc2::runtime::AnyObject;
-    use objc2_foundation::NSRect;
 
     // SAFETY: `sharedApplication`, `windows` and `count` take nothing. `objectAtIndex:` gets an
-    // index below `count`. `frame` returns a rectangle. What isn't there is skipped.
+    // index below `count`. What isn't there is skipped.
     unsafe {
         let app: *mut AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
         let windows: *mut AnyObject = objc2::msg_send![app, windows];
@@ -96,13 +97,42 @@ fn with_native_window(width: f32, act: impl Fn(&objc2::runtime::AnyObject)) {
         let count: usize = objc2::msg_send![windows, count];
         for index in 0..count {
             let window: *mut AnyObject = objc2::msg_send![windows, objectAtIndex: index];
-            let Some(window) = window.as_ref() else {
-                continue;
-            };
-            let frame: NSRect = objc2::msg_send![window, frame];
-            if (frame.size.width - f64::from(width)).abs() < 0.5 {
+            if let Some(window) = window.as_ref().filter(|window| is_it(window)) {
                 act(window);
             }
         }
     }
+}
+
+/// The one that's this wide. Only the small windows can be told apart like that.
+#[cfg(target_os = "macos")]
+fn is_wide(window: &objc2::runtime::AnyObject, width: f32) -> bool {
+    // SAFETY: a window's `frame` takes nothing and returns a rectangle.
+    let frame: objc2_foundation::NSRect = unsafe { objc2::msg_send![window, frame] };
+    (frame.size.width - f64::from(width)).abs() < 0.5
+}
+
+/// Puts a window in front of those of other apps without giving it the keyboard.
+#[cfg(target_os = "macos")]
+fn put_in_front(window: &objc2::runtime::AnyObject) {
+    // SAFETY: `orderFrontRegardless` takes nothing and returns nothing.
+    let _: () = unsafe { objc2::msg_send![window, orderFrontRegardless] };
+}
+
+/// The same for the big window, by its title. Not while the app is busy, because the system may
+/// answer right away.
+pub fn raise_window_called(title: &str) {
+    #[cfg(target_os = "macos")]
+    with_native_windows(
+        |window| {
+            use objc2::rc::Retained;
+            use objc2_foundation::NSString;
+            // SAFETY: a window's `title` takes nothing and returns a string.
+            let name: Retained<NSString> = unsafe { objc2::msg_send![window, title] };
+            name.to_string() == title
+        },
+        put_in_front,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
 }

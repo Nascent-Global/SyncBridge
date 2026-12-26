@@ -229,8 +229,12 @@ impl ClipboardScreen {
 
     /// The phone copied this. It's listed, and while syncing is on it also goes straight onto this
     /// computer's clipboard, ready to paste, as the phone does with what's copied here.
-    pub fn arrived(&mut self, text: String, cx: &mut Context<Self>) {
-        if let Some(watch) = &mut self.watch {
+    /// Not while the phone controls this computer: then it could put anything there and paste it
+    /// with a right click, which is as good as typing.
+    pub fn arrived(&mut self, text: String, is_controlled: bool, cx: &mut Context<Self>) {
+        if let Some(watch) = &mut self.watch
+            && lands_by_itself(self.syncs, is_controlled)
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             // Or it would go straight back to the phone.
             watch.wrote(&text);
@@ -409,6 +413,11 @@ impl ClipboardScreen {
     }
 }
 
+/// Whether text from the phone goes onto this computer's clipboard without anyone asking for it.
+fn lands_by_itself(syncs: bool, is_controlled: bool) -> bool {
+    syncs && !is_controlled
+}
+
 /// Why something can't be sent at this moment, after someone tried.
 fn not_here(phone: &str, whereabouts: Whereabouts) -> String {
     match whereabouts {
@@ -546,6 +555,13 @@ mod tests {
             not_here("Zoë’s phone", Looking),
             "Looking for Zoë’s phone. Try again in a moment"
         );
+    }
+
+    #[test]
+    fn a_phone_in_control_cannot_fill_the_clipboard() {
+        assert!(lands_by_itself(true, false));
+        assert!(!lands_by_itself(true, true));
+        assert!(!lands_by_itself(false, false) && !lands_by_itself(false, true));
     }
 
     #[test]

@@ -19,6 +19,25 @@ pub fn show(alert: &Alert, cx: &App) {
     });
 }
 
+/// What the system calls the notification about the remote. The phone's own all start with
+/// "phone".
+const REMOTE: &str = "remote";
+
+/// Says that the phone controls this computer, and how to stop it, for someone who has another app
+/// in front.
+pub fn remote_started(who: String, how_to_stop: &'static str, cx: &App) {
+    cx.show_system_notification(SystemNotification {
+        tag: REMOTE.into(),
+        title: who.into(),
+        body: how_to_stop.into(),
+        actions: Vec::new(),
+    });
+}
+
+pub fn remote_is_over(cx: &App) {
+    cx.dismiss_system_notification(REMOTE).detach();
+}
+
 /// Takes it away again, because it's gone from the phone. One that was never shown does nothing.
 pub fn dismiss(key: &str, cx: &App) {
     cx.dismiss_system_notification(&tag(key)).detach();

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use gpui::Context;
 use syncbridge_core::{Direction, Transfer};
 
-use super::FilesScreen;
+use super::{FilesScreen, Whereabouts};
 
 impl FilesScreen {
     /// Queues what was handed in from outside the window. Returns what the list calls each of
@@ -33,15 +33,25 @@ impl FilesScreen {
         self.phone.is_some()
     }
 
-    /// Whether the phone is connected right now. While it isn't, files fail right away.
-    pub fn is_phone_here(&self) -> bool {
-        self.link.is_some() && self.away_since.is_none()
+    /// What to say about the phone.
+    pub fn whereabouts(&self) -> Whereabouts {
+        self.presence.whereabouts()
     }
 
-    /// Away for long enough to say so. Right after starting, and in a short gap, it's neither
-    /// here nor away yet.
-    pub fn is_phone_away(&self) -> bool {
-        self.is_away
+    /// Whether something can be sent right now, though it may not arrive.
+    pub fn is_connected(&self) -> bool {
+        self.presence.is_connected()
+    }
+
+    /// Whether files that are added now wait until it's known if the phone is here. That's so right
+    /// after starting, and also in a gap that's too short to mention. It takes seconds at most.
+    pub fn is_unsure(&self) -> bool {
+        self.link.is_some() && !self.presence.is_settled()
+    }
+
+    /// Whether something is on its way in either direction, or about to be. Quitting would stop it.
+    pub fn is_moving(&self) -> bool {
+        self.transfers.iter().any(|transfer| !transfer.is_over())
     }
 
     /// Why the last thing that was added couldn't be sent, if it couldn't.

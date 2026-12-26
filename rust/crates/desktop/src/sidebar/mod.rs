@@ -4,13 +4,11 @@ mod device;
 mod header;
 mod nav;
 
-use std::time::Duration;
-
-use gpui::{Animation, AnimationExt, Context, div, ease_out_quint, prelude::*, px};
+use gpui::{Context, div, prelude::*, px};
 
 use crate::app::SyncBridge;
 use crate::screens::Screen;
-use crate::theme::{self, COLLAPSED, EXPANDED};
+use crate::theme::{self, EXPANDED};
 
 const ROW: f32 = 40.;
 const ABOVE_ROWS: f32 = 10.;
@@ -49,17 +47,12 @@ impl SyncBridge {
             .rounded(px(9.))
             .bg(theme::light().selected);
 
-        let (from, to) = if self.collapsed {
-            (EXPANDED, COLLAPSED)
-        } else {
-            (COLLAPSED, EXPANDED)
-        };
-
-        // Laid out at its final width straight away, so nothing shifts while the edge slides.
-        let content = div()
+        div()
             .relative()
-            .w(px(to))
+            .flex_none()
+            .w(px(EXPANDED))
             .h_full()
+            .overflow_hidden()
             .pb(px(BELOW_ROWS))
             .flex()
             .flex_col()
@@ -82,23 +75,6 @@ impl SyncBridge {
                     .flex_none()
                     .px(px(8.))
                     .child(self.nav_row(Screen::Settings, cx)),
-            );
-
-        let bar = div()
-            .flex_none()
-            .w(px(to))
-            .h_full()
-            .overflow_hidden()
-            .child(content);
-
-        if self.toggles == 0 {
-            return bar.into_any_element();
-        }
-        bar.with_animation(
-            ("sidebar", self.toggles),
-            Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-            move |bar, progress| bar.w(px(from + (to - from) * progress)),
-        )
-        .into_any_element()
+            )
     }
 }

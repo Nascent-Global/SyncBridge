@@ -2,7 +2,7 @@
 //!
 //! Each notification the phone passes on is shown as one of this computer's own (`alerts.rs`)
 //! and listed here until SyncBridge quits. The switch at the top turns both off. The phone
-//! decides what it passes on at all: see "Show notifications on the computer" in its settings.
+//! decides what it passes on at all, on its Alerts tab. This screen is called Alerts too.
 
 use std::time::SystemTime;
 
@@ -10,11 +10,13 @@ use gpui::{Context, Window, div, prelude::*, px};
 use syncbridge_core::format;
 use syncbridge_core::net::Alert;
 
-use super::pane_header;
+use super::{Screen, pane_header};
 use crate::settings::Settings;
 use crate::ui::{icon, icon_button, switch};
 use crate::{alerts, theme};
 
+/// What the switch is called, here and in Settings.
+pub const SWITCH: &str = "Show alerts on this computer";
 /// Older ones drop off the end.
 const MOST: usize = 100;
 
@@ -33,6 +35,8 @@ pub struct NotificationsScreen {
     /// How many came since someone last looked at this screen.
     unseen: usize,
     first_name: Option<String>,
+    /// What the phone is called.
+    phone: Option<String>,
 }
 
 impl NotificationsScreen {
@@ -43,7 +47,14 @@ impl NotificationsScreen {
             shows: Settings::load().show_alerts,
             unseen: 0,
             first_name: first_name.map(str::to_string),
+            phone: None,
         }
+    }
+
+    /// Another phone was connected, or none is left.
+    pub fn phone_changed(&mut self, phone: Option<String>, cx: &mut Context<Self>) {
+        self.phone = phone;
+        cx.notify();
     }
 
     pub fn shows(&self) -> bool {
@@ -100,9 +111,9 @@ impl NotificationsScreen {
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let shows = self.shows;
-        pane_header("Notifications")
+        pane_header(Screen::Notifications.title())
             .child(
-                switch("Show on this computer", shows)
+                switch(SWITCH, shows)
                     .on_click(cx.listener(move |this, _, _, cx| this.show(!shows, cx))),
             )
             .when(!self.arrived.is_empty(), |header| {
@@ -122,10 +133,9 @@ impl NotificationsScreen {
             None => "Nothing from your phone yet".into(),
         };
         let how = if self.shows {
-            "On your phone, open SyncBridge, go to Settings and switch on “Show notifications on \
-             the computer”. What arrives there then shows up here too."
+            how_to_switch_on(self.phone.as_deref().unwrap_or("your phone"))
         } else {
-            "Showing them on this computer is switched off. The switch is at the top."
+            "Alerts are switched off on this computer. The switch is at the top.".into()
         };
 
         div()
@@ -149,6 +159,22 @@ impl NotificationsScreen {
     }
 }
 
+/// The phone calls its own switch this, and names the computer the same way.
+fn how_to_switch_on(phone: &str) -> String {
+    let is_mac = cfg!(target_os = "macos");
+    let computer = if is_mac { "your Mac" } else { "your computer" };
+    let banners = if is_mac {
+        " No banners? macOS may hold them back until they’re allowed in System Settings, \
+         Notifications, SyncBridge."
+    } else {
+        ""
+    };
+    format!(
+        "On {phone}, open SyncBridge and go to Alerts. Switch on “Show this phone’s alerts on \
+         {computer}”, and say yes when Android asks.{banners}"
+    )
+}
+
 fn row(arrived: &Arrived) -> impl IntoElement + use<> {
     let theme = theme::light();
     let (headline, text) = alerts::words(&arrived.alert);
@@ -164,7 +190,6 @@ fn row(arrived: &Arrived) -> impl IntoElement + use<> {
         .items_center()
         .gap(px(10.))
         .rounded(px(7.))
-        .hover(|row| row.bg(theme.row_hover))
         .child(
             div()
                 .size(px(30.))

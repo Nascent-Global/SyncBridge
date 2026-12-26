@@ -64,6 +64,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | The phone's battery in the computer's sidebar | No test recorded |
 | The small sending window, "Send to phone" and "Open With" on a Mac | "Built, not looked at yet" |
 | The desktop's Clipboard cards, Notifications list, grouped Settings and shorter sidebar | Built from an approved picture. Nobody has seen them on a screen |
+| On the desktop: the bubble for files taken without asking, "Looking for" the phone, the words for errors, the limits on `syncbridge-send:` addresses, putting a damaged list of phones aside, the login item following the app, and "Reduce motion" | Unit tests cover the decisions. Nobody has seen them on a screen |
 | The Dock icon coming and going with the window | Not seen |
 | On the phone: the computer's details on Home, telling the computer its battery | Built and compiled. The phone app with them had not been installed on a phone when this was written |
 | Building on Linux with `build.sh`, and its `install.sh` | The installer was tried in a pretend home folder on a Mac, never on Linux |
@@ -99,18 +100,17 @@ From the notes:
 - **Linux "Open With" starts a second SyncBridge** if one is already running, and that one cannot reach the phone. The first one should be handed the files instead.
 - **The Share menu extension can report a failure the first time** it is used after a build, and flash an empty sheet. The files still go.
 - **The macOS app is signed without a certificate.** It works on the computer it was built on. Giving it to someone else needs a real certificate.
-- **The login item names the program where it was** when the switch was flipped. If the app is moved, the switch has to be turned off and on again.
+- **The login item names the program where it was** when the switch was flipped. If the app is moved, it puts that right the next time it is opened, and until then nothing starts at login.
 - **Without a tray icon on Linux**, as on GNOME without an extension, closing the window quits the app.
 - **macOS can hold back a new program's network questions** for the first 10 seconds or so after building, without an error.
 - **Older screens are still in the Android code** and no longer shown: parts of `Stage.kt`, `files/FilesScreen.kt`, `files/Papers.kt`, `home/HomeScreen.kt` and `settings/SettingsScreen.kt`. They are meant to be deleted once the new look is settled.
-- **Collapsing the desktop sidebar is switched off**, with the code still there.
 - **Play Store restricts asking for the battery exemption**, so that needs a second look before publishing there.
 
 From reading the code, not stated in the notes:
 
 - **The desktop cannot find the Android app on the network.** The desktop's Connect screen looks for phones, but the Android engine never offers itself to be found (`Session::be_found` is not called in `rust/crates/mobile`). Pairing by number works when the phone picks the computer. Only the CLI's "Be a phone nearby" shows up in the desktop's list.
 - **Disconnecting is one-sided.** No message tells the other device. The other device keeps its record and shows its partner as away until someone disconnects there too.
-- **A Mac shows the phone's notifications without a banner until someone allows banners.** macOS asks whether SyncBridge may show notifications when the first one arrives, in a small prompt that leaves after a few seconds. Unanswered, notifications still land in the notification centre and in SyncBridge's list, silently. The fix is in System Settings, under Notifications, SyncBridge. The app doesn't say any of this.
+- **A Mac shows the phone's notifications without a banner until someone allows banners.** macOS asks whether SyncBridge may show notifications when the first one arrives, in a small prompt that leaves after a few seconds. Unanswered, notifications still land in the notification centre and in SyncBridge's list, silently. The fix is in System Settings, under Notifications, SyncBridge. The empty Alerts screen says so; once there are alerts in the list, nothing does.
 
 ## Risks
 

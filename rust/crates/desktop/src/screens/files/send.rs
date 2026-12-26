@@ -8,7 +8,7 @@ use gpui::{
 };
 use syncbridge_core::{Direction, Status, Transfer};
 
-use super::FilesScreen;
+use super::{FilesScreen, Whereabouts};
 use crate::theme;
 use crate::ui::{artwork, between, icon, window_drag_area};
 
@@ -25,14 +25,17 @@ impl FilesScreen {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = theme::light();
+        let is_away = self.whereabouts() == Whereabouts::Away;
+        // Under "Reduce motion" nothing moves because of the pointer.
+        let is_still = cx.reduce_motion();
         let has_files = self.all(Direction::ToPhone).next().is_some();
         let busy = if has_files { 1. } else { 0. };
         let busy = self.send_busy.pull(busy, window, cx);
         let spread = if is_dragging {
             1.35
-        } else if self.is_away {
+        } else if is_away {
             0.3
-        } else if self.is_send_hovered {
+        } else if self.is_send_hovered && !is_still {
             1.
         } else {
             0.6
@@ -41,12 +44,18 @@ impl FilesScreen {
 
         let (title, hint) = if is_dragging {
             ("Let go to send".to_owned(), String::new())
-        } else if let Some(problem) = &self.send_problem {
-            ("Not that one".into(), problem.clone())
-        } else if self.is_away {
+        } else if is_away {
             (
                 "Can’t send right now".into(),
                 format!("{} is away", self.phone_name()),
+            )
+        } else if let Some(problem) = &self.send_problem {
+            ("That didn’t work".into(), problem.clone())
+        } else if self.whereabouts() == Whereabouts::Looking {
+            // What's dropped now waits for the answer.
+            (
+                "Drop files here".into(),
+                format!("Looking for {}", self.phone_name()),
             )
         } else {
             ("Drop files here".into(), "or".into())
@@ -106,7 +115,7 @@ impl FilesScreen {
                             .border_dashed()
                             .border_color(theme.on_accent.opacity(if is_dragging {
                                 1.
-                            } else if self.is_away {
+                            } else if is_away {
                                 0.2
                             } else {
                                 0.45
@@ -114,22 +123,22 @@ impl FilesScreen {
                             .bg(theme
                                 .on_accent
                                 .opacity(if is_dragging { 0.18 } else { 0.06 }))
-                            .when(!self.is_away, |area| area.cursor_pointer())
+                            .when(!is_away, |area| area.cursor_pointer())
                             .on_hover(cx.listener(|this, hovered, _, cx| {
                                 this.is_send_hovered = *hovered;
                                 cx.notify();
                             }))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.is_away {
+                                if this.whereabouts() != Whereabouts::Away {
                                     this.choose(cx);
                                 }
                             }))
-                            .when(!self.is_away && !has_files, |area| {
-                                area.child(trail(true, theme.on_accent))
+                            .when(!is_away && !has_files, |area| {
+                                area.child(trail(true, theme.on_accent, is_still))
                             })
                             .child(
                                 div()
-                                    .when(self.is_away, |papers| papers.opacity(0.5))
+                                    .when(is_away, |papers| papers.opacity(0.5))
                                     .child(papers(spread, between(1., 0.62, busy))),
                             )
                             .child(div().text_size(px(20.)).child(title))
@@ -143,9 +152,7 @@ impl FilesScreen {
                                         .child(hint),
                                 )
                             })
-                            .when(!self.is_away && !is_dragging, |area| {
-                                area.child(choose_button())
-                            }),
+                            .when(!is_away && !is_dragging, |area| area.child(choose_button())),
                     ),
             )
             .child(
@@ -230,8 +237,9 @@ fn choose_button() -> impl IntoElement {
         .child("Choose files")
 }
 
-/// Arrowheads that drift towards the other device, so it's plain which way files travel.
-pub(super) fn trail(is_up: bool, color: Hsla) -> impl IntoElement {
+/// Arrowheads that drift towards the other device, so it's plain which way files travel. They
+/// stand still under "Reduce motion", halfway and in full colour.
+pub(super) fn trail(is_up: bool, color: Hsla, is_still: bool) -> impl IntoElement {
     // The one in front is the clearest.
     let heads: &[u8] = if is_up {
         br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 34" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l7-6 7 6"/><path d="M3 20l7-6 7 6" opacity=".55"/><path d="M3 31l7-6 7 6" opacity=".25"/></svg>"##
@@ -239,21 +247,24 @@ pub(super) fn trail(is_up: bool, color: Hsla) -> impl IntoElement {
         br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 34" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 25l7 6 7-6"/><path d="M3 14l7 6 7-6" opacity=".55"/><path d="M3 3l7 6 7-6" opacity=".25"/></svg>"##
     };
     let step = if is_up { -5. } else { 5. };
-    svg()
+    let heads = svg()
         .data(heads)
         .flex_none()
         .w(px(20.))
         .h(px(34.))
-        .text_color(color)
-        .with_timed_transformation(
-            TimedTransformation::new(Duration::from_millis(1100))
-                .from(Transformation::translate(point(px(0.), px(-step))).with_alpha(0.3))
-                .to(Transformation::translate(point(px(0.), px(step))).with_alpha(1.))
-                .with_easing(Easing::EaseInOut)
-                .alternate()
-                // It's always there, so keep it cheap.
-                .with_max_fps(30.),
-        )
+        .text_color(color);
+    if is_still {
+        return heads;
+    }
+    heads.with_timed_transformation(
+        TimedTransformation::new(Duration::from_millis(1100))
+            .from(Transformation::translate(point(px(0.), px(-step))).with_alpha(0.3))
+            .to(Transformation::translate(point(px(0.), px(step))).with_alpha(1.))
+            .with_easing(Easing::EaseInOut)
+            .alternate()
+            // It's always there, so keep it cheap.
+            .with_max_fps(30.),
+    )
 }
 
 /// The top of a side, which also moves the window. It says which way things go here.

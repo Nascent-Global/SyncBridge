@@ -6,17 +6,18 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    ActivationPolicy, App, Bounds, Entity, Global, KeyBinding, Menu, MenuItem, QuitMode,
-    TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, actions, point, prelude::*,
-    px, size,
+    ActivationPolicy, AnyWindowHandle, App, Bounds, Entity, Global, KeyBinding, Menu, MenuItem,
+    QuitMode, Task, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, actions,
+    point, prelude::*, px, size,
 };
 
 use crate::app::{PhoneStatus, SyncBridge};
 use crate::outside::{Arrivals, Handed, Service};
-use crate::screens::{FileOffered, Screen};
+use crate::screens::{FileOffered, Screen, Whereabouts};
 use crate::small::{Bubble, Sending};
 use crate::startup;
 use crate::tray::{Choice, Tray};
+use crate::ui::follow_reduce_motion;
 
 actions!(
     syncbridge,
@@ -31,6 +32,9 @@ actions!(
 /// How long macOS gets to put the icon in the menu bar before anyone asks whether it's there.
 const ICON_APPEARS: Duration = Duration::from_secs(2);
 
+/// How soon the second press of the quit shortcut has to come.
+const QUIT_AGAIN: Duration = Duration::from_secs(2);
+
 /// Lives as long as the app, unlike its windows.
 struct Running {
     app: Entity<SyncBridge>,
@@ -41,6 +45,9 @@ struct Running {
     /// The small windows. Like the app, they're there whether they're open or not.
     bubble: Entity<Bubble>,
     sending: Entity<Sending>,
+    /// Waiting for a second press of the quit shortcut, which this window asks for. It gives up by
+    /// itself.
+    quitting: Option<(Asks, Task<()>)>,
     /// "Send to phone" in the Finder's right-click menu. `None` where there's no such thing.
     _service: Option<Service>,
 }
@@ -55,6 +62,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     // the app bundle says who's talking.
     cx.set_app_identity("com.nascent.syncbridge", "SyncBridge");
     startup::catch_up();
+    follow_reduce_motion(cx);
     let app = cx.new(SyncBridge::new);
     let files = app.read(cx).files.clone();
     let bubble = cx.new(|cx| Bubble::new(files.clone(), cx));
@@ -105,6 +113,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         tray,
         bubble,
         sending,
+        quitting: None,
         _service: Service::start(handed),
     });
     update_tray(cx);
@@ -126,6 +135,15 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         app.update(cx, |app, cx| app.window_closed(closed, cx));
         bubble.update(cx, |bubble, _| bubble.window_closed(closed));
         sending.update(cx, |sending, _| sending.window_closed(closed));
+        // Nobody can see the question any more, so the next press is the first one again.
+        let asks = cx
+            .global::<Running>()
+            .quitting
+            .as_ref()
+            .map(|(asks, _)| *asks);
+        if asks.is_some_and(|asks| window_of(asks, cx).is_none()) {
+            cx.global_mut::<Running>().quitting = None;
+        }
         if !is_window_open(cx) {
             show_in_dock(false, cx);
         }
@@ -259,14 +277,8 @@ fn set_shortcuts(cx: &mut App) {
         KeyBinding::new(keys[1], CloseWindow, None),
     ]);
 
-    cx.on_action(|_: &Quit, cx| {
-        if !is_window_open(cx) {
-            // Nowhere to ask for a second press.
-            return cx.quit();
-        }
-        let app = cx.global::<Running>().app.clone();
-        app.update(cx, |app, cx| app.press_quit(cx));
-    });
+    // Later, because the window is still busy with the key press.
+    cx.on_action(|_: &Quit, cx| cx.defer(press_quit));
     cx.on_action(|_: &QuitNow, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| {
         // Later, because the window is still busy with the key press.
@@ -284,6 +296,84 @@ fn set_shortcuts(cx: &mut App) {
         Menu::new("SyncBridge").items([MenuItem::action("Quit SyncBridge", QuitNow)]),
         Menu::new("Window").items([MenuItem::action("Close Window", CloseWindow)]),
     ]);
+}
+
+/// The windows that can ask for a second press of the quit shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asks {
+    Big,
+    Sending,
+    Bubble,
+}
+
+/// Where to ask for a second press: in the window in front, or in the first one that's open.
+/// `None` quits right away, because there's nothing to lose and the big window isn't open.
+/// `open` has the big window first.
+fn where_to_ask(in_front: Option<Asks>, open: &[Asks], is_moving: bool) -> Option<Asks> {
+    let is_big_open = open.contains(&Asks::Big);
+    if !is_big_open && !is_moving {
+        return None;
+    }
+    // With nothing open at all, the big window opens to ask.
+    in_front.or(open.first().copied()).or(Some(Asks::Big))
+}
+
+fn window_of(asks: Asks, cx: &App) -> Option<AnyWindowHandle> {
+    let running = cx.global::<Running>();
+    match asks {
+        Asks::Big => running.app.read(cx).window(),
+        Asks::Sending => running.sending.read(cx).window(),
+        Asks::Bubble => running.bubble.read(cx).window(),
+    }
+}
+
+/// Quits on the second press. Holding the keys counts too.
+fn press_quit(cx: &mut App) {
+    if cx.global::<Running>().quitting.is_some() {
+        return cx.quit();
+    }
+    let mut open = vec![Asks::Big, Asks::Sending, Asks::Bubble];
+    open.retain(|asks| window_of(*asks, cx).is_some());
+    let front = cx.active_window().map(|window| window.window_id());
+    let is_in_front = |asks: &Asks| window_of(*asks, cx).map(|window| window.window_id()) == front;
+    let in_front = open.iter().copied().find(is_in_front);
+    let is_moving = cx
+        .global::<Running>()
+        .app
+        .read(cx)
+        .files
+        .read(cx)
+        .is_moving();
+
+    let Some(asks) = where_to_ask(in_front, &open, is_moving) else {
+        return cx.quit();
+    };
+    if open.is_empty() {
+        open_window(cx);
+    }
+    hint_at_quitting(asks, true, cx);
+    let gives_up = cx.spawn(async move |cx| {
+        cx.background_executor().timer(QUIT_AGAIN).await;
+        cx.update(|cx| {
+            hint_at_quitting(asks, false, cx);
+            cx.global_mut::<Running>().quitting = None;
+        });
+    });
+    cx.global_mut::<Running>().quitting = Some((asks, gives_up));
+}
+
+fn hint_at_quitting(asks: Asks, show: bool, cx: &mut App) {
+    let running = cx.global::<Running>();
+    let (app, bubble, sending) = (
+        running.app.clone(),
+        running.bubble.clone(),
+        running.sending.clone(),
+    );
+    match asks {
+        Asks::Big => app.update(cx, |app, cx| app.hint_at_quitting(show, cx)),
+        Asks::Sending => sending.update(cx, |sending, cx| sending.hint_at_quitting(show, cx)),
+        Asks::Bubble => bubble.update(cx, |bubble, cx| bubble.hint_at_quitting(show, cx)),
+    }
 }
 
 /// Opens the window, or brings it forward if it's already open.
@@ -340,8 +430,10 @@ fn update_tray(cx: &mut App) {
     if let Some(tray) = &running.tray {
         let app = running.app.read(cx);
         tray.set_status(&match &app.phone {
-            Some(phone) if app.is_away => format!("{} is away", phone.name),
-            Some(phone) => format!("Connected to {}", phone.name),
+            Some(phone) => match app.files.read(cx).whereabouts() {
+                Whereabouts::Here => format!("Connected to {}", phone.name),
+                _ => app.about_phone(phone, cx),
+            },
             None => "No phone yet".into(),
         });
     }
@@ -350,6 +442,24 @@ fn update_tray(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_twice_before_stopping_what_moves() {
+        use Asks::{Big, Bubble, Sending};
+        // As always with the big window, whether something moves or not.
+        for is_moving in [true, false] {
+            assert_eq!(where_to_ask(Some(Big), &[Big], is_moving), Some(Big));
+            let both = [Big, Sending];
+            assert_eq!(where_to_ask(Some(Sending), &both, is_moving), Some(Sending));
+        }
+        // Only a small window, with a file on its way or with nothing left to do.
+        assert_eq!(where_to_ask(Some(Sending), &[Sending], true), Some(Sending));
+        assert_eq!(where_to_ask(Some(Sending), &[Sending], false), None);
+        // The bubble doesn't take the keyboard, so nothing may be in front.
+        assert_eq!(where_to_ask(None, &[Bubble], true), Some(Bubble));
+        assert_eq!(where_to_ask(None, &[], true), Some(Big));
+        assert_eq!(where_to_ask(None, &[], false), None);
+    }
 
     #[test]
     fn the_window_only_opens_when_there_is_something_to_ask() {

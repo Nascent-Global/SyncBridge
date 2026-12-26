@@ -1,7 +1,7 @@
 //! The choices about how SyncBridge lives on this computer and with the phone, in groups.
 //!
 //! Most of them belong to another screen, which also keeps them: the clipboard switch to
-//! Clipboard, the notifications switch to Notifications, taking files without asking to Files.
+//! Clipboard, the alerts switch to Alerts, taking files without asking to Files.
 //! They're gathered here so there's one place to look. "Open when the computer starts" isn't
 //! kept anywhere: the system's own entry for it is what counts (`startup.rs`). The Dock isn't a
 //! choice: the icon is there while the window is open.
@@ -11,7 +11,8 @@ use gpui::{
 };
 use syncbridge_core::{folders, user};
 
-use super::{ClipboardScreen, FilesScreen, NotificationsScreen, pane_header};
+use super::problem::{self, During};
+use super::{ClipboardScreen, FilesScreen, NotificationsScreen, notifications, pane_header};
 use crate::ui::{button, toggle};
 use crate::{startup, theme};
 
@@ -60,7 +61,9 @@ impl SettingsScreen {
     }
 
     fn open_at_start(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.problem = startup::set(on).err().map(|error| error.to_string());
+        let phone = self.files.read(cx).phone_name();
+        let problem = startup::set(on).err();
+        self.problem = problem.map(|error| problem::words(error, During::Saving, &phone));
         // Not what was asked for, but what the system will do.
         self.at_start = startup::is_on();
         cx.notify();
@@ -122,8 +125,8 @@ impl Render for SettingsScreen {
                     )
                     .child(
                         choice(
-                            "Show the phone’s notifications",
-                            "As notifications of this computer",
+                            notifications::SWITCH,
+                            "The phone’s notifications, as if they were this computer’s",
                             shows,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -172,14 +175,14 @@ impl Render for SettingsScreen {
                             .mt(px(12.))
                             .text_size(px(12.))
                             .text_color(theme.muted)
-                            .child(format!("That didn’t work: {problem}"))
+                            .child(problem)
                     })),
             )
     }
 }
 
 /// The last two parts of where files are saved, like "Downloads/SyncBridge".
-fn short(folder: &std::path::Path) -> String {
+pub fn short(folder: &std::path::Path) -> String {
     let mut parts: Vec<_> = folder.iter().rev().take(2).collect();
     parts.reverse();
     let parts: Vec<_> = parts.iter().map(|part| part.to_string_lossy()).collect();

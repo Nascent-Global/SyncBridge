@@ -64,7 +64,7 @@ With the app closed, the offer arrives as a notification with "No thanks" and "T
 
 **Sending from the phone.** On the Files tab, tap the send button to open Android's file picker, or flick a paper up. Each picked file is opened and handed to the engine as an open file. The phone cannot send a folder.
 
-**Receiving on the computer.** If the big window is in front and showing Files, the question is there. Otherwise, on a Mac, a bubble opens under the menu bar icon with the question, then the progress, then where the file went. Where there is no bubble, the big window opens on Files to ask. Received files go to `Downloads/SyncBridge` in the home folder. Several files can arrive at once.
+**Receiving on the computer.** If the big window is in front and showing Files, the question is there. Otherwise, on a Mac, a bubble opens under the menu bar icon with the question (or, when files are taken without asking, with the file arriving), then the progress, then where the file went. Where there is no bubble, the big window opens on Files to ask. Received files go to `Downloads/SyncBridge` in the home folder. Several files can arrive at once.
 
 **Switches.**
 
@@ -76,7 +76,7 @@ With the app closed, the offer arrives as a notification with "No thanks" and "T
 
 - Nothing is queued while the other device is away. A file sent then fails right away with the reason, and can be tried again by hand.
 - On the phone, something shared from another app can only be tried again while that app still lends it. After that the row says "Share it again from the app it came from".
-- The computer says the phone is away only after 2 seconds without it, so short drops are not mentioned (`SAY_AWAY_AFTER`). The phone shows "reconnecting" first and "away" after 12 seconds (`GIVE_UP` in `link/EngineBridge.kt`).
+- The computer says the phone is away only after 2 seconds without it, so short drops are not mentioned. After starting or waking up it says "Looking for (the phone's name)" until it knows. Files added in the meantime wait those few seconds for the answer, and then go or fail (`screens/files/presence.rs`). The phone shows "reconnecting" first and "away" after 12 seconds (`GIVE_UP` in `link/EngineBridge.kt`).
 - A file shared into the phone app right after it opened waits up to 8 seconds for the computer before it gives up.
 - Existing files are never replaced. A second `photo.jpg` becomes `photo (2).jpg`.
 - A folder arrives whole or not at all. A folder can hold at most 100,000 files, and symbolic links, empty folders and `.DS_Store` files are left out.
@@ -138,7 +138,7 @@ A notification that arrives on the phone is shown on the computer as one of the 
 
 What is sent: a key, the app's name, the title and the text. While the computer is away, a notification is dropped, not kept for later. The app's name is taken from the notification itself, so apps without an icon on the home screen have one too. If the notification does not say, the name is left empty. A package name is never sent in its place.
 
-**On the computer.** `alerts.rs` shows it through the system: the notification centre on a Mac, the desktop's notification service on Linux. The headline is the app and the title, like "Messages: Zoë". A newer notification with the same key replaces the older one. The Notifications screen lists what arrived, newest first, at most 100, until SyncBridge quits. A number beside "Notifications" in the sidebar counts what came since someone last looked.
+**On the computer.** `alerts.rs` shows it through the system: the notification centre on a Mac, the desktop's notification service on Linux. The headline is the app and the title, like "Messages: Zoë". A newer notification with the same key replaces the older one. The Alerts screen lists what arrived, newest first, at most 100, until SyncBridge quits. A number beside "Notifications" in the sidebar counts what came since someone last looked.
 
 **Switches.**
 
@@ -147,7 +147,7 @@ What is sent: a key, the app's name, the title and the text. While the computer 
 | Show this phone's alerts | Alerts tab on the phone | Off | Nothing leaves the phone while it is off |
 | Only while this phone is locked | Alerts tab on the phone | On | Nothing is sent while the phone is in use |
 | One for each app | Alerts tab on the phone | On | Off, that app's notifications stay on the phone |
-| Show on this computer | Notifications screen and Settings on the computer | On | Off, nothing from the phone is shown or listed |
+| Show alerts on this computer | Alerts screen and Settings on the computer | On | Off, nothing from the phone is shown or listed |
 
 **Limits.** A notification is cut to 4096 bytes. macOS asks once whether SyncBridge may show notifications, in a prompt that leaves after a few seconds. Until someone allows it, notifications land in the notification centre without a banner. On a Mac, nothing is shown when the app runs outside an app bundle, as with `cargo run`.
 

@@ -5,9 +5,9 @@ use std::time::Duration;
 use gpui::{Context, Div, TimedTransformation, Transformation, Window, div, prelude::*, px, svg};
 use syncbridge_core::Direction;
 
-use super::FilesScreen;
 use super::item::{file_art, how_much};
 use super::send::{clear_link, side_title, trail};
+use super::{FilesScreen, Whereabouts};
 use crate::theme;
 use crate::ui::{artwork, between, button, primary_button};
 
@@ -33,7 +33,7 @@ impl FilesScreen {
             1.
         } else if !self.arriving.is_empty() {
             0.7
-        } else if self.is_receive_hovered {
+        } else if self.is_receive_hovered && !cx.reduce_motion() {
             0.42
         } else {
             0.2
@@ -44,7 +44,7 @@ impl FilesScreen {
             .as_ref()
             .or(self.arriving())
             .map_or("file-text", |file| file_art(file));
-        let is_listening = self.is_phone_here();
+        let is_listening = self.link.is_some() && self.whereabouts() == Whereabouts::Here;
         let can_clear = self
             .all(Direction::FromPhone)
             .any(|transfer| transfer.is_over());
@@ -87,6 +87,7 @@ impl FilesScreen {
                         // While it waits, arrowheads come out of it. A paper takes their place.
                         is_listening && offer.is_none() && self.arriving.is_empty() && !has_files,
                         between(1., 0.62, busy),
+                        cx.reduce_motion(),
                     ))
                     .child(below),
             )
@@ -110,7 +111,7 @@ impl FilesScreen {
     /// The question about a file, or what this side is doing.
     fn below_slot(&self, offer: Option<&syncbridge_core::Transfer>, cx: &mut Context<Self>) -> Div {
         let theme = theme::light();
-        let words = |title: String, hint: String| {
+        let headline = |title: String| {
             div()
                 .w_full()
                 .px(px(18.))
@@ -124,14 +125,9 @@ impl FilesScreen {
                         .text_size(px(20.))
                         .child(title),
                 )
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_color(theme.muted)
-                        .child(hint),
-                )
         };
+        let hint = |hint: String| div().max_w_full().text_color(theme.muted).child(hint);
+        let words = |title: String, detail: String| headline(title).child(hint(detail).truncate());
 
         if let Some(offer) = offer {
             let hint = format!("{} from {}", how_much(offer), self.phone_name());
@@ -151,19 +147,25 @@ impl FilesScreen {
             );
         }
         if let Some(problem) = &self.receive_problem {
-            return words("Can’t receive right now".into(), problem.clone()).child(
-                div().mt(px(14.)).child(
+            // All of it can be read, because it says what to do.
+            return headline("Can’t receive right now".into())
+                .child(hint(problem.clone()).text_center())
+                .child(div().mt(px(14.)).child(
                     button("Try again").on_click(cx.listener(|this, _, _, cx| this.start_link(cx))),
-                ),
-            );
+                ));
         }
         let (title, hint) = if !self.arriving.is_empty() {
             ("Here it comes".into(), "It’s safe to do something else")
-        } else if self.is_away {
-            let title = format!("Waiting for {}", self.phone_name());
-            (title, "It connects by itself when it’s back")
         } else {
-            ("Ready to receive".into(), "Files from your phone land here")
+            let phone = self.phone_name();
+            match self.whereabouts() {
+                Whereabouts::Here => ("Ready to receive".into(), "Files from your phone land here"),
+                Whereabouts::Looking => (format!("Looking for {phone}"), "It connects by itself"),
+                Whereabouts::Away => {
+                    let title = format!("{phone} is away");
+                    (title, "It connects by itself when it’s back")
+                }
+            }
         };
         words(title, hint.into()).child(
             div()
@@ -213,6 +215,7 @@ fn slot(
     is_listening: bool,
     has_trail: bool,
     scale: f32,
+    is_still: bool,
 ) -> impl IntoElement {
     let theme = theme::light();
     let (width, height) = (PAPER.0 * scale, PAPER.1 * scale);
@@ -272,7 +275,7 @@ fn slot(
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(trail(false, theme.accent)),
+                    .child(trail(false, theme.accent, is_still)),
             )
         })
 }

@@ -2,26 +2,30 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, KeyDownEvent, PlatformInput, Task, Window, WindowId, actions, div,
-    point, prelude::*, px,
+    ExternalPaths, FocusHandle, KeyDownEvent, PlatformInput, Task, Window, WindowId, div, point,
+    prelude::*, px,
 };
 use syncbridge_core::{Phone, user};
 
 use crate::about;
 use crate::screens::{
     AlertArrived, AskToDisconnect, CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied,
-    ClipReached, ClipboardScreen, ConnectScreen, FilesScreen, NotSaved, NotificationsScreen,
-    PhoneChanged, PhoneDetails, PhoneSeen, Screen, SettingsScreen,
+    ClipNotSent, ClipReached, ClipboardScreen, ConnectScreen, FilesScreen, NotSaved,
+    NotificationsScreen, PhoneChanged, PhoneDetails, PhoneSeen, Screen, SettingsScreen,
+    Whereabouts, WhereaboutsChanged,
 };
 use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED};
-use crate::ui::{Motion, Spring, between, button, card_to_phone, during, primary_button};
+use crate::ui::{
+    Motion, Spring, between, button, card_to_phone, during, follow_reduce_motion, primary_button,
+};
 
-// Nothing triggers this for now: the button and the shortcuts are gone, but collapsing still works.
-actions!(syncbridge, [ToggleSidebar]);
-
-/// How soon the second press has to come.
-const QUIT_AGAIN: Duration = Duration::from_secs(2);
+/// The hint after pressing the quit shortcut once.
+pub const PRESS_AGAIN: &str = if cfg!(target_os = "macos") {
+    "Press ⌘Q again to quit"
+} else {
+    "Press Ctrl+Q again to quit"
+};
 /// How long there is to read what went wrong.
 const PROBLEM_STAYS: Duration = Duration::from_secs(10);
 
@@ -33,7 +37,7 @@ const FADE: Duration = Duration::from_millis(220);
 /// How often the phone hears about this computer again.
 const TELL_AGAIN: Duration = Duration::from_secs(60);
 
-/// The phone in `SyncBridge::phone` changed, or whether it's away.
+/// The phone in `SyncBridge::phone` changed, or whether it's here.
 pub struct PhoneStatus;
 
 /// The whole app: what's open, and how the sidebar looks. It outlives its window.
@@ -60,7 +64,6 @@ pub struct SyncBridge {
     pub last_phone: Option<Phone>,
     connected: Motion,
     /// The phone is paired, but it can't be reached.
-    pub is_away: bool,
     away: Motion,
     /// The question before disconnecting.
     question: Motion,
@@ -69,12 +72,7 @@ pub struct SyncBridge {
     problem: String,
     problem_shown: Motion,
     problem_fades: Option<Task<()>>,
-    pub collapsed: bool,
-    /// Counts sidebar toggles, so each one starts a fresh animation.
-    pub toggles: usize,
     focus: FocusHandle,
-    /// Waiting for a second press of the quit shortcut. It gives up by itself.
-    quit_pressed: Option<Task<()>>,
 }
 
 impl EventEmitter<PhoneStatus> for SyncBridge {}
@@ -97,6 +95,10 @@ impl SyncBridge {
             this.phone_seen(seen, cx)
         })
         .detach();
+        cx.subscribe(&files, |this, _, _: &WhereaboutsChanged, cx| {
+            this.whereabouts_changed(cx)
+        })
+        .detach();
         let clipboard = cx.new(|cx| ClipboardScreen::new(first_name, cx));
         cx.subscribe(&files, |this, _, arrived: &ClipArrived, cx| {
             let text = arrived.0.clone();
@@ -106,7 +108,13 @@ impl SyncBridge {
         .detach();
         cx.subscribe(&files, |this, _, reached: &ClipReached, cx| {
             this.clipboard
-                .update(cx, |clips, _| clips.reached(reached.0));
+                .update(cx, |clips, cx| clips.reached(reached.0, cx));
+        })
+        .detach();
+        cx.subscribe(&files, |this, _, missed: &ClipNotSent, cx| {
+            this.clipboard.update(cx, |clips, cx| {
+                clips.not_sent(missed.id, missed.reason.clone(), cx)
+            });
         })
         .detach();
         let notifications = cx.new(|_| NotificationsScreen::new(first_name));
@@ -137,7 +145,7 @@ impl SyncBridge {
             let sent_as = this.files.read(cx).send_clip(text.clone());
             this.clipboard.update(cx, |clips, cx| match sent_as {
                 Some(sent_as) => clips.sent(text, sent_as, cx),
-                None => clips.missed(&text),
+                None => clips.missed(&text, cx),
             });
         })
         .detach();
@@ -156,17 +164,13 @@ impl SyncBridge {
             phone: None,
             last_phone: None,
             connected: Motion::new(false, CONNECTING),
-            is_away: false,
             away: Motion::new(false, FADE),
             question: Motion::new(false, FADE),
             quit_hint: Motion::new(false, FADE),
             problem: String::new(),
             problem_shown: Motion::new(false, FADE),
             problem_fades: None,
-            collapsed: false,
-            toggles: 0,
             focus: cx.focus_handle(),
-            quit_pressed: None,
         };
         this.update_phone(cx);
         Self::keep_telling_about_this_computer(cx);
@@ -184,6 +188,14 @@ impl SyncBridge {
             self.settings.update(cx, |settings, cx| settings.opened(cx));
         }
         self.focus.focus(window, cx);
+        // The choice may have changed while the person was in the system's settings.
+        follow_reduce_motion(cx);
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                follow_reduce_motion(cx);
+            }
+        })
+        .detach();
         self.connect.update(cx, |connect, cx| connect.start(cx));
         self.files.update(cx, |files, cx| files.expect_phone(cx));
         cx.notify();
@@ -201,27 +213,15 @@ impl SyncBridge {
             return;
         }
         self.window = None;
-        self.quit_pressed = None;
         self.quit_hint.jump(false);
         self.question.jump(false);
         self.connected.jump(self.phone.is_some());
         self.connect.update(cx, |connect, cx| connect.stop(cx));
     }
 
-    /// Quits on the second press. Holding the keys counts too.
-    pub fn press_quit(&mut self, cx: &mut Context<Self>) {
-        if self.quit_pressed.is_some() {
-            return cx.quit();
-        }
-        self.quit_pressed = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(QUIT_AGAIN).await;
-            let _ = this.update(cx, |this, cx| {
-                this.quit_pressed = None;
-                this.quit_hint.set(false);
-                cx.notify();
-            });
-        }));
-        self.quit_hint.set(true);
+    /// Asks for a second press of the quit shortcut, or stops asking (`background.rs`).
+    pub fn hint_at_quitting(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.quit_hint.set(show);
         cx.notify();
     }
 
@@ -258,8 +258,11 @@ impl SyncBridge {
         let device = self.connect.read(cx).phone.clone();
         self.files
             .update(cx, |files, cx| files.set_phone(device.clone(), cx));
+        let name = device.as_ref().map(|phone| phone.name.clone());
         self.clipboard
-            .update(cx, |clips, cx| clips.phone_changed(device.is_some(), cx));
+            .update(cx, |clips, cx| clips.phone_changed(name.clone(), cx));
+        self.notifications
+            .update(cx, |list, cx| list.phone_changed(name, cx));
         self.phone = device.map(|phone| Phone {
             name: phone.name.clone(),
             model: phone.model.clone(),
@@ -268,34 +271,51 @@ impl SyncBridge {
             self.last_phone = self.phone.clone();
         }
         self.connected.set(self.phone.is_some());
-        self.is_away = false;
         self.away.set(false);
+        self.whereabouts_changed(cx);
+    }
+
+    fn phone_seen(&mut self, seen: &PhoneSeen, cx: &mut Context<Self>) {
+        self.connect
+            .update(cx, |connect, _| connect.phone_moved(seen.0));
+        // It may have been asleep when something was copied here. If it got it after all, that
+        // does no harm: the phone shows the same text only once.
+        if let Some(text) = self.clipboard.read(cx).to_send_again()
+            && let Some(sent_as) = self.files.read(cx).send_clip(text)
+        {
+            self.clipboard
+                .update(cx, |clips, _| clips.sent_again(sent_as));
+        }
+        self.tell_about_this_computer(cx);
+    }
+
+    /// The phone arrived, left, or is being looked for.
+    fn whereabouts_changed(&mut self, cx: &mut Context<Self>) {
+        let whereabouts = self.files.read(cx).whereabouts();
+        // While it's being looked for, it keeps the look it had.
+        if whereabouts != Whereabouts::Looking {
+            self.away.set(whereabouts == Whereabouts::Away);
+        }
+        if whereabouts == Whereabouts::Away {
+            // It may be flat by the time it's back.
+            self.phone_battery = None;
+        }
+        self.clipboard
+            .update(cx, |clips, cx| clips.phone_is(whereabouts, cx));
         cx.emit(PhoneStatus);
         cx.notify();
     }
 
-    fn phone_seen(&mut self, seen: &PhoneSeen, cx: &mut Context<Self>) {
-        if let Some(address) = seen.0 {
-            self.connect
-                .update(cx, |connect, _| connect.phone_moved(address));
-            // It may have been asleep when something was copied here. If it got it after all, that
-            // does no harm: the phone shows the same text only once.
-            if let Some(text) = self.clipboard.read(cx).to_send_again()
-                && let Some(sent_as) = self.files.read(cx).send_clip(text)
-            {
-                self.clipboard
-                    .update(cx, |clips, _| clips.sent_again(sent_as));
-            }
-            self.tell_about_this_computer(cx);
+    /// The first line about the phone, in the sidebar and in the tray. Only its name while it's
+    /// here.
+    pub fn about_phone(&self, phone: &Phone, cx: &App) -> String {
+        match self.files.read(cx).whereabouts() {
+            // After disconnecting, its name is still there to fade out.
+            _ if self.phone.is_none() => phone.name.clone(),
+            Whereabouts::Here => phone.name.clone(),
+            Whereabouts::Looking => format!("Looking for {}", phone.name),
+            Whereabouts::Away => format!("{} is away", phone.name),
         }
-        self.is_away = seen.0.is_none();
-        if self.is_away {
-            // It may be flat by the time it's back.
-            self.phone_battery = None;
-        }
-        self.away.set(self.is_away);
-        cx.emit(PhoneStatus);
-        cx.notify();
     }
 
     /// Sends the phone what its Home screen shows about this computer. Finding it out takes a
@@ -312,13 +332,14 @@ impl SyncBridge {
         .detach();
     }
 
-    /// The memory, the battery and the rest change, so the phone hears again now and then.
+    /// The memory, the battery and the rest change, so the phone hears again now and then. While
+    /// it isn't connected, nothing is found out for it.
     fn keep_telling_about_this_computer(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TELL_AGAIN).await;
                 let told = this.update(cx, |this, cx| {
-                    if this.phone.is_some() && !this.is_away {
+                    if this.phone.is_some() && this.files.read(cx).is_connected() {
                         this.tell_about_this_computer(cx);
                     }
                 });
@@ -347,12 +368,6 @@ impl SyncBridge {
             .update(cx, |files, cx| files.add(paths.paths(), cx));
         self.open(Screen::Files, cx);
     }
-
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.collapsed = !self.collapsed;
-        self.toggles += 1;
-        cx.notify();
-    }
 }
 
 impl Render for SyncBridge {
@@ -373,7 +388,6 @@ impl Render for SyncBridge {
 
         div()
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.ask_to_disconnect(false, cx);
@@ -399,7 +413,7 @@ impl Render for SyncBridge {
                 window.child(draw_hint(self.problem.clone(), problem))
             })
             .when(quit_hint > 0., |window| {
-                window.child(draw_quit_hint(quit_hint))
+                window.child(draw_hint(PRESS_AGAIN.into(), quit_hint))
             })
     }
 }
@@ -531,16 +545,17 @@ impl SyncBridge {
                             .text_size(px(17.))
                             .child(format!("Disconnect {name}?")),
                     )
-                    .child(div().mt(px(4.)).text_color(theme.muted).child(
-                        "To connect it again, or connect another one, you’ll scan a new code.",
-                    ))
+                    .child(div().mt(px(4.)).text_color(theme.muted).child(format!(
+                        "{name} keeps this computer until someone disconnects there too. To \
+                             connect it again, or another one, you’ll scan a new code."
+                    )))
                     .child(
                         div()
                             .mt(px(20.))
                             .flex()
                             .justify_end()
                             .gap(px(8.))
-                            .child(button("Cancel").on_click(
+                            .child(button("Stay connected").on_click(
                                 cx.listener(|this, _, _, cx| this.ask_to_disconnect(false, cx)),
                             ))
                             .child(
@@ -550,15 +565,6 @@ impl SyncBridge {
                     ),
             )
     }
-}
-
-fn draw_quit_hint(progress: f32) -> impl IntoElement {
-    let keys = if cfg!(target_os = "macos") {
-        "⌘Q"
-    } else {
-        "Ctrl+Q"
-    };
-    draw_hint(format!("Press {keys} again to quit"), progress)
 }
 
 /// A few words that float over the bottom of the window for a moment.

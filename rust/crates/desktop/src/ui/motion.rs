@@ -2,7 +2,34 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::Window;
+use gpui::{App, Window};
+
+/// Does what the system says about "Reduce motion": with it on, nothing glides, springs or repeats.
+/// The system is asked again whenever a window opens or comes to the front.
+pub fn follow_reduce_motion(cx: &mut App) {
+    cx.set_reduce_motion(reduces_motion());
+}
+
+#[cfg(target_os = "macos")]
+fn reduces_motion() -> bool {
+    use objc2::runtime::AnyObject;
+
+    // SAFETY: `sharedWorkspace` is a class method that takes nothing and returns an object, which
+    // is checked. `accessibilityDisplayShouldReduceMotion` takes nothing and returns yes or no.
+    unsafe {
+        let workspace: *mut AnyObject =
+            objc2::msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        workspace.as_ref().is_some_and(|workspace| {
+            objc2::msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+        })
+    }
+}
+
+/// Linux desktops each keep this somewhere else, and nothing here can ask them yet.
+#[cfg(not(target_os = "macos"))]
+fn reduces_motion() -> bool {
+    false
+}
 
 /// Something that moves between off (0) and on (1).
 pub struct Motion {
@@ -37,7 +64,7 @@ impl Motion {
     }
 
     /// Where it is now, from 0 to 1. Asks for another frame while it's moving.
-    pub fn follow(&self, window: &Window, cx: &gpui::App) -> f32 {
+    pub fn follow(&self, window: &Window, cx: &App) -> f32 {
         let end = if self.is_on { 1. } else { 0. };
         if cx.reduce_motion() {
             return end;
@@ -94,7 +121,7 @@ impl Spring {
     }
 
     /// Pulls it towards `target`, and says where it is now. Asks for another frame while it moves.
-    pub fn pull(&mut self, target: f32, window: &Window, cx: &gpui::App) -> f32 {
+    pub fn pull(&mut self, target: f32, window: &Window, cx: &App) -> f32 {
         const STIFFNESS: f32 = 150.;
         /// Just enough to not swing back.
         const DAMPING: f32 = 22.;
@@ -138,6 +165,12 @@ impl Spring {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only asks. What the answer is depends on who runs the tests.
+    #[test]
+    fn the_system_can_be_asked_about_motion() {
+        let _ = reduces_motion();
+    }
 
     #[test]
     fn turning_around_does_not_jump() {

@@ -9,7 +9,7 @@ The interface comes first. Networking comes after, using QUIC.
 1. **Window and sidebar** (done)
 2. **Files screen** (done)
 3. **Connect screen**, the first screen (done)
-4. **Clipboard screen**, **Settings** and **Notifications** (done), then **Trackpad and Slides**, which are out of the sidebar until they do something
+4. **Clipboard screen**, **Settings** and **Alerts** (done), then **Trackpad and Slides**, which are out of the sidebar until they do something
 5. **Finding, pairing and sending over QUIC**, desktop and Android together
 6. **Menu bar, dark mode, packaging**
 
@@ -39,18 +39,19 @@ screens/
   connect/       the first screen: looking for a phone
   files/         the Files screen
   clipboard/     the Clipboard screen
+  notifications/ the Alerts screen
   settings/      the Settings screen
+  problem.rs     what went wrong, in words
 sidebar/
-  mod.rs         the column and its collapse animation
+  mod.rs         the column
   header.rs      room for the window buttons, and a place to drag from
-  device.rs      the phone, or its colour bar when collapsed
-  nav.rs         the rows: features, settings, collapse
+  device.rs      the phone
+  nav.rs         the rows: features, settings
 ui/              shared pieces: buttons, segmented control, progress bar, icon...
 ```
 
 - **State lives in the `SyncBridge` struct.** Change a field, call `cx.notify()`, and GPUI calls `render` again.
-- **The sidebar is one flowing column.** Nothing has a fixed position. Icons stay still on collapse because both states use the same row padding, and the phone area is the same height in both.
-- **Its content is laid out at the final width straight away**, and only the edge animates. Otherwise everything would shift about during the collapse.
+- **The sidebar is one flowing column.** Nothing has a fixed position.
 - **To add an icon:** put the `.svg` in `assets/icons/` and add its path to the list in `assets.rs`.
 
 ## Step 2: Files screen (done, and connected)
@@ -58,6 +59,8 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - **One living picture:** Send and Receive share the screen, with a slanted edge between them. Whichever side something happens on grows. `screens/files/mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, and `item.rs` draws a file.
 - `transfers.rs` holds the `Link` to the phone (see step 5), also without a window. It sends one file at a time, and several can arrive at once. A file that's offered is asked about in a bubble under the menu bar icon: see "The small windows".
 - **When the phone is away** for more than 2 seconds, the sidebar dims it and both sides say so. Files dropped anyway fail right away with the reason, and can be tried again. Nothing is kept for later.
+- **While nobody knows if the phone is here**, files wait for the answer, which takes seconds. After starting and waking up it says "Looking for (name)". Shorter gaps aren't mentioned (`presence.rs`).
+- **What went wrong** is put into words in one place, `screens/problem.rs`: what happened, then what to do, with the phone's name.
 - `surroundings.rs` notices when the computer changed networks or woke up, and tells the link.
 - **To try it without a phone:** in debug builds, connect the pretend phone (`pretend.rs`). It takes everything you send, and "Debug: send me something" makes it send. The test CLI can play the phone too.
 - Movement that can change its mind halfway uses `Spring` in `ui/motion.rs`.
@@ -70,25 +73,27 @@ ui/              shared pieces: buttons, segmented control, progress bar, icon..
 - While it's open, phones can find this computer too. When one asks to pair, its number appears just like when you click a phone.
 - With a phone, everything else appears. "Disconnect" in the sidebar forgets it, and only then can another one be added.
 - The mockups are `images/pair-*.png`. The `connect-*` ones are older.
-- **Collapsing the sidebar is switched off**, but the code is still there. See `collapse_row` in `sidebar/nav.rs`.
+- The signal stands still while nothing is being looked for: without a network, when the network can't be searched, and while a number is showing.
+- The question before disconnecting has "Disconnect" and "Stay connected", and says that the phone keeps this computer until someone disconnects there too.
 
 ### Keeping motion smooth
 
 - For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.
 - For going between two states, use `Motion` in `ui/motion.rs`. It can turn around halfway without jumping.
+- **"Reduce motion"** is read from the Mac when the app starts and when a window opens or comes to the front (`follow_reduce_motion` in `ui/motion.rs`). `Motion`, `Spring` and GPUI's own animations then go straight to the end, and an SVG that never stops is drawn as it starts. If it looks wrong like that, draw it without the movement, as the arrowheads do. What follows the pointer has to ask `cx.reduce_motion()` itself. Linux isn't asked yet.
 - Libraries are optimised in debug builds too (see `rust/Cargo.toml`), because slow drawing makes animations stutter.
 
 ## Running in the background (done)
 
 - Closing the window (Cmd+W) keeps the app running. The menu bar icon and the Dock bring it back, with everything as it was, because the app's state lives in `background.rs` and not in the window.
-- Cmd+Q has to be pressed twice, or held.
+- Cmd+Q has to be pressed twice, or held, while the big window is open or a file is on its way. The window in front asks for the second press, also a small one.
 - On Linux the icon uses `ksni` (`tray/linux.rs`). If the desktop has nowhere to show it, as on GNOME without an extension, closing the window quits the app. A panel that starts later still gets the icon.
 - Files keep arriving in the background.
 - **The app has more than one window now**, so nothing asks "is any window open?" any more. `SyncBridge::window` is the big one, and each small window knows its own. `background.rs` tells all three when a window closed, and Cmd+W closes only the one in front.
 
 ## Settings screen (done)
 
-- `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show the phone's notifications", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Notifications and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
+- `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show alerts on this computer", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Alerts and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `toggle`, the switch without a label, for rows with words of their own.
 - **"Take files without asking"** answers yes to what the phone offers (`transfers.rs`). It belongs to the phone it was switched on for: after disconnecting, or with another phone, it's off again. The bubble still shows the file arriving.
 - **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. While macOS isn't showing the menu bar icon it stays in the Dock, or there'd be no way back.
 - `settings.rs` remembers choices in a text file called `settings` beside the identity, one per line, like `sync-clipboard no`. Lines it doesn't know are skipped, which is also what happens to `show-in-dock` from when that was a switch.
@@ -104,7 +109,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 ### A bubble under the menu bar icon
 - When the phone offers a file, `background::file_offered` decides where to ask. If the big window is in front and showing Files, the question is already there. Otherwise `small/bubble.rs` opens a bubble under the icon, and the big window stays as it is.
 - `Tray::icon_place` (`tray/mac.rs`) says where the icon is. Linux panels don't say, and macOS hides the icon when the menu bar is full. Then the question opens the big window, as it used to.
-- The bubble follows one file: the question, then "2.4 MB of 3.8 MB" with a line that fills up, then "Saved in SyncBridge" with "Show". A new question goes first, because the phone is waiting.
+- The bubble follows one file: the question, then "2.4 MB of 3.8 MB" with a line that fills up, then "Saved in Downloads/SyncBridge" with "Show". A new question goes first, because the phone is waiting.
 - It closes 4 seconds after a file was saved, but not under the pointer, and at once after "No thanks". What went wrong stays until someone clicks its cross, or something new comes.
 - With "Take files without asking" on there's no question, and the bubble starts with the file arriving. The big window never opens when there's nothing to ask.
 - The window is a GPUI `PopUp` with no title bar and a see-through background, so it doesn't take the keyboard away from what you're doing. It's resized to fit what it says, and macOS keeps its top where it is.
@@ -112,7 +117,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 ### Sending from the Finder
 - Files reach the app from outside in five ways: "Open With", dropping them on the Dock icon, "Send to phone" in the right-click menu, "SyncBridge" in the Share menu, and as arguments on the command line (a Linux file manager's "Open With"). `outside/mod.rs` turns them all into paths in one channel.
 - `small/sending.rs` queues them with `FilesScreen::add` and shows a window 340 wide: the phone, one line about how it's going, each file, and "Stop". It closes 1.5 seconds after everything has arrived. The big window doesn't open, also when the app is started this way.
-- **Right after starting, the phone hasn't connected yet**, and sending would fail right away. So the window waits ("Looking for it") until the phone is here, or has been away for 2 seconds. Then the files fail like any other, and the window says "Away right now. Nothing is kept for later" and offers "Close".
+- **Right after starting, the phone hasn't connected yet.** The files wait in the Files screen until it's here, or has been away for 2 seconds, and the window says "Looking for (name)". Then they go, or fail like any other, and the window says "(name) is away" and "Nothing is kept for later" and offers "Close".
 - "Send to phone" is a macOS Service. `Info.plist` names it (`NSServices` in `bundle-mac.sh`), and `outside/service.rs` registers the object that macOS calls with the files on a pasteboard.
 - `CFBundleDocumentTypes` in `Info.plist` is what lets files be dropped on the Dock icon and puts SyncBridge under "Open With". "Open With" only lists an app for the kinds of file it names, so common kinds are named. A file of a kind macOS doesn't know can still be sent with "Send to phone".
 - `bundle-mac.sh` tells macOS about the app after building it. The menu entries only exist for the bundled app, not for `cargo run`.
@@ -145,7 +150,8 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 - **When the phone comes back**, the last text goes again only if it's the newest in the list, it's from this computer, and the phone never confirmed it (`to_send_again`). Otherwise old text would take the place of what's on the phone's clipboard by now.
 - The clipboard is only watched while a phone is paired and the switch is on.
 - The switch is on until someone turns it off, and that's remembered (`sync-clipboard` in the settings file). What a password manager copies is skipped either way.
-- Only text for now. Pictures aren't sent yet.
+- Only text for now. Pictures aren't sent yet, so the empty screen shows text and a link. It also says that the phone sends only while SyncBridge is open on it, and has words of its own while the phone is away and while syncing is off.
+- **While the phone is away**, the line under the list says that copies aren't sent. The button that sends again turns into a check once the phone has the text, and otherwise its card says why not.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
 
 ## Step 5: networking (the computer's side is done)
@@ -219,7 +225,8 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - A notification that arrives on the phone is shown as one of this computer's own (`alerts.rs`): in the notification centre on a Mac, through the desktop's notification service (D-Bus) on Linux. GPUI's `show_system_notification` does both, so nothing is added to what SyncBridge is built from.
 - The headline is the app and who it's from, like "Messages: Zoë". A newer notification about the same thing replaces the older one.
 - macOS asks once whether SyncBridge may show notifications. Outside an app bundle (`cargo run`) nothing is shown.
-- `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Notifications" in the sidebar counts what came since someone last looked.
+- The screen and its row are called Alerts, as on the phone. `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Alerts" in the sidebar counts what came since someone last looked.
+- With nothing to list, the screen says which switch to turn on, in the phone's own words, and on a Mac that banners may have to be allowed in System Settings.
 - Not built: choosing which apps may pass, and taking one away when it's read on the phone.
 
 ## Things that affect the design

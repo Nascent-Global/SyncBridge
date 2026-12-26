@@ -1,7 +1,6 @@
 use gpui::{Hsla, rgb, rgba};
 
 pub const EXPANDED: f32 = 244.;
-pub const COLLAPSED: f32 = 76.;
 
 pub struct Theme {
     pub frame: Hsla,

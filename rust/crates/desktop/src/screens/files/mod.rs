@@ -4,6 +4,7 @@
 //! Whichever side something happens on grows, and the other makes room.
 
 mod item;
+mod presence;
 mod receive;
 mod send;
 mod small;
@@ -15,7 +16,7 @@ use std::io;
 use std::net::IpAddr;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Bounds, Context, Corners, EventEmitter, PathBuilder, PathPromptOptions, Pixels, Task, Window,
@@ -24,17 +25,22 @@ use gpui::{
 use syncbridge_core::net::{Alert, Details, Device, FolderToSend, Link};
 use syncbridge_core::{Direction, Status, Transfer};
 
+use crate::screens::problem::{self, During};
 use crate::settings::Settings;
 use crate::theme;
 use crate::ui::Spring;
+use presence::Presence;
 use surroundings::Surroundings;
 
 pub use item::{file_art, how_much};
+pub use presence::Whereabouts;
 pub use send::waiting_text;
 
 /// How far the edge leans to each side of its middle.
 const LEAN: f32 = 34.;
 const ROUND: f32 = 11.;
+/// How long it says why something can't be sent.
+const PROBLEM_STAYS: Duration = Duration::from_secs(6);
 
 /// The phone wants to send something, and someone has to say yes.
 pub struct FileOffered;
@@ -45,14 +51,23 @@ pub struct ClipArrived(pub String);
 /// The phone has the text that `FilesScreen::send_clip` sent and gave this id.
 pub struct ClipReached(pub u64);
 
+/// The phone doesn't have the text with this id, and why.
+pub struct ClipNotSent {
+    pub id: u64,
+    pub reason: String,
+}
+
 /// A notification showed up on the phone.
 pub struct AlertArrived(pub Alert);
 
 /// The phone said this about itself, like how full its battery is.
 pub struct PhoneDetails(pub Details);
 
-/// The phone is connected at this address, or it has been away for a while.
-pub struct PhoneSeen(pub Option<IpAddr>);
+/// The phone is connected at this address.
+pub struct PhoneSeen(pub IpAddr);
+
+/// `FilesScreen::whereabouts` says something else now.
+pub struct WhereaboutsChanged;
 
 pub struct FilesScreen {
     /// Newest first.
@@ -65,10 +80,8 @@ pub struct FilesScreen {
     /// Whether what the phone sends is taken without a question. It belongs to the phone it was
     /// switched on for.
     takes_without_asking: bool,
-    /// Since when the phone hasn't been connected. `None` while it is.
-    away_since: Option<Instant>,
-    /// Away for long enough to say so.
-    is_away: bool,
+    /// Whether the phone is here. Files wait while nobody knows.
+    presence: Presence,
     surroundings: Surroundings,
     /// One file at a time.
     sending: Option<Moving>,
@@ -79,7 +92,9 @@ pub struct FilesScreen {
     checking: Option<Task<()>>,
     /// When something last happened that may bring the phone back in a moment.
     expected: Option<Instant>,
+    /// Why the last thing that was added can't be sent. It goes away by itself.
     send_problem: Option<String>,
+    problem_fades: Option<Task<()>>,
     receive_problem: Option<String>,
 
     /// How much of the width belongs to Send.
@@ -108,8 +123,10 @@ struct Moving {
 
 impl EventEmitter<FileOffered> for FilesScreen {}
 impl EventEmitter<PhoneSeen> for FilesScreen {}
+impl EventEmitter<WhereaboutsChanged> for FilesScreen {}
 impl EventEmitter<ClipArrived> for FilesScreen {}
 impl EventEmitter<ClipReached> for FilesScreen {}
+impl EventEmitter<ClipNotSent> for FilesScreen {}
 impl EventEmitter<AlertArrived> for FilesScreen {}
 impl EventEmitter<PhoneDetails> for FilesScreen {}
 
@@ -121,8 +138,7 @@ impl FilesScreen {
             phone: None,
             link: None,
             takes_without_asking: Settings::load().take_without_asking,
-            away_since: None,
-            is_away: false,
+            presence: Presence::looking(Instant::now()),
             surroundings: Surroundings::now(),
             sending: None,
             arriving: Vec::new(),
@@ -130,6 +146,7 @@ impl FilesScreen {
             checking: None,
             expected: None,
             send_problem: None,
+            problem_fades: None,
             receive_problem: None,
             share: Spring::new(0.5),
             fan: Spring::new(0.),
@@ -145,10 +162,10 @@ impl FilesScreen {
 
     /// Queues files and folders to send. A folder goes as one thing, with everything in it.
     pub fn add(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        self.send_problem = None;
+        self.forget_send_problem();
         for path in paths {
             let (Ok(about), Some(name)) = (std::fs::metadata(path), path.file_name()) else {
-                self.send_problem = Some("That can’t be sent".into());
+                self.cannot_send("That can’t be sent", cx);
                 continue;
             };
             let name = name.to_string_lossy().into_owned();
@@ -189,6 +206,7 @@ impl FilesScreen {
 
     fn looked_through(&mut self, id: u64, found: io::Result<FolderToSend>, cx: &mut Context<Self>) {
         self.looking.remove(&id);
+        let name = self.phone_name();
         if let Some(transfer) = self.transfers.iter_mut().find(|transfer| transfer.id == id) {
             match found {
                 Ok(folder) => {
@@ -196,7 +214,7 @@ impl FilesScreen {
                     transfer.files = Some(folder.files() as u32);
                 }
                 Err(error) => {
-                    let reason = error.to_string();
+                    let reason = problem::words(error, During::Sending, &name);
                     transfer.status = Status::Failed { reason };
                 }
             }
@@ -243,9 +261,7 @@ impl FilesScreen {
             this.update(cx, |this, cx| match choice {
                 Ok(Ok(Some(paths))) => this.add(&paths, cx),
                 Ok(Err(_)) => {
-                    this.send_problem =
-                        Some("Couldn’t open the file picker. Drop files here".into());
-                    cx.notify();
+                    this.cannot_send("The file picker didn’t open. Drop files here", cx);
                 }
                 // Cancelled.
                 _ => {}
@@ -253,6 +269,24 @@ impl FilesScreen {
             .ok();
         })
         .detach();
+    }
+
+    /// Says why something can't be sent, for a few seconds.
+    fn cannot_send(&mut self, why: &str, cx: &mut Context<Self>) {
+        self.send_problem = Some(why.into());
+        self.problem_fades = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PROBLEM_STAYS).await;
+            let _ = this.update(cx, |this, cx| {
+                this.send_problem = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn forget_send_problem(&mut self) {
+        self.send_problem = None;
+        self.problem_fades = None;
     }
 
     fn all(&self, direction: Direction) -> impl Iterator<Item = &Transfer> {
@@ -268,8 +302,9 @@ impl FilesScreen {
         cx.notify();
     }
 
-    /// Where the edge should be right now.
-    fn wanted_share(&self, is_dragging: bool) -> f32 {
+    /// Where the edge should be right now. Under "Reduce motion" (`is_still`) it doesn't follow the
+    /// pointer.
+    fn wanted_share(&self, is_dragging: bool, is_still: bool) -> f32 {
         let is_asking = self.offer().is_some();
         if is_dragging {
             0.68
@@ -279,9 +314,9 @@ impl FilesScreen {
             0.42
         } else if self.sending.is_some() && self.arriving.is_empty() {
             0.58
-        } else if self.is_send_hovered {
+        } else if self.is_send_hovered && !is_still {
             0.54
-        } else if self.is_receive_hovered {
+        } else if self.is_receive_hovered && !is_still {
             0.46
         } else {
             0.5
@@ -324,7 +359,7 @@ impl FilesScreen {
 impl Render for FilesScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dragging = cx.has_active_drag();
-        let wanted = self.wanted_share(is_dragging);
+        let wanted = self.wanted_share(is_dragging, cx.reduce_motion());
         let share = self.share.pull(wanted, window, cx);
 
         // This screen fills the pane, which ends 8px from the edges of the window.

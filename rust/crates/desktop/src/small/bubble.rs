@@ -11,9 +11,10 @@ use gpui::{
 use syncbridge_core::{Status, Transfer};
 
 use super::{ROW, ROW_WITH_LINE, file_row, how_far, wide};
-use crate::screens::{FilesScreen, how_much};
+use crate::app::PRESS_AGAIN;
+use crate::screens::{FilesScreen, how_much, short};
 use crate::tray::IconPlace;
-use crate::ui::{button, icon, primary_button};
+use crate::ui::{button, follow_reduce_motion, icon, primary_button};
 use crate::{background, theme};
 
 const WIDTH: f32 = 300.;
@@ -39,6 +40,8 @@ pub struct Bubble {
     tail: f32,
     /// The pointer is on it, so someone may be reading or about to click.
     is_hovered: bool,
+    /// The quit shortcut was pressed once, and has to be pressed again.
+    asks_to_quit: bool,
     /// Waiting to close. It gives up when there's something new to say.
     closing: Option<Task<()>>,
     _watching: Subscription,
@@ -89,8 +92,8 @@ impl Says {
             (Says::Arriving, _) => how_far(file).unwrap_or_default(),
             (Says::Saved, _) => {
                 let folder = file.path.as_ref().and_then(|path| path.parent());
-                match folder.and_then(|folder| folder.file_name()) {
-                    Some(folder) => format!("Saved in {}", folder.to_string_lossy()),
+                match folder {
+                    Some(folder) => format!("Saved in {}", short(folder)),
                     None => "Saved".into(),
                 }
             }
@@ -111,6 +114,7 @@ impl Bubble {
             height: 0.,
             tail: 0.,
             is_hovered: false,
+            asks_to_quit: false,
             closing: None,
         }
     }
@@ -137,6 +141,7 @@ impl Bubble {
             return background::ask_in_window(cx);
         };
 
+        follow_reduce_motion(cx);
         let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
         self.file = Some(news.id);
         self.height = TAIL.1 + Says::about(&news).height();
@@ -180,6 +185,16 @@ impl Bubble {
         .detach();
     }
 
+    pub fn window(&self) -> Option<AnyWindowHandle> {
+        self.window
+    }
+
+    /// Asks for a second press of the quit shortcut, or stops asking (`background.rs`).
+    pub fn hint_at_quitting(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.asks_to_quit = show;
+        cx.notify();
+    }
+
     /// The window is gone, whoever closed it.
     pub fn window_closed(&mut self, closed: WindowId) {
         if self.window.map(|window| window.window_id()) == Some(closed) {
@@ -192,6 +207,7 @@ impl Bubble {
         self.is_open = false;
         self.window = None;
         self.is_hovered = false;
+        self.asks_to_quit = false;
         self.closing = None;
     }
 
@@ -275,7 +291,11 @@ impl Render for Bubble {
             return bubble;
         };
         let says = Says::about(&file);
-        let detail = says.detail(&file, &files.phone_name());
+        let detail = if self.asks_to_quit {
+            PRESS_AGAIN.into()
+        } else {
+            says.detail(&file, &files.phone_name())
+        };
 
         // The window is as tall as what's in it. It keeps its top, so it stays under the icon.
         let height = TAIL.1 + says.height();
@@ -455,7 +475,7 @@ mod tests {
         };
         assert_eq!(
             says(&file(None, saved.clone())),
-            (Says::Saved, "Saved in SyncBridge".into())
+            (Says::Saved, "Saved in Downloads/SyncBridge".into())
         );
         let nowhere = Transfer {
             path: None,
@@ -464,11 +484,11 @@ mod tests {
         assert_eq!(says(&nowhere), (Says::Saved, "Saved".into()));
 
         let failed = Status::Failed {
-            reason: "The other device stopped it".into(),
+            reason: "Zoë’s phone stopped it".into(),
         };
         assert_eq!(
             says(&file(None, failed)),
-            (Says::Failed, "The other device stopped it".into())
+            (Says::Failed, "Zoë’s phone stopped it".into())
         );
     }
 

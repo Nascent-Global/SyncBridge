@@ -125,7 +125,7 @@ Source: `rust/crates/core/src/net/receive.rs`.
 - Only the last part of a file's name is kept, so a sender cannot choose a folder. Control characters are removed.
 - Inside a folder that is arriving, every part of every path is cleaned the same way, and a path that tries to lead out with `..` is refused.
 - Nothing that already exists is replaced. A second file gets "(2)" in its name.
-- A file arrives under a hidden temporary name and gets its real name only after its BLAKE3 checksum fits. A folder gets its real name only after every file in it fits. What does not complete deletes itself.
+- A file arrives under a hidden temporary name and gets its real name only after its BLAKE3 checksum fits. A folder gets its real name only after every file in it fits. What does not complete deletes itself. If the app was killed before it could, the leftovers are removed when something is saved there a day or more later: only what carries exactly SyncBridge's own hidden name.
 - A stated length is checked against the limit before any memory is set aside for it.
 - On the phone, only `content://` addresses are accepted from other apps' share menus, because a path could point at the app's own private files.
 - On the phone, an offer bigger than the free space is refused before it is accepted. A single file's hidden entry in `Download/SyncBridge` is deleted on every way a transfer can fail, and entries left by an earlier run are deleted at start. Only entries that Android says this app made, that are still unfinished and that are in that folder are deleted.

@@ -8,11 +8,13 @@ use gpui::Context;
 use syncbridge_core::net::{Details, Device, Error, Link, LinkEvent, Save, Side};
 use syncbridge_core::{Direction, Status, Transfer, folders};
 
+use super::presence::{Presence, Whereabouts};
 use super::{
-    AlertArrived, ClipArrived, ClipReached, FileOffered, FilesScreen, Moving, PhoneDetails,
-    PhoneSeen,
+    AlertArrived, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen, Moving,
+    PhoneDetails, PhoneSeen, WhereaboutsChanged,
 };
 use crate::screens::connect::{drop_later, me};
+use crate::screens::problem::{self, During};
 
 /// How often to look for news: while something moves, while the phone is here, and while it's
 /// away.
@@ -22,9 +24,6 @@ const CHECK_AWAY: Duration = Duration::from_secs(1);
 /// How long the phone is expected any moment, after this computer started, woke up, changed
 /// networks or opened its window.
 const EXPECT_FOR: Duration = Duration::from_secs(15);
-
-/// Shorter drops aren't worth mentioning.
-const SAY_AWAY_AFTER: Duration = Duration::from_secs(2);
 
 impl FilesScreen {
     /// Starts over with another phone, or stops when there's none.
@@ -91,18 +90,18 @@ impl FilesScreen {
         folders::received()
     }
 
-    /// Sends copied text to the phone. Returns the id that `ClipReached` has once it's there, or
-    /// `None` while the phone is away: nothing is kept for later. The link is here because files
-    /// were first, and everything shares the one link.
+    /// Sends copied text to the phone. Returns the id that `ClipReached` or `ClipNotSent` has
+    /// later, or `None` while the phone isn't connected: nothing is kept for later. The link is
+    /// here because files were first, and everything shares the one link.
     pub fn send_clip(&self, text: String) -> Option<u64> {
         let link = self.link.as_ref()?;
-        self.away_since.is_none().then(|| link.send_clip(text))
+        self.presence.is_connected().then(|| link.send_clip(text))
     }
 
     /// Tells the phone about this computer, for its Home screen. Nothing happens while it's away.
     pub fn send_details(&self, details: Details) {
         if let Some(link) = &self.link
-            && self.away_since.is_none()
+            && self.presence.is_connected()
         {
             link.send_details(details);
         }
@@ -118,17 +117,41 @@ impl FilesScreen {
         self.sending = None;
         self.arriving.clear();
         self.receive_problem = None;
-        self.away_since = Some(Instant::now());
-        self.is_away = false;
-        self.expected = self.away_since;
+        self.expected = Some(Instant::now());
+        self.presence_changes(cx, |presence, now| *presence = Presence::looking(now));
 
         if let Some(phone) = &self.phone {
             match me().and_then(|me| Link::start(me.identity, Side::Computer, phone)) {
                 Ok(link) => self.link = Some(link),
-                Err(error) => self.receive_problem = Some(error.to_string()),
+                Err(error) => {
+                    let name = self.phone_name();
+                    self.receive_problem = Some(problem::words(error, During::Listening, &name));
+                }
             }
         }
         cx.notify();
+    }
+
+    /// Something happened to the connection, or time passed. Tells whoever shows it, and lets the
+    /// files go that waited for an answer: to the phone if it's here, and otherwise they fail.
+    fn presence_changes(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Presence, Instant),
+    ) {
+        let before = (self.presence.whereabouts(), self.presence.is_settled());
+        change(&mut self.presence, Instant::now());
+        let (whereabouts, is_settled) = (self.presence.whereabouts(), self.presence.is_settled());
+        if whereabouts != before.0 {
+            // What's going on with the phone matters more by now.
+            self.forget_send_problem();
+            cx.emit(WhereaboutsChanged);
+            cx.notify();
+        }
+        if is_settled && !before.1 {
+            self.send_next(cx);
+            cx.notify();
+        }
     }
 
     /// The same as `send_next`, for when someone just asked for it: what comes of it shows right
@@ -138,10 +161,11 @@ impl FilesScreen {
         self.keep_checking(cx);
     }
 
-    /// Sends the oldest file that's still waiting, unless one is on its way. While the phone is
-    /// away, the link lets each of them fail right away. Nothing is kept for later.
+    /// Sends the oldest file that's still waiting, unless one is on its way. While nobody knows if
+    /// the phone is here, they wait for the seconds that takes (`presence.rs`). While it's away,
+    /// the link lets each of them fail right away. Nothing is kept for later.
     pub(super) fn send_next(&mut self, cx: &mut Context<Self>) {
-        while self.sending.is_none() {
+        while self.sending.is_none() && (self.link.is_none() || self.presence.is_settled()) {
             let next = next_to_send(&self.transfers, |id| self.looking.contains_key(&id));
             let Some(next) = next.and_then(|index| self.transfers.get_mut(index)) else {
                 return;
@@ -154,8 +178,13 @@ impl FilesScreen {
                     since: None,
                 });
             } else {
+                // Why there's no connection, if it's known.
+                let problem = self
+                    .receive_problem
+                    .clone()
+                    .filter(|_| self.phone.is_some());
                 next.status = Status::Failed {
-                    reason: "Not connected to your phone".into(),
+                    reason: problem.unwrap_or_else(|| "No phone is connected".into()),
                 };
             }
             cx.notify();
@@ -174,35 +203,41 @@ impl FilesScreen {
         {
             link.wake();
             self.expected = Some(Instant::now());
+            self.presence_changes(cx, Presence::look_again);
         }
         let events: Vec<_> = self.link.iter().flat_map(Link::events).collect();
         for event in events {
             self.handle(event, cx);
             cx.notify();
         }
-        let is_away = self
-            .away_since
-            .is_some_and(|since| since.elapsed() >= SAY_AWAY_AFTER);
-        if is_away && !self.is_away {
-            self.is_away = true;
-            cx.emit(PhoneSeen(None));
-            cx.notify();
-        }
+        self.presence_changes(cx, Presence::check);
         let is_moving = self.sending.is_some() || !self.arriving.is_empty();
         let is_expected = self
             .expected
             .is_some_and(|since| since.elapsed() < EXPECT_FOR);
-        pause(is_moving, self.is_away, is_expected)
+        let is_away = self.presence.whereabouts() == Whereabouts::Away;
+        pause(is_moving, is_away, is_expected)
     }
 
     fn handle(&mut self, event: LinkEvent, cx: &mut Context<Self>) {
+        // These only come from a phone that's there.
+        if matches!(
+            event,
+            LinkEvent::Offered { .. }
+                | LinkEvent::Clip { .. }
+                | LinkEvent::Alert { .. }
+                | LinkEvent::Details { .. }
+                | LinkEvent::Sent { .. }
+                | LinkEvent::ClipSent { .. }
+        ) {
+            self.presence_changes(cx, |presence, _| presence.heard());
+        }
         match event {
             LinkEvent::Here { address } => {
-                self.away_since = None;
-                self.is_away = false;
-                cx.emit(PhoneSeen(Some(address)));
+                self.presence_changes(cx, |presence, _| presence.arrived());
+                cx.emit(PhoneSeen(address));
             }
-            LinkEvent::Away => self.away_since = Some(Instant::now()),
+            LinkEvent::Away => self.presence_changes(cx, Presence::left),
             LinkEvent::Offered {
                 id,
                 name,
@@ -239,10 +274,13 @@ impl FilesScreen {
                 }
             }
             LinkEvent::Clip { text } => cx.emit(ClipArrived(text)),
-            // Whether it arrived isn't shown. If it didn't, the phone is away, and that is shown.
             LinkEvent::ClipSent { id } => cx.emit(ClipReached(id)),
-            // So nobody hears that it's there, and it goes again when the phone is back.
-            LinkEvent::ClipFailed { .. } => {}
+            // Nobody hears that it's there, so it goes again when the phone is back. The reason is
+            // for whoever sent it by hand.
+            LinkEvent::ClipFailed { id, error } => {
+                let reason = problem::words(error, During::Sending, &self.phone_name());
+                cx.emit(ClipNotSent { id, reason });
+            }
             LinkEvent::Details { details } => cx.emit(PhoneDetails(details)),
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
             LinkEvent::Saved { id, path } => {
@@ -256,16 +294,29 @@ impl FilesScreen {
                 self.end(id, finished(), cx);
             }
             LinkEvent::Failed { id, error } => {
-                let reason = match error {
-                    Error::Away => format!("{} is away", self.phone_name()),
-                    error => error.to_string(),
+                let is_it = |moving: &Moving| moving.link_id == id;
+                let is_sent = self.sending.as_ref().is_some_and(is_it);
+                let is_away = self.presence.whereabouts() == Whereabouts::Away;
+                if is_sent && !is_away && matches!(error, Error::Away) {
+                    // The phone left just before this one could go. It may be a short gap, so the
+                    // file waits for the answer like any other.
+                    if let Some(sent) = self.sending.take() {
+                        self.set_status(sent.id, Status::Waiting);
+                    }
+                    return self.send_next(cx);
+                }
+                let during = if is_sent {
+                    During::Sending
+                } else {
+                    During::Receiving
                 };
+                let reason = problem::words(error, during, &self.phone_name());
                 self.end(id, Status::Failed { reason }, cx);
             }
             LinkEvent::Stopped(error) => {
-                let reason = error.to_string();
+                let reason = problem::words(error, During::Listening, &self.phone_name());
                 self.link = None;
-                self.away_since = Some(Instant::now());
+                self.presence_changes(cx, Presence::left);
                 let unfinished = self.sending.take().into_iter();
                 for moving in unfinished.chain(std::mem::take(&mut self.arriving)) {
                     let reason = reason.clone();
@@ -314,7 +365,7 @@ impl FilesScreen {
             }
             Err(error) => {
                 link.decline(moving.link_id);
-                let reason = error.to_string();
+                let reason = problem::words(error, During::Receiving, &self.phone_name());
                 self.end(moving.link_id, Status::Failed { reason }, cx);
             }
         }
@@ -390,7 +441,8 @@ impl FilesScreen {
 
     pub(super) fn send_me_something(&mut self, cx: &mut Context<Self>) {
         if let Some(Err(error)) = self.pretend.as_mut().map(|phone| phone.send_something()) {
-            self.receive_problem = Some(error.to_string());
+            let name = self.phone_name();
+            self.receive_problem = Some(problem::words(error, During::Saving, &name));
             cx.notify();
         }
     }
@@ -433,8 +485,8 @@ fn fail_unfinished(transfers: &mut [Transfer], reason: &str) {
     }
 }
 
-/// How long to wait before looking for news again. In the first two seconds without the phone it
-/// doesn't count as away yet.
+/// How long to wait before looking for news again. It doesn't count as away until that's certain
+/// (`presence.rs`).
 fn pause(is_moving: bool, is_away: bool, is_expected: bool) -> Duration {
     if is_moving {
         CHECK_BUSY
@@ -488,7 +540,7 @@ mod tests {
             seconds_left: None,
         };
         let stopped = Status::Failed {
-            reason: "The other device stopped it".into(),
+            reason: "Zoë’s phone stopped it".into(),
         };
         let done = finished();
         let mut transfers = vec![

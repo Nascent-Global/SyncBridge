@@ -26,11 +26,13 @@ impl ConnectScreen {
 
         if let Some(asking) = &self.asking {
             let can_agree = asking.number.is_some() && !asking.we_agree;
+            // While there's a question, it's an answer.
+            let leave = if can_agree { "No" } else { "Cancel" };
             return row
-                .child(button("Cancel").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
+                .child(button(leave).on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
                 .when(can_agree, |row| {
                     row.child(
-                        primary_button("Yes, connect")
+                        primary_button("Yes, they match")
                             .on_click(cx.listener(|this, _, _, cx| this.agree(cx))),
                     )
                 });

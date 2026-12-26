@@ -4,6 +4,7 @@ mod clipboard;
 pub(crate) mod connect;
 mod files;
 mod notifications;
+mod problem;
 mod settings;
 
 use gpui::{AnyElement, Div, div, prelude::*, px};
@@ -15,11 +16,11 @@ use crate::ui::{between, during, window_drag_area};
 pub use clipboard::{ClipCopied, ClipboardScreen};
 pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChanged};
 pub use files::{
-    AlertArrived, ClipArrived, ClipReached, FileOffered, FilesScreen, PhoneDetails, PhoneSeen,
-    file_art, how_much, waiting_text,
+    AlertArrived, ClipArrived, ClipNotSent, ClipReached, FileOffered, FilesScreen, PhoneDetails,
+    PhoneSeen, Whereabouts, WhereaboutsChanged, file_art, how_much, waiting_text,
 };
 pub use notifications::NotificationsScreen;
-pub use settings::{AskToDisconnect, SettingsScreen};
+pub use settings::{AskToDisconnect, SettingsScreen, short};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Screen {
@@ -44,7 +45,8 @@ impl Screen {
         match self {
             Screen::Files => "Files",
             Screen::Clipboard => "Clipboard",
-            Screen::Notifications => "Notifications",
+            // They're notifications, and the feature is called Alerts, as on the phone.
+            Screen::Notifications => "Alerts",
             Screen::Settings => "Settings",
         }
     }

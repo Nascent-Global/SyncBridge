@@ -1,5 +1,6 @@
 //! What Clipboard shows before anything has been copied: a note that follows the pointer
-//! between the computer and the phone, and lands on whichever is nearer.
+//! between the computer and the phone, and lands on whichever is nearer. While nothing is synced,
+//! it says why.
 
 use std::cell::Cell;
 use std::f32::consts::PI;
@@ -24,8 +25,20 @@ const ON_PHONE: (f32, f32) = (150., 0.);
 /// How high it flies in between.
 const ARC: f32 = 74.;
 
-/// What the note shows. It changes every time it lands.
-const KINDS: [&str; 3] = ["text-aa", "link", "image"];
+/// What the note shows, which is all that can be sent. It changes every time it lands.
+const KINDS: [&str; 2] = ["text-aa", "link"];
+
+/// What it means that the phone is away. The list says it too.
+pub const AWAY: &str = "What you copy now isn’t sent. Nothing is kept for later.";
+
+/// How things are, with the phone's name where it's needed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Says {
+    Ready(String),
+    Away(String),
+    /// Syncing is switched off.
+    Off,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -35,7 +48,8 @@ enum Place {
 }
 
 pub struct Empty {
-    title: String,
+    says: Says,
+    first_name: Option<String>,
     /// Where the note is heading: 0 is the laptop, 1 is the phone.
     target: f32,
     kind: usize,
@@ -46,13 +60,42 @@ pub struct Empty {
 impl Empty {
     pub fn new(first_name: Option<&str>) -> Self {
         Self {
-            title: match first_name {
-                Some(name) => format!("Hi {name}, copy here, paste there"),
-                None => "Copy here, paste there".into(),
-            },
+            says: Says::Off,
+            first_name: first_name.map(str::to_string),
             target: 0.5,
             kind: 0,
             bounds: Rc::default(),
+        }
+    }
+
+    pub fn say(&mut self, says: Says, cx: &mut Context<Self>) {
+        self.says = says;
+        cx.notify();
+    }
+
+    /// The headline, and the line under it.
+    fn words(&self) -> (String, String) {
+        match &self.says {
+            Says::Ready(phone) => {
+                let title = match &self.first_name {
+                    Some(name) => format!("Hi {name}, copy here, paste there"),
+                    None => "Copy here, paste there".into(),
+                };
+                let caption = match self.place() {
+                    Place::Laptop => "Copy it on your computer".into(),
+                    // Android lets an app see what's copied only while it's on the screen.
+                    Place::Between => {
+                        format!("Text and links. {phone} sends while SyncBridge is open on it")
+                    }
+                    Place::Phone => "Paste it on your phone".into(),
+                };
+                (title, caption)
+            }
+            Says::Away(phone) => (format!("{phone} is away"), AWAY.into()),
+            Says::Off => (
+                "Sync is off".into(),
+                "What you copy stays here. The switch is at the top.".into(),
+            ),
         }
     }
 
@@ -77,8 +120,10 @@ impl Empty {
         cx.notify();
     }
 
-    fn note(&self) -> impl IntoElement + use<> {
+    /// Under "Reduce motion" (`is_still`) it stays in the middle, and the devices light up.
+    fn note(&self, is_still: bool) -> impl IntoElement + use<> {
         let theme = theme::light();
+        let target = if is_still { 0.5 } else { self.target };
 
         div()
             .absolute()
@@ -94,7 +139,7 @@ impl Empty {
             .child(artwork(KINDS[self.kind], 34., theme.accent))
             .with_spring(
                 "note",
-                SpringAnimation::new(SpringConfig::new(140., 17., 1.)).to(self.target),
+                SpringAnimation::new(SpringConfig::new(140., 17., 1.)).to(target),
                 |note, along| {
                     let x = ON_LAPTOP.0 + (ON_PHONE.0 - ON_LAPTOP.0) * along;
                     let y = ON_LAPTOP.1 + (ON_PHONE.1 - ON_LAPTOP.1) * along
@@ -105,7 +150,7 @@ impl Empty {
             )
     }
 
-    fn stage(&self) -> impl IntoElement {
+    fn stage(&self, is_still: bool) -> impl IntoElement {
         let place = self.place();
 
         div()
@@ -125,18 +170,14 @@ impl Empty {
                     .left(px((STAGE.0 - PHONE) / 2. + ON_PHONE.0))
                     .top(px((STAGE.1 - PHONE * 2.08) / 2.)),
             )
-            .child(self.note())
+            .child(self.note(is_still))
     }
 }
 
 impl Render for Empty {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::light();
-        let caption = match self.place() {
-            Place::Laptop => "Copy it on your computer",
-            Place::Between => "Text, links and pictures, both ways",
-            Place::Phone => "Paste it on your phone",
-        };
+        let (title, caption) = self.words();
         let bounds = self.bounds.clone();
 
         div()
@@ -152,13 +193,35 @@ impl Render for Empty {
                     .absolute()
                     .size_full(),
             )
-            .child(self.stage())
-            .child(
-                div()
-                    .mt(px(20.))
-                    .text_size(px(20.))
-                    .child(self.title.clone()),
-            )
+            .child(self.stage(cx.reduce_motion()))
+            .child(div().mt(px(20.)).text_size(px(20.)).child(title))
             .child(div().mt(px(4.)).text_color(theme.muted).child(caption))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promises_only_what_works() {
+        let mut empty = Empty::new(Some("Maya"));
+        empty.says = Says::Ready("Zoë’s phone".into());
+        assert_eq!(
+            empty.words(),
+            (
+                "Hi Maya, copy here, paste there".into(),
+                "Text and links. Zoë’s phone sends while SyncBridge is open on it".into()
+            )
+        );
+
+        // Wherever the note is, that isn't what matters now.
+        for target in [0., 0.5, 1.] {
+            empty.target = target;
+            empty.says = Says::Off;
+            assert_eq!(empty.words().0, "Sync is off");
+            empty.says = Says::Away("Zoë’s phone".into());
+            assert_eq!(empty.words(), ("Zoë’s phone is away".into(), AWAY.into()));
+        }
     }
 }

@@ -15,6 +15,7 @@ use syncbridge_core::net::{
 };
 use syncbridge_core::{folders, user};
 
+use super::problem::{self, During};
 use crate::theme;
 use crate::ui::window_drag_area;
 use code::{Drawing, Showing};
@@ -24,6 +25,14 @@ const CHECK_EVERY: Duration = Duration::from_millis(150);
 
 /// How often to see if this computer is still on the same network.
 const CHECK_NETWORK_EVERY: Duration = Duration::from_secs(2);
+
+/// When the network can't be searched. On a Mac that's a permission, and `nearby.rs` has a button
+/// for it. Linux has no such permission, so nobody knows why.
+const BLOCKED: &str = if cfg!(target_os = "macos") {
+    "SyncBridge isn’t allowed to use the local network yet"
+} else {
+    "SyncBridge can’t look for phones on this network. Scanning the code may still work"
+};
 
 /// The white card behind the QR code. It becomes the phone, so the window draws it.
 pub const CARD: f32 = 224.;
@@ -84,7 +93,7 @@ impl ConnectScreen {
                     "The list of paired phones was damaged. Connect your phone again".into()
                 }),
             ),
-            Err(error) => (None, Some(error.to_string())),
+            Err(error) => (None, Some(in_words(error, None))),
         };
         Self {
             title: match first_name {
@@ -150,8 +159,13 @@ impl ConnectScreen {
         let session = me().and_then(|me| Session::be_found(me, Side::Computer, anywhere, list()?));
         match session {
             Ok(session) => self.findable = Some(session),
-            Err(error) => self.problem = Some(error.to_string()),
+            Err(error) => self.went_wrong(error, None),
         }
+    }
+
+    /// Says what went wrong, with the name of the phone if it's known.
+    fn went_wrong(&mut self, error: impl Into<Error>, phone: Option<&str>) {
+        self.problem = Some(in_words(error, phone));
     }
 
     /// Catches up with what happened in the background.
@@ -183,8 +197,9 @@ impl ConnectScreen {
                 }
                 Event::Paired(phone) => self.set_phone(phone, cx),
                 Event::Failed(error) => {
+                    let name = self.asking.as_ref().map(|asking| asking.name.clone());
                     self.cancel(cx);
-                    self.problem = Some(error.to_string());
+                    self.went_wrong(error, name.as_deref());
                 }
                 _ => {}
             }
@@ -212,8 +227,8 @@ impl ConnectScreen {
                 Event::Paired(phone) => self.set_phone(phone, cx),
                 // Someone can knock and leave again before there was anything to see.
                 Event::Failed(error) if self.asking.as_ref().is_some_and(is_theirs) => {
-                    self.asking = None;
-                    self.problem = Some(error.to_string());
+                    let name = self.asking.take().map(|asking| asking.name);
+                    self.went_wrong(error, name.as_deref());
                 }
                 _ => continue,
             }
@@ -232,7 +247,7 @@ impl ConnectScreen {
                 Event::Failed(Error::CodeExpired) => self.show_code(cx),
                 Event::Failed(error) => {
                     self.show_code(cx);
-                    self.problem = Some(error.to_string());
+                    self.went_wrong(error, None);
                 }
                 _ => {}
             }
@@ -246,8 +261,9 @@ impl ConnectScreen {
         self.problem = None;
         if let Err(error) = remember(Some(phone.clone())) {
             let name = &phone.name;
+            let why = problem::words(error, During::Saving, name);
             cx.emit(NotSaved(format!(
-                "{name} couldn’t be saved, so you may have to connect it again later: {error}"
+                "{name} couldn’t be saved for next time. {why}"
             )));
         }
         self.phone = Some(phone);
@@ -267,7 +283,7 @@ impl ConnectScreen {
                     we_agree: false,
                 });
             }
-            Err(error) => self.problem = Some(error.to_string()),
+            Err(error) => self.went_wrong(error, Some(&phone.name)),
         }
         cx.notify();
     }
@@ -323,7 +339,10 @@ impl ConnectScreen {
                 self.start(cx);
             }
             Err(error) => {
-                cx.emit(NotSaved(format!("That didn’t disconnect: {error}")));
+                let name = self.phone.as_ref().map(|phone| phone.name.as_str());
+                let name = name.unwrap_or("Your phone");
+                let why = problem::words(error, During::Saving, name);
+                cx.emit(NotSaved(format!("{name} is still connected. {why}")));
             }
         }
         cx.notify();
@@ -339,7 +358,7 @@ impl ConnectScreen {
                 self.phone = Some(phone);
                 cx.emit(PhoneChanged);
             }
-            Err(error) => self.problem = Some(error.to_string()),
+            Err(error) => self.went_wrong(error, None),
         }
     }
 
@@ -350,6 +369,12 @@ impl ConnectScreen {
             crate::ui::button("Debug: connect a pretend phone")
                 .on_click(cx.listener(|this, _, _, cx| this.connect_pretend_phone(cx))),
         )
+    }
+
+    /// Whether anything is being looked for right now. With a number on the screen, it was found.
+    fn is_looking(&self) -> bool {
+        let has_number = |asking: &Asking| asking.number.is_some();
+        self.has_network && !self.is_blocked && !self.asking.as_ref().is_some_and(has_number)
     }
 
     fn text(&self) -> (String, String) {
@@ -366,7 +391,7 @@ impl ConnectScreen {
                 ),
                 Some(number) => (
                     format!("Does {name} show {number}?"),
-                    "If it shows another number, cancel".into(),
+                    "If it shows another number, say no".into(),
                 ),
             };
         }
@@ -374,8 +399,8 @@ impl ConnectScreen {
             "Connect this computer to Wi-Fi first".into()
         } else if let Some(problem) = &self.problem {
             problem.clone()
-        } else if self.is_blocked && cfg!(target_os = "macos") {
-            "SyncBridge isn’t allowed to use the local network yet".into()
+        } else if self.is_blocked {
+            BLOCKED.into()
         } else {
             "Open SyncBridge on your phone, on the same Wi-Fi".into()
         };
@@ -387,7 +412,10 @@ impl Render for ConnectScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::light();
         let (title, caption) = self.text();
-        let is_copied = self.drawing.as_ref().is_some_and(|drawing| drawing.copied);
+        let is_copied = self
+            .drawing
+            .as_ref()
+            .is_some_and(|drawing| drawing.copied.is_some());
 
         let screen = window_drag_area();
         #[cfg(debug_assertions)]
@@ -401,7 +429,7 @@ impl Render for ConnectScreen {
             .flex_col()
             .items_center()
             .pt(px(CARD_MIDDLE - radar::REACH / 2.))
-            .child(radar::radar())
+            .child(radar::radar(self.is_looking()))
             .child(div().mt(px(14.)).text_size(px(20.)).child(title))
             .child(div().h(px(21.)).text_color(theme.frame_text).child(caption))
             .child(self.below(cx))
@@ -423,6 +451,11 @@ impl Render for ConnectScreen {
                 )
             })
     }
+}
+
+/// What went wrong with connecting a phone. Whoever scanned the code has no name yet.
+fn in_words(error: impl Into<Error>, phone: Option<&str>) -> String {
+    problem::words(error, During::Pairing, phone.unwrap_or("Your phone"))
 }
 
 /// Saying goodbye to a phone can take a moment, so don't hold up the window for it.

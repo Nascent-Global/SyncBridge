@@ -1,11 +1,10 @@
-use gpui::{Context, div, prelude::*, px, white};
+use gpui::{Context, div, prelude::*, px};
 
 use crate::app::SyncBridge;
-use crate::screens::CARD;
+use crate::screens::{CARD, Whereabouts};
 use crate::theme;
-use crate::ui::{between, card_to_phone, vertical_label};
+use crate::ui::{between, card_to_phone};
 
-/// The same in both states, so what follows doesn't move when the sidebar collapses.
 pub(super) const HEIGHT: f32 = 298.;
 
 /// The line under the name. It keeps its height when there's nothing to say, so nothing jumps.
@@ -15,9 +14,8 @@ const STATE: f32 = 16.;
 const DIMMED: f32 = 0.4;
 
 impl SyncBridge {
-    /// The connected phone, or a colour bar with its name when collapsed.
-    /// `is_there` is false while it's still flying in. `away` goes to 1 when it can't be reached,
-    /// and then the phone goes dark.
+    /// The connected phone. `is_there` is false while it's still flying in. `away` goes to 1 when
+    /// it can't be reached, and then the phone goes dark.
     pub(super) fn device(
         &self,
         is_there: bool,
@@ -36,19 +34,7 @@ impl SyncBridge {
             return area;
         };
 
-        if self.collapsed {
-            return area.child(
-                div()
-                    .rounded(px(11.))
-                    .bg(theme.device.opacity(between(1., DIMMED, away)))
-                    .child(vertical_label(&phone.name, &phone.model, HEIGHT, white())),
-            );
-        }
-        let name = if self.is_away {
-            format!("{} is away", phone.name)
-        } else {
-            phone.name.clone()
-        };
+        let is_here = self.files.read(cx).whereabouts() == Whereabouts::Here;
         let drawing = card_to_phone(CARD, 1.).opacity(between(1., DIMMED, away));
         area.child(drawing.when(!is_there, |phone| phone.invisible()))
             .child(
@@ -57,12 +43,12 @@ impl SyncBridge {
                     .max_w(px(212.))
                     .truncate()
                     .text_size(px(15.))
-                    .text_color(if self.is_away {
-                        theme.frame_text
-                    } else {
+                    .text_color(if is_here {
                         theme.text
+                    } else {
+                        theme.frame_text
                     })
-                    .child(name),
+                    .child(self.about_phone(phone, cx)),
             )
             .child(
                 div()

@@ -12,7 +12,6 @@ use syncbridge_core::net::RemoteEvent;
 
 use super::{FilesScreen, PermissionMissing, RemoteAsked, RemoteChanged};
 use crate::remote::{self, Control};
-use crate::settings::Settings;
 
 /// How long a question has to be there before a yes counts. Whoever clicks or types right when it
 /// shows up meant something else, like the second click of a double click.
@@ -59,7 +58,7 @@ impl Controlled {
         }
     }
 
-    /// As it was when the app last ran. Nobody just asked for it, so nothing opens by itself.
+    /// As it was when this phone was last connected. Nobody just asked for it, so nothing opens by itself.
     pub fn restore(&mut self, is_on: bool) {
         self.is_on = is_on;
         self.may_ask = false;
@@ -136,7 +135,7 @@ pub fn may_it_control(phone: &str) -> String {
     } else {
         phone.to_string()
     };
-    format!("Let {name} move the pointer and press keys here?")
+    format!("Let {name} move the pointer, click and type here?")
 }
 
 impl FilesScreen {
@@ -202,17 +201,13 @@ impl FilesScreen {
     }
 
     /// The switch in Settings was clicked, or someone answered the phone's question, or stopped the
-    /// remote. It's remembered for this phone, for the next time the app starts. Off, it ends what's going on, and
-    /// the phone can't start again before someone here says yes.
+    /// remote. It's remembered for this phone, for the next time it's connected. Off, it ends what's
+    /// going on, and the phone can't start again before someone here says yes.
     pub fn let_phone_control(&mut self, on: bool, cx: &mut Context<Self>) {
         // It's always about one phone, so without any it can't be on.
-        let phone = self.fingerprint().filter(|_| on);
-        let on = phone.is_some();
+        let on = on && self.has_phone();
         self.controlled.choose(on);
-        let mut settings = Settings::load();
-        settings.let_phone_control = phone;
-        // If it can't be saved it still changes for now.
-        let _ = settings.save();
+        self.remember_what_is_allowed();
         self.watch_permission(cx);
         if on {
             if let Some(asked) = &mut self.controlled.asked {
@@ -249,6 +244,9 @@ impl FilesScreen {
         if let Some(link) = &self.link {
             let may_start = may_start(self.controlled.is_on, self.controlled.is_allowed);
             link.allow_remote(may_start);
+            // Only a Mac can type what the phone sends, so only a Mac says so, and the phone
+            // offers its keyboard to nobody else.
+            link.set_takes_text(cfg!(target_os = "macos"));
         }
     }
 
@@ -468,10 +466,10 @@ mod tests {
     fn a_long_name_does_not_hide_what_is_asked() {
         assert_eq!(
             may_it_control("Zoë’s phone"),
-            "Let Zoë’s phone move the pointer and press keys here?"
+            "Let Zoë’s phone move the pointer, click and type here?"
         );
         let long = may_it_control(&"Zoë ".repeat(50));
         assert!(long.starts_with("Let Zoë Zoë") && long.chars().count() < 90);
-        assert!(long.ends_with("… move the pointer and press keys here?"));
+        assert!(long.ends_with("… move the pointer, click and type here?"));
     }
 }

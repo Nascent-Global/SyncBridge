@@ -14,9 +14,12 @@ use crate::settings::Settings;
 use crate::startup;
 
 const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// The Share menu is asked about every so many looks, because that starts a program each time. It's
+/// also asked about whenever the window comes to the front, as after System Settings.
+const SHARE_MENU_EVERY: usize = 5;
 
-/// Something came from the Share menu. macOS doesn't say whether the extension is switched on, but
-/// then it surely is.
+/// Something came from the Share menu. If macOS can't say whether the extension is switched on, then
+/// it surely was.
 static SHARE_MENU_WORKS: AtomicBool = AtomicBool::new(false);
 
 pub fn share_menu_works() {
@@ -25,6 +28,8 @@ pub fn share_menu_works() {
 
 pub struct Known {
     asked: Asked,
+    /// What macOS says about the Share menu.
+    share_menu: State,
     /// What the search for phones saw, and whether one was heard.
     seen: Seen,
     /// SyncBridge opens when the computer starts, as far as its own entry goes.
@@ -83,6 +88,14 @@ enum Example {
     IsOver,
 }
 
+/// What macOS says counts, because the extension can be switched off after it was used.
+fn share_menu(says: State, has_worked: bool) -> State {
+    match says {
+        State::Unknown if has_worked => State::Granted,
+        says => says,
+    }
+}
+
 fn example(notifications: State) -> Example {
     match notifications {
         State::Granted => Example::Shows,
@@ -95,6 +108,7 @@ impl Known {
     pub fn new() -> Self {
         Self {
             asked: Asked::nothing(),
+            share_menu: State::Unknown,
             seen: Seen::nothing(),
             opens_at_start: startup::is_on(),
             problem: None,
@@ -110,8 +124,9 @@ impl Known {
             Permission::Notifications => self.asked.notifications,
             Permission::Banners => self.asked.banners,
             Permission::Accessibility => self.asked.accessibility,
-            Permission::ShareMenu if SHARE_MENU_WORKS.load(Ordering::Relaxed) => State::Granted,
-            Permission::ShareMenu => State::Unknown,
+            Permission::ShareMenu => {
+                share_menu(self.share_menu, SHARE_MENU_WORKS.load(Ordering::Relaxed))
+            }
             Permission::OpenAtLogin => self.asked.login,
         }
     }
@@ -162,7 +177,7 @@ impl Known {
     /// Looks right now, and from then on every other second.
     pub fn keep_looking(&mut self, cx: &mut Context<Self>) {
         self.looking = Some(cx.spawn(async move |this, cx| {
-            loop {
+            for turn in 0.. {
                 let look = cx.background_executor().spawn(async {
                     // The entry is a small file.
                     (Asked::now(), startup::is_on())
@@ -177,6 +192,18 @@ impl Known {
                 });
                 if told.is_err() {
                     return;
+                }
+                // By itself, because it takes longer than the others.
+                #[cfg(target_os = "macos")]
+                if turn % SHARE_MENU_EVERY == 0 {
+                    let ask = async { Permission::ShareMenu.state() };
+                    let says = cx.background_executor().spawn(ask).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.share_menu != says {
+                            this.share_menu = says;
+                            cx.notify();
+                        }
+                    });
                 }
                 cx.background_executor().timer(LOOK_EVERY).await;
             }
@@ -224,6 +251,15 @@ impl Known {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_share_menu_says_what_macos_says() {
+        assert_eq!(share_menu(State::Granted, false), State::Granted);
+        assert_eq!(share_menu(State::NotGranted, true), State::NotGranted);
+        // macOS couldn't say, but something came from it.
+        assert_eq!(share_menu(State::Unknown, true), State::Granted);
+        assert_eq!(share_menu(State::Unknown, false), State::Unknown);
+    }
 
     #[test]
     fn the_example_comes_once_macos_lets_it() {

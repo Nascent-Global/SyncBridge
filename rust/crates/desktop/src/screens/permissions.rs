@@ -22,7 +22,7 @@ pub const AT_START: &str = if cfg!(target_os = "macos") {
 /// only gets as far as Privacy & Security.
 const LOCAL_NETWORK_IS_IN: &str = "It’s in Privacy & Security, then Local Network";
 /// Why the remote needs macOS's trust.
-pub const TRUST: &str = "To move the pointer and press keys for you, macOS has to trust SyncBridge. \
+pub const TRUST: &str = "To move the pointer, click and type for you, macOS has to trust SyncBridge. \
                          You switch it on in the list that opens.";
 
 /// What there is to say about one of them.
@@ -86,12 +86,11 @@ pub fn about_control(state: State, has_asked: bool) -> (Says, Option<Does>) {
 }
 
 pub fn about_share_menu(state: State) -> (Says, Option<Does>) {
+    let settings = Some(Does::OpenSettings(Permission::ShareMenu));
     match state {
         State::Granted => (Says::Allowed, None),
-        _ => {
-            let settings = Does::OpenSettings(Permission::ShareMenu);
-            (Says::CannotKnow, Some(settings))
-        }
+        State::Refused | State::NotGranted => (Says::NotYet, settings),
+        State::NotAsked | State::Unknown => (Says::CannotKnow, settings),
     }
 }
 
@@ -362,9 +361,10 @@ mod tests {
     }
 
     #[test]
-    fn the_share_menu_is_only_known_once_it_was_used() {
+    fn the_share_menu_says_allowed_when_it_is() {
         let page = settings(Permission::ShareMenu);
         assert_eq!(about_share_menu(State::Unknown), (Says::CannotKnow, page));
+        assert_eq!(about_share_menu(State::NotGranted), (Says::NotYet, page));
         assert_eq!(about_share_menu(State::Granted), (Says::Allowed, None));
     }
 

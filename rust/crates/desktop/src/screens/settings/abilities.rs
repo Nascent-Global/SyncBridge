@@ -89,7 +89,7 @@ pub fn all(in_finder: bool, has_icon: bool, has_phone: bool) -> Vec<Ability> {
     ]);
     if is_mac {
         all.push(there(
-            "Use the phone as a trackpad, and to turn slides",
+            "Use the phone as a trackpad and keyboard, and to turn slides",
             "Allow it once. Press Esc twice to stop it",
             Screen::Remote,
         ));

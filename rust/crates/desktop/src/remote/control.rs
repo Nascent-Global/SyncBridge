@@ -54,7 +54,7 @@ impl Control {
             let _ending = Ending(&told);
             // Its end always comes, and dropping it at the end of this tells the phone.
             while let Some(input) = phone.next() {
-                if !told.act(input.into()) {
+                if !told.take(&input) {
                     break;
                 }
             }
@@ -217,6 +217,10 @@ impl super::System for Computer {
     }
 
     fn post(&mut self, _: super::Event) {}
+
+    fn type_text(&mut self, _: &[u16]) {}
+
+    fn tap(&mut self, _: syncbridge_core::net::TypingKey) {}
 }
 
 #[cfg(test)]

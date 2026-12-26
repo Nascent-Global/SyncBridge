@@ -1,4 +1,4 @@
-use gpui::{Div, Hsla, SharedString, Stateful, prelude::*, px};
+use gpui::{Div, Hsla, MouseButton, Role, SharedString, Stateful, Toggled, div, prelude::*, px};
 
 use super::control::{control, painted, ring};
 use super::icon;
@@ -14,6 +14,22 @@ pub fn primary_button(theme: &Theme, label: impl Into<SharedString>) -> Stateful
     let label = label.into();
     let looks = [theme.fill, theme.fill_hover, theme.fill_pressed];
     base(theme, painted(control(label.clone(), label.clone()), looks))
+        .text_color(theme.on_accent)
+        .child(label)
+}
+
+/// The same button after it was pressed, while something follows from that. It has the same size,
+/// so nothing beside it moves, and it can't be pressed again.
+pub fn pressed_button(theme: &Theme, label: &'static str) -> Stateful<Div> {
+    let button = div()
+        .id(label)
+        .role(Role::Button)
+        .aria_label(format!("{label}, pressed"))
+        .aria_toggled(Toggled::True)
+        // Pressing it shouldn't drag the window either.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    base(theme, button.bg(theme.fill_pressed))
+        .opacity(0.6)
         .text_color(theme.on_accent)
         .child(label)
 }

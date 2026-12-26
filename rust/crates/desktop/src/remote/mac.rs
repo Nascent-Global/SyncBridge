@@ -10,7 +10,7 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2_foundation::NSString;
 
-use super::{Button, Event, Key, Point, Screen, System};
+use super::{Button, Event, Key, Point, Screen, System, TypingKey};
 use crate::permissions::accessibility;
 
 #[repr(C)]
@@ -46,6 +46,8 @@ unsafe extern "C" {
     ) -> Ref;
     fn CGEventCreateKeyboardEvent(source: Ref, key: u16, is_down: bool) -> Ref;
     fn CGEventSetIntegerValueField(event: Ref, field: u32, value: i64);
+    fn CGEventKeyboardSetUnicodeString(event: Ref, length: usize, text: *const u16);
+    fn CGEventSetFlags(event: Ref, flags: u64);
     fn CGEventPost(tap: u32, event: Ref);
     fn CGGetActiveDisplayList(most: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(display: u32) -> CGRect;
@@ -218,6 +220,51 @@ impl System for Mac {
         if let Some(event) = self.event(event) {
             // SAFETY: the event is ours and there. Without the permission macOS ignores it.
             unsafe { CGEventPost(LIKE_A_MOUSE, event.get()) }
+        }
+    }
+
+    /// A key press that carries the text instead of a key, which is how macOS takes letters from
+    /// any language: whatever keyboard layout is chosen has no say in it.
+    fn type_text(&mut self, text: &[u16]) {
+        for is_down in [true, false] {
+            self.press(NO_KEY, is_down, Some(text));
+        }
+    }
+
+    fn tap(&mut self, key: TypingKey) {
+        let key = match key {
+            TypingKey::Enter => RETURN,
+            TypingKey::Backspace => DELETE,
+        };
+        for is_down in [true, false] {
+            self.press(key, is_down, None);
+        }
+    }
+}
+
+/// A key press without a key of its own: `kVK_ANSI_A`, which the text then takes the place of.
+const NO_KEY: u16 = 0;
+/// `kVK_Return`.
+const RETURN: u16 = 0x24;
+/// `kVK_Delete`, which is Backspace.
+const DELETE: u16 = 0x33;
+
+impl Mac {
+    /// One half of a key press for typing. No Cmd, Ctrl, Option or Shift goes with it, also not
+    /// one that someone holds on the real keyboard: a letter must never become a shortcut.
+    fn press(&self, key: u16, is_down: bool, text: Option<&[u16]>) {
+        // SAFETY: the source is ours or null. The event is checked before it's used, the text is
+        // read for as long as it's said to be and copied by macOS before this returns.
+        unsafe {
+            let Some(event) = Owned::new(CGEventCreateKeyboardEvent(self.source(), key, is_down))
+            else {
+                return;
+            };
+            CGEventSetFlags(event.get(), 0);
+            if let Some(text) = text {
+                CGEventKeyboardSetUnicodeString(event.get(), text.len(), text.as_ptr());
+            }
+            CGEventPost(LIKE_A_MOUSE, event.get());
         }
     }
 }

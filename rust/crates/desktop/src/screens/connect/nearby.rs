@@ -7,10 +7,10 @@ use gpui::{
 };
 use syncbridge_core::net::Found;
 
-use super::{ConnectScreen, has_a_page};
+use super::{ConnectScreen, Step, has_a_page};
 use crate::permissions::Permission;
 use crate::theme::Theme;
-use crate::ui::{artwork, button, on, primary_button};
+use crate::ui::{artwork, button, on, pressed_button, primary_button};
 
 /// More than this don't fit next to each other.
 const MOST: usize = 3;
@@ -23,17 +23,17 @@ impl ConnectScreen {
         is_blocked: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let row = div()
-            .h(px(44.))
-            .mt(px(20.))
-            .flex()
-            .items_center()
-            .gap(px(10.));
+        let row = div().h(px(44.)).flex().items_center().gap(px(10.));
 
         if let Some(asking) = &self.asking {
-            let can_agree = asking.number.is_some() && !asking.we_agree;
-            // While there's a question, it's an answer.
-            let leave = if can_agree { "No" } else { "Cancel" };
+            let step = asking.step();
+            // Once there's a number, it's the answer that it isn't the same. It's the way out until
+            // the phone has answered too.
+            let leave = if step == Step::Connecting {
+                "Cancel"
+            } else {
+                "No"
+            };
             // What's on the screen now is what the answers are about.
             let seen = asking.number.clone();
             let number = seen.clone().unwrap_or_default();
@@ -43,7 +43,7 @@ impl ConnectScreen {
                         cx.listener(move |this, _, _, cx| this.refuse(seen.as_deref(), cx)),
                     ),
                 )
-                .when(can_agree, |row| {
+                .when(step == Step::Comparing, |row| {
                     // The number is part of what it's called, so that a yes to one is never a
                     // yes to the next: the keyboard has to come to each of them.
                     row.child(
@@ -51,6 +51,9 @@ impl ConnectScreen {
                             .id(SharedString::from(format!("yes to {number}")))
                             .on_click(cx.listener(move |this, _, _, cx| this.agree(&number, cx))),
                     )
+                })
+                .when(step == Step::Waiting, |row| {
+                    row.child(pressed_button(theme, "Yes, they match"))
                 });
         }
         if is_blocked && has_a_page() {

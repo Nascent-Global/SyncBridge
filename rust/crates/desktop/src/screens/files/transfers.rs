@@ -5,9 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::Context;
-use syncbridge_core::net::{
-    AskEvent, Details, Device, Error, Fingerprint, Link, LinkEvent, Save, Side,
-};
+use syncbridge_core::net::{AskEvent, Details, Device, Error, Link, LinkEvent, Save, Side};
 use syncbridge_core::{Direction, Status, Transfer, folders};
 
 use super::presence::{Presence, Whereabouts};
@@ -18,7 +16,7 @@ use super::{
 use crate::screens::PhoneChanged;
 use crate::screens::connect::{drop_later, me};
 use crate::screens::problem::{self, During};
-use crate::settings::Settings;
+use crate::settings::{Allowed, Settings};
 
 /// How often to look for news: while something moves, while the phone is here, and while it's
 /// away.
@@ -53,7 +51,7 @@ impl FilesScreen {
             cx.background_executor().spawn(goodbye).detach();
         }
         self.phone = phone;
-        self.restore_what_is_allowed(why);
+        self.restore_what_is_allowed();
         self.watch_permission(cx);
         self.start_link(cx);
         #[cfg(debug_assertions)]
@@ -63,25 +61,15 @@ impl FilesScreen {
         cx.notify();
     }
 
-    /// What was allowed belongs to the phone it was allowed for. When the app starts, that one has
-    /// it again. A phone that was just paired starts with nothing, also if it was here before.
-    fn restore_what_is_allowed(&mut self, why: PhoneChanged) {
-        let mut saved = Settings::load();
-        let has_yes = |to: Option<Fingerprint>| {
-            why == PhoneChanged::Remembered && to.is_some() && to == self.fingerprint()
-        };
-        let takes = has_yes(saved.take_without_asking);
-        let lets = has_yes(saved.let_phone_control);
-        self.takes_without_asking = takes;
-        self.controlled.restore(lets);
-        if !takes && saved.take_without_asking.is_some()
-            || !lets && saved.let_phone_control.is_some()
-        {
-            saved.take_without_asking = saved.take_without_asking.filter(|_| takes);
-            saved.let_phone_control = saved.let_phone_control.filter(|_| lets);
-            // If it can't be saved, it still names a phone that isn't this one.
-            let _ = saved.save();
-        }
+    /// What was allowed belongs to the phone it was allowed for. It has that again whenever it's
+    /// connected, also after "Disconnect". The fingerprint is the one that pairing proved, so
+    /// another phone starts with nothing, whatever it calls itself.
+    fn restore_what_is_allowed(&mut self) {
+        let phone = self.phone.as_ref().map(|phone| phone.fingerprint);
+        let allowed = phone.map(|phone| Settings::load().allowed(phone));
+        let allowed = allowed.unwrap_or(Allowed::NOTHING);
+        self.takes_without_asking = allowed.take_without_asking;
+        self.controlled.restore(allowed.let_phone_control);
     }
 
     /// Looks for news from the link right now, and from then on as often as makes sense. Only
@@ -562,7 +550,7 @@ fn tells_the_phone(why: PhoneChanged) -> bool {
 fn why_unfinished(why: PhoneChanged, phone: &str) -> String {
     match why {
         PhoneChanged::Forgotten => format!("{phone} disconnected"),
-        _ => format!("You disconnected {phone}"),
+        PhoneChanged::Connected | PhoneChanged::Disconnected => format!("You disconnected {phone}"),
     }
 }
 

@@ -62,7 +62,7 @@ pub fn control_line(
         return (row.into_any_element(), focus);
     }
     let means = format!(
-        "It can move the pointer, click, scroll and press the arrow keys. Only {phone}, and only \
+        "It can move the pointer, click, scroll, type and press the arrow keys. Only {phone}, and only \
          while it’s connected"
     );
     let is_on = files.read(cx).lets_phone_control();

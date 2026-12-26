@@ -9,7 +9,10 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, EventEmitter, Task, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, EventEmitter, Task, TimedTransformation, Transformation, Window, div,
+    prelude::*, px,
+};
 use syncbridge_core::net::{
     Device, Error, Event, Fingerprint, Found, Identity, Me, Paired, Search, Session, Side,
 };
@@ -18,7 +21,7 @@ use syncbridge_core::{folders, user};
 use super::problem::{self, During};
 use crate::permissions::Known;
 use crate::theme;
-use crate::ui::{link, window_drag_area};
+use crate::ui::{Motion, icon, link, window_drag_area};
 use code::{Drawing, Showing};
 
 /// How often to look for news from the background.
@@ -40,6 +43,9 @@ pub(super) const BLOCKED: &str = if cfg!(target_os = "macos") {
 /// While pairing by number has to wait. It can be someone playing tricks, and the code still works.
 const PAUSED: &str = "Too many devices asked to connect. Scan the code instead";
 
+/// How long it takes to show that a yes was taken.
+const TAKING: Duration = Duration::from_millis(180);
+
 /// Also what the greyed code says, for whoever scans it anyway.
 const NO_NETWORK: &str = "This computer isn’t on a network";
 
@@ -53,9 +59,7 @@ pub const CONTENT: f32 = 640.;
 /// Another phone, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhoneChanged {
-    /// The app started, and this is the one it was connected to before, if any.
-    Remembered,
-    /// Someone paired it just now.
+    /// It was just paired, or the app started and knows it from before.
     Connected,
     /// Someone pressed "Disconnect" here. Only then is the phone told.
     Disconnected,
@@ -79,6 +83,8 @@ pub struct ConnectScreen {
     /// Too many devices asked to pair, so for now nobody can by comparing a number.
     is_paused: bool,
     asking: Option<Asking>,
+    /// The yes to its number was taken here.
+    taken: Motion,
     showing: Option<Showing>,
     drawing: Option<Drawing>,
     has_network: bool,
@@ -130,6 +136,52 @@ struct Asking {
     we_agree: bool,
 }
 
+/// How far that is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// There's no number yet.
+    Connecting,
+    /// Someone here has to compare the numbers.
+    Comparing,
+    /// Someone here said yes, and the phone's person hasn't yet.
+    Waiting,
+}
+
+impl Asking {
+    fn step(&self) -> Step {
+        match (&self.number, self.we_agree) {
+            (None, _) => Step::Connecting,
+            (Some(_), false) => Step::Comparing,
+            (Some(_), true) => Step::Waiting,
+        }
+    }
+
+    /// The title, and up to two lines under it. The number stays until it's over, because the
+    /// phone's person may still be comparing.
+    fn words(&self) -> [String; 3] {
+        let name = &self.name;
+        let number = self.number.as_deref().unwrap_or_default();
+        let compare = format!("Does {name} show {number}?");
+        match self.step() {
+            Step::Connecting => [
+                format!("Connecting to {name}"),
+                String::new(),
+                String::new(),
+            ],
+            Step::Comparing => [
+                compare,
+                "So nobody else can pretend to be your phone".into(),
+                String::new(),
+            ],
+            Step::Waiting => [
+                compare,
+                format!("Waiting for {name}"),
+                "Tap “Yes, they match” there too".into(),
+            ],
+        }
+    }
+}
+
 impl EventEmitter<PhoneChanged> for ConnectScreen {}
 impl EventEmitter<NotSaved> for ConnectScreen {}
 
@@ -157,6 +209,7 @@ impl ConnectScreen {
             known,
             is_paused: false,
             asking: None,
+            taken: Motion::new(false, TAKING),
             showing: None,
             drawing: None,
             has_network: true,
@@ -419,7 +472,7 @@ impl ConnectScreen {
 
     /// Yes, the phone shows `number` too: the one that was there when the button was drawn. By now
     /// there can be another one, which nobody compared.
-    fn agree(&mut self, number: &str, cx: &mut Context<Self>) {
+    pub fn agree(&mut self, number: &str, cx: &mut Context<Self>) {
         if let Some(asking) = &mut self.asking
             && is_about(Some(number), asking.number.as_deref())
         {
@@ -427,6 +480,8 @@ impl ConnectScreen {
                 session.answer_to(number, true);
             }
             asking.we_agree = true;
+            self.taken.jump(false);
+            self.taken.set(true);
             cx.notify();
         }
     }
@@ -544,27 +599,18 @@ impl ConnectScreen {
         self.has_network && !is_blocked && !self.asking.as_ref().is_some_and(has_number)
     }
 
-    fn text(&self, is_blocked: bool) -> (String, String) {
+    /// The title, and the lines under it.
+    fn text(&self, is_blocked: bool) -> [String; 3] {
+        let none = String::new;
         if let Some(phone) = &self.phone {
-            return (format!("Connected to {}", phone.name), String::new());
+            return [format!("Connected to {}", phone.name), none(), none()];
         }
         if let Some(asking) = &self.asking {
-            let name = &asking.name;
-            return match &asking.number {
-                None => (format!("Connecting to {name}"), String::new()),
-                Some(number) if asking.we_agree => (
-                    "Now say yes on your phone".into(),
-                    format!("It should show {number}"),
-                ),
-                Some(number) => (
-                    format!("Does {name} show {number}?"),
-                    "So nobody else can pretend to be your phone".into(),
-                ),
-            };
+            return asking.words();
         }
         let problem = self.problem.as_deref();
         let caption = caption(self.has_network, is_blocked, self.is_paused, problem);
-        (self.title.clone(), caption.into())
+        [self.title.clone(), caption.into(), none()]
     }
 }
 
@@ -595,7 +641,15 @@ impl Render for ConnectScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
         let is_blocked = self.known.read(cx).is_blocked();
-        let (title, caption) = self.text(is_blocked);
+        let [title, caption, what_to_do] = self.text(is_blocked);
+        let step = self.asking.as_ref().map(Asking::step);
+        let is_waiting = self.phone.is_none() && step == Some(Step::Waiting);
+        // That a click was taken fades in, also under "Reduce motion".
+        let clear = if is_waiting {
+            self.taken.fade(window)
+        } else {
+            1.
+        };
         let is_copied = self
             .drawing
             .as_ref()
@@ -615,7 +669,31 @@ impl Render for ConnectScreen {
             .pt(px(CARD_MIDDLE - radar::REACH / 2.))
             .child(radar::radar(theme, self.is_looking(is_blocked)))
             .child(div().mt(px(14.)).text_size(px(20.)).child(title))
-            .child(div().h(px(21.)).text_color(theme.frame_text).child(caption))
+            .child(
+                div()
+                    .max_w_full()
+                    .h(px(21.))
+                    .px(px(20.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .opacity(clear)
+                    .text_color(if is_waiting {
+                        theme.text
+                    } else {
+                        theme.frame_text
+                    })
+                    .children(is_waiting.then(|| waiting_mark(theme)))
+                    .child(div().min_w_0().truncate().child(caption)),
+            )
+            // In the space above the buttons, so they stay where they are.
+            .child(
+                div()
+                    .h(px(20.))
+                    .opacity(clear)
+                    .text_color(theme.frame_text)
+                    .child(what_to_do),
+            )
             .child(self.below(theme, is_blocked, cx))
             .when(self.showing.is_some() && self.drawing.is_some(), |screen| {
                 screen.child(
@@ -631,6 +709,15 @@ impl Render for ConnectScreen {
                 )
             })
     }
+}
+
+/// Goes around for as long as something is waited for. Under "Reduce motion" it stands still.
+fn waiting_mark(theme: &theme::Theme) -> impl IntoElement + use<> {
+    const AROUND: Duration = Duration::from_millis(1000);
+    let turn = TimedTransformation::rotation(AROUND, Transformation::default());
+    icon("circle-notch", theme.accent)
+        .size(px(16.))
+        .with_timed_transformation(turn)
 }
 
 /// The phone ended it, not this computer.
@@ -743,6 +830,28 @@ mod tests {
         forget_in(&path, max).unwrap();
         assert_eq!(Paired::load(&path).unwrap().fingerprints(), [zoe]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_yes_shows_at_once_that_it_was_taken() {
+        let mut asking = Asking {
+            name: "Zoë’s phone".into(),
+            session: None,
+            number: None,
+            we_agree: false,
+        };
+        assert_eq!(asking.step(), Step::Connecting);
+        asking.number = Some("123 456".into());
+        assert_eq!(asking.step(), Step::Comparing);
+        let compare = asking.words();
+        // Nobody answered over there yet.
+        asking.we_agree = true;
+        assert_eq!(asking.step(), Step::Waiting);
+        let [title, waiting, what_to_do] = asking.words();
+        assert_eq!(title, compare[0], "the number has to stay");
+        assert!(title.contains("123 456"));
+        assert_eq!(waiting, "Waiting for Zoë’s phone");
+        assert_eq!(what_to_do, "Tap “Yes, they match” there too");
     }
 
     #[test]

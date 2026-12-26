@@ -12,7 +12,7 @@ mod progress_line;
 mod qr;
 mod switch;
 
-pub use button::{button, danger_button, icon_button, on, primary_button};
+pub use button::{button, danger_button, icon_button, on, pressed_button, primary_button};
 pub use control::{
     Follows, control, focus_of, link, ring, ring_inside, round_button, round_word, row_button,
 };

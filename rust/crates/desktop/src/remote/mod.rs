@@ -1,5 +1,6 @@
-//! The phone as this computer's trackpad and slide clicker: moving the pointer, its two buttons,
-//! scrolling, and the two keys that turn slides.
+//! The phone as this computer's trackpad, slide clicker and keyboard: moving the pointer, its two
+//! buttons, scrolling, the two keys that turn slides, and typing text with Enter and Backspace.
+//! There's no Cmd, Ctrl or shortcut: the engine has no way to say one.
 //!
 //! What to do is decided here, and `mac.rs` tells macOS. That happens on a thread of its own
 //! (`control.rs`), so nobody waits for it. What the phone says is checked here too: a number can be
@@ -19,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use syncbridge_core::net::{RemoteButton as Button, RemoteInput, RemoteKey as Key};
+use syncbridge_core::net::{RemoteButton as Button, RemoteInput, RemoteKey as Key, TypingKey};
 
 pub use control::{Control, is_locked};
 
@@ -54,16 +55,42 @@ enum Act {
     LetGo,
 }
 
-impl From<RemoteInput> for Act {
-    fn from(input: RemoteInput) -> Self {
-        match input {
-            RemoteInput::Move { dx, dy } => Act::Move(sane(dx * SPEED, dy * SPEED)),
-            // As if what's on the screen were a paper under the fingers: it goes the way they go.
-            RemoteInput::Scroll { dx, dy } => Act::Scroll(sane(dx, dy)),
-            RemoteInput::Button { button, is_down } => Act::Button(button, is_down),
-            RemoteInput::Key { key, is_down } => Act::Key(key, is_down),
+/// What the phone typed. Nothing of it is ever held down, so it isn't an `Act`.
+#[derive(Clone, Copy)]
+enum Typed<'a> {
+    Text(&'a str),
+    /// Pressed and let go this many times.
+    Key(TypingKey, u16),
+}
+
+/// The pointer's and the slides' part of what the phone says. `None` for typing.
+fn act_for(input: &RemoteInput) -> Option<Act> {
+    Some(match *input {
+        RemoteInput::Move { dx, dy } => Act::Move(sane(dx * SPEED, dy * SPEED)),
+        // As if what's on the screen were a paper under the fingers: it goes the way they go.
+        RemoteInput::Scroll { dx, dy } => Act::Scroll(sane(dx, dy)),
+        RemoteInput::Button { button, is_down } => Act::Button(button, is_down),
+        RemoteInput::Key { key, is_down } => Act::Key(key, is_down),
+        RemoteInput::Text(_) | RemoteInput::Typing { .. } => return None,
+    })
+}
+
+/// The most that goes to the system in one piece of text, in the units it counts in. Some apps
+/// drop what's longer.
+const PIECE: usize = 20;
+
+/// Text as the system takes it, in pieces that never cut a letter in two.
+fn in_pieces(text: &str) -> Vec<Vec<u16>> {
+    let mut pieces: Vec<Vec<u16>> = Vec::new();
+    let mut units = [0; 2];
+    for letter in text.chars() {
+        let letter = letter.encode_utf16(&mut units);
+        match pieces.last_mut() {
+            Some(piece) if piece.len() + letter.len() <= PIECE => piece.extend_from_slice(letter),
+            _ => pieces.push(letter.to_vec()),
         }
     }
+    pieces
 }
 
 /// Does what the phone says, until it's stopped. Several threads have it: what's said is done by the
@@ -103,6 +130,40 @@ impl<S: System> Remote<S> {
         hand.act(act, Instant::now(), system);
         if matches!(act, Act::Move(_)) {
             *self.place.lock().unwrap_or_else(PoisonError::into_inner) = hand.place;
+        }
+        true
+    }
+
+    /// Does what the phone said, whatever it was. False once it's stopped.
+    fn take(&self, input: &RemoteInput) -> bool {
+        match input {
+            RemoteInput::Text(text) => self.type_out(Typed::Text(text.as_str())),
+            RemoteInput::Typing { key, times } => self.type_out(Typed::Key(*key, *times)),
+            other => act_for(other).is_none_or(|act| self.act(act)),
+        }
+    }
+
+    /// Types it where the computer is typing. False once it's stopped, and then nothing is typed.
+    /// Like everything that starts something, it needs the permission.
+    fn type_out(&self, typed: Typed<'_>) -> bool {
+        let mut locked = self.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_stopped() {
+            return false;
+        }
+        let (_, system) = &mut *locked;
+        if system.is_allowed() {
+            match typed {
+                Typed::Text(text) => {
+                    for piece in in_pieces(text) {
+                        system.type_text(&piece);
+                    }
+                }
+                Typed::Key(key, times) => {
+                    for _ in 0..times {
+                        system.tap(key);
+                    }
+                }
+            }
         }
         true
     }
@@ -190,6 +251,11 @@ trait System {
     fn pointer(&mut self) -> Option<Point>;
     fn screens(&mut self) -> Vec<Screen>;
     fn post(&mut self, event: Event);
+    /// Text for wherever the computer is typing, in the units the system counts in. No key is held
+    /// with it, also not one that someone holds on the real keyboard.
+    fn type_text(&mut self, text: &[u16]);
+    /// Presses the key and lets it go.
+    fn tap(&mut self, key: TypingKey);
 }
 
 /// How long the place this put the pointer at counts for more than what the system says. A moment
@@ -420,6 +486,8 @@ mod tests {
         pointer: Option<Point>,
         screens: Vec<Screen>,
         told: Vec<Event>,
+        /// Text as it came, and the names of keys.
+        typed: Vec<String>,
     }
 
     impl System for Pretend {
@@ -438,6 +506,14 @@ mod tests {
         fn post(&mut self, event: Event) {
             self.told.push(event);
         }
+
+        fn type_text(&mut self, text: &[u16]) {
+            self.typed.push(String::from_utf16(text).unwrap());
+        }
+
+        fn tap(&mut self, key: TypingKey) {
+            self.typed.push(format!("{key:?}"));
+        }
     }
 
     fn at(x: f64, y: f64) -> Point {
@@ -450,6 +526,7 @@ mod tests {
             pointer: Some(at(100., 100.)),
             screens: vec![LAPTOP, BIG],
             told: Vec::new(),
+            typed: Vec::new(),
         };
         (Hand::new(AGAIN), system, Instant::now())
     }
@@ -697,13 +774,80 @@ mod tests {
     fn the_pointer_goes_further_than_the_finger() {
         let (dx, dy) = (10., -4.);
         assert_eq!(
-            Act::from(RemoteInput::Move { dx, dy }),
+            act_for(&RemoteInput::Move { dx, dy }).unwrap(),
             Act::Move(at(20., -8.))
         );
         // A page stays under the fingers.
         assert_eq!(
-            Act::from(RemoteInput::Scroll { dx, dy }),
+            act_for(&RemoteInput::Scroll { dx, dy }).unwrap(),
             Act::Scroll(at(10., -4.))
         );
+    }
+
+    fn typed(remote: &Remote<Pretend>) -> Vec<String> {
+        let locked = remote.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        locked.1.typed.clone()
+    }
+
+    fn text(text: &str) -> RemoteInput {
+        RemoteInput::Text(syncbridge_core::net::RemoteText::new(text).unwrap())
+    }
+
+    #[test]
+    fn what_the_phone_types_is_typed_here() {
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        let (key, times) = (TypingKey::Backspace, 2);
+        assert!(remote.take(&text("Zoë’s 📷")));
+        assert!(remote.take(&RemoteInput::Typing { key, times }));
+        let (key, times) = (TypingKey::Enter, 1);
+        assert!(remote.take(&RemoteInput::Typing { key, times }));
+        // The pointer still goes through the same door.
+        assert!(remote.take(&RemoteInput::Move { dx: 1., dy: 0. }));
+        assert_eq!(
+            typed(&remote),
+            ["Zoë’s 📷", "Backspace", "Backspace", "Enter"]
+        );
+        assert_eq!(told(&remote).len(), 1);
+        // Typing holds nothing down, so there's nothing to let go of.
+        remote.let_go();
+        assert_eq!(told(&remote).len(), 1);
+    }
+
+    #[test]
+    fn nothing_is_typed_without_the_permission_or_after_stopping() {
+        let (hand, mut system, _) = start();
+        system.is_allowed = false;
+        let remote = Remote::new(hand, system);
+        let (key, times) = (TypingKey::Enter, 3);
+        // It isn't over, the phone just isn't heard: as with a click.
+        assert!(remote.take(&text("no")));
+        assert!(remote.take(&RemoteInput::Typing { key, times }));
+        assert!(typed(&remote).is_empty());
+
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        assert!(remote.take(&text("yes")));
+        remote.stop();
+        assert!(!remote.take(&text("too late")));
+        assert!(!remote.take(&RemoteInput::Typing { key, times }));
+        assert_eq!(typed(&remote), ["yes"]);
+    }
+
+    #[test]
+    fn long_text_goes_in_pieces_that_keep_every_letter_whole() {
+        assert!(in_pieces("").is_empty());
+        assert_eq!(
+            in_pieces("short"),
+            ["short".encode_utf16().collect::<Vec<_>>()]
+        );
+        // A camera is two units, and the twentieth place would cut it in two.
+        let long = format!("{}📷{}", "x".repeat(19), "y".repeat(30));
+        let pieces = in_pieces(&long);
+        assert!(pieces.iter().all(|piece| piece.len() <= PIECE));
+        assert!(pieces.iter().all(|piece| String::from_utf16(piece).is_ok()));
+        let whole: Vec<u16> = pieces.concat();
+        assert_eq!(String::from_utf16(&whole).unwrap(), long);
+        assert_eq!(pieces[0].len(), 19);
     }
 }

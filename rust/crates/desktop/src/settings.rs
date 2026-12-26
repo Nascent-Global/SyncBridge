@@ -6,18 +6,50 @@ use std::{fs, io};
 use syncbridge_core::folders;
 use syncbridge_core::net::Fingerprint;
 
+/// How many phones are remembered. Only one is connected at a time, so this is for a household whose
+/// phones take turns, or someone's old and new one. It isn't more, because each is a yes that's
+/// still good.
+const MOST_PHONES: usize = 5;
+
+/// What one phone may do here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Allowed {
+    /// Its files are taken without a question.
+    pub take_without_asking: bool,
+    /// It may move the pointer, click, scroll, turn slides and type.
+    pub let_phone_control: bool,
+}
+
+impl Allowed {
+    /// Without a phone there's nobody to allow anything.
+    pub const NOTHING: Self = Self {
+        take_without_asking: false,
+        let_phone_control: false,
+    };
+}
+
+/// What a phone has that nobody chose anything for. The remote is on from the start, as the owner
+/// ruled: pairing is the yes, and macOS asks for Accessibility on top of it. Files still ask.
+impl Default for Allowed {
+    fn default() -> Self {
+        Self {
+            take_without_asking: false,
+            let_phone_control: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Whether what's copied here goes to the phone, and what the phone sends lands on this
     /// computer's clipboard.
     pub sync_clipboard: bool,
     /// Whether the phone's notifications are shown on this computer.
     pub show_alerts: bool,
-    /// The phone whose files are taken without a question. It's written down by its fingerprint, so
-    /// that whatever else goes wrong, another phone never gets what this one was allowed.
-    pub take_without_asking: Option<Fingerprint>,
-    /// The phone that may move the pointer, click, scroll and turn slides.
-    pub let_phone_control: Option<Fingerprint>,
+    /// What each phone was allowed, also while it isn't connected: the one that was changed last
+    /// comes first. A phone is written down by its fingerprint, which pairing proves, so another
+    /// one never gets what it was allowed. One that has what every phone starts with isn't in here.
+    phones: Vec<(Fingerprint, Allowed)>,
     /// macOS was asked to let SyncBridge control this computer. It only shows its question once.
     pub asked_for_control: bool,
     /// Permissions was shown over the window after the first pairing.
@@ -29,8 +61,7 @@ impl Default for Settings {
         Self {
             sync_clipboard: true,
             show_alerts: true,
-            take_without_asking: None,
-            let_phone_control: None,
+            phones: Vec::new(),
             asked_for_control: false,
             saw_permissions: false,
         }
@@ -47,6 +78,28 @@ impl Settings {
 
     pub fn save(&self) -> io::Result<()> {
         self.save_to(&file()?)
+    }
+
+    /// What this phone was allowed before. One that isn't known has what every phone starts with.
+    pub fn allowed(&self, phone: Fingerprint) -> Allowed {
+        let known = self.phones.iter().find(|(one, _)| *one == phone);
+        known.map(|(_, allowed)| *allowed).unwrap_or_default()
+    }
+
+    /// Remembers what this phone is allowed, in place of what it was before.
+    pub fn allow(&mut self, phone: Fingerprint, allowed: Allowed) {
+        self.phones.retain(|(one, _)| *one != phone);
+        if allowed != Allowed::default() {
+            self.phones.insert(0, (phone, allowed));
+            self.phones.truncate(MOST_PHONES);
+        }
+    }
+
+    /// Changes one of the choices for this phone.
+    fn change(&mut self, phone: Fingerprint, change: impl FnOnce(&mut Allowed)) {
+        let mut allowed = self.allowed(phone);
+        change(&mut allowed);
+        self.allow(phone, allowed);
     }
 
     fn load_from(file: &Path) -> Self {
@@ -68,20 +121,24 @@ impl Settings {
     /// Lines it doesn't know are skipped, so a file from a newer version still works.
     fn read(text: &str) -> Self {
         let mut settings = Self::default();
+        let mut phones = Vec::new();
         for line in text.lines() {
             match line.trim().split_once(' ') {
                 Some(("sync-clipboard", "yes")) => settings.sync_clipboard = true,
                 Some(("sync-clipboard", "no")) => settings.sync_clipboard = false,
                 Some(("show-alerts", "yes")) => settings.show_alerts = true,
                 Some(("show-alerts", "no")) => settings.show_alerts = false,
-                // A plain "yes" is from before these named the phone. Nobody knows which one it
-                // was meant for, so it counts for none.
+                Some(("allowed", line)) => phones.extend(read_phone(line)),
+                // From before there was one line for each phone. Then these two named one. Even
+                // earlier there was a plain "yes", and nobody knows which phone that was meant
+                // for, so it counts for none.
                 Some(("take-without-asking", phone)) => {
-                    settings.take_without_asking = phone.parse().ok();
+                    if let Ok(phone) = phone.parse() {
+                        settings.change(phone, |allowed| allowed.take_without_asking = true);
+                    }
                 }
-                Some(("let-phone-control", phone)) => {
-                    settings.let_phone_control = phone.parse().ok();
-                }
+                // That's what every phone starts with now, so there's nothing to write down.
+                Some(("let-phone-control", _)) => {}
                 Some(("asked-for-control", "yes")) => settings.asked_for_control = true,
                 Some(("asked-for-control", "no")) => settings.asked_for_control = false,
                 Some(("saw-permissions", "yes")) => settings.saw_permissions = true,
@@ -89,23 +146,53 @@ impl Settings {
                 _ => {}
             }
         }
+        // The first line is the latest one, so that goes in last.
+        for (phone, allowed) in phones.into_iter().rev() {
+            settings.allow(phone, allowed);
+        }
         settings
     }
 
     fn write(&self) -> String {
         let answer = |on: bool| if on { "yes" } else { "no" };
-        let who = |phone: Option<Fingerprint>| phone.map_or("no".into(), |phone| phone.to_string());
+        let phones: String = self.phones.iter().map(write_phone).collect();
         format!(
-            "sync-clipboard {}\nshow-alerts {}\ntake-without-asking {}\nlet-phone-control {}\n\
-             asked-for-control {}\nsaw-permissions {}\n",
+            "sync-clipboard {}\nshow-alerts {}\nasked-for-control {}\nsaw-permissions {}\n{phones}",
             answer(self.sync_clipboard),
             answer(self.show_alerts),
-            who(self.take_without_asking),
-            who(self.let_phone_control),
             answer(self.asked_for_control),
             answer(self.saw_permissions),
         )
     }
+}
+
+const TAKE: &str = "take-without-asking";
+const NO_CONTROL: &str = "phone-control-off";
+
+/// One phone's line: its fingerprint and where it differs from what every phone starts with, and
+/// nothing more about it.
+fn write_phone((phone, allowed): &(Fingerprint, Allowed)) -> String {
+    let choices = [
+        (TAKE, allowed.take_without_asking),
+        (NO_CONTROL, !allowed.let_phone_control),
+    ];
+    let choices = choices.iter().filter(|(_, on)| *on);
+    let choices: String = choices.map(|(name, _)| format!(" {name}")).collect();
+    format!("allowed {phone}{choices}\n")
+}
+
+fn read_phone(line: &str) -> Option<(Fingerprint, Allowed)> {
+    let mut words = line.split_whitespace();
+    let phone = words.next()?.parse().ok()?;
+    let mut allowed = Allowed::default();
+    for word in words {
+        match word {
+            TAKE => allowed.take_without_asking = true,
+            NO_CONTROL => allowed.let_phone_control = false,
+            _ => {}
+        }
+    }
+    Some((phone, allowed))
 }
 
 fn file() -> io::Result<PathBuf> {
@@ -116,6 +203,94 @@ fn file() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
 
+    const BOTH: Allowed = Allowed {
+        take_without_asking: true,
+        let_phone_control: true,
+    };
+    /// Its files are taken, and someone switched the remote off for it.
+    const TAKES: Allowed = Allowed {
+        take_without_asking: true,
+        let_phone_control: false,
+    };
+    /// What a phone starts with.
+    const AT_FIRST: Allowed = Allowed {
+        take_without_asking: false,
+        let_phone_control: true,
+    };
+
+    fn phone(number: u8) -> Fingerprint {
+        format!("{number:02x}").repeat(32).parse().unwrap()
+    }
+
+    #[test]
+    fn each_phone_has_its_own_choices() {
+        let mut settings = Settings::default();
+        settings.allow(phone(1), BOTH);
+        settings.allow(phone(2), TAKES);
+        let settings_again = Settings::read(&settings.write());
+        assert_eq!(settings_again, settings);
+        assert_eq!(settings.allowed(phone(1)), BOTH);
+        assert_eq!(settings.allowed(phone(2)), TAKES);
+        // One that was never here: the remote, and a question before each file.
+        assert_eq!(settings.allowed(phone(3)), AT_FIRST);
+        assert_eq!(Allowed::default(), AT_FIRST);
+
+        // Back to what every phone starts with, nothing about it stays in the file.
+        settings.allow(phone(1), AT_FIRST);
+        assert_eq!(settings.allowed(phone(1)), AT_FIRST);
+        assert!(!settings.write().contains(&phone(1).to_string()));
+        assert_eq!(settings.allowed(phone(2)), TAKES);
+    }
+
+    #[test]
+    fn only_a_few_phones_are_remembered() {
+        let mut settings = Settings::default();
+        let count = MOST_PHONES as u8 + 2;
+        for number in 1..=count {
+            settings.allow(phone(number), BOTH);
+        }
+        let known = |settings: &Settings| -> Vec<bool> {
+            let all = (1..=count).map(|number| settings.allowed(phone(number)) == BOTH);
+            all.collect()
+        };
+        // The ones that were changed longest ago are gone.
+        assert_eq!(
+            known(&settings),
+            [false, false, true, true, true, true, true]
+        );
+        // Also from a file with too many lines in it.
+        let long: String = (1..=count)
+            .rev()
+            .map(|number| write_phone(&(phone(number), BOTH)))
+            .collect();
+        assert_eq!(known(&Settings::read(&long)), known(&settings));
+    }
+
+    #[test]
+    fn an_old_yes_only_counts_with_a_name() {
+        let old = Settings::read("take-without-asking yes\nlet-phone-control yes\n");
+        assert!(old.phones.is_empty());
+        // The version after that named one phone for each.
+        let named = |take, control| {
+            let (take, control) = (phone(take), phone(control));
+            Settings::read(&format!(
+                "take-without-asking {take}\nlet-phone-control {control}\n"
+            ))
+        };
+        assert_eq!(named(1, 1).allowed(phone(1)), BOTH);
+        assert_eq!(named(1, 2).allowed(phone(1)), BOTH);
+        assert_eq!(named(1, 2).allowed(phone(2)), AT_FIRST);
+        assert!(!named(1, 2).allowed(phone(2)).take_without_asking);
+        // Half a line, or something else in it, allows nothing.
+        for line in [
+            "allowed",
+            "allowed yes take-without-asking",
+            "allowed abab phone-control-off",
+        ] {
+            assert!(Settings::read(line).phones.is_empty(), "{line}");
+        }
+    }
+
     #[test]
     fn remembers_the_choices() {
         let folder =
@@ -125,17 +300,17 @@ mod tests {
         // Nothing was chosen yet.
         assert_eq!(Settings::load_from(&file), Settings::default());
         assert!(Settings::default().sync_clipboard);
-        assert_eq!(Settings::default().let_phone_control, None);
+        assert!(Settings::default().phones.is_empty());
 
-        let off = Settings {
+        let mut off = Settings {
             sync_clipboard: false,
             show_alerts: false,
-            take_without_asking: "ab".repeat(32).parse().ok(),
-            let_phone_control: "cd".repeat(32).parse().ok(),
+            phones: Vec::new(),
             asked_for_control: true,
             saw_permissions: true,
         };
-        assert!(off.take_without_asking.is_some() && off.let_phone_control.is_some());
+        off.allow(phone(1), BOTH);
+        off.allow(phone(2), TAKES);
         off.save_to(&file).unwrap();
         assert_eq!(Settings::load_from(&file), off);
         Settings::default().save_to(&file).unwrap();

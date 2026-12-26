@@ -11,6 +11,8 @@ pub mod accessibility;
 mod known;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+mod share_menu;
 
 use gpui::App;
 
@@ -51,13 +53,13 @@ impl Permission {
     /// What macOS says about it. This can take a moment, so ask away from the main thread. It never
     /// makes macOS ask anyone anything.
     ///
-    /// Two of them can't be asked about. For the local network `local_network` works it out from
-    /// what the search saw. The Share menu's extension is known to be on once an address from it
-    /// arrives (`outside::is_shared`), and never known to be off.
+    /// Only the local network can't be asked about: macOS has nothing for that. `local_network`
+    /// works it out from what the search saw.
     #[cfg(target_os = "macos")]
     pub fn state(self) -> State {
         match self {
-            Permission::LocalNetwork | Permission::ShareMenu => State::Unknown,
+            Permission::LocalNetwork => State::Unknown,
+            Permission::ShareMenu => share_menu::state(),
             Permission::Notifications => notifications(mac::notifications()),
             Permission::Banners => banners(mac::notifications()),
             Permission::Accessibility if accessibility::is_allowed() => State::Granted,

@@ -11,14 +11,19 @@ use gpui::App;
 
 use crate::app::tests::{
     a_phone_never_gets_what_another_was_allowed_inside, the_menus_hear_about_every_question_inside,
+    the_same_phone_has_its_choices_again_inside,
 };
 
 type Inside = fn(&mut App);
 
-const INSIDES: [(&str, Inside); 2] = [
+const INSIDES: [(&str, Inside); 3] = [
     (
         "a_phone_never_gets_what_another_was_allowed",
         a_phone_never_gets_what_another_was_allowed_inside,
+    ),
+    (
+        "the_same_phone_has_its_choices_again",
+        the_same_phone_has_its_choices_again_inside,
     ),
     (
         "the_menus_hear_about_every_question",

@@ -29,6 +29,7 @@ files![
     "icons/trackpad.svg",
     "icons/back.svg",
     "icons/caret.svg",
+    "icons/circle-notch.svg",
     // From Phosphor Icons, see assets/art/LICENSE.
     "art/device-mobile.svg",
     "art/file-text.svg",

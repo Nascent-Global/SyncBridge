@@ -23,11 +23,11 @@ use gpui::{
     Bounds, Context, Corners, EventEmitter, PathBuilder, PathPromptOptions, Pixels, Task, Window,
     canvas, div, fill, point, prelude::*, px, size,
 };
-use syncbridge_core::net::{Alert, Answer, Details, Device, Fingerprint, FolderToSend, Link};
+use syncbridge_core::net::{Alert, Answer, Details, Device, FolderToSend, Link};
 use syncbridge_core::{Direction, Status, Transfer};
 
 use crate::screens::problem::{self, During};
-use crate::settings::Settings;
+use crate::settings::{Allowed, Settings};
 use crate::theme::{self, Theme};
 use crate::ui::{Follows, Spring};
 use presence::Presence;
@@ -393,20 +393,25 @@ impl FilesScreen {
         self.takes_without_asking
     }
 
-    fn fingerprint(&self) -> Option<Fingerprint> {
-        self.phone.as_ref().map(|phone| phone.fingerprint)
-    }
-
-    /// The switch in Settings was clicked. It's remembered for this phone, for the next time the
-    /// app starts.
-    pub fn take_without_asking(&mut self, on: bool, cx: &mut Context<Self>) {
-        // It's always about one phone, so without any it can't be on.
-        let phone = self.fingerprint().filter(|_| on);
-        self.takes_without_asking = phone.is_some();
+    /// Writes down what the phone is allowed, with its fingerprint.
+    fn remember_what_is_allowed(&self) {
+        let Some(phone) = &self.phone else { return };
         let mut settings = Settings::load();
-        settings.take_without_asking = phone;
+        let allowed = Allowed {
+            take_without_asking: self.takes_without_asking,
+            let_phone_control: self.lets_phone_control(),
+        };
+        settings.allow(phone.fingerprint, allowed);
         // If it can't be saved it still changes for now.
         let _ = settings.save();
+    }
+
+    /// The switch in Settings was clicked. It's remembered for this phone, for the next time it's
+    /// connected.
+    pub fn take_without_asking(&mut self, on: bool, cx: &mut Context<Self>) {
+        // It's always about one phone, so without any it can't be on.
+        self.takes_without_asking = on && self.has_phone();
+        self.remember_what_is_allowed();
         cx.notify();
     }
 

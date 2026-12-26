@@ -69,10 +69,16 @@ impl Motion {
 
     /// Where it is now, from 0 to 1. Asks for another frame while it's moving.
     pub fn follow(&self, window: &Window, cx: &App) -> f32 {
-        let end = if self.is_on { 1. } else { 0. };
         if cx.reduce_motion() {
-            return end;
+            return if self.is_on { 1. } else { 0. };
         }
+        self.fade(window)
+    }
+
+    /// The same for something that only gets clearer or fainter, which it also does under "Reduce
+    /// motion".
+    pub fn fade(&self, window: &Window) -> f32 {
+        let end = if self.is_on { 1. } else { 0. };
         let position = self.position();
         if position != end {
             window.request_animation_frame();

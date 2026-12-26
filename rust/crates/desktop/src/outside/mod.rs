@@ -11,7 +11,7 @@ mod service;
 pub use service::Service;
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
@@ -19,6 +19,12 @@ use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 /// itself.
 pub type Handed = UnboundedSender<Vec<PathBuf>>;
 pub type Arrivals = UnboundedReceiver<Vec<PathBuf>>;
+
+/// The most files one address from the Share menu can hand over.
+const MOST_SHARED: usize = 100;
+/// Where macOS shows its disk a second time: `/Users` is also `/System/Volumes/Data/Users`, and
+/// resolving a path doesn't turn one into the other.
+const SAME_DISK: &str = "/System/Volumes/Data";
 
 pub fn channel() -> (Handed, Arrivals) {
     unbounded()
@@ -59,13 +65,96 @@ pub fn from_arguments(arguments: impl Iterator<Item = OsString>) -> Vec<PathBuf>
 
 /// The files among what the system asked the app to open. It names them as addresses: one for
 /// each file, like `file:///Users/me/My%20notes.txt`, or one from the Share menu with all of
-/// them in it.
+/// them in it. Anyone can make up the second kind, so what those may name is limited.
 pub fn from_urls(urls: &[String]) -> Vec<PathBuf> {
     let files = urls.iter().flat_map(|url| match shared_paths(url) {
-        Some(shared) => shared,
+        Some(shared) => shared
+            .iter()
+            .take(MOST_SHARED)
+            .filter_map(|path| allowed(path))
+            .collect::<Vec<_>>(),
         None => path_from_url(url).into_iter().collect(),
     });
     files.collect()
+}
+
+/// Whether an address is the kind the Share menu hands over, whatever is in it.
+pub fn is_shared(url: &str) -> bool {
+    shared_paths(url).is_some()
+}
+
+/// Where a file from such an address really is, if it may be offered to the phone.
+fn allowed(path: &Path) -> Option<PathBuf> {
+    let home = std::env::home_dir()?;
+    let real_home = home.canonicalize().ok()?;
+    let is_fine = |path: &Path| may_offer(path, &home) && may_offer(path, &real_home);
+    // Before looking at the disk, because looking can already reach for another computer.
+    if !is_fine(path) {
+        return None;
+    }
+    // A shortcut can lead anywhere, so what counts is where it ends up.
+    let real = path.canonicalize().ok()?;
+    let about = real.metadata().ok()?;
+    (is_fine(&real) && (about.is_file() || about.is_dir())).then_some(real)
+}
+
+/// Whether an address that anyone can make up may name this path. Nothing hidden, because that's
+/// where keys and passwords are, nothing from the Library, and no folder with the whole home
+/// folder in it.
+fn may_offer(path: &Path, home: &Path) -> bool {
+    let (path, home) = (on_the_disk(path), on_the_disk(home));
+    let mut parts = path.components();
+    let is_full = parts.next() == Some(Component::RootDir);
+    let is_plain = |part: Component| match part {
+        Component::Normal(name) => !name.as_encoded_bytes().starts_with(b"."),
+        // The way back up could lead anywhere.
+        _ => false,
+    };
+    is_full
+        // Not the disk itself, or what's right on it, like `/Users` and `/Volumes`.
+        && parts.clone().count() > 1
+        && parts.all(is_plain)
+        && !holds(&path, &home)
+        && !holds(&path, Path::new(SAME_DISK))
+        // The one for the whole Mac has keys in it too.
+        && !holds(Path::new("/Library"), &path)
+        && (!holds(&home.join("Library"), &path) || is_in_the_cloud(&path, &home))
+}
+
+/// Whether it's in iCloud Drive, or in what another cloud keeps on this Mac. macOS puts those in
+/// the Library, but they hold someone's ordinary files. A whole cloud doesn't count, only what's in
+/// it.
+fn is_in_the_cloud(path: &Path, home: &Path) -> bool {
+    // How many parts a path needs after the folder. iCloud's folder is that cloud itself, and the
+    // other one has a folder for each cloud in it.
+    let folders = [
+        ("Library/Mobile Documents/com~apple~CloudDocs", 1),
+        ("Library/CloudStorage", 2),
+    ];
+    folders.iter().any(|(folder, inside)| {
+        let folder = home.join(folder);
+        holds(&folder, path) && path.components().count() >= folder.components().count() + inside
+    })
+}
+
+/// The short way to write a path that goes through `SAME_DISK`.
+fn on_the_disk(path: &Path) -> PathBuf {
+    let same = Path::new(SAME_DISK);
+    if !holds(same, path) {
+        return path.into();
+    }
+    let rest = path.components().skip(same.components().count());
+    Path::new("/").join(rest.collect::<PathBuf>())
+}
+
+/// Whether `path` is `folder`, or somewhere in it. A Mac's disk doesn't mind capitals.
+fn holds(folder: &Path, path: &Path) -> bool {
+    let mut parts = path.components();
+    folder.components().all(|wanted| {
+        parts
+            .next()
+            .is_some_and(|part| part.as_os_str().eq_ignore_ascii_case(wanted.as_os_str()))
+    })
 }
 
 /// `None` if it isn't the address of a file on this computer.
@@ -151,9 +240,10 @@ mod tests {
             PathBuf::from("/Users/zoe/Trip"),
         ];
         assert_eq!(shared_paths(shared).unwrap(), expected);
-        // Together with a file that was opened the usual way.
+        assert!(is_shared(shared));
+        // Those aren't there. A file that was opened the usual way is passed on as it is.
         let urls = [shared.to_owned(), "file:///a/b".to_owned()];
-        assert_eq!(from_urls(&urls).len(), 3);
+        assert_eq!(from_urls(&urls), [PathBuf::from("/a/b")]);
 
         // Nothing in it, or nothing that says where a file is.
         assert_eq!(
@@ -165,6 +255,90 @@ mod tests {
         // Other addresses aren't its business.
         assert_eq!(shared_paths("file:///a/b"), None);
         assert_eq!(shared_paths("syncbridge://192.168.1.5/abc"), None);
+    }
+
+    #[test]
+    fn a_made_up_address_cannot_name_just_anything() {
+        let may = |path: &str| may_offer(Path::new(path), Path::new("/Users/zoe"));
+
+        // Ordinary files and folders, wherever they are.
+        assert!(may("/Users/zoe/Trip/Beach.jpg"));
+        assert!(may("/Users/zoe/Documents"));
+        assert!(may("/Users/zoe/Library card.pdf"));
+        assert!(may("/Users/Shared/notes.v2.txt"));
+        assert!(may("/Volumes/Backup"));
+        assert!(may("/Volumes/Backup/Library/a.txt"));
+        assert!(may("/System/Volumes/Data/Users/zoe/Beach.jpg"));
+        assert!(may("/private/var/folders/x/T/Shared.png"));
+
+        // Anything hidden, or in something hidden.
+        assert!(!may("/Users/zoe/.ssh/id_ed25519"));
+        assert!(!may("/Users/zoe/.zshrc"));
+        assert!(!may("/Volumes/Backup/.keys/a.txt"));
+        // The Library, however it's written.
+        assert!(!may("/Users/zoe/Library"));
+        assert!(!may("/Users/zoe/Library/Keychains/login.keychain-db"));
+        assert!(!may("/users/ZOE/library/Keychains/login.keychain-db"));
+        assert!(!may("/System/Volumes/Data/Users/zoe/Library/Mail"));
+        assert!(!may("/system/volumes/data/Users/zoe/Library/Mail"));
+        // Except for what's in a cloud's folder, which macOS keeps there.
+        let icloud = "/Users/zoe/Library/Mobile Documents/com~apple~CloudDocs";
+        assert!(may(&format!("{icloud}/Trip/Beach.jpg")));
+        assert!(may("/Users/zoe/Library/CloudStorage/Dropbox/Beach.jpg"));
+        assert!(!may(icloud));
+        assert!(!may(&format!("{icloud}/.keys/a.txt")));
+        assert!(!may("/Users/zoe/Library/CloudStorage"));
+        assert!(!may("/Users/zoe/Library/CloudStorage/Dropbox"));
+        assert!(!may("/Library/Keychains/System.keychain"));
+        assert!(!may("/Users/zoe/Library/Mobile Documents/iCloud~app/a.txt"));
+        // Folders with the home folder in them, and that folder itself.
+        assert!(!may("/Users/zoe"));
+        assert!(!may("/Users/zoe/"));
+        assert!(!may("/Users"));
+        assert!(!may("/"));
+        assert!(!may("/Volumes"));
+        assert!(!may("/System/Volumes"));
+        assert!(!may("/System/Volumes/Data"));
+        assert!(!may("/System/Volumes/Data/Users"));
+        let deep = Path::new("/var/home/zoe");
+        assert!(!may_offer(Path::new("/var/home"), deep));
+        // Ways back up, and paths that don't say where they start.
+        assert!(!may("/Users/zoe/Trip/../Library/Mail"));
+        assert!(!may("Users/zoe/Beach.jpg"));
+        assert!(!may(""));
+    }
+
+    #[test]
+    fn a_shared_file_counts_by_where_it_really_is() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-shared-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join(".hidden")).unwrap();
+        std::fs::write(folder.join("Beach.jpg"), "sand").unwrap();
+        std::fs::write(folder.join(".hidden/key"), "secret").unwrap();
+        let link = |to: PathBuf, name: &str| {
+            std::os::unix::fs::symlink(to, folder.join(name)).unwrap();
+        };
+        link(folder.join("Beach.jpg"), "Shortcut");
+        link(folder.join(".hidden/key"), "Innocent.txt");
+        link(std::env::home_dir().unwrap(), "Home");
+        let _pipe = std::os::unix::net::UnixListener::bind(folder.join("socket")).unwrap();
+
+        let real = folder.join("Beach.jpg").canonicalize().unwrap();
+        assert_eq!(allowed(&folder.join("Beach.jpg")), Some(real.clone()));
+        assert_eq!(allowed(&folder.join("Shortcut")), Some(real.clone()));
+        assert_eq!(allowed(&folder), folder.canonicalize().ok());
+        // Shortcuts to what may not be named itself.
+        assert_eq!(allowed(&folder.join("Innocent.txt")), None);
+        assert_eq!(allowed(&folder.join("Home")), None);
+        // Not there, and neither a file nor a folder.
+        assert_eq!(allowed(&folder.join("Gone.jpg")), None);
+        assert_eq!(allowed(&folder.join("socket")), None);
+
+        // No more than a hundred at once.
+        let one = format!("&file={}", folder.join("Beach.jpg").to_string_lossy());
+        let many = format!("syncbridge-send:?{}", one.repeat(150));
+        assert_eq!(from_urls(&[many]), vec![real; MOST_SHARED]);
+
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

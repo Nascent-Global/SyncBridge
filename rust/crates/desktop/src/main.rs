@@ -39,7 +39,8 @@ fn main() {
     let opened = handed.clone();
     app.on_open_urls(move |urls| {
         let files = outside::from_urls(&urls);
-        if !files.is_empty() {
+        // When nothing that was shared may be sent, the small window says so.
+        if !files.is_empty() || urls.iter().any(|url| outside::is_shared(url)) {
             let _ = opened.unbounded_send(files);
         }
     });

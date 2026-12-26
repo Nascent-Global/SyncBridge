@@ -2,12 +2,6 @@ package com.nascent.syncbridge.connect
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
-import com.nascent.syncbridge.ui.Laptop
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +12,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,27 +30,40 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Problem
+import com.nascent.syncbridge.ui.AppName
 import com.nascent.syncbridge.ui.Detail
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Heading
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.Laptop
+import com.nascent.syncbridge.ui.OFF
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Sheet
-import com.nascent.syncbridge.ui.atStart
+import com.nascent.syncbridge.ui.SheetQuestion
 import com.nascent.syncbridge.ui.SoftButton
+import com.nascent.syncbridge.ui.atStart
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
 
@@ -85,23 +97,34 @@ fun Looking() = Under(.575f, SCAN_ROOM) {
   Detail(stringResource(R.string.looking_detail), Modifier.padding(top = 6.dp))
 }
 
-/** One computer nearby gets the whole screen. [nameHeight] keeps room for its name, which is drawn elsewhere because it travels. */
+/** One computer nearby gets the whole screen. Once it [isAsked], it can't be asked again until it answers. */
 @Composable
-fun Found(nameHeight: Dp, onConnect: () -> Unit) = Under(.575f, SCAN_ROOM) {
-  Spacer(Modifier.height(nameHeight + 4.dp))
-  Detail(stringResource(R.string.right_here))
+fun Found(computer: Computer, isAsked: Boolean, onConnect: () -> Unit) = Under(.575f, SCAN_ROOM) {
+  Text(
+    computer.name,
+    Modifier.semantics { heading() },
+    maxLines = 2,
+    overflow = TextOverflow.Ellipsis,
+    style = MaterialTheme.typography.headlineLarge,
+    textAlign = TextAlign.Center,
+  )
+  Detail(
+    stringResource(if (isAsked) R.string.asking else R.string.right_here),
+    Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+  )
   PillButton(
     stringResource(R.string.connect),
     Modifier.padding(top = 20.dp).widthIn(min = 142.dp),
     colour = LocalLook.current.let { if (it.isDark) it.accent else it.body },
     textColour = LocalLook.current.front,
+    isOn = !isAsked,
     onClick = onConnect,
   )
 }
 
 /**
  * Several computers nearby: a plain list. Tapping one asks it to connect, and both then show a
- * number to compare. [asked] is the one that was tapped.
+ * number to compare. [asked] is the one that was tapped. Until it answers, no other can be.
  */
 @Composable
 fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) = Under(.3f, SCAN_ROOM) {
@@ -111,13 +134,18 @@ fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) =
   for ((i, computer) in nearby.withIndex()) {
     if (i > 0) Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.text.copy(alpha = .12f)))
     Row(
-      Modifier.fillMaxWidth().clickable(role = Role.Button) { onPick(computer) }.heightIn(min = 88.dp).padding(vertical = 10.dp),
+      Modifier
+        .fillMaxWidth()
+        .alpha(if (asked == null || asked == computer.id) 1f else OFF)
+        .clickable(enabled = asked == null, role = Role.Button) { onPick(computer) }
+        .heightIn(min = 88.dp)
+        .padding(vertical = 10.dp),
       Arrangement.spacedBy(18.dp),
       Alignment.CenterVertically,
     ) {
       Laptop(Modifier.size(84.dp, 52.dp), lit = { 0f })
       Column(Modifier.weight(1f)) {
-        Text(computer.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.copy(fontSize = 18.sp))
+        Text(computer.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.copy(fontSize = 18.sp))
         Text(
           stringResource(
             when {
@@ -126,6 +154,7 @@ fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) =
               else -> R.string.kind_linux
             },
           ),
+          Modifier.semantics { liveRegion = LiveRegionMode.Polite },
           color = look.text.copy(alpha = .7f),
           style = MaterialTheme.typography.bodySmall,
         )
@@ -153,6 +182,7 @@ fun Failed(problem: Problem, computer: Computer?, onAgain: () -> Unit) = Under(.
     Problem.Declined -> R.string.failed_declined to R.string.failed_declined_detail
     Problem.NoAnswer -> R.string.failed_no_answer to R.string.failed_no_answer_detail
     Problem.BadCode -> R.string.failed_code to R.string.failed_code_detail
+    Problem.Outside -> R.string.failed_other to R.string.failed_outside_detail
     Problem.Unreachable -> R.string.failed_unreachable to R.string.failed_unreachable_detail
     Problem.Other -> R.string.failed_other to R.string.failed_other_detail
   }
@@ -193,15 +223,21 @@ private fun Question(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun SameNumber(number: String, computer: Computer?, onAnswer: (Boolean) -> Unit) = Under(.385f) {
-  Text(
+  // As large as fits. It's never cut off and never on two lines: every digit counts.
+  BasicText(
     "${number.take(3)} ${number.drop(3)}",
     // Read one digit at a time, so it can be compared by ear.
-    Modifier.clearAndSetSemantics { contentDescription = number.toList().joinToString(" ") },
-    fontSize = 66.sp,
-    lineHeight = 78.sp,
-    fontWeight = FontWeight.Light,
+    Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = number.toList().joinToString(" ") },
+    style = MaterialTheme.typography.headlineLarge.copy(
+      color = LocalLook.current.text,
+      lineHeight = 1.18.em,
+      fontWeight = FontWeight.Light,
+      fontFeatureSettings = "tnum",
+      textAlign = TextAlign.Center,
+    ),
     maxLines = 1,
-    style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
+    softWrap = false,
+    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 66.sp, stepSize = 1.sp),
   )
   Heading(stringResource(R.string.same_number, computer.inWords()), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
   Detail(stringResource(R.string.same_number_detail), Modifier.padding(top = 6.dp, bottom = 44.dp))
@@ -223,7 +259,7 @@ fun ByItself(computer: Computer?, onAnswer: (Boolean) -> Unit) = Question {
     Modifier.padding(16.dp, 10.dp, 16.dp, 28.dp),
   )
   PillButton(stringResource(R.string.every_time_yes), Modifier.fillMaxWidth()) { onAnswer(true) }
-  SoftButton(stringResource(R.string.ask_first), Modifier.padding(top = 10.dp).fillMaxWidth()) { onAnswer(false) }
+  SoftButton(stringResource(R.string.only_open), Modifier.padding(top = 10.dp).fillMaxWidth()) { onAnswer(false) }
   Text(
     stringResource(R.string.change_later),
     Modifier.padding(top = 16.dp),
@@ -231,4 +267,55 @@ fun ByItself(computer: Computer?, onAnswer: (Boolean) -> Unit) = Question {
     style = MaterialTheme.typography.bodySmall,
     textAlign = TextAlign.Center,
   )
+}
+
+/**
+ * Asked before a pairing link is used. Anyone can make such a link, so it shows where the link
+ * points, as an address in numbers, and which computer it would replace. [paired] is that one's
+ * name. The answer that changes nothing is the big one.
+ */
+@Composable
+fun LinkQuestion(address: String, paired: String?, onAnswer: (Boolean) -> Unit) = SheetQuestion(
+  stringResource(R.string.link_question),
+  stringResource(if (paired == null) R.string.no_thanks else R.string.stay),
+  stringResource(R.string.connect),
+  onAnswer,
+  changeColour = LocalLook.current.softText,
+) {
+  val look = LocalLook.current
+  Row(
+    Modifier.padding(top = 18.dp).fillMaxWidth().background(look.soft, RoundedCornerShape(22.dp)).padding(16.dp, 12.dp),
+    Arrangement.spacedBy(14.dp),
+    Alignment.CenterVertically,
+  ) {
+    Icon(Drawings.Laptop, null, Modifier.size(32.dp), look.accent)
+    Column(Modifier.weight(1f)) {
+      Text(address, style = MaterialTheme.typography.labelLarge)
+      Text(stringResource(R.string.link_address), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
+    }
+  }
+  if (paired != null) Detail(stringResource(R.string.link_replaces, paired), Modifier.padding(top = 16.dp))
+  Detail(stringResource(R.string.link_warning), Modifier.padding(top = if (paired != null) 8.dp else 16.dp))
+}
+
+/** The engine couldn't load or start. Nothing works then, so this is all there is to see. */
+@Composable
+fun CannotStart(onAgain: () -> Unit) {
+  val look = LocalLook.current
+  Box(Modifier.fillMaxSize().background(look.back)) {
+    Column(
+      Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(start = 28.dp, end = 28.dp, top = 58.dp, bottom = 40.dp),
+      Arrangement.Center,
+      Alignment.CenterHorizontally,
+    ) {
+      Box(Modifier.size(96.dp).background(look.circle, CircleShape), Alignment.Center) {
+        Icon(Drawings.Phone, null, Modifier.size(52.dp), look.accent)
+      }
+      Heading(stringResource(R.string.no_start), Modifier.padding(top = 24.dp))
+      Detail(stringResource(R.string.no_start_detail), Modifier.padding(top = 8.dp))
+      Detail(stringResource(R.string.received_stay), Modifier.padding(top = 8.dp, bottom = 28.dp))
+      PillButton(stringResource(R.string.try_again), Modifier.widthIn(min = 200.dp), onClick = onAgain)
+    }
+    AppName(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
+  }
 }

@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,8 +47,9 @@ import com.nascent.syncbridge.ui.LAPTOP_WIDTH
 import com.nascent.syncbridge.ui.Laptop
 import com.nascent.syncbridge.ui.Line
 import com.nascent.syncbridge.ui.RoundButton
-import com.nascent.syncbridge.ui.Toggle
+import com.nascent.syncbridge.ui.SwitchLine
 import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.ThemeChoice
 import com.nascent.syncbridge.ui.theme.VioletDeep
@@ -65,7 +68,7 @@ fun SettingsPage(
   val context = LocalContext.current
   val name = bridge.computer?.name.orEmpty()
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
-    Row(Modifier.padding(start = 12.dp, top = 8.dp).height(52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
       RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, look.text, onClick = onBack)
       Text(stringResource(R.string.settings), style = MaterialTheme.typography.labelLarge)
     }
@@ -77,7 +80,7 @@ fun SettingsPage(
           near = { if (reach == Reach.Away) 0f else 1f },
         )
         Column {
-          Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
+          Text(name, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
           Text(reach.inWords(), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodyLarge)
         }
       }
@@ -85,7 +88,7 @@ fun SettingsPage(
 
       Text(stringResource(R.string.setting_by_itself), Modifier.padding(top = 20.dp), style = MaterialTheme.typography.bodyLarge)
       Choice(
-        listOf(true to R.string.every_time, false to R.string.ask_first),
+        listOf(true to R.string.every_time, false to R.string.only_open),
         bridge.connectsByItself,
         bridge::setConnectsByItself,
       )
@@ -95,12 +98,13 @@ fun SettingsPage(
         theme,
         onTheme,
       )
-      Line(
+      SwitchLine(
         stringResource(R.string.setting_take),
         stringResource(R.string.setting_take_detail, name),
+        bridge.takesWithoutAsking,
         height = 76.dp,
-        onClick = { bridge.takeWithoutAsking(!bridge.takesWithoutAsking) },
-      ) { Toggle(bridge.takesWithoutAsking) }
+        onChange = bridge::takeWithoutAsking,
+      )
       Line(stringResource(R.string.keep_running), stringResource(R.string.keep_running_detail), height = 70.dp, onClick = onKeepRunning) {
         Icon(Icons.Caret, null, Modifier.size(18.dp), look.text.copy(alpha = .6f))
       }
@@ -115,32 +119,38 @@ fun SettingsPage(
   }
 }
 
-/** A few choices next to each other, of which one is picked. */
+/** A few choices next to each other, of which one is picked. With large text they're below each other. */
 @Composable
 private fun <T> Choice(choices: List<Pair<T, Int>>, picked: T?, onPick: (T) -> Unit) {
   val look = LocalLook.current
-  Row(Modifier.padding(top = 10.dp, bottom = 8.dp).fillMaxWidth().background(look.soft, CircleShape).padding(4.dp).selectableGroup()) {
+  val shape = RoundedCornerShape(28.dp)
+  val group = Modifier.padding(top = 10.dp, bottom = 8.dp).fillMaxWidth().background(look.soft, shape).padding(4.dp).selectableGroup()
+  val options = @Composable { room: Modifier ->
     for ((choice, label) in choices) {
       val isOn = choice == picked
       Box(
-        Modifier
-          .weight(1f)
-          .clip(CircleShape)
+        room
+          .clip(RoundedCornerShape(24.dp))
           .background(if (isOn) VioletDeep else Color.Transparent)
           .selectable(isOn, role = Role.RadioButton) { onPick(choice) }
           .heightIn(min = 48.dp)
-          .padding(8.dp),
+          .padding(10.dp, 8.dp),
         contentAlignment = Alignment.Center,
       ) {
         Text(
           stringResource(label),
           color = if (isOn) Color.White else look.softText,
           fontWeight = FontWeight.Medium,
-          maxLines = 1,
           style = MaterialTheme.typography.bodyLarge,
           textAlign = TextAlign.Center,
         )
       }
     }
+  }
+  if (isTextLarge(1.3f)) {
+    Column(group) { options(Modifier.fillMaxWidth()) }
+  } else {
+    // All as tall as the one with the most lines.
+    Row(group.height(IntrinsicSize.Min)) { options(Modifier.weight(1f).fillMaxHeight()) }
   }
 }

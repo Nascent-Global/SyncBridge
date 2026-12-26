@@ -80,6 +80,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | On the phone: opening files beside the engine's thread, "No room for it", deleting the hidden entry when saving fails, and clearing an earlier run's unfinished entries at start | Built and compiled. Not tried on a phone |
 | On the phone: the phone's own sentences for failures, and "Share it again from the app it came from" | Built and compiled. Not tried on a phone |
 | On the phone: the app's name on a notification taken from the notification itself | Built and compiled. Not tried on a phone |
+| Round eleven on the phone: Home with something to do, the question about a file with its whole name, opening received files and web addresses, why sending is off, "SyncBridge couldn't start", larger text, screen readers and "Remove animations" | Built and compiled. Unit tests for addresses, files that install something, and phones that start apps by themselves. Not tried on a phone |
 | On the phone: both preference files left out of backups | Built and compiled. No restore was tried |
 
 ## Not built
@@ -103,7 +104,6 @@ From the notes:
 - **The login item names the program where it was** when the switch was flipped. If the app is moved, it puts that right the next time it is opened, and until then nothing starts at login.
 - **Without a tray icon on Linux**, as on GNOME without an extension, closing the window quits the app.
 - **macOS can hold back a new program's network questions** for the first 10 seconds or so after building, without an error.
-- **Older screens are still in the Android code** and no longer shown: parts of `Stage.kt`, `files/FilesScreen.kt`, `files/Papers.kt`, `home/HomeScreen.kt` and `settings/SettingsScreen.kt`. They are meant to be deleted once the new look is settled.
 - **Play Store restricts asking for the battery exemption**, so that needs a second look before publishing there.
 
 From reading the code, not stated in the notes:

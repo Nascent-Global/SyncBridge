@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,12 +31,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.SyncBridgeApp
+import com.nascent.syncbridge.files.OfferAnswers
 import com.nascent.syncbridge.files.drawingFor
-import com.nascent.syncbridge.home.sizeFrom
+import com.nascent.syncbridge.files.readable
+import com.nascent.syncbridge.files.sizeFrom
 import com.nascent.syncbridge.ui.Drawings
-import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Sheet
-import com.nascent.syncbridge.ui.SoftButton
+import com.nascent.syncbridge.ui.show
 import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 import com.nascent.syncbridge.ui.theme.chosenIsDark
@@ -52,7 +52,7 @@ class OfferActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     val bridge = (application as SyncBridgeApp).bridge
-    setContent { SyncbridgeTheme(chosenIsDark()) { OfferSheet(bridge, onClose = ::finish) } }
+    show { SyncbridgeTheme(chosenIsDark()) { OfferSheet(bridge, onClose = ::finish) } }
   }
 
   companion object {
@@ -83,20 +83,17 @@ private fun OfferSheet(bridge: Bridge, onClose: () -> Unit) {
         }
         Column(Modifier.weight(1f)) {
           Text(bridge.computer?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-          Text(stringResource(R.string.offer_wants), color = look.text.copy(alpha = .7f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+          Text(stringResource(R.string.offer_wants), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
         }
       }
       Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Icon(drawingFor(offer), null, Modifier.size(36.dp), look.accent)
         Column(Modifier.weight(1f)) {
-          Text(offer.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelLarge)
+          Text(readable(offer.name), maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelLarge)
           Text(sizeFrom(offer, bridge.computer), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
         }
       }
-      Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(10.dp)) {
-        SoftButton(stringResource(R.string.no_thanks), Modifier.weight(1f), height = 60.dp) { bridge.answerOffer(offer.id, false) }
-        PillButton(stringResource(R.string.take_it), Modifier.weight(1f), height = 60.dp) { bridge.answerOffer(offer.id, true) }
-      }
+      OfferAnswers(look.soft, 60.dp, Modifier.padding(top = 16.dp)) { bridge.answerOffer(offer.id, it) }
     }
   }
 }

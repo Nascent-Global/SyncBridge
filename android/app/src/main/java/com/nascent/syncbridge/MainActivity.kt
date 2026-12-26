@@ -9,14 +9,11 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,20 +23,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.stringResource
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
+import com.nascent.syncbridge.connect.CannotStart
+import com.nascent.syncbridge.connect.LinkQuestion
 import com.nascent.syncbridge.link.SETTINGS
 import com.nascent.syncbridge.link.localHostOf
-import com.nascent.syncbridge.settings.SheetQuestion
-import com.nascent.syncbridge.share.sharedFiles
 import com.nascent.syncbridge.ui.Motion
-import com.nascent.syncbridge.share.sharedText
+import com.nascent.syncbridge.ui.show
+import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.Night
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 import com.nascent.syncbridge.ui.theme.THEME_SETTING
@@ -58,6 +56,9 @@ private const val TIME_TO_READ = 1_000L
 
 /** Longer than any app can keep the opening of another one hidden. */
 private const val LONGEST_OPENING = 7_000L
+
+/** What the app is showing. */
+private enum class Part { Starting, CannotStart, Connecting, Home }
 
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
@@ -96,31 +97,45 @@ class MainActivity : ComponentActivity() {
     window.isNavigationBarContrastEnforced = false
     val settings = getSharedPreferences(SETTINGS, MODE_PRIVATE)
     theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }
-    setContent {
+    show {
       val isDark = when (theme) {
         ThemeChoice.System -> isSystemInDarkTheme()
         ThemeChoice.Light -> false
         ThemeChoice.Dark -> true
       }
       SyncbridgeTheme(isDark) {
+        // What's behind everything, so that no moment without a screen is white in the dark.
+        val back = LocalLook.current.front
+        LaunchedEffect(back) { window.setBackgroundDrawable(back.toArgb().toDrawable()) }
         TryOut((application as SyncBridgeApp).bridge) { bridge ->
-          val mayLook = access == Access.Allowed && bridge.computer == null
+          val mayLook = access == Access.Allowed && bridge.isReady && !bridge.cannotStart && bridge.computer == null
           LaunchedEffect(bridge, mayLook) { bridge.setLooking(mayLook) }
           // Staying connected by itself comes with a notification, and with one for each file.
           LaunchedEffect(bridge.connectsByItself == true) { if (bridge.connectsByItself == true) askToNotifyOnce() }
           // Until there's a computer, and the question about connecting by itself is answered,
           // the app is all about connecting. After that it's the tabs.
-          val isHome = bridge.computer != null && bridge.connectsByItself != null
+          // Nothing is shown before it's known which, or a paired phone would start with connecting.
+          val part = when {
+            !bridge.isReady -> Part.Starting
+            bridge.cannotStart -> Part.CannotStart
+            bridge.computer != null && bridge.connectsByItself != null -> Part.Home
+            else -> Part.Connecting
+          }
           val setDark = { isDark: Boolean ->
             WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
           }
           AnimatedContent(
-            isHome,
+            part,
             transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
             label = "app",
-          ) { home ->
-            if (home) {
-              Shell(
+          ) { now ->
+            when (now) {
+              Part.Starting -> Box(Modifier.fillMaxSize())
+              Part.CannotStart -> {
+                LaunchedEffect(isDark) { setDark(isDark) }
+                CannotStart(bridge::startAgain)
+              }
+              Part.Home -> Shell(
                 bridge,
                 theme,
                 onTheme = {
@@ -130,14 +145,9 @@ class MainActivity : ComponentActivity() {
                 onOpenAppSettings = ::openSettings,
                 onDark = setDark,
               )
-            } else {
-              Stage(
+              Part.Connecting -> Stage(
                 bridge,
                 access,
-                // Sharing has its own small screen now, so nothing is ever shared into this one.
-                0L,
-                Feature.Files,
-                onLeave = {},
                 onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
                 onOpenSettings = ::openSettings,
                 onDark = setDark,
@@ -200,16 +210,10 @@ class MainActivity : ComponentActivity() {
         val host = code?.let(::localHostOf)
         if (code != null && host != null) {
           Box(Modifier.fillMaxSize().background(Night.copy(alpha = .45f)).clickable(null, null) { heldCode = null })
-          Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(slideInVertically { it / 3 }, slideOutVertically { it / 3 })) {
-            val paired = bridge.computer?.name
-            SheetQuestion(
-              stringResource(R.string.link_question),
-              if (paired == null) stringResource(R.string.link_detail, host) else stringResource(R.string.link_detail_replace, host, paired),
-              stringResource(R.string.no_thanks),
-              stringResource(R.string.connect),
-            ) { yes ->
+          Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
+            LinkQuestion(host, bridge.computer?.name) { yes ->
               // Answered once. A slow second tap finds nothing left to answer.
-              if (heldCode != code || yes && readyFor != code) return@SheetQuestion
+              if (heldCode != code || yes && readyFor != code) return@LinkQuestion
               heldCode = null
               if (yes) bridge.useCode(code)
             }

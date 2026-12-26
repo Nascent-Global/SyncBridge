@@ -1,5 +1,6 @@
 package com.nascent.syncbridge.alerts
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -19,7 +20,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -28,14 +28,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.AlertChoices
+import com.nascent.syncbridge.link.AlertListener
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.ComputerChip
 import com.nascent.syncbridge.ui.Label
-import com.nascent.syncbridge.ui.Line
+import com.nascent.syncbridge.ui.SwitchLine
 import com.nascent.syncbridge.ui.Title
-import com.nascent.syncbridge.ui.Toggle
-import com.nascent.syncbridge.ui.atStart
 import com.nascent.syncbridge.ui.inWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,6 +55,8 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   var quiet by remember { mutableStateOf(choices.quiet) }
   val apps by produceState(emptyList<App>()) { value = withContext(Dispatchers.IO) { appsOn(context) } }
   val computer = bridge.computer
+  // Neither of Android's pages for it opened.
+  var hasNoPage by remember { mutableStateOf(false) }
 
   Column(Modifier.fillMaxSize()) {
     ComputerChip(bridge, reach, onSettings)
@@ -67,45 +68,57 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
           Modifier.padding(bottom = 12.dp),
           style = MaterialTheme.typography.headlineSmall,
         )
-        Line(
+        SwitchLine(
           stringResource(R.string.alerts_show, computer.inWords()),
-          stringResource(R.string.alerts_show_detail),
-          onClick = {
-            val on = !isOn
-            bridge.showAlerts(on)
-            // The phone has to allow it too, on a page of its own settings.
-            if (on && !bridge.showsAlerts) {
-              context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+          // How it stands, and what to do about it.
+          when {
+            isOn -> stringResource(if (onlyLocked) R.string.alerts_on_locked else R.string.alerts_on)
+            bridge.alertsNeedAccess -> stringResource(if (hasNoPage) R.string.alerts_no_page else R.string.alerts_need_access)
+            else -> stringResource(R.string.alerts_off)
           },
-        ) { Toggle(isOn) }
-        Line(
+          isOn,
+        ) { on ->
+          bridge.showAlerts(on)
+          // The phone has to allow it too, on a page of its own settings.
+          if (on && !bridge.showsAlerts) hasNoPage = !context.openAlertAccess()
+        }
+        SwitchLine(
           stringResource(R.string.alerts_locked),
           stringResource(R.string.alerts_locked_detail),
-          Modifier.alpha(if (isOn) 1f else .45f),
-          onClick = {
-            onlyLocked = !onlyLocked
-            choices.onlyLocked = onlyLocked
-          }.takeIf { isOn },
-        ) { Toggle(onlyLocked) }
+          onlyLocked,
+          canChange = isOn,
+        ) {
+          onlyLocked = it
+          choices.onlyLocked = it
+        }
         Label(stringResource(R.string.alerts_apps), Modifier.padding(top = 22.dp, bottom = 2.dp))
       }
       items(apps, key = { it.id }) { app ->
         val rings = app.id !in quiet
-        Line(
+        SwitchLine(
           app.name,
           null,
-          Modifier.alpha(if (isOn) 1f else .45f),
+          rings,
           height = 64.dp,
-          onClick = {
-            quiet = if (rings) quiet + app.id else quiet - app.id
-            choices.quiet = quiet
-          }.takeIf { isOn },
+          canChange = isOn,
           front = { Image(app.icon, null, Modifier.size(40.dp)) },
-        ) { Toggle(rings) }
+        ) { mayRing ->
+          quiet = if (mayRing) quiet - app.id else quiet + app.id
+          choices.quiet = quiet
+        }
       }
     }
   }
+}
+
+/**
+ * Opens the page where the phone may let SyncBridge read notifications: SyncBridge's own one, or
+ * the list of all apps on a phone without that. Whether there was one of the two.
+ */
+private fun Context.openAlertAccess(): Boolean {
+  val listener = ComponentName(this, AlertListener::class.java).flattenToString()
+  val own = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, listener)
+  return listOf(own, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)).any { page -> runCatching { startActivity(page) }.isSuccess }
 }
 
 /** The apps that have an icon on the phone's home screen, by name. This one is left out. */

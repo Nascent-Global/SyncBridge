@@ -5,29 +5,25 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.nascent.syncbridge.ui.Icons
-import com.nascent.syncbridge.ui.PillButton
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -40,13 +36,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.ui.AppName
 import com.nascent.syncbridge.ui.Detail
 import com.nascent.syncbridge.ui.Heading
+import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.Motion
+import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.mix
 import com.nascent.syncbridge.ui.theme.Night
 import com.nascent.syncbridge.ui.theme.Violet
@@ -87,10 +89,12 @@ fun ScanScreen(
   Box(
     Modifier
       .fillMaxSize()
+      // When nothing should move, it doesn't grow: it fades in.
+      .graphicsLayer { alpha = if (Motion.isStill) open().coerceIn(0f, 1f) else 1f }
       .drawWithContent {
         val centre = button()
         val start = 42.dp.toPx()
-        val radius = mix(start, hypot(size.width, size.height), open().coerceIn(0f, 1f))
+        val radius = mix(start, hypot(size.width, size.height), if (Motion.isStill) 1f else open().coerceIn(0f, 1f))
         val hole = Path().apply { addOval(Rect(centre, radius)) }
         clipPath(hole) { this@drawWithContent.drawContent() }
       }

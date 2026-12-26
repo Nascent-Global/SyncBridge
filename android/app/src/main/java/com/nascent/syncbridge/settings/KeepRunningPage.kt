@@ -1,16 +1,18 @@
 package com.nascent.syncbridge.settings
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,11 +43,12 @@ import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
+import java.util.Locale
 
 /**
  * What this phone needs so that SyncBridge isn't stopped while it's closed. Each line says
- * whether it's done. The last one can't be checked from here, because every phone maker keeps it
- * somewhere else, so it only ever offers the way there.
+ * whether it's done. The last one is only there on phones whose maker has such a page. Whether
+ * it's done can't be checked from here, so it only ever offers the way there.
  */
 @Composable
 fun KeepRunningPage(bridge: Bridge, onOpenAppSettings: () -> Unit, onBack: () -> Unit) {
@@ -56,13 +59,17 @@ fun KeepRunningPage(bridge: Bridge, onOpenAppSettings: () -> Unit, onBack: () ->
   val isInFront = LocalWindowInfo.current.isWindowFocused
   var staysAwake by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
   var asksOver by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+  val notices = remember { context.getSystemService(NotificationManager::class.java) }
+  var notifies by remember { mutableStateOf(notices.areNotificationsEnabled()) }
+  val autostart = remember { autostartPages(Build.MANUFACTURER, Build.BRAND) }
   LaunchedEffect(isInFront) {
     staysAwake = power.isIgnoringBatteryOptimizations(context.packageName)
     asksOver = Settings.canDrawOverlays(context)
+    notifies = notices.areNotificationsEnabled()
   }
 
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
-    Row(Modifier.padding(start = 12.dp, top = 8.dp).height(52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
       RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, look.text, onClick = onBack)
       Text(stringResource(R.string.settings), style = MaterialTheme.typography.labelLarge)
     }
@@ -82,6 +89,12 @@ fun KeepRunningPage(bridge: Bridge, onOpenAppSettings: () -> Unit, onBack: () ->
         stringResource(R.string.keep_turn_on),
       ) { bridge.setConnectsByItself(true) }
       Step(
+        stringResource(R.string.keep_notices),
+        stringResource(if (notifies) R.string.keep_allowed else R.string.keep_notices_detail),
+        notifies,
+        stringResource(R.string.keep_turn_on),
+      ) { if (!context.openNoticeSettings()) onOpenAppSettings() }
+      Step(
         stringResource(R.string.keep_awake),
         stringResource(if (staysAwake) R.string.keep_allowed else R.string.keep_awake_detail),
         staysAwake,
@@ -93,8 +106,10 @@ fun KeepRunningPage(bridge: Bridge, onOpenAppSettings: () -> Unit, onBack: () ->
         asksOver,
         stringResource(R.string.keep_allow),
       ) { context.askToShowOver() }
-      Step(stringResource(R.string.keep_autostart), stringResource(R.string.keep_autostart_detail), false, stringResource(R.string.keep_open)) {
-        if (!context.openAutostart()) onOpenAppSettings()
+      if (autostart.isNotEmpty()) {
+        Step(stringResource(R.string.keep_autostart), stringResource(R.string.keep_autostart_detail), false, stringResource(R.string.open)) {
+          if (!context.openFirst(autostart)) onOpenAppSettings()
+        }
       }
     }
   }
@@ -120,25 +135,41 @@ private fun Context.askToStayAwake() {
   }
 }
 
+/** Android's page for this app's notifications. Whether it opened. */
+private fun Context.openNoticeSettings() = runCatching {
+  startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+}.isSuccess
+
 /** Android's page for letting this app show something over other apps. */
 private fun Context.askToShowOver() {
   runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
 }
 
 /**
- * Where some phone makers keep "may this app start by itself". There's no common place, so this
- * tries the ones that are known and says whether one opened.
+ * Where the maker of this phone keeps "may this app start by itself", as an app and its page. Empty
+ * for a phone that has no such thing. Android doesn't let an app look which others are there, so
+ * this goes by the maker. One maker may have moved the page, so there can be more than one to try.
  */
-private fun Context.openAutostart(): Boolean {
-  val places = listOf(
-    "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
-    "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
-    "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
-    "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+internal fun autostartPages(maker: String, brand: String): List<Pair<String, String>> {
+  val names = setOf(maker.lowercase(Locale.ROOT), brand.lowercase(Locale.ROOT))
+  fun isOneOf(vararg known: String) = known.any { it in names }
+  val coloros = listOf(
     "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.StartupAppListActivity",
-    "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+    "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
   )
-  return places.any { (app, page) ->
-    runCatching { startActivity(Intent().setComponent(ComponentName(app, page)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+  return when {
+    isOneOf("vivo", "iqoo") -> listOf(
+      "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+      "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
+    )
+    isOneOf("xiaomi", "redmi", "poco") -> listOf("com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity")
+    isOneOf("oppo", "realme", "oneplus") -> coloros
+    isOneOf("huawei") -> listOf("com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+    else -> emptyList()
   }
+}
+
+/** Opens the first of these pages that's there. Whether one was. */
+private fun Context.openFirst(pages: List<Pair<String, String>>) = pages.any { (app, page) ->
+  runCatching { startActivity(Intent().setComponent(ComponentName(app, page)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
 }

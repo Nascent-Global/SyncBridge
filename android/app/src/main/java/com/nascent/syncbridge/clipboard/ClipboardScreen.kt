@@ -3,9 +3,11 @@ package com.nascent.syncbridge.clipboard
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -36,23 +39,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.ui.AwayNote
 import com.nascent.syncbridge.ui.ComputerChip
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.LocalLook
 import kotlinx.coroutines.delay
 
@@ -93,12 +103,32 @@ fun SendWhatWasCopied(bridge: Bridge) {
 }
 
 /**
+ * What this phone's clipboard holds right now. Android only lets an app read it while it's on
+ * screen and in front, so it's read again each time that begins, and whenever something is copied.
+ */
+@Composable
+internal fun rememberCopied(): Copied? {
+  val context = LocalContext.current
+  val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
+  var held by remember { mutableStateOf<Copied?>(null) }
+  val isInFront = LocalWindowInfo.current.isWindowFocused
+  LaunchedEffect(isInFront) { if (isInFront) held = clipboard.copied(context) }
+  DisposableEffect(clipboard) {
+    val listener = ClipboardManager.OnPrimaryClipChangedListener { held = clipboard.copied(context) }
+    clipboard.addPrimaryClipChangedListener(listener)
+    onDispose { clipboard.removePrimaryClipChangedListener(listener) }
+  }
+  return held
+}
+
+/** Whether the computer has this text already: it came from there, or it went there. */
+internal fun Bridge.has(copied: Copied) = copied.isOurs || clips.any { it.text == copied.text }
+
+/**
  * Everything that was copied lately, on either device, as one list of cards. Darker cards are
- * from the computer and have a copy icon. Lighter ones are from this phone and have a send icon.
- * Sync and clearing the list are two icons in the top row.
- *
- * Android only lets an app read the clipboard while it's on screen and in front, so the phone's
- * own card is read here and nowhere else.
+ * from the computer and have a copy icon, and "Open" when they're a web address. Lighter ones are
+ * from this phone and have a send icon. Sync and clearing the list are two icons in the top row.
+ * While the computer is away, a card on top says that nothing can be sent.
  */
 @Composable
 fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
@@ -108,15 +138,6 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   val computer = bridge.computer
   val appName = stringResource(R.string.app_name)
 
-  var mine by remember { mutableStateOf<Copied?>(null) }
-  val isInFront = LocalWindowInfo.current.isWindowFocused
-  // Coming back from another app, something else may have been copied.
-  LaunchedEffect(isInFront) { if (isInFront) mine = clipboard.copied(context) }
-  DisposableEffect(clipboard) {
-    val listener = ClipboardManager.OnPrimaryClipChangedListener { mine = clipboard.copied(context) }
-    clipboard.addPrimaryClipChangedListener(listener)
-    onDispose { clipboard.removePrimaryClipChangedListener(listener) }
-  }
   // Counts the minutes, so "5 min ago" stays true while the screen is open.
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
   LaunchedEffect(Unit) {
@@ -128,7 +149,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
 
   val clips = bridge.clips
   // What this phone holds and the computer doesn't have yet. Once it's in the list, it's there.
-  val waiting = mine?.takeIf { held -> !held.isOurs && clips.none { it.text == held.text } }
+  val waiting = rememberCopied()?.takeUnless { bridge.has(it) }
   val send = stringResource(R.string.clip_send, computer.inWords())
   val canSend = reach != Reach.Away
 
@@ -138,41 +159,54 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       val sync = stringResource(R.string.clip_sync)
       Box(
         Modifier
-          .padding(end = 4.dp)
-          .size(40.dp)
+          .size(48.dp)
           .clip(CircleShape)
-          .background(if (isOn) look.accent else Color.Transparent)
-          .border(1.5.dp, if (isOn) Color.Transparent else look.text.copy(alpha = .28f), CircleShape)
           .toggleable(isOn, role = Role.Switch, onValueChange = bridge::syncClipboard)
-          .semantics { contentDescription = sync },
+          .semantics { contentDescription = sync }
+          .padding(4.dp)
+          .background(if (isOn) look.accent else Color.Transparent, CircleShape)
+          .border(1.5.dp, if (isOn) Color.Transparent else look.text.copy(alpha = .55f), CircleShape),
         Alignment.Center,
       ) {
         Icon(Icons.Sync, null, Modifier.size(20.dp), if (isOn) look.front else look.text.copy(alpha = .7f))
       }
-      RoundButton(Icons.Trash, stringResource(R.string.clip_clear), 48.dp, Color.Transparent, look.text.copy(alpha = if (clips.isEmpty()) .3f else 1f), iconSize = 21.dp) {
+      RoundButton(Icons.Trash, stringResource(R.string.clip_clear), 48.dp, Color.Transparent, look.text, iconSize = 21.dp, isOn = clips.isNotEmpty()) {
         bridge.clearClips()
       }
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       item { Spacer(Modifier.height(2.dp)) }
+      if (!canSend) item(key = "away") { AwayNote(bridge, Modifier.animateItem(Motion.fade, null, Motion.fade)) }
       if (waiting != null) {
         item(key = "waiting") {
-          Card(false, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
-            RoundButton(Icons.Send, send, 44.dp, Color.Transparent, look.softText.copy(alpha = if (canSend) 1f else .35f), iconSize = 21.dp) {
-              if (canSend) bridge.sendClip(waiting.text, waiting.copiedAt)
+          Card(null, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
+            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.softText, iconSize = 21.dp, isOn = canSend) {
+              bridge.sendClip(waiting.text, waiting.copiedAt)
             }
           }
         }
       }
       items(clips, key = { it.id }) { clip ->
-        Card(clip.isFromComputer, ago(clip.time, now), clip.text, null) {
+        var problem by remember { mutableStateOf<String?>(null) }
+        val from = if (clip.isFromComputer) computer?.name ?: computer.inWords() else null
+        Card(from, ago(clip.time, now), clip.text, problem) {
           if (clip.isFromComputer) {
-            RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 44.dp, Color.Transparent, look.softText, iconSize = 21.dp) {
+            val address = remember(clip.text) { webAddressIn(clip.text) }
+            if (address != null) {
+              val noApp = stringResource(R.string.open_link_nothing)
+              Box(
+                Modifier.clip(CircleShape).clickable(role = Role.Button) { problem = if (context.browse(address)) null else noApp }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                Alignment.Center,
+              ) {
+                Text(stringResource(R.string.open), color = look.softText, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+              }
+            }
+            RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 48.dp, Color.Transparent, look.softText, iconSize = 21.dp) {
               clipboard.setPrimaryClip(ClipData.newPlainText(appName, clip.text))
             }
           } else {
-            RoundButton(Icons.Send, send, 44.dp, Color.Transparent, look.softText.copy(alpha = if (canSend) 1f else .35f), iconSize = 21.dp) {
-              if (canSend) bridge.sendClip(clip.text)
+            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.softText, iconSize = 21.dp, isOn = canSend) {
+              bridge.sendClip(clip.text)
             }
           }
         }
@@ -192,34 +226,43 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
 }
 
 /**
- * One thing that was copied. Its shade says which device it's from: darker for the computer,
- * lighter for this phone, with that device's drawing in small. [action] is the one thing that
- * can be done with it, at the side.
+ * One thing that was copied. Its shade says which device it's from: darker for [computer], by its
+ * name, and lighter for this phone, with that device's drawing in small. [actions] is what can be
+ * done with it, at the side, or below it when the text is large.
  */
 @Composable
-private fun Card(isFromComputer: Boolean, time: String, text: String, problem: String?, action: @Composable () -> Unit) {
+private fun Card(computer: String?, time: String, text: String, problem: String?, actions: @Composable () -> Unit) {
   val look = LocalLook.current
-  val shade = when {
-    look.isDark -> if (isFromComputer) look.stripe else look.raised
-    else -> if (isFromComputer) look.back else look.soft
-  }
-  val from = if (isFromComputer) stringResource(R.string.clip_from_computer, "") else stringResource(R.string.clip_from_phone)
-  Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(shade).padding(start = 16.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
-    Arrangement.spacedBy(8.dp),
-    Alignment.CenterVertically,
-  ) {
-    Column(Modifier.weight(1f)) {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (isFromComputer) Drawings.Laptop else Drawings.Phone, from.trim(), Modifier.size(18.dp), look.accent)
-        Text(time, color = look.text.copy(alpha = .7f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
-      }
-      Text(text, Modifier.padding(top = 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-      if (problem != null) Small(problem, Modifier.padding(top = 6.dp))
+  val from = if (computer != null) stringResource(R.string.clip_from_computer, computer) else stringResource(R.string.clip_from_phone)
+  val words = @Composable {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Icon(if (computer != null) Drawings.Laptop else Drawings.Phone, from, Modifier.size(18.dp), look.accent)
+      Text(time, color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
     }
-    action()
+    Text(text, Modifier.padding(top = 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+    if (problem != null) Small(problem, Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
+  }
+  val card = Modifier
+    .fillMaxWidth()
+    .clip(RoundedCornerShape(22.dp))
+    .background(if (computer != null) look.fromComputer else look.fromPhone)
+    .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+  if (isTextLarge(1.6f)) {
+    Column(card) {
+      Column(Modifier.padding(end = 10.dp)) { words() }
+      Row(Modifier.fillMaxWidth(), Arrangement.End) { actions() }
+    }
+  } else {
+    Row(card, verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f)) { words() }
+      actions()
+    }
   }
 }
+
+/** Opens a web address in the phone's browser. Whether there was one. */
+private fun Context.browse(address: String) =
+  runCatching { startActivity(Intent(Intent.ACTION_VIEW, address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.isSuccess
 
 @Composable
 private fun Small(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Start) {

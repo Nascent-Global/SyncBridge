@@ -1,26 +1,79 @@
 package com.nascent.syncbridge.ui
 
+import android.animation.ValueAnimator
+import android.content.ContentResolver
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 
 /**
  * Every movement is a spring, so it can be interrupted and turned around at any moment. A higher
  * stiffness is quicker. Damping below 1 lets it overshoot a little.
+ *
+ * With Android's "Remove animations" on, nothing moves: things are at their new place at once, and
+ * only fade in and out. This is the one place that knows, so a movement takes what it needs from
+ * here. The screens have to be shown with [show], or there'd be no fades then either.
  */
 object Motion {
+  /** Whether "Remove animations" is on. */
+  val isStill get() = !ValueAnimator.areAnimatorsEnabled()
+
+  /** Something appears, disappears or changes its colour. It isn't a movement, so it always runs. */
+  val fade = spring<Float>(dampingRatio = 1f, stiffness = 320f)
+
   /** The rings close in and the computer lights up. Takes about 0.9 seconds. */
-  val connect = spring<Float>(dampingRatio = 1f, stiffness = 45f)
+  val connect: FiniteAnimationSpec<Float> get() = if (isStill) fade else spring(dampingRatio = 1f, stiffness = 45f)
 
   /** The computer goes from one place to another. Takes about 0.4 seconds. */
-  val travel = spring<Float>(dampingRatio = .88f, stiffness = 170f)
+  val travel: FiniteAnimationSpec<Float> get() = moving(damping = .88f, stiffness = 170f)
 
   /** Something small arrives. */
-  val pop = spring<Float>(dampingRatio = .65f, stiffness = 110f)
-  /** Back to rest without overshooting. */
-  val settle = spring<Float>(dampingRatio = 1f, stiffness = 260f)
-  val fade = spring<Float>(dampingRatio = 1f, stiffness = 320f)
+  val pop: FiniteAnimationSpec<Float> get() = moving(damping = .65f, stiffness = 110f)
+
+  /** Something makes room for what's in it. */
+  val grow: FiniteAnimationSpec<IntSize> get() = moving(damping = 1f, stiffness = 320f)
+
+  /** Something comes up from below and leaves the same way. The fade that goes with it is separate. */
+  val rise: EnterTransition get() = if (isStill) EnterTransition.None else slideInVertically(slide) { it / 3 }
+  val sink: ExitTransition get() = if (isStill) ExitTransition.None else slideOutVertically(slide) { it / 3 }
+
+  private val slide = spring<IntOffset>(dampingRatio = 1f, stiffness = 320f)
+
+  /** How far something is moved aside while it fades in: not at all when nothing should move. */
+  fun aside(by: Float) = if (isStill) 0f else by
+
+  private fun <T> moving(damping: Float, stiffness: Float): FiniteAnimationSpec<T> =
+    if (isStill) snap() else spring(damping, stiffness)
 }
+
+/**
+ * The phone's own speed for animations. "Remove animations" sets it to 0, and Compose would then
+ * skip the fades too. So 0 counts as 1 here, and [Motion] leaves out the movements itself.
+ */
+private class Pace(private val settings: ContentResolver) : MotionDurationScale {
+  override val scaleFactor: Float
+    get() = Settings.Global.getFloat(settings, Settings.Global.ANIMATOR_DURATION_SCALE, 1f).takeIf { it > 0f } ?: 1f
+}
+
+/** What every screen of the app is shown with, instead of `setContent`. */
+@OptIn(ExperimentalComposeUiApi::class)
+fun ComponentActivity.show(content: @Composable () -> Unit) =
+  setContent(window.decorView.createLifecycleAwareWindowRecomposer(Pace(contentResolver), lifecycle), content)
 
 /** What you feel. These follow the phone's own vibration settings, and need no permission. */
 enum class Touch(private val feedback: Int) {

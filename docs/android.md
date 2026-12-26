@@ -14,24 +14,21 @@ All paths are under `android/app/src/main/java/com/nascent/syncbridge/` unless t
 |---|---|
 | `SyncBridgeApp.kt` | The `Application`. Holds the one `EngineBridge`, counts the screens that are showing, and starts or stops the foreground service |
 | `MainActivity.kt` | The main screen. Asks for permissions, picks between connecting and the tabs, and takes pairing links that opened the app |
-| `Stage.kt` | Everything before there is a computer: looking, choosing, scanning, comparing the number. It also still holds older Home and feature scenes that are no longer shown |
+| `Stage.kt` | Everything before there is a computer: looking, choosing, scanning, comparing the number. |
 | `Shell.kt` | The app once there is a computer: one screen per tab, and a bar at the bottom |
-| `Feature.kt` | The list of features with a flag for whether each works. Used by `Stage.kt` |
 | `link/` | The bridge to the engine, the foreground service, start-up, notifications |
 | `connect/` | The screens for connecting, the camera and the QR code reader |
-| `home/` | `HomeTab.kt`, the Home tab. `HomeScreen.kt` is older and no longer shown |
-| `files/` | `FilesList.kt`, the Files tab. `FilesScreen.kt` and `Papers.kt` are older and no longer shown |
+| `home/` | `HomeTab.kt`, the Home tab |
+| `files/` | `FilesList.kt`, the Files tab. `FileParts.kt`, what every place that shows a file uses. `Open.kt` opens a received file after a tap, and never one that would install something |
 | `clipboard/` | `ClipboardScreen.kt`, the Clipboard tab, and `SendWhatWasCopied` |
 | `alerts/` | `AlertsScreen.kt`, the Alerts tab: which of the phone's notifications go to the computer |
 | `remote/` | `RemoteScreen.kt`, trackpad and slides. It only looks right so far |
-| `settings/` | `SettingsPage.kt` and `KeepRunningPage.kt`. `SettingsScreen.kt` is older and no longer shown, except for the disconnect question it holds |
+| `settings/` | `SettingsPage.kt` and `KeepRunningPage.kt` |
 | `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt` |
 | `ui/` | Shared pieces: icons, the laptop drawing, motion and vibration, rows, buttons, and the theme |
 | `engine/` | The Kotlin half of the bridge to Rust. It is generated and ignored by Git |
 | `android/app/src/debug/java/com/nascent/syncbridge/` | `TryOut.kt`, the pretend computer, and `Unfinished.kt` |
 | `android/app/src/release/java/com/nascent/syncbridge/` | The release versions of those two files, which switch both off |
-
-The notes say the older screens stay until the new look is settled, and should be deleted then.
 
 ## The Bridge interface
 
@@ -59,12 +56,14 @@ The screens only know `Bridge`. It has everything they can show and everything t
 |---|---|
 | `setLooking` | Start or stop looking for computers |
 | `connect`, `useCode`, `answerNumber`, `forgetProblem` | Pairing |
+| `isReady`, `cannotStart`, `startAgain` | Whether it's known yet if there is a computer, and what to do when the engine could not start |
+| `alertsNeedAccess` | Alerts are switched on here, and Android doesn't allow them yet |
 | `setConnectsByItself`, `disconnect`, `tryAgain` | The connection |
 | `send`, `answerOffer`, `cancel`, `resend` | Files |
 | `sendClip`, `clearClips`, `syncClipboard` | Copied text |
 | `takeWithoutAsking`, `showAlerts` | Switches |
 
-There are three implementations: `EngineBridge` (the real one), `NoBridge` (nothing around, for previews), and `Pretend` in the debug app.
+There are two implementations: `EngineBridge` (the real one), and `Pretend` in the debug app.
 
 ## EngineBridge
 
@@ -130,9 +129,9 @@ Compose only tells listeners about changed state while a screen is showing. `Syn
 | Android starts it again if it had to stop it | `START_STICKY` in `LinkService.kt` |
 | The person exempts the app from battery saving, and allows it to start by itself | The "Keep SyncBridge running" page, `settings/KeepRunningPage.kt` |
 
-With "Ask me first" chosen instead of "Yes, every time", the service does not run, and nothing happens once the app is closed.
+With "Only while SyncBridge is open" chosen instead of "Yes, every time", the service does not run, and nothing happens once the app is closed.
 
-The "Keep SyncBridge running" page lists four things and shows whether each is done: run in the background, the battery exemption, asking over other apps, and the phone maker's own "start by itself" page. The last one cannot be checked. The page tries a list of known settings pages from several phone makers and falls back to Android's page for the app.
+The "Keep SyncBridge running" page lists up to five things and shows whether each is done: showing notifications, run in the background, the battery exemption, asking over other apps, and the phone maker's own "start by itself" page. The last one cannot be checked. The page tries a list of known settings pages from several phone makers and falls back to Android's page for the app.
 
 **Notification channels** (`link/Notices.kt`):
 
@@ -187,7 +186,7 @@ The notes add that Play Store restricts asking for the battery exemption, so tha
 
 There are two aliases because Android only takes the name of the entry over selected text from the manifest.
 
-**A link that opens the app.** `MainActivity` reads a `syncbridge://` link from the intent only when the screen is new (`savedInstanceState == null`, and not when opened from the list of recent apps) and in `onNewIntent`. A link that points at a local address is held, and the app asks "Connect to a computer?" over whatever it is showing, with the address from the link and, when a computer is paired, the name of the one it would replace. The question is the disconnect question with other words (`SheetQuestion` in `settings/SettingsScreen.kt`). Only "Connect" calls `Bridge.useCode`. "No thanks", going back, or tapping beside the question drops the link. A yes only counts once that question has been in plain sight for a second, and not while the screen is still opening (`onEnterAnimationComplete`, or 7 seconds if Android never says so), because the app that opened the link can hide the opening and catch a tap. Other apps' windows are kept away while it asks (`setHideOverlayWindows`). Links longer than 200 letters are refused. A held link is kept in the saved instance state, so it survives a rebuilt screen, and an answered one is not asked about again. A link that does not point at a local address, or is not a code, gets no question and shows as a code that does not work.
+**A link that opens the app.** `MainActivity` reads a `syncbridge://` link from the intent only when the screen is new (`savedInstanceState == null`, and not when opened from the list of recent apps) and in `onNewIntent`. A link that points at a local address is held, and the app asks "Connect to a computer?" over whatever it is showing, with the address from the link and, when a computer is paired, the name of the one it would replace. The question is `LinkQuestion` in `connect/ConnectScreens.kt`. Only "Connect" calls `Bridge.useCode`. "No thanks", going back, or tapping beside the question drops the link. A yes only counts once that question has been in plain sight for a second, and not while the screen is still opening (`onEnterAnimationComplete`, or 7 seconds if Android never says so), because the app that opened the link can hide the opening and catch a tap. Other apps' windows are kept away while it asks (`setHideOverlayWindows`). Links longer than 200 letters are refused. A held link is kept in the saved instance state, so it survives a rebuilt screen, and an answered one is not asked about again. A link that does not point at a local address, or is not a code, gets no question and shows as a code that does not work.
 
 ## The screens
 
@@ -253,4 +252,4 @@ This is different from a "stand-in computer", which is a real program on a compu
 
 ## Tests
 
-`android/app/src/test/java/com/nascent/syncbridge/connect/CodeReaderTest.kt` reads pictures of the desktop's stylised QR code, also from the side, small and noisy. `link/LocalAddressTest.kt` checks which pairing codes may be used: local addresses pass, and a public address, a host name, an empty host and a malformed link are refused. The other two test files are the templates Android Studio creates.
+`android/app/src/test/java/com/nascent/syncbridge/connect/CodeReaderTest.kt` reads pictures of the desktop's stylised QR code, also from the side, small and noisy. `clipboard/WebAddressTest.kt` checks which copied texts may be opened as a web address, `files/OpenTest.kt` which files are never opened, and `settings/AutostartTest.kt` which phones have a page for starting by itself. `link/LocalAddressTest.kt` checks which pairing codes may be used: local addresses pass, and a public address, a host name, an empty host and a malformed link are refused. The other two test files are the templates Android Studio creates.

@@ -11,7 +11,13 @@ data class Computer(val id: String, val name: String, val isMac: Boolean)
 enum class Reach { Here, Reconnecting, Away }
 
 /** Why connecting with a computer didn't work. */
-enum class Problem { Declined, NoAnswer, BadCode, Unreachable, Other }
+enum class Problem {
+  Declined, NoAnswer, BadCode,
+
+  /** A code that points at something outside this network. It's never used. */
+  Outside,
+  Unreachable, Other,
+}
 
 enum class Direction { ToComputer, ToPhone }
 
@@ -53,6 +59,8 @@ data class Transfer(
   val time: Long = System.currentTimeMillis(),
   /** How many files, when it's a folder. Then [size] is all of them together. */
   val files: Int? = null,
+  /** Where a file from the computer was saved, once it's here. A folder has none. */
+  val saved: Uri? = null,
 )
 
 /**
@@ -61,6 +69,12 @@ data class Transfer(
  */
 @Stable
 interface Bridge {
+  /** Whether it's known if this phone has a computer. Until then there's nothing to show. */
+  val isReady: Boolean get() = true
+
+  /** The engine couldn't load or start, so nothing works. [startAgain] is the way out. */
+  val cannotStart: Boolean get() = false
+
   /** Computers that can be connected with, nearest first. */
   val nearby: List<Computer>
 
@@ -88,6 +102,9 @@ interface Bridge {
    * switched on here, and the phone lets SyncBridge read notifications.
    */
   val showsAlerts: Boolean
+
+  /** They're switched on here, but the phone doesn't let SyncBridge read notifications. */
+  val alertsNeedAccess: Boolean get() = false
 
   /** Since when the computer has been connected, or null while it isn't. */
   val hereSince: Long?
@@ -118,6 +135,9 @@ interface Bridge {
 
   /** Why the last text couldn't be sent. */
   val clipProblem: String?
+
+  /** Tries to start the engine once more, after [cannotStart]. */
+  fun startAgain() = Unit
 
   /** Looks for computers nearby, or stops. */
   fun setLooking(on: Boolean)

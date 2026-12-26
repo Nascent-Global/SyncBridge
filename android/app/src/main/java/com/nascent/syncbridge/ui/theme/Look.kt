@@ -23,7 +23,6 @@ data class Look(
   val accent: Color,
   val ring: Color,
   val stripe: Color,
-  val pill: Color,
   val glow: Color,
   /** The computer: its body, and its body when it's away. */
   val body: Color,
@@ -33,6 +32,9 @@ data class Look(
   val grey: Color,
   val greyText: Color,
   val danger: Color,
+  /** Behind copied text: the darker one is from the computer, the lighter one from this phone. */
+  val fromComputer: Color,
+  val fromPhone: Color,
 )
 
 val LightLook = Look(
@@ -47,7 +49,6 @@ val LightLook = Look(
   accent = VioletDeep,
   ring = VioletDeep,
   stripe = Lilac,
-  pill = Color(0xFFF3F0FC),
   glow = VioletDeep.copy(alpha = .12f),
   body = Night,
   bodyAway = Color(0xFF6E678C),
@@ -55,6 +56,8 @@ val LightLook = Look(
   grey = Color(0xFFCBC6DA),
   greyText = Color(0xFF2F2A45),
   danger = Color(0xFFB3261E),
+  fromComputer = Lilac,
+  fromPhone = Color(0xFFF0ECFD),
 )
 
 val DarkLook = Look(
@@ -69,7 +72,6 @@ val DarkLook = Look(
   accent = Color(0xFFB9A4FF),
   ring = Violet,
   stripe = Color(0xFF3A2F70),
-  pill = Color.White.copy(alpha = .11f),
   glow = Violet.copy(alpha = .2f),
   body = Lilac,
   bodyAway = Color(0xFF8C84B0),
@@ -77,6 +79,8 @@ val DarkLook = Look(
   grey = Color(0xFF352E5C),
   greyText = Color(0xFFD5CDF0),
   danger = Color(0xFFFFB4AB),
+  fromComputer = Color(0xFF453888),
+  fromPhone = Dusk,
 )
 
 val LocalLook = staticCompositionLocalOf { LightLook }

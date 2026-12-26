@@ -3,9 +3,9 @@ package com.nascent.syncbridge.share
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.nascent.syncbridge.SyncBridgeApp
+import com.nascent.syncbridge.ui.show
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 import com.nascent.syncbridge.ui.theme.chosenIsDark
 
@@ -34,7 +34,7 @@ class SendActivity : ComponentActivity() {
     startedAt = savedInstanceState?.getLong(STARTED_AT) ?: System.currentTimeMillis().also {
       if (text == null) bridge.send(files) else bridge.sendClip(text)
     }
-    setContent { SyncbridgeTheme(chosenIsDark()) { SendSheet(bridge, startedAt, text, onClose = ::finish) } }
+    show { SyncbridgeTheme(chosenIsDark()) { SendSheet(bridge, startedAt, text, onClose = ::finish) } }
   }
 
   override fun onSaveInstanceState(outState: Bundle) {

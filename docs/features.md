@@ -48,7 +48,7 @@ When pairing fails, the phone has a screen for each reason: the computer said no
 
 Pairing with another computer empties the phone's lists, as disconnecting does. What was allowed for the computer before isn't carried over: "Take files without asking" and "Show this phone's alerts" are off again, and the phone asks anew whether to connect by itself.
 
-After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Ask me first" does not.
+After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Only while SyncBridge is open" does not. "Stay connected" comes with a small notification, and the question says so.
 
 **Disconnecting.** On the computer: "Disconnect" under the phone in the sidebar, or in Settings. On the phone: on Home. Both ask first. Disconnecting forgets the other device on this device only. The protocol has no message that tells the other device, so the other one keeps its record and shows its partner as away until it is disconnected there too. This follows from the code and is not stated in the notes.
 
@@ -63,6 +63,8 @@ Details of both ways of pairing are in [protocol.md](protocol.md#pairing).
 With the app closed, the offer arrives as a notification with "No thanks" and "Take it". Tapping the notification opens a small sheet with bigger buttons (`link/OfferActivity.kt`). That sheet opens by itself if "Ask over other apps" was allowed, once for each offer. Tapped away, the question waits in the notification. Notifications that an earlier run of the app left behind are taken away when the app starts, because they can no longer be answered.
 
 **Sending from the phone.** On the Files tab, tap the send button to open Android's file picker, or flick a paper up. Each picked file is opened and handed to the engine as an open file. The phone cannot send a folder.
+
+A file that arrived opens after a tap on its row, in whatever app shows that kind. The other app may read that one file and nothing else. Files that would install something, like an APK or a certificate, have no "Open". A folder opens Download/SyncBridge.
 
 **Receiving on the computer.** If the big window is in front and showing Files, the question is there. Otherwise, on a Mac, a bubble opens under the menu bar icon with the question (or, when files are taken without asking, with the file arriving), then the progress, then where the file went. Where there is no bubble, the big window opens on Files to ask. Received files go to `Downloads/SyncBridge` in the home folder. Several files can arrive at once.
 
@@ -103,6 +105,8 @@ With the switch off, the phone's text is only listed, and its copy button puts i
 - What the computer copies is put on the phone's clipboard by itself, also while the app is not on screen, because writing the clipboard is allowed in the background.
 - What the phone copies goes up only while the app is in front. Android 10 and later lets nobody read the clipboard otherwise. Only what is new goes by itself: not text that came from the computer, and not text copied before the last one that went up, the last one that came down, or the pairing (`copiedUpTo`). What the phone holds and has not sent is the top card, with a send button.
 - Text that a password manager marked as sensitive is shown as "Something private" and is not sent by itself. It is sent if the person taps send.
+
+When the whole text from the computer is one plain web address, its card also has "Open". Anything that could mislead, like another name before the host, has none (`clipboard/WebAddress.kt`).
 
 With sync off and the app not on screen, text from the computer arrives as a quiet notification, without a sound, with "Copy here". The background service posts it, so this needs "Connect by itself" to be on.
 

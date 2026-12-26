@@ -77,7 +77,7 @@ The project uses plain words for its own things, in the code, in the notes and i
 | Engine | The Rust code the phone runs: `rust/crates/mobile`, built as `libsyncbridge.so`. `Engine` is its one object |
 | Bridge | Two things. In Rust, the `mobile` crate is "the bridge" between Kotlin and `core`. In Kotlin, `Bridge` is the interface the screens talk to (`link/Bridge.kt`), and `EngineBridge` is the real one |
 | Helper | The foreground service that keeps the app alive while it is closed. `LinkService` |
-| Connect by itself | The choice to stay connected while the app is closed. The other choice is "Ask me first" |
+| Connect by itself | The choice to stay connected while the app is closed. The other choice is "Only while SyncBridge is open" |
 | Notices | The phone's own notifications: the quiet one of the helper, one per offer, one for copied text. `link/Notices.kt` |
 | Standing | What the helper has to tell at a given moment, as one value. `Standing` in `link/Notices.kt` |
 | Stage | Everything before there is a computer, drawn as one scene. `Stage.kt` |

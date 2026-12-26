@@ -72,11 +72,16 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           }
         } else {
           Chip("Fail to connect") { now.fail(); isOpen = false }
-          Chip("Offer a file") { now.offer(); isOpen = false }
-          Chip("Copy on the computer") { now.copyThere(); isOpen = false }
+          Chip("Offer a file") { now.offer("Pretend film.mov"); isOpen = false }
+          Chip("Offer a long name") { now.offer("Pretend agreement for the house by the river, signed by both and sent once more.pdf"); isOpen = false }
+          Chip("Offer an app") { now.offer("Pretend app.apk"); isOpen = false }
+          Chip("Offer a folder") { now.offer("Pretend trip", files = 12); isOpen = false }
+          Chip("Copy on the computer") { now.copyThere("Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"); isOpen = false }
+          Chip("Copy a link there") { now.copyThere("https://example.com/pretend/${System.currentTimeMillis() % 100_000}"); isOpen = false }
           Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
           Chip("Away") { now.leave(); isOpen = false }
           Chip("Here") { now.reach = Reach.Here; isOpen = false }
+          Chip("Can't start") { now.cannotStart = true; isOpen = false }
           Chip("Stop pretending") { pretend = null; isOpen = false }
         }
       }
@@ -100,6 +105,7 @@ private class Pretend(
   count: Int,
   private val about: (Uri) -> Pair<String, Long>,
 ) : Bridge {
+  override var cannotStart by mutableStateOf(false)
   override var nearby by mutableStateOf(
     listOf(Computer("1", "Pretend Mac", true), Computer("2", "Pretend Linux", false), Computer("3", "Another Mac", true)).take(count),
   )
@@ -128,6 +134,10 @@ private class Pretend(
   private var asked: Computer? = null
   private var nextId = 1L
   private var sending: Job? = null
+
+  override fun startAgain() {
+    cannotStart = false
+  }
 
   override fun setLooking(on: Boolean) = Unit
 
@@ -177,11 +187,11 @@ private class Pretend(
     }
   }
 
-  fun offer() {
+  fun offer(name: String, files: Int? = null) {
     if (computer == null) return
-    val film = Transfer(nextId++, "Pretend film.mov", 430_000_000, Direction.ToPhone, Status.Offered)
-    transfers = listOf(film) + transfers
-    if (takesWithoutAsking) answerOffer(film.id, true)
+    val offered = Transfer(nextId++, name, 430_000_000, Direction.ToPhone, Status.Offered, files = files)
+    transfers = listOf(offered) + transfers
+    if (takesWithoutAsking) answerOffer(offered.id, true)
   }
 
   fun leave() {
@@ -215,9 +225,8 @@ private class Pretend(
     showsAlerts = on
   }
 
-  fun copyThere() {
+  fun copyThere(text: String) {
     if (computer == null) return
-    val text = "Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"
     clips = listOf(Clip(nextId++, text, isFromComputer = true)) + clips
   }
 
@@ -255,6 +264,8 @@ private class Pretend(
       delay(50)
     }
     set(id, Status.Finished)
+    // There's no such file, so opening it says that it's gone.
+    transfers = transfers.map { if (it.id == id && it.direction == Direction.ToPhone && it.files == null) it.copy(saved = Uri.parse("content://media/external/downloads/0")) else it }
   }
 
   private fun set(id: Long, status: Status) {

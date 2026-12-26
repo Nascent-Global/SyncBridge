@@ -8,6 +8,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.content.Context
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
@@ -28,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.annotation.StringRes
+import com.nascent.syncbridge.MainActivity
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.engine.Engine
 import com.nascent.syncbridge.engine.EngineEvent
@@ -37,9 +39,11 @@ import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -60,6 +64,9 @@ private const val UNSEEN = 1000L
 
 /** How long a file waits for the computer to answer, when the app has only just opened. */
 private const val A_MOMENT = 8_000L
+
+/** A file that takes longer than this to say its name goes on the list without one. */
+private const val SLOW = 1_000L
 
 /** How long something that was copied is kept, and how many of them at most. */
 private const val CLIP_LASTS = 3 * 60 * 60 * 1000L
@@ -122,6 +129,7 @@ class EngineBridge(private val context: Context) : Bridge {
   /** Whether the phone lets SyncBridge read notifications. [AlertListener] says when that changes. */
   var canReadAlerts by mutableStateOf(false)
   override val showsAlerts get() = wantsAlerts && canReadAlerts
+  override val alertsNeedAccess get() = wantsAlerts && !canReadAlerts
 
   /** How fast the last file went, in bytes a second. */
   private var speed by mutableStateOf<Long?>(null)
@@ -172,9 +180,13 @@ class EngineBridge(private val context: Context) : Bridge {
   override var clipProblem by mutableStateOf<String?>(null)
     private set
 
-  /** True once it's known whether this phone has a computer. */
-  var isReady by mutableStateOf(false)
+  override var isReady by mutableStateOf(false)
     private set
+  override var cannotStart by mutableStateOf(false)
+    private set
+
+  /** Whether only a new run of the app can help: Android tries to load a library once in each run. */
+  private var needsNewRun = false
 
   /** Whether a screen of the app is showing. Without one, the engine is asked less often. */
   var isWatched = true
@@ -185,11 +197,17 @@ class EngineBridge(private val context: Context) : Bridge {
   private var engine: Engine? = null
 
   /** The engine, once it's running and `computer` is known. Null if it didn't start. */
-  private val running = CompletableDeferred<Engine?>()
+  private var running = CompletableDeferred<Engine?>()
   private val isHere = MutableStateFlow(false)
 
   /** Files that are still waiting to be offered to the computer. */
   private val offering = mutableMapOf<Long, Job>()
+
+  /**
+   * The ones of those that aren't on the list yet, because their name isn't known, and when they
+   * were picked. They can be stopped all the same.
+   */
+  private var unlisted by mutableStateOf(emptyMap<Long, Long>())
   private var isLooking = false
   private var givingUp: Job? = null
 
@@ -221,6 +239,10 @@ class EngineBridge(private val context: Context) : Bridge {
     // What an earlier run of the app left behind can't be answered or finished any more.
     Notices.forgetLeftovers(context)
     tidying = main.launch(Dispatchers.IO) { forgetHalfSaved() }
+    start()
+  }
+
+  private fun start() {
     main.launch {
       val started = withContext(work) {
         runCatching {
@@ -231,6 +253,8 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       val engine = started.getOrElse {
         Log.e(TAG, "The engine didn't start", it)
+        needsNewRun = it is LinkageError
+        cannotStart = true
         reach = Reach.Away
         isReady = true
         running.complete(null)
@@ -247,6 +271,22 @@ class EngineBridge(private val context: Context) : Bridge {
       main.launch { keepTellingAboutThisPhone() }
       listen(engine)
     }
+  }
+
+  /**
+   * After the engine didn't start. When its library didn't load, trying again in this run can't
+   * help, so the app closes and opens anew. Otherwise it's only started once more.
+   */
+  override fun startAgain() {
+    if (!cannotStart) return
+    if (needsNewRun) {
+      context.startActivity(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java)))
+      Runtime.getRuntime().exit(0)
+    }
+    cannotStart = false
+    isReady = false
+    running = CompletableDeferred()
+    start()
   }
 
   private suspend fun listen(engine: Engine) {
@@ -339,6 +379,7 @@ class EngineBridge(private val context: Context) : Bridge {
         }
         val saved = files.remove(event.id)
         if (saved == null) {
+          // A folder: the engine knows where it is, and there's no single address for it.
           set(event.id, Status.Finished)
         } else {
           // Other apps can see it from now on. Only then is it really here: a file that stays
@@ -349,7 +390,12 @@ class EngineBridge(private val context: Context) : Bridge {
               runCatching { context.contentResolver.update(saved, done, null, null) > 0 }.getOrDefault(false)
                 .also { shown -> if (!shown) runCatching { context.contentResolver.delete(saved, null, null) } }
             }
-            set(event.id, if (isShown) Status.Finished else Status.Stopped(context.getString(R.string.problem_not_saved)))
+            if (isShown) {
+              // Its address stays with it, so that it can be opened from the list.
+              transfers = transfers.map { if (it.id == event.id) it.copy(status = Status.Finished, saved = saved) else it }
+            } else {
+              set(event.id, Status.Stopped(context.getString(R.string.problem_not_saved)))
+            }
           }
         }
       }
@@ -400,14 +446,14 @@ class EngineBridge(private val context: Context) : Bridge {
     if (localHostOf(code) == null) refuseCode() else pair(Problem.BadCode) { it.useCode(code) }
   }
 
-  /** Turns a code down without using it. It shows like any other code that doesn't work. */
+  /** Turns a code down without using it. The screen for what went wrong says so. */
   fun refuseCode() {
     Log.w(TAG, "A code was refused: it doesn't point at this network")
     main.launch {
       // Only once it's known whether there's a computer. With one, no screen could say so. And
       // not in the middle of connecting another way, which this must not disturb.
       running.await()
-      if (computer == null && number == null) problem = Problem.BadCode
+      if (computer == null && number == null) problem = Problem.Outside
     }
   }
 
@@ -489,6 +535,7 @@ class EngineBridge(private val context: Context) : Bridge {
     files.clear()
     offering.values.forEach { it.cancel() }
     offering.clear()
+    unlisted = emptyMap()
     sending.clear()
     movingSince.clear()
   }
@@ -502,57 +549,100 @@ class EngineBridge(private val context: Context) : Bridge {
     for (uri in files) offer(uri, null)
   }
 
+  /** How many files that were sent since then aren't on the list yet. */
+  fun unlistedSince(time: Long) = unlisted.values.count { it >= time }
+
+  /**
+   * Stops everything that was sent since then and hasn't arrived, also what isn't on the list yet
+   * because the phone is still being asked what it's called.
+   */
+  fun stopSendingSince(time: Long) {
+    for (id in unlisted.filterValues { it >= time }.keys) {
+      unlisted -= id
+      offering.remove(id)?.cancel()
+    }
+    transfers.filter { it.direction == Direction.ToComputer && it.time >= time && it.status != Status.Finished }.forEach { cancel(it.id) }
+  }
+
   /** Offers one file to the computer. [before] is the try that failed, when this is another one. */
   private fun offer(uri: Uri, before: Transfer?) {
     // Its own number, until the engine gives it one.
     val waiting = ownIds--
-    offering[waiting] = main.launch {
-      val engine = running.await()
-      // Without a computer there's nowhere to send it, and nothing is kept for later.
-      if (engine == null || computer == null) return@launch
-      // Asking about a file and opening it can take long, when it lives in the cloud. That
-      // happens beside the engine's own thread, so the engine goes on hearing and answering.
-      // If it can't be asked about any more, it keeps the name it had.
-      val (name, listed) = withContext(Dispatchers.IO) { runCatching { about(uri) }.getOrDefault((before?.name ?: "File") to null) }
+    val pickedAt = System.currentTimeMillis()
+    unlisted += waiting to pickedAt
+    fun list(name: String, size: Long) {
       this@EngineBridge.files[waiting] = uri
-      transfers = listOf(Transfer(waiting, name, listed ?: 0, Direction.ToComputer, Status.Waiting)) + transfers
-      // Shared from another app, SyncBridge may have only just opened. Give the computer a
-      // moment to answer, instead of failing right away.
-      if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
-      var file: ParcelFileDescriptor? = null
-      val offered = try {
-        runCatching {
-          val size = withContext(Dispatchers.IO) {
-            file = try {
-              context.contentResolver.openFileDescriptor(uri, "r")
-            } catch (_: SecurityException) {
-              // What another app shared was only lent for as long as its share sheet was open.
-              throw Trouble(R.string.problem_share_again)
-            } catch (_: FileNotFoundException) {
-              throw Trouble(R.string.problem_cannot_open)
-            }
-            // What the open file says counts more than what was listed. Something that isn't a plain
-            // file says -1, and nothing can be offered without knowing how much it is.
-            listOfNotNull(file?.statSize, listed).firstOrNull { it >= 0 }
-          }
-          val open = file ?: throw Trouble(R.string.problem_cannot_open)
-          if (size == null) throw Trouble(R.string.problem_cannot_open)
-          // From here on it's the engine's, which closes it when it's done.
-          withContext(work) { engine.send(open.detachFd(), name, size.toULong()) } to size
-        }.onFailure { if (it is CancellationException) throw it }
+      unlisted -= waiting
+      transfers = listOf(Transfer(waiting, name, size, Direction.ToComputer, Status.Waiting, pickedAt)) + transfers
+    }
+    val job = main.launch(start = CoroutineStart.LAZY) {
+      try {
+        val engine = running.await()
+        // Without a computer there's nowhere to send it, and nothing is kept for later.
+        if (engine == null || computer == null) return@launch
+        // On a second try the name is known, so it's back on the list at once.
+        if (before != null) list(before.name, before.size)
+        // Asking about a file and opening it can take long, when it lives in the cloud. That
+        // happens beside the engine's own thread, so the engine goes on hearing and answering.
+        // If it can't be asked about any more, it keeps the name it had.
+        val asking = main.async(Dispatchers.IO) { runCatching { about(uri) }.getOrDefault((before?.name ?: "File") to null) }
+        val quick = withTimeoutOrNull(SLOW) { asking.await() }
+        // It isn't shown before its name is known, unless that takes so long that nothing seems to happen.
+        if (waiting in unlisted) list(quick?.first ?: context.getString(R.string.file_unnamed), quick?.second ?: 0)
+        val (name, listed) = quick ?: asking.await()
+        transfers = transfers.map { if (it.id == waiting) it.copy(name = name, size = listed ?: it.size) else it }
+        send(engine, waiting, uri, name, listed)
       } finally {
-        // If the engine never got it, also when this was stopped meanwhile. Otherwise this does nothing.
-        runCatching { file?.close() }
+        unlisted -= waiting
+        offering.remove(waiting)
       }
-      offering.remove(waiting)
-      offered.onSuccess { (id, size) ->
-        this@EngineBridge.files.remove(waiting)
-        this@EngineBridge.files[id] = uri
-        transfers = transfers.map { if (it.id == waiting) it.copy(id = id, size = size) else it }
-      }.onFailure {
-        Log.w(TAG, "A file couldn't be offered: ${it.javaClass.simpleName}")
-        set(waiting, Status.Stopped(reasonFor(it, R.string.problem_not_sent)))
-      }
+    }
+    offering[waiting] = job
+    job.start()
+  }
+
+  /** Opens a file that's on the list as [waiting], and hands it to the engine, which numbers it anew. */
+  private suspend fun send(engine: Engine, waiting: Long, uri: Uri, name: String, listed: Long?) {
+    // Shared from another app, SyncBridge may have only just opened. Give the computer a
+    // moment to answer, instead of failing right away.
+    if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
+    var file: ParcelFileDescriptor? = null
+    var given: Long? = null
+    val offered = try {
+      runCatching {
+        val size = withContext(Dispatchers.IO) {
+          file = try {
+            context.contentResolver.openFileDescriptor(uri, "r")
+          } catch (_: SecurityException) {
+            // What another app shared was only lent for as long as its share sheet was open.
+            throw Trouble(R.string.problem_share_again)
+          } catch (_: FileNotFoundException) {
+            throw Trouble(R.string.problem_cannot_open)
+          }
+          // What the open file says counts more than what was listed. Something that isn't a plain
+          // file says -1, and nothing can be offered without knowing how much it is.
+          listOfNotNull(file?.statSize, listed).firstOrNull { it >= 0 }
+        }
+        val open = file ?: throw Trouble(R.string.problem_cannot_open)
+        if (size == null) throw Trouble(R.string.problem_cannot_open)
+        // From here on it's the engine's, which closes it when it's done.
+        withContext(work) { engine.send(open.detachFd(), name, size.toULong()).also { given = it } } to size
+      }.onFailure { if (it is CancellationException) throw it }
+    } catch (stopped: CancellationException) {
+      // Stopped at the very moment the engine got it. Then the engine has to hear it too.
+      given?.let { id -> ask { it.cancel(id) } }
+      throw stopped
+    } finally {
+      // If the engine never got it, also when this was stopped meanwhile. Otherwise this does nothing.
+      runCatching { file?.close() }
+    }
+    offered.onSuccess { (id, size) ->
+      this@EngineBridge.files.remove(waiting)
+      this@EngineBridge.files[id] = uri
+      transfers = transfers.map { if (it.id == waiting) it.copy(id = id, size = size) else it }
+    }.onFailure {
+      Log.w(TAG, "A file couldn't be offered: ${it.javaClass.simpleName}")
+      set(waiting, Status.Stopped(reasonFor(it, R.string.problem_not_sent)))
     }
   }
 

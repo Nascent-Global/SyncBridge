@@ -1,0 +1,71 @@
+# Builds the desktop app for Linux on one of GitHub's Linux machines, because a Mac can't build
+# it without extra tools. It runs when the Rust code changes, and by hand from the Actions page.
+# Run by hand with a release's tag, it also adds the build to that release.
+name: Linux build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "A release to add the build to, like v0.1.0. Empty: only build"
+        required: false
+        default: ""
+  push:
+    paths:
+      - "rust/**"
+      - ".github/workflows/linux.yml"
+
+jobs:
+  build:
+    # The oldest Ubuntu GitHub offers, so the program also starts on systems that aren't new.
+    runs-on: ubuntu-22.04
+    permissions:
+      # Writing is only for adding the build to a release.
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install what the build needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            libvulkan-dev libdbus-1-dev libssl-dev libzstd-dev libasound2-dev
+
+      - name: Use the newest stable Rust
+        run: rustup update stable && rustup default stable && rustc --version
+
+      - name: Build
+        working-directory: rust
+        run: cargo build --release --locked -p syncbridge-desktop
+
+      # The same folder build.sh makes on a Linux computer: the program, its menu entry, its
+      # icons, and the script that puts them in place for the person who runs it.
+      - name: Put the download together
+        run: |
+          assets=rust/crates/desktop/assets/linux
+          folder=SyncBridge-linux-x86_64
+          mkdir -p "$folder/icons"
+          cp rust/target/release/syncbridge-desktop "$assets/install.sh" \
+            "$assets/com.nascent.syncbridge.desktop" "$folder/"
+          cp "$assets"/*.png "$folder/icons/"
+          strip "$folder/syncbridge-desktop"
+          chmod +x "$folder/install.sh" "$folder/syncbridge-desktop"
+          tar -czf "$folder.tar.gz" "$folder"
+          sha256sum "$folder.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SyncBridge-linux-x86_64
+          path: SyncBridge-linux-x86_64.tar.gz
+
+      - name: Add it to the release
+        if: github.event_name == 'workflow_dispatch' && inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: gh release upload "$RELEASE" SyncBridge-linux-x86_64.tar.gz --clobber

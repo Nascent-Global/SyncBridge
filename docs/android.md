@@ -24,7 +24,7 @@ All paths are under `android/app/src/main/java/com/nascent/syncbridge/` unless t
 | `alerts/` | `AlertsScreen.kt`, the Alerts tab: which of the phone's notifications go to the computer |
 | `remote/` | `RemoteScreen.kt`, trackpad and slides. It only looks right so far |
 | `settings/` | `SettingsPage.kt` and `KeepRunningPage.kt` |
-| `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt` |
+| `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt`. `SendCopiedActivity.kt` is the button "Send what I copied" on the quiet notification: not exported, and the only one of them that reads the clipboard |
 | `ui/` | Shared pieces: icons, the laptop drawing, motion and vibration, rows, buttons, and the theme |
 | `engine/` | The Kotlin half of the bridge to Rust. It is generated and ignored by Git |
 | `android/app/src/debug/java/com/nascent/syncbridge/` | `TryOut.kt`, the pretend computer, and `Unfinished.kt` |

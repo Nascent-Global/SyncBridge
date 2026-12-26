@@ -154,6 +154,8 @@ These follow from the code and from what its comments and the notes say.
 
 **The `syncbridge-send:` address is open to any app.** On macOS, any app or web page can ask the system to open such an address. All this can do is offer a file to the user's own phone, in a window the user sees. What it may name is limited: nothing hidden, nothing in a Library folder except what is inside a cloud's folder, not the home folder or anything above it, and at most 100 files. A folder it may name is sent with the hidden files in it.
 
+**"Send what I copied" sends without asking again.** It's an activity of its own that other apps can't start, and the button needs the phone unlocked. An app that was given notification access can press it, like any button on a notification. Text marked as private is sent when someone presses it, and never shown.
+
 **On the phone, any app in front can send text to the computer.** The share entry takes text from the app that opens it and sends it without a tap. With sync on at the computer, it lands on the clipboard there.
 
 **The macOS app is signed without a certificate.** `bundle-mac.sh` signs the app and its extension ad hoc. That works on the computer it was built on. Giving the app to someone else needs a real certificate.

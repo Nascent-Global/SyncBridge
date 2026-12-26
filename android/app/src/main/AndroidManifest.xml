@@ -121,6 +121,15 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- "Send what I copied" on the quiet notification. It sends the clipboard without asking, so
+             no other app may start it. -->
+        <activity
+            android:name=".share.SendCopiedActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Syncbridge.Sheet" />
+
         <!-- The question about a file from the computer, in a small sheet over whatever is open. -->
         <activity
             android:name=".link.OfferActivity"

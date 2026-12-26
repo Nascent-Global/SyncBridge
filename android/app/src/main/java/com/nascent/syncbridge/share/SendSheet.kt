@@ -52,10 +52,19 @@ private const val ADMIRE = 1600L
 /**
  * The small sheet over the app that something was shared from. It shows the files, or the text,
  * on their way to the computer, and closes by itself once they're there. [since] is when the
- * sharing started: everything that was sent from then on belongs to this sheet.
+ * sharing started: everything that was sent from then on belongs to this sheet. A text that
+ * [isPrivate] is sent, but not shown. [refusal] says why there's nothing to send at all.
  */
 @Composable
-fun SendSheet(bridge: EngineBridge, since: Long, text: String?, onClose: () -> Unit) {
+fun SendSheet(
+  bridge: EngineBridge,
+  since: Long,
+  text: String?,
+  isPrivate: Boolean = false,
+  copiedAt: Long? = null,
+  refusal: String? = null,
+  onClose: () -> Unit,
+) {
   val look = LocalLook.current
   val computer = bridge.computer
   val files = bridge.transfers.filter { it.direction == Direction.ToComputer && it.time >= since }.reversed()
@@ -67,7 +76,7 @@ fun SendSheet(bridge: EngineBridge, since: Long, text: String?, onClose: () -> U
   val hasNoComputer = bridge.isReady && computer == null
   val failed = files.filter { it.status is Status.Stopped }
   val isOver = if (text != null) isTextThere else unlisted == 0 && files.isNotEmpty() && files.all { it.status == Status.Finished }
-  val isLost = hasNoComputer || textProblem != null || failed.isNotEmpty() && failed.size == files.size && unlisted == 0
+  val isLost = refusal != null || hasNoComputer || textProblem != null || failed.isNotEmpty() && failed.size == files.size && unlisted == 0
   LaunchedEffect(isOver) {
     if (isOver) {
       delay(ADMIRE)
@@ -88,6 +97,7 @@ fun SendSheet(bridge: EngineBridge, since: Long, text: String?, onClose: () -> U
             when {
               bridge.cannotStart -> stringResource(R.string.no_start)
               hasNoComputer -> stringResource(R.string.sheet_no_computer)
+              refusal != null -> bridge.reach.inWords()
               isOver && text != null -> stringResource(R.string.sheet_ready)
               isOver -> pluralStringResource(R.plurals.sheet_arrived, files.size, files.size)
               bridge.reach != Reach.Here -> bridge.reach.inWords()
@@ -106,6 +116,8 @@ fun SendSheet(bridge: EngineBridge, since: Long, text: String?, onClose: () -> U
           when {
             bridge.cannotStart -> stringResource(R.string.sheet_no_start_detail)
             hasNoComputer -> stringResource(R.string.sheet_no_computer_detail)
+            refusal != null -> refusal
+            textProblem != null && bridge.reach != Reach.Here -> stringResource(R.string.sheet_away, computer?.name.orEmpty())
             else -> textProblem ?: (failed.first().status as Status.Stopped).reason
           },
           Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -114,10 +126,10 @@ fun SendSheet(bridge: EngineBridge, since: Long, text: String?, onClose: () -> U
         )
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), Arrangement.spacedBy(10.dp)) {
           SoftButton(stringResource(R.string.close), Modifier.weight(1f), height = 48.dp, onClick = onClose)
-          if (!hasNoComputer) {
+          if (!hasNoComputer && refusal == null) {
             PillButton(stringResource(R.string.try_again), Modifier.weight(1f), height = 48.dp) {
               bridge.tryAgain()
-              if (text != null) bridge.sendClip(text) else failed.forEach { bridge.resend(it.id) }
+              if (text != null) bridge.sendClip(text, copiedAt, isPrivate) else failed.forEach { bridge.resend(it.id) }
             }
           }
         }
@@ -125,7 +137,8 @@ fun SendSheet(bridge: EngineBridge, since: Long, text: String?, onClose: () -> U
       }
 
       if (text != null) {
-        Text(text, Modifier.fillMaxWidth(), maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+        val shown = if (isPrivate) stringResource(R.string.clip_private) else text
+        Text(shown, Modifier.fillMaxWidth(), maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
       }
       for (file in files.take(4)) Going(file, bridge)
       if (files.size > 4) {

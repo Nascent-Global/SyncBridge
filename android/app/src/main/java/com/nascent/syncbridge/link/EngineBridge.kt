@@ -88,8 +88,8 @@ private val SAVED_IN = "${Environment.DIRECTORY_DOWNLOADS}/SyncBridge"
 /** Something on this phone went wrong, and [words] says what, in the phone's language. */
 private class Trouble(@param:StringRes val words: Int) : Exception()
 
-/** Text on its way to the computer, and when it was copied, if that's known. */
-private class OnItsWay(val text: String, val copiedAt: Long?)
+/** Text on its way to the computer, when it was copied, if that's known, and whether it was marked as private. */
+private class OnItsWay(val text: String, val copiedAt: Long?, val isPrivate: Boolean)
 
 /**
  * The real thing: joins the screens to the engine, which is written in Rust and shared with the
@@ -356,8 +356,8 @@ class EngineBridge(private val context: Context) : Bridge {
         // A computer asked, and the app left the screen meanwhile. That's no news to anyone here.
         val endedHere = !isPairing && !isLooking
         isPairing = false
-        // With a computer already, the app isn't on a screen that could say so.
-        if (computer == null && !endedHere) problem = when (event.why) {
+        // With a computer already, that one stays, and a sheet says what went wrong.
+        if (!endedHere) problem = when (event.why) {
           EngineProblem.DECLINED -> Problem.Declined
           EngineProblem.NO_ANSWER -> Problem.NoAnswer
           EngineProblem.BAD_CODE -> Problem.BadCode
@@ -438,7 +438,7 @@ class EngineBridge(private val context: Context) : Bridge {
         }
       }
       is EngineEvent.ClipSent -> sending.remove(event.id)?.let {
-        remember(it.text, isFromComputer = false)
+        remember(it.text, isFromComputer = false, it.isPrivate)
         if (it.copiedAt != null) copiedUpTo = maxOf(copiedUpTo, it.copiedAt)
       }
       is EngineEvent.ClipFailed -> {
@@ -502,14 +502,13 @@ class EngineBridge(private val context: Context) : Bridge {
     if (localHostOf(code) == null) refuseCode() else pair(Problem.BadCode, null) { it.useCode(code) }
   }
 
-  /** Turns a code down without using it. The screen for what went wrong says so. */
+  /** Turns a code down without using it. That's said like anything else that goes wrong with connecting. */
   fun refuseCode() {
     Log.w(TAG, "A code was refused: it doesn't point at this network")
     main.launch {
-      // Only once it's known whether there's a computer. With one, no screen could say so. And
-      // not in the middle of connecting another way, which this must not disturb.
+      // Not in the middle of connecting another way, which this must not disturb.
       running.await()
-      if (computer == null && number == null) {
+      if (number == null && !isPairing) {
         forgetProblem()
         problem = Problem.Outside
       }
@@ -536,7 +535,7 @@ class EngineBridge(private val context: Context) : Bridge {
         Log.w(TAG, "Pairing didn't start", it)
         number = null
         isPairing = false
-        if (computer == null) problem = otherwise
+        problem = otherwise
       }
     }
   }
@@ -727,7 +726,7 @@ class EngineBridge(private val context: Context) : Bridge {
     get() = settings.getLong(COPIED_UP_TO, 0).takeIf { it <= System.currentTimeMillis() } ?: 0
     private set(value) = settings.edit().putLong(COPIED_UP_TO, value).apply()
 
-  override fun sendClip(text: String, copiedAt: Long?) {
+  override fun sendClip(text: String, copiedAt: Long?, isPrivate: Boolean) {
     clipProblem = null
     main.launch {
       val engine = running.await()
@@ -735,7 +734,7 @@ class EngineBridge(private val context: Context) : Bridge {
       // Like a file: shared from another app, SyncBridge may have only just opened.
       if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
       withContext(work) { runCatching { engine.sendClip(text) } }
-        .onSuccess { sending[it] = OnItsWay(text, copiedAt) }
+        .onSuccess { sending[it] = OnItsWay(text, copiedAt, isPrivate) }
         .onFailure { clipProblem = reasonFor(it, R.string.problem_not_sent) }
     }
   }
@@ -758,9 +757,9 @@ class EngineBridge(private val context: Context) : Bridge {
   }
 
   /** Puts a text at the top of the history. The same text from the same device only moves up. */
-  private fun remember(text: String, isFromComputer: Boolean) {
+  private fun remember(text: String, isFromComputer: Boolean, isPrivate: Boolean = false) {
     val others = clips.filterNot { it.text == text && it.isFromComputer == isFromComputer }
-    clips = (listOf(Clip(nextClip++, text, isFromComputer)) + others).take(MOST_CLIPS)
+    clips = (listOf(Clip(nextClip++, text, isFromComputer, isPrivate = isPrivate)) + others).take(MOST_CLIPS)
   }
 
   /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */

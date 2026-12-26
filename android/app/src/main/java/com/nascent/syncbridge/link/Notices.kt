@@ -9,6 +9,7 @@ import android.content.Intent
 import android.text.format.Formatter
 import com.nascent.syncbridge.MainActivity
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.share.SendCopiedActivity
 
 /** What the background service has to tell. Only things a notification shows are in here. */
 data class Standing(
@@ -76,6 +77,7 @@ class Notices(private val context: Context) {
       .setOnlyAlertOnce(true)
       .setCategory(Notification.CATEGORY_SERVICE)
       .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+      .apply { if (now.reach == Reach.Here) addAction(sendCopied()) }
       .build()
   }
 
@@ -175,6 +177,12 @@ class Notices(private val context: Context) {
 
   private fun action(label: Int, tap: PendingIntent) =
     Notification.Action.Builder(null, context.getString(label), tap).build()
+
+  /** It opens a small sheet, because Android only lets a window in front read the clipboard. The phone has to be unlocked for it. */
+  private fun sendCopied() =
+    Notification.Action.Builder(null, context.getString(R.string.notice_send_copied), SendCopiedActivity.tap(context))
+      .setAuthenticationRequired(true)
+      .build()
 
   private fun openApp(): PendingIntent {
     val app = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

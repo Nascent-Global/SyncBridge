@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.nascent.syncbridge.connect.CannotStart
 import com.nascent.syncbridge.connect.LinkQuestion
+import com.nascent.syncbridge.connect.StillPaired
+import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.SETTINGS
 import com.nascent.syncbridge.link.localHostOf
 import com.nascent.syncbridge.ui.Motion
@@ -159,6 +162,7 @@ class MainActivity : ComponentActivity() {
               )
             }
           }
+          PairingProblem(bridge)
         }
         ConnectQuestion()
       }
@@ -222,6 +226,30 @@ class MainActivity : ComponentActivity() {
               heldCode = null
               if (yes) bridge.useCode(code)
             }
+          }
+        }
+      }
+    }
+  }
+
+  /** Says that another computer couldn't be connected, over whatever the app is showing. Without a computer, `Stage` says so. */
+  @Composable
+  private fun PairingProblem(bridge: Bridge) {
+    val shown = bridge.problem.takeIf { bridge.computer != null }
+    BackHandler(shown != null) { bridge.forgetProblem() }
+    AnimatedContent(
+      shown,
+      transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
+      label = "problem",
+    ) { problem ->
+      Box(Modifier.fillMaxSize()) {
+        if (problem != null) {
+          // Kept, so that the words stay while it fades out.
+          val name = remember { bridge.problemWith }
+          val paired = remember { bridge.computer?.name.orEmpty() }
+          Box(Modifier.fillMaxSize().background(Night.copy(alpha = .45f)).clickable(null, null) { bridge.forgetProblem() })
+          Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
+            StillPaired(problem, name, paired, bridge.reach, bridge::forgetProblem)
           }
         }
       }

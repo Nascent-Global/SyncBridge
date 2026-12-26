@@ -181,7 +181,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
         item(key = "waiting") {
           Card(null, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
             RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.softText, iconSize = 21.dp, isOn = canSend) {
-              bridge.sendClip(waiting.text, waiting.copiedAt)
+              bridge.sendClip(waiting.text, waiting.copiedAt, waiting.isPrivate)
             }
           }
         }
@@ -189,7 +189,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       items(clips, key = { it.id }) { clip ->
         var problem by remember { mutableStateOf<String?>(null) }
         val from = if (clip.isFromComputer) computer?.name ?: computer.inWords() else null
-        Card(from, ago(clip.time, now), clip.text, problem) {
+        Card(from, ago(clip.time, now), if (clip.isPrivate) stringResource(R.string.clip_private) else clip.text, problem) {
           if (clip.isFromComputer) {
             val address = remember(clip.text) { webAddressIn(clip.text) }
             if (address != null) {
@@ -206,7 +206,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
             }
           } else {
             RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.softText, iconSize = 21.dp, isOn = canSend) {
-              bridge.sendClip(clip.text)
+              bridge.sendClip(clip.text, isPrivate = clip.isPrivate)
             }
           }
         }
@@ -279,9 +279,7 @@ private fun ago(time: Long, now: Long): String {
 /** The text on the clipboard, if it holds text. Android shows a note the first time each one is read. */
 internal fun ClipboardManager.copied(context: Context): Copied? {
   val clip = runCatching { primaryClip }.getOrNull()?.takeIf { it.itemCount > 0 } ?: return null
-  val text = clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotBlank() } ?: return null
-  // Password managers set this. Android knows the name from version 13 on, and older ones never set it.
-  val isPrivate = clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+  val text = clip.getItemAt(0).words(context)?.takeIf { it.isNotBlank() } ?: return null
   val isOurs = clip.description.label == context.getString(R.string.app_name)
-  return Copied(text, isPrivate, clip.description.timestamp, isOurs)
+  return Copied(text, clip.description.isPrivate, clip.description.timestamp, isOurs)
 }

@@ -168,7 +168,7 @@ private class Pretend(
   }
 
   fun fail() {
-    if (computer == null) problem = Problem.entries[(problem?.ordinal ?: -1).plus(1) % Problem.entries.size]
+    problem = Problem.entries[(problem?.ordinal ?: -1).plus(1) % Problem.entries.size]
   }
 
   override fun connect(to: Computer) {
@@ -223,10 +223,10 @@ private class Pretend(
     }
   }
 
-  override fun sendClip(text: String, copiedAt: Long?) {
+  override fun sendClip(text: String, copiedAt: Long?, isPrivate: Boolean) {
     scope.launch {
       delay(400)
-      clips = listOf(Clip(nextId++, text, isFromComputer = false)) + clips
+      clips = listOf(Clip(nextId++, text, isFromComputer = false, isPrivate = isPrivate)) + clips
     }
   }
 

@@ -256,7 +256,7 @@ private fun WhileHere(bridge: Bridge, onSent: () -> Unit) {
     onClick = copied?.let {
       {
         Touch.PastThePoint.play(view)
-        bridge.sendClip(it.text, it.copiedAt)
+        bridge.sendClip(it.text, it.copiedAt, it.isPrivate)
       }
     },
     front = { Dot(Icons.Clipboard) },

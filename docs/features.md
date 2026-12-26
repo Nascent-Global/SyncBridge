@@ -50,6 +50,8 @@ Pairing with another computer empties the phone's lists, as disconnecting does. 
 
 After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Only while SyncBridge is open" does not. Staying connected comes with a small notification, and the question says so.
 
+When a code fails while the phone has a computer, that one stays, and a sheet says what went wrong and that it's still there.
+
 **Disconnecting.** On the computer: "Disconnect" under the phone in the sidebar, or in Settings. On the phone: on Home. Both ask first. If the other device is connected, it is told, forgets this one too, and says who disconnected. With the phone app closed, a quiet notification says it. If the other device is away, or the message is lost, it keeps its record until it is disconnected there too, and the question says so. Quitting, restarting or losing the network never disconnects anyone.
 
 Details of both ways of pairing are in [protocol.md](protocol.md#pairing).
@@ -105,6 +107,8 @@ With the switch off, the phone's text is only listed, and its copy button puts i
 - What the computer copies is put on the phone's clipboard by itself, also while the app is not on screen, because writing the clipboard is allowed in the background.
 - What the phone copies goes up only while the app is in front. Android 10 and later lets nobody read the clipboard otherwise. Only what is new goes by itself: not text that came from the computer, and not text copied before the last one that went up, the last one that came down, or the pairing (`copiedUpTo`). What the phone holds and has not sent is the top card, with a send button.
 - Text that a password manager marked as sensitive is shown as "Something private" and is not sent by itself. It is sent if the person taps send.
+
+The quiet notification has "Send what I copied" while the computer is there. It opens a small sheet that reads the clipboard, sends it and closes, because Android lets only a window in front read it. The phone has to be unlocked. What came from the computer, and what isn't text, isn't sent, and the sheet says so. A copied file never counts as text.
 
 When the whole text from the computer is one plain web address, its card also has "Open". Anything that could mislead, like another name before the host, has none (`clipboard/WebAddress.kt`).
 

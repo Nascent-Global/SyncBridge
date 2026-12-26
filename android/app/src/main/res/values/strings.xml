@@ -43,6 +43,12 @@
     <string name="failed_other">That didn’t work</string>
     <string name="failed_other_detail">Nothing was connected. Try once more, or scan the code on %1$s.</string>
     <string name="look_again">Look again</string>
+    <!-- The same while this phone has a computer, which stays. %1$s is that one's name -->
+    <string name="failed_paired">That didn’t connect</string>
+    <string name="that_computer">that computer</string>
+    <string name="still_connected">You’re still connected to %1$s.</string>
+    <string name="still_away">%1$s is still your computer. It’s away right now.</string>
+    <string name="ok">OK</string>
 
     <!-- The computer disconnected this phone. %1$s is its name. Also in a notification -->
     <string name="left">%1$s disconnected</string>
@@ -128,6 +134,11 @@
     <string name="notice_offers">Files from your computer</string>
     <string name="notice_offers_detail">Asks before a file from your computer is saved</string>
     <string name="notice_away">Away. Connects by itself when it’s back</string>
+    <!-- The button on the quiet notification, and why there was nothing to send. %1$s is the computer's name -->
+    <string name="notice_send_copied">Send what I copied</string>
+    <string name="sheet_copied_nothing">Nothing is copied on this phone.</string>
+    <string name="sheet_copied_not_text">What you copied isn’t text. Only text can be sent this way.</string>
+    <string name="sheet_copied_theirs">That came from %1$s, so it’s there already.</string>
     <string name="notice_receiving">Receiving %1$s</string>
     <string name="notice_sending">Sending %1$s</string>
     <string name="notice_saved">Saved files</string>
@@ -225,6 +236,7 @@
     <string name="sheet_ready">Ready to paste there</string>
     <string name="sheet_stop">Stop</string>
     <string name="sheet_nothing_sent">Nothing was sent</string>
+    <string name="sheet_away">%1$s is away. Nothing is kept for later.</string>
     <string name="sheet_no_computer">No computer yet</string>
     <string name="sheet_no_computer_detail">Open SyncBridge and connect to your computer first.</string>
     <string name="sheet_no_start_detail">Open SyncBridge to see what to do.</string>

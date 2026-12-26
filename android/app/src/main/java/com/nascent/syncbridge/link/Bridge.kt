@@ -48,9 +48,15 @@ enum class FactKind { Os, Model, Chip, Memory, Disk, Battery, Uptime, Network, A
 @Immutable
 data class Fact(val kind: FactKind, val value: String, val share: Float? = null)
 
-/** Text that was copied on one of the two devices, and offered to the other. */
+/** Text that was copied on one of the two devices, and offered to the other. What [isPrivate] is never shown. */
 @Immutable
-data class Clip(val id: Long, val text: String, val isFromComputer: Boolean, val time: Long = System.currentTimeMillis())
+data class Clip(
+  val id: Long,
+  val text: String,
+  val isFromComputer: Boolean,
+  val time: Long = System.currentTimeMillis(),
+  val isPrivate: Boolean = false,
+)
 
 @Immutable
 data class Transfer(
@@ -177,9 +183,9 @@ interface Bridge {
 
   /**
    * Sends text that was copied on this phone, to paste on the computer. [copiedAt] is when, if it's
-   * what the clipboard holds.
+   * what the clipboard holds. [isPrivate] is how it was marked there.
    */
-  fun sendClip(text: String, copiedAt: Long? = null)
+  fun sendClip(text: String, copiedAt: Long? = null, isPrivate: Boolean = false)
 
   /**
    * What was copied up to this moment is dealt with: it went up, or something newer came down, or
@@ -233,7 +239,7 @@ object NoBridge : Bridge {
   override fun disconnect() = Unit
   override fun tryAgain() = Unit
   override fun send(files: List<Uri>) = Unit
-  override fun sendClip(text: String, copiedAt: Long?) = Unit
+  override fun sendClip(text: String, copiedAt: Long?, isPrivate: Boolean) = Unit
   override fun clearClips() = Unit
   override fun syncClipboard(on: Boolean) = Unit
   override fun takeWithoutAsking(on: Boolean) = Unit

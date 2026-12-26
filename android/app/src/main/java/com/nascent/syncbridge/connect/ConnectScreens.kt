@@ -59,6 +59,7 @@ import com.nascent.syncbridge.files.readable
 import com.nascent.syncbridge.link.Comparing
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Problem
+import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.AppName
 import com.nascent.syncbridge.ui.Detail
 import com.nascent.syncbridge.ui.Drawings
@@ -185,17 +186,38 @@ fun NothingHere() = Under(.32f, SCAN_ROOM) {
   Detail(stringResource(R.string.or_scan), Modifier.padding(top = 40.dp))
 }
 
+/** What happened, and what to do next. Both can have the computer's name in them. */
+internal fun Problem.words(): Pair<Int, Int> = when (this) {
+  Problem.Declined -> R.string.failed_declined to R.string.failed_declined_detail
+  Problem.NoAnswer -> R.string.failed_no_answer to R.string.failed_no_answer_detail
+  Problem.BadCode -> R.string.failed_code to R.string.failed_code_detail
+  Problem.Outside -> R.string.failed_other to R.string.failed_outside_detail
+  Problem.Unreachable -> R.string.failed_unreachable to R.string.failed_unreachable_detail
+  Problem.Other -> R.string.failed_other to R.string.failed_other_detail
+}
+
+/** The same for a sheet that has "That didn't connect" on top already. So "That didn't work" is left out. */
+internal fun Problem.reasons(): List<Int> = words().toList() - R.string.failed_other
+
+/**
+ * Connecting to another computer didn't work, while this phone has one. That one stays, and this
+ * says so. [name] is the other computer, if that's known.
+ */
+@Composable
+fun StillPaired(problem: Problem, name: String?, paired: String, reach: Reach, onRead: () -> Unit) = Sheet(colour = LocalLook.current.raised) {
+  val other = name?.let(::readable) ?: stringResource(R.string.that_computer)
+  Heading(stringResource(R.string.failed_paired))
+  for (words in problem.reasons()) {
+    Detail(stringResource(words, other).replaceFirstChar { it.uppercase() }, Modifier.padding(top = 12.dp))
+  }
+  Detail(stringResource(if (reach == Reach.Here) R.string.still_connected else R.string.still_away, paired), Modifier.padding(top = 12.dp))
+  PillButton(stringResource(R.string.ok), Modifier.padding(top = 24.dp).fillMaxWidth(), onClick = onRead)
+}
+
 /** Connecting didn't work: what happened, and what to do next. [name] is the computer it was tried with, if that's known. */
 @Composable
 fun Failed(problem: Problem, name: String?, onAgain: () -> Unit) = Under(.32f, SCAN_ROOM) {
-  val (heading, detail) = when (problem) {
-    Problem.Declined -> R.string.failed_declined to R.string.failed_declined_detail
-    Problem.NoAnswer -> R.string.failed_no_answer to R.string.failed_no_answer_detail
-    Problem.BadCode -> R.string.failed_code to R.string.failed_code_detail
-    Problem.Outside -> R.string.failed_other to R.string.failed_outside_detail
-    Problem.Unreachable -> R.string.failed_unreachable to R.string.failed_unreachable_detail
-    Problem.Other -> R.string.failed_other to R.string.failed_other_detail
-  }
+  val (heading, detail) = problem.words()
   Heading(stringResource(heading, name?.let(::readable) ?: stringResource(R.string.your_computer).replaceFirstChar { it.uppercase() }), Modifier.widthIn(max = 300.dp))
   Detail(stringResource(detail, name?.let(::readable) ?: stringResource(R.string.your_computer)), Modifier.padding(top = 8.dp, bottom = 24.dp).widthIn(max = 320.dp))
   PillButton(stringResource(R.string.look_again), Modifier.widthIn(min = 142.dp), onClick = onAgain)

@@ -1,6 +1,7 @@
 # Builds the desktop app for Linux on one of GitHub's Linux machines, because a Mac can't build
-# it without extra tools. It runs when the Rust code changes, and by hand from the Actions page.
-# Run by hand with a release's tag, it also adds the build to that release.
+# it without extra tools. It runs when the Rust code on main changes, and by hand from the Actions
+# page. Only for main, so that a branch and its merge don't each start one. Run by hand with a
+# release's tag, it also adds the build to that release.
 name: Linux build
 
 on:
@@ -11,6 +12,8 @@ on:
         required: false
         default: ""
   push:
+    branches:
+      - main
     paths:
       - "rust/**"
       - ".github/workflows/linux.yml"

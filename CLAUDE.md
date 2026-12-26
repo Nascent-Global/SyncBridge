@@ -29,7 +29,7 @@ These were said in so many words. They outrank your own taste.
 3. **Nothing that looks machine-made.** Phosphor icons, regular weight, for every small icon in both apps. No status pill with a glowing dot, no small capital labels above sections, no rows of identical cards, no gradient text, no glass for decoration, no coloured stripe down one side of a card.
 4. **SyncBridge's own motifs carry the look:** the slanted edge where things pass between the devices, papers, the slot, the lit laptop, violet for "live, or yours to press". The slanted edge is not decoration for every screen.
 5. **The owner installs tools and adds libraries.** Don't run installers and don't add a dependency to a build file. If a change needs one, stop and say which, with the exact line and command.
-6. **Commit finished, tested pieces as you go** on the work branch, one piece per commit, a short lowercase first line and a plain body. Never push, merge or open a pull request unasked. Never commit to `main`.
+6. **Commit finished, tested pieces as you go** on the work branch, one piece per commit, a short lowercase first line and a plain body. Never push, merge or open a pull request unasked. Never commit to `main`, with one exception the owner made: what builds and releases the project on GitHub (the files under `.github/`) is changed on `main`.
 7. **Networking is taught, not dumped.** New work in `core/src/net` is written into the project and then explained to the owner one idea at a time. Keep such changes small and say what each one is for.
 8. **Closing keeps it running, stopping keeps it stopped.** Swiping the phone app away must not end the connection. Stopping it on purpose must not be undone by anything but opening it. And while the computer is out of range, no repeated notifications.
 9. **Plain words everywhere:** in the app, in comments, in notes. Short, and about the person's things ("Take it", "Send up to your Mac"). An error says what happened and what to do next. Use the computer's real name where it fits.
@@ -64,6 +64,7 @@ These were decided, some of them twice. A picture or a change that goes against 
 | A permission line says "Allowed" when it is. "macOS doesn't tell" is only for what the app truly can't find out | 2026-12-26, after trying round 12 |
 | Alerts and the remote are on from the start. Right after pairing the app itself asks for what each needs (reading notifications on the phone, Accessibility on the Mac), so nobody has to find a switch first. Both can be switched off, and that is remembered for the device. "Take files without asking" still starts off | 2026-12-26, after trying round 12: "enabled by default" |
 | The licence is MIT | 2026-12-26 |
+| Builds on GitHub run for `main` only, and changes to them are made on `main`, not on a work branch | 2026-12-26: "for stuff like this do on main" |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 
 ## Rules of the craft

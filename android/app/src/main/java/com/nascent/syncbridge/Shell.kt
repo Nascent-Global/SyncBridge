@@ -78,19 +78,15 @@ import com.nascent.syncbridge.ui.theme.Night
 import com.nascent.syncbridge.ui.theme.ThemeChoice
 import kotlinx.coroutines.delay
 
-/** What the bar at the bottom leads to. [isFinished] ones work. The others only look right so far. */
-enum class Tab(@param:StringRes val title: Int, val isFinished: Boolean, icon: Lazy<ImageVector>) {
-  Home(R.string.home, true, lazy { Icons.House }),
-  Files(R.string.files, true, lazy { Icons.Files }),
-  Clipboard(R.string.clipboard, true, lazy { Icons.Clipboard }),
-  Alerts(R.string.alerts, true, lazy { Icons.Alerts }),
-  Remote(R.string.remote, false, lazy { Icons.Trackpad });
+/** What the bar at the bottom leads to. All of them work: a tab isn't added before it does. */
+enum class Tab(@param:StringRes val title: Int, icon: Lazy<ImageVector>) {
+  Home(R.string.home, lazy { Icons.House }),
+  Files(R.string.files, lazy { Icons.Files }),
+  Clipboard(R.string.clipboard, lazy { Icons.Clipboard }),
+  Alerts(R.string.alerts, lazy { Icons.Alerts }),
+  Remote(R.string.remote, lazy { Icons.Trackpad });
 
   val icon by icon
-
-  companion object {
-    val shown = entries.filter { it.isFinished || SHOW_UNFINISHED }
-  }
 }
 
 /** Shorter interruptions than this aren't worth mentioning. */
@@ -181,7 +177,8 @@ fun Shell(
         Tab.Files -> FilesList(bridge, reach, open)
         Tab.Clipboard -> ClipboardScreen(bridge, reach, open)
         Tab.Alerts -> AlertsScreen(bridge, reach, open)
-        Tab.Remote -> RemoteScreen(bridge, reach, open)
+        // It's still there for a moment while it fades out, but it's not in use any more.
+        Tab.Remote -> RemoteScreen(bridge, reach, isInUse = tab == Tab.Remote && !inSettings, open)
       }
     }
     if (!inSettings) {
@@ -253,7 +250,7 @@ private fun Bar(current: Tab, isNight: Boolean, onPick: (Tab) -> Unit) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = .12f)))
     val words = wordsThatFit()
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp).heightIn(min = 68.dp)) {
-      for (tab in Tab.shown) {
+      for (tab in Tab.entries) {
         val isOn = tab == current
         Column(
           Modifier
@@ -293,7 +290,7 @@ private fun Bar(current: Tab, isNight: Boolean, onPick: (Tab) -> Unit) {
 private fun wordsThatFit(): TextStyle {
   val style = MaterialTheme.typography.bodySmall
   val measurer = rememberTextMeasurer()
-  val titles = Tab.shown.map { stringResource(it.title) }
+  val titles = Tab.entries.map { stringResource(it.title) }
   val density = LocalDensity.current
   val widest = remember(titles, density, style) {
     titles.maxOf { measurer.measure(it, style.copy(fontWeight = FontWeight.Medium), softWrap = false).size.width }

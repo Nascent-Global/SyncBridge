@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -34,6 +35,10 @@ import com.nascent.syncbridge.R
 import com.nascent.syncbridge.engine.Engine
 import com.nascent.syncbridge.engine.EngineEvent
 import com.nascent.syncbridge.engine.EngineException
+import com.nascent.syncbridge.engine.RemoteAnswer
+import com.nascent.syncbridge.engine.RemoteButton
+import com.nascent.syncbridge.engine.RemoteKey
+import com.nascent.syncbridge.engine.RemoteProblem
 import java.io.File
 import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
@@ -184,6 +189,15 @@ class EngineBridge(private val context: Context) : Bridge {
   override var clipProblem by mutableStateOf<String?>(null)
     private set
 
+  override var remote by mutableStateOf(Remote.Off)
+    private set
+
+  /** Whether the question about the remote is still open on the computer. */
+  private var isAsked = false
+  private val questions = RemoteQuestions(SystemClock::elapsedRealtime)
+  override var canAskRemote by mutableStateOf(true)
+    private set
+  private var untilCanAsk: Job? = null
   override var isReady by mutableStateOf(false)
     private set
   override var cannotStart by mutableStateOf(false)
@@ -313,7 +327,7 @@ class EngineBridge(private val context: Context) : Bridge {
       if (now != nearby) nearby = now
       delay(
         when {
-          transfers.any { it.status is Status.Moving } -> BUSY
+          transfers.any { it.status is Status.Moving } || remote == Remote.Asking || remote == Remote.On -> BUSY
           isWatched -> QUIET
           else -> UNSEEN
         },
@@ -344,6 +358,9 @@ class EngineBridge(private val context: Context) : Bridge {
         // phone's notifications there, and connecting by itself. A new computer is asked about anew.
         showAlerts(false)
         connectsByItself = null
+        isAsked = false
+        questions.forget()
+        waitToAsk()
         settings.edit().remove(BY_ITSELF).apply()
         clips = emptyList()
         details = null
@@ -424,6 +441,29 @@ class EngineBridge(private val context: Context) : Bridge {
           }
         }
       }
+      // What comes after the screen has gone is about a remote that nobody is waiting for.
+      EngineEvent.RemoteOpened -> if (remote != Remote.Off) remote = Remote.On
+      is EngineEvent.RemoteRefused -> if (remote != Remote.Off) remote = when (event.why) {
+        // Someone who left the screen and came back is still waiting for the same answer.
+        RemoteProblem.NOT_ALLOWED -> if (isAsked) Remote.Asked else if (questions.isRefused) Remote.SaidNo else Remote.NotAllowed
+        RemoteProblem.TOO_OLD -> Remote.TooOld
+        RemoteProblem.AWAY -> Remote.NoAnswer
+      }
+      is EngineEvent.RemoteAnswered -> {
+        isAsked = false
+        if (event.answer != RemoteAnswer.AWAY && event.answer != RemoteAnswer.TOO_OLD) questions.answered(isNo = event.answer == RemoteAnswer.NO)
+        waitToAsk()
+        // Nothing opens while the screen is gone. It does when it's back.
+        if (remote != Remote.Off) when (event.answer) {
+          RemoteAnswer.YES -> openRemote()
+          RemoteAnswer.NO -> remote = Remote.SaidNo
+          RemoteAnswer.NO_ANSWER -> remote = Remote.Unanswered
+          RemoteAnswer.TOO_OLD -> remote = Remote.TooOld
+          RemoteAnswer.AWAY -> remote = Remote.NoAnswer
+        }
+      }
+      // While it's being opened anew, this is still about the one before.
+      is EngineEvent.RemoteClosed -> if (remote == Remote.On) remote = if (event.byComputer) Remote.Ended else Remote.Lost
       is EngineEvent.Details -> details = event
       is EngineEvent.Clip -> {
         remember(event.text, isFromComputer = true)
@@ -577,6 +617,56 @@ class EngineBridge(private val context: Context) : Bridge {
   /** Takes a notification away on the computer, because it's gone from this phone. */
   fun sendAlertGone(key: String) = ask { it.sendAlertGone(key) }
 
+  override fun openRemote() {
+    remote = Remote.Asking
+    ask { it.openRemote() }
+  }
+
+  /** Keeps [canAskRemote] right until a question gets through again. */
+  private fun waitToAsk() {
+    untilCanAsk?.cancel()
+    canAskRemote = questions.wait() == 0L
+    if (!canAskRemote) untilCanAsk = main.launch {
+      while (questions.wait() > 0) delay(questions.wait())
+      canAskRemote = true
+    }
+  }
+
+  override fun askRemote() {
+    if (!canAskRemote) return
+    isAsked = true
+    remote = Remote.Asked
+    ask { it.askRemote() }
+  }
+
+  override fun closeRemote() {
+    remote = Remote.Off
+    ask { it.closeRemote() }
+  }
+
+  override fun movePointer(dx: Float, dy: Float) {
+    if (remote == Remote.On) ask { it.remoteMove(dx, dy) }
+  }
+
+  override fun scroll(dx: Float, dy: Float) {
+    if (remote == Remote.On) ask { it.remoteScroll(dx, dy) }
+  }
+
+  override fun press(what: Press, isDown: Boolean) {
+    if (remote == Remote.On) ask {
+      when (what) {
+        Press.Click -> it.remoteButton(RemoteButton.LEFT, isDown)
+        Press.RightClick -> it.remoteButton(RemoteButton.RIGHT, isDown)
+        Press.Next -> it.remoteKey(RemoteKey.NEXT, isDown)
+        Press.Back -> it.remoteKey(RemoteKey.BACK, isDown)
+      }
+    }
+  }
+
+  override fun stillDown() {
+    if (remote == Remote.On) ask { it.remoteStillDown() }
+  }
+
   override fun disconnect() {
     forgetComputer()
     ask { it.disconnect() }
@@ -585,6 +675,9 @@ class EngineBridge(private val context: Context) : Bridge {
   /** Forgets the computer and everything that was about it, except in the engine. */
   private fun forgetComputer() {
     age++
+    isAsked = false
+    questions.forget()
+    waitToAsk()
     takeWithoutAsking(false)
     showAlerts(false)
     belongTo(null)

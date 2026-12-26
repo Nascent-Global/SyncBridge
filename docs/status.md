@@ -29,7 +29,7 @@ Where the code is:
 |---|---|
 | 1. Connected | Built on both apps. Still open: trying it on real phones with battery savers, on the phone's hotspot and on Linux, and the items under "Known gaps" |
 | 2. Shared | Clipboard text is built on both apps. The phone's notifications are built on both apps, with a switch for each app, and reach a Mac from a real phone. Pictures on the clipboard and dismissing notifications are not built |
-| 3. In control | Not built. The phone has screens that only look right, in the debug app |
+| 3. In control | The remote is built on both apps and in the engine. Tried from a phone on an emulator to a stand-in computer. Still open: a real Mac moving its pointer, Linux, and the Remote screen on the desktop, which is a switch in Settings for now |
 | 4. Public | Not started. There is no licence file at the top of the repository |
 
 The goal also makes promises: one phone with one computer, pair once, works while closed, nothing arrives without your yes, no account, no server, nothing leaves the network. [privacy-and-security.md](privacy-and-security.md) says how the code stands against them.
@@ -52,6 +52,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | The bubble under the menu bar icon asking about a file from the phone | A real phone and a Mac. A faint frame around it was fixed afterwards, and the fix has not been seen |
 | The phone's notifications reaching the computer, the Alerts tab's main switch, and "Only while this phone is locked" holding them back while the phone is in use | A real phone and a Mac, with notifications posted over adb. The Mac's log showed each one delivered, without a banner |
 | "SyncBridge" in the Mac's Share menu | Reported working on a Mac, once switched on in System Settings |
+| The remote, from the phone to a stand-in computer: asking and both answers, moving, tapping, a click held for five seconds, slides and the volume keys, a stop from the computer, the screen going off | The same emulator, on 2026-12-26. Not tried: a real Mac, where the pointer has to move and macOS has to allow it |
 | Staying connected after the app was swiped away; staying stopped after a force stop, "Stop" in the list of active apps, and a killed process; opening it again; and the notification staying away and unchanged while the computer comes and goes | The same emulator, on 2026-12-26. Not tried on a phone maker's own list of background apps, which may leave other words behind |
 | "Send what I copied" on the phone's quiet notification, also for text that came from the computer; starting it from outside, which Android refused; and a code that fails while a computer is paired | The same emulator and stand-in, on 2026-12-26. Not tried: the locked phone, a picture, a password |
 | Pairing through a link with the new question, a file to the phone and opening it, copied text to the phone, a notification arriving, being updated and leaving again, and disconnecting from either side with the phone app open and closed | An emulator (Android 16) against a stand-in computer, on 2026-12-26 |
@@ -91,7 +92,6 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 
 ## Not built
 
-- Phone as trackpad, and phone as slide remote (stage 3).
 - Sending a folder from the phone.
 - Pictures on the clipboard.
 - The Quick Settings tile on the phone, for sending what is copied without opening the app. Its picture exists and it is set aside.
@@ -126,7 +126,7 @@ From the notes:
 - **Some Wi-Fi networks stop devices from finding each other.** Scanning the code can still work, unless the network blocks all traffic between devices.
 - **Speed depends on the Wi-Fi band.** A transfer that took under a second with both devices on 5 GHz took about 20 seconds towards a phone on 2.4 GHz. The notes conclude this was the network, and suggest trying a crowded 2.4 GHz network to see if anything can be done.
 - **Other networks are left out on purpose.** Both bands of one router are one network. A guest network, another router or mobile data are different networks, and the goal leaves those out.
-- **Trackpad and slides will need Accessibility permission on macOS**, and on Linux with Wayland each desktop handles this differently.
+- **The remote needs the Accessibility permission on macOS**, which the app asks for. The app is signed without a certificate, so macOS is expected to forget it with every new build. On Linux the remote isn't built: X11 and Wayland each need their own way.
 
 ## To decide before stage 4
 

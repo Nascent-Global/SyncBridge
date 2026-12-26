@@ -26,7 +26,7 @@ The status words mean:
 | Sending from outside the phone app | Built. Sharing from a cold start was tried on an emulator |
 | Sending from outside the desktop app | Built. The notes say none of it had been seen on a screen when it was written |
 | Staying connected in the background | Built. Coming back after a restart was tried on an emulator. Not tried on a real phone with a battery saver |
-| Trackpad and slide remote | Not built. The phone has screens for them in the debug app only, and they send nothing |
+| The remote: trackpad and slides | Built. Tried from a phone on an emulator to a stand-in computer. The pointer has not been seen moving on a Mac |
 
 ## Pairing
 
@@ -208,6 +208,24 @@ A card from the phone whose whole text is one plain web address has "Open", by t
 
 The small sending window can be hidden while the files go on. It comes back if one of them fails, and "Try again" sends only those.
 
+## The remote
+
+The phone is the computer's trackpad, and turns its slides.
+
+**On the phone.** The Remote tab has two modes. Trackpad: one finger moves the pointer, a tap clicks, two fingers scroll, a tap with two fingers is a right click, and "Click" held while moving drags. Slides: "Next" and "Back", and the phone's volume keys do the same. The remote is only open while that screen is in front: leaving the tab or the app, the screen going off and the phone locking all end it.
+
+**The computer has to say yes.** Until it has, the phone shows "(name) hasn't said yes to this yet" and "Ask (name)". Tapping that makes the computer ask its person, "Let (phone) move the pointer and press keys here?", in the bubble under the menu bar icon or in the big window, with "No thanks" and "Allow". The answer comes back to the phone, and a yes opens the pad. The same choice is a switch in the computer's Settings, "Let this phone control it". It's off at first, and off again for another phone.
+
+**macOS has to allow it too.** Moving the pointer needs the Accessibility permission. When someone says "Allow" and it's missing, macOS shows its own question, and the line under the switch in Settings has "Open settings", which opens that page. The phone hears its yes the moment macOS allows it.
+
+**Stopping it.** On the computer: Esc twice within a second on its own keyboard, "Stop the remote" in the menu bar icon's menu, or the switch. Each of those switches it off, and the phone has to ask again. It also ends, without being switched off, when the screen locks or sleeps, the phone leaves, or the app quits. Everything that was held is let go of.
+
+**What it can and can't do.** The phone can send pointer movement, the two mouse buttons, scrolling, and "next" and "back". There is no message for a letter. But a pointer can do whatever a mouse can: press buttons, and paste what's on the clipboard. So while the phone is in control, text copied on the phone is only listed on the computer and not put on its clipboard, and a file the phone offers waits until the remote is over.
+
+**Limits.** Not on Linux yet: the switch is there and says so. The macOS app is signed without a certificate, so macOS is expected to forget the permission each time the app is built again.
+
+**Tried.** From a phone on an emulator to a stand-in computer: asking, yes and no, moving, tapping, "Click" held for five seconds, the slide keys, the volume keys, a stop from the computer, and the screen going off. Not tried: a real Mac moving its pointer.
+
 ## Running in the background
 
 **On the computer.** Closing the window keeps SyncBridge running, as long as there is an icon in the menu bar or the system tray to bring it back. The link stays up without a window, and files keep arriving. On a Mac the app is in the Dock while its big window is open, and only in the menu bar once that is closed. Quitting with the keyboard needs two presses within 2 seconds while the window is open. "Open when the Mac starts" (or "the computer") starts SyncBridge at login without a window. More in [desktop.md](desktop.md#running-in-the-background).
@@ -220,7 +238,6 @@ Closing the app, also by swiping it away, keeps it connected. Stopping it on pur
 
 ## Not built
 
-- Phone as trackpad, and phone as slide remote. The desktop has no screen for them. The phone has a Remote tab in the debug app that shows where the finger is and has Next, Back and a timer, and sends nothing.
 - Sending a folder from the phone.
 - Pictures on the clipboard.
 - The Quick Settings tile on the phone.

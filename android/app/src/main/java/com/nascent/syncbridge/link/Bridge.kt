@@ -58,6 +58,58 @@ data class Clip(
   val isPrivate: Boolean = false,
 )
 
+/** How things stand with using this phone as the computer's trackpad and slide remote. */
+enum class Remote {
+  /** Its screen isn't showing. */
+  Off,
+
+  /** The computer hasn't answered yet. */
+  Asking,
+
+  /** What the person does arrives there. Never before this. */
+  On,
+
+  /** Nobody at the computer has said yes to this yet. */
+  NotAllowed,
+
+  /** The question is on the computer's screen. */
+  Asked,
+
+  /** They said no there. */
+  SaidNo,
+
+  /** Nobody answered the question in time. */
+  Unanswered,
+
+  /** SyncBridge on the computer doesn't know it yet. */
+  TooOld,
+
+  /** The computer is connected, but didn't answer. */
+  NoAnswer,
+
+  /** Someone stopped it on the computer. It has to be asked again. */
+  Ended,
+
+  /** The connection broke. */
+  Lost,
+}
+
+/** Everything that can be held down on the computer. There's no way to type. */
+enum class Press { Click, RightClick, Next, Back }
+
+/** The way to the computer for what fingers do on the remote's screen. Distances are in points, right and down. */
+interface Wire {
+  fun movePointer(dx: Float, dy: Float)
+
+  /** The fingers moved this far. The computer decides which way its page goes. */
+  fun scroll(dx: Float, dy: Float)
+
+  fun press(what: Press, isDown: Boolean)
+
+  /** A finger is still on something that's held. Said twice a second, or the computer lets go of it. */
+  fun stillDown()
+}
+
 @Immutable
 data class Transfer(
   val id: Long,
@@ -78,7 +130,7 @@ data class Transfer(
  * values are Compose state, so the screens follow them by themselves.
  */
 @Stable
-interface Bridge {
+interface Bridge : Wire {
   /** Whether it's known if this phone has a computer. Until then there's nothing to show. */
   val isReady: Boolean get() = true
 
@@ -155,6 +207,22 @@ interface Bridge {
   /** Why the last text couldn't be sent. */
   val clipProblem: String?
 
+  val remote: Remote
+
+  /**
+   * Opens the remote, if the computer allows it. Only while its screen is showing.
+   */
+  fun openRemote()
+
+  /** Whether a question would get through. For a while after a no, the computer says no by itself. */
+  val canAskRemote: Boolean get() = true
+
+  /** Asks the person at the computer to allow it. Only after a tap. With a yes, it opens. */
+  fun askRemote()
+
+  /** The screen is gone. The computer lets go of everything that was held down. */
+  fun closeRemote()
+
   /** Tries to start the engine once more, after [cannotStart]. */
   fun startAgain() = Unit
 
@@ -229,7 +297,15 @@ object NoBridge : Bridge {
   override val transfers = emptyList<Transfer>()
   override val clips = emptyList<Clip>()
   override val clipProblem = null
+  override val remote = Remote.Off
 
+  override fun openRemote() = Unit
+  override fun askRemote() = Unit
+  override fun closeRemote() = Unit
+  override fun movePointer(dx: Float, dy: Float) = Unit
+  override fun scroll(dx: Float, dy: Float) = Unit
+  override fun press(what: Press, isDown: Boolean) = Unit
+  override fun stillDown() = Unit
   override fun setLooking(on: Boolean) = Unit
   override fun connect(to: Computer) = Unit
   override fun useCode(code: String) = Unit

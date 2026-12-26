@@ -281,11 +281,24 @@
     <string name="alerts_locked_detail">No doubles when you’re using it</string>
     <string name="alerts_apps">Apps on this phone</string>
 
-    <!-- Trackpad and Slides. Only how they look so far -->
+    <!-- The remote: trackpad and slides. %1$s is the computer's name -->
+    <string name="remote_not_allowed">%1$s hasn’t said yes to this yet</string>
+    <string name="remote_ask">Ask %1$s</string>
+    <string name="remote_asked">Asked. Look at %1$s</string>
+    <string name="remote_said_no">%1$s said no thanks</string>
+    <string name="remote_unanswered">Nobody answered on %1$s</string>
+    <string name="remote_ask_again">Ask again</string>
+    <string name="remote_ask_soon">You can ask again in a moment.</string>
+    <string name="remote_too_old">Update SyncBridge on %1$s to use the remote</string>
+    <string name="remote_ended">The remote was stopped on %1$s</string>
+    <string name="remote_waiting">Waiting for %1$s</string>
+    <string name="looking_for">Looking for %1$s</string>
     <string name="pad_hint">Move one finger to move the pointer</string>
+    <string name="pad_hint_scroll">Two fingers to scroll</string>
     <string name="pad_click">Click</string>
     <string name="pad_right_click">Right click</string>
     <string name="slides_next">Next</string>
+    <string name="slides_volume">The volume keys work too</string>
     <string name="slides_back">Back</string>
     <string name="slides_time">Time since you opened this. Tap to start over</string>
 

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
@@ -89,6 +90,12 @@ class MainActivity : ComponentActivity() {
    */
   private var isOpening by mutableStateOf(true)
 
+  /**
+   * What the volume keys do instead of changing the volume. Only the remote's slides set it, and
+   * only while they're in front.
+   */
+  var onVolume: ((isUp: Boolean) -> Unit)? = null
+
   /** Without it, files still arrive. They just wait in the app instead of asking. */
   private val askToNotify = registerForActivityResult(RequestPermission()) {}
 
@@ -168,6 +175,18 @@ class MainActivity : ComponentActivity() {
       }
     }
   }
+
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    val act = onVolume.takeIf { isVolume(keyCode) } ?: return super.onKeyDown(keyCode, event)
+    // Held down, it still counts once.
+    if (event.repeatCount == 0) act(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+    return true
+  }
+
+  /** Or the phone would make its volume sound as the key comes up. */
+  override fun onKeyUp(keyCode: Int, event: KeyEvent) = onVolume != null && isVolume(keyCode) || super.onKeyUp(keyCode, event)
+
+  private fun isVolume(keyCode: Int) = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 
   override fun onStart() {
     super.onStart()

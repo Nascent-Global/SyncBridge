@@ -93,7 +93,7 @@ The app writes this phone's fingerprint to Android's system log when the engine 
 | The Share menu extension | Has to be switched on once in System Settings. The extension is sandboxed and never opens the files it is handed |
 | Login item | "Open when the Mac starts" writes a LaunchAgent into the user's `Library/LaunchAgents` |
 
-The app does not ask for Accessibility today. The notes expect that the trackpad and slides will need it.
+The app asks for Accessibility when someone allows the phone to control the computer, because macOS wants that for moving the pointer. It's used for nothing else. To notice Esc pressed twice, it asks macOS whether that one key is down, a hundred times a second and only while the phone is in control. It never reads what is typed.
 
 To notice a new copy, the app asks macOS how often the clipboard has changed, which does not read the clipboard. It reads the text only when that number moved, and only while sync is on.
 
@@ -143,6 +143,8 @@ These follow from the code and from what its comments and the notes say.
 **Pairing by number depends on people comparing.** If both people say yes without looking, someone in the middle can pair. The chance of the numbers matching by luck is one in a million per try, and a device answers at most five such visits in three minutes, whatever becomes of them. A stranger can use those five up and block pairing by number meanwhile. The code still works.
 
 **Strangers can get in the way while a device waits to be paired.** They get 16 KB each and 128 connections in all, so they can't fill its memory. But with enough silent connections they can hold up pairing for about 10 seconds at a time.
+
+**Once allowed at the computer, the phone can do whatever a mouse can.** It can move the pointer, click, scroll and press next and back. There is no message for a letter, but a pointer can press any button and paste. Stopping it at the computer holds until it's allowed again there.
 
 **Trust does not expire.** A paired device stays trusted until "Disconnect". Disconnecting tells the other device if it's connected. If it's away, or the message is lost, it keeps its record until it's disconnected there too.
 

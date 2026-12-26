@@ -31,8 +31,10 @@ import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Direction
 import com.nascent.syncbridge.link.Fact
 import com.nascent.syncbridge.link.FactKind
+import com.nascent.syncbridge.link.Press
 import com.nascent.syncbridge.link.Problem
 import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.link.Remote
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
 import kotlinx.coroutines.CoroutineScope
@@ -84,6 +86,12 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
           Chip("Away") { now.leave(); isOpen = false }
           Chip("Here") { now.reach = Reach.Here; isOpen = false }
+          Chip("Remote not allowed") { now.allowsRemote = false; now.remote = Remote.NotAllowed; isOpen = false }
+          Chip("Say yes to the remote") { now.answerRemote(null); isOpen = false }
+          Chip("Say no to the remote") { now.answerRemote(Remote.SaidNo); isOpen = false }
+          Chip("Don't answer the remote") { now.answerRemote(Remote.Unanswered); isOpen = false }
+          Chip("Remote too old") { now.remote = Remote.TooOld; isOpen = false }
+          Chip("Stop the remote there") { now.allowsRemote = false; now.remote = Remote.Ended; isOpen = false }
           Chip("Can't start") { now.cannotStart = true; isOpen = false }
           Chip("Stop pretending") { pretend = null; isOpen = false }
         }
@@ -135,6 +143,9 @@ private class Pretend(
     Fact(FactKind.Link, "3.4 MB a second"), Fact(FactKind.Version, "1.0"),
   )
   override val clipProblem = null
+  override var remote by mutableStateOf(Remote.Off)
+  var allowsRemote = true
+  override var canAskRemote by mutableStateOf(true)
 
   private var asked: Computer? = null
   private var nextId = 1L
@@ -143,6 +154,42 @@ private class Pretend(
   override fun startAgain() {
     cannotStart = false
   }
+
+  override fun openRemote() {
+    remote = Remote.Asking
+    scope.launch {
+      delay(200)
+      if (remote == Remote.Asking) remote = if (allowsRemote) Remote.On else Remote.NotAllowed
+    }
+  }
+
+  override fun askRemote() {
+    remote = Remote.Asked
+  }
+
+  /** What the person at the pretend computer says. Null is a yes. */
+  fun answerRemote(refusal: Remote?) {
+    if (remote != Remote.Asked) return
+    allowsRemote = refusal == null
+    if (refusal == null) openRemote() else remote = refusal
+    if (refusal == Remote.SaidNo) scope.launch {
+      canAskRemote = false
+      delay(5_000)
+      canAskRemote = true
+    }
+  }
+
+  override fun closeRemote() {
+    remote = Remote.Off
+  }
+
+  override fun movePointer(dx: Float, dy: Float) = Unit
+
+  override fun scroll(dx: Float, dy: Float) = Unit
+
+  override fun press(what: Press, isDown: Boolean) = Unit
+
+  override fun stillDown() = Unit
 
   override fun setLooking(on: Boolean) = Unit
 

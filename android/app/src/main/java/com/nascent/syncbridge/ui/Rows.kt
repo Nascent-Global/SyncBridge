@@ -94,11 +94,11 @@ fun ComputerChip(
 }
 
 /**
- * Says that the computer is away, and offers the one thing that can be done about it. Files and
- * Clipboard both show it, where sending would be. Grey means that sending is off.
+ * Says that the computer is away, and offers the one thing that can be done about it. Files,
+ * Clipboard and Remote show it, where sending would be. Grey means that sending is off.
  */
 @Composable
-fun AwayNote(bridge: Bridge, modifier: Modifier = Modifier) {
+fun AwayNote(bridge: Bridge, modifier: Modifier = Modifier, onAgain: () -> Unit = bridge::tryAgain) {
   val look = LocalLook.current
   val words = @Composable {
     Text(
@@ -115,7 +115,7 @@ fun AwayNote(bridge: Bridge, modifier: Modifier = Modifier) {
       height = 48.dp,
       style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
       side = 18.dp,
-      onClick = bridge::tryAgain,
+      onClick = onAgain,
     )
   }
   val card = modifier

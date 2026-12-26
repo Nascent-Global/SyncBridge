@@ -22,7 +22,7 @@ All paths are under `android/app/src/main/java/com/nascent/syncbridge/` unless t
 | `files/` | `FilesList.kt`, the Files tab. `FileParts.kt`, what every place that shows a file uses. `Open.kt` opens a received file after a tap, and never one that would install something |
 | `clipboard/` | `ClipboardScreen.kt`, the Clipboard tab, and `SendWhatWasCopied` |
 | `alerts/` | `AlertsScreen.kt`, the Alerts tab: which of the phone's notifications go to the computer |
-| `remote/` | `RemoteScreen.kt`, trackpad and slides. It only looks right so far |
+| `remote/` | `RemoteScreen.kt`, trackpad and slides, and `Pad.kt`, which turns touches into what the computer is told and knows what's held |
 | `settings/` | `SettingsPage.kt` and `KeepRunningPage.kt` |
 | `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt`. `SendCopiedActivity.kt` is the button "Send what I copied" on the quiet notification: not exported, and the only one of them that reads the clipboard |
 | `ui/` | Shared pieces: icons, the laptop drawing, motion and vibration, rows, buttons, and the theme |
@@ -202,7 +202,7 @@ There are two aliases because Android only takes the name of the entry over sele
 | Files | `files/FilesList.kt` | A slot where files from the computer come out, the list of everything that moved, and the send button | Yes |
 | Clipboard | `clipboard/ClipboardScreen.kt` | One list of cards for both devices, with sync and clear in the top row | Yes |
 | Alerts | `alerts/AlertsScreen.kt` | The switch for showing notifications on the computer, "Only while this phone is locked", and a switch for each app on the phone | Yes |
-| Remote | `remote/RemoteScreen.kt` | A trackpad surface, and Next, Back and a timer for slides. Nothing reaches the computer | Debug app only |
+| Remote | `remote/RemoteScreen.kt` | A trackpad, and Next and Back for slides. Open only while the screen is in front, after the computer said yes | Both apps |
 
 `SHOW_UNFINISHED` decides the last column. It is true in `src/debug` and false in `src/release`.
 

@@ -43,6 +43,11 @@
     <string name="failed_other_detail">Nothing was connected. Try once more, or scan the code on %1$s.</string>
     <string name="look_again">Look again</string>
 
+    <!-- A link from outside the app asks to connect. %1$s is the address it points at, %2$s the name of the computer it would replace -->
+    <string name="link_question">Connect to a computer?</string>
+    <string name="link_detail">A link asked SyncBridge to connect to the computer at %1$s. Say yes only if you just scanned the code on your own computer.</string>
+    <string name="link_detail_replace">A link asked SyncBridge to connect to the computer at %1$s. Say yes only if you just scanned the code on your own computer. It will take the place of %2$s.</string>
+
     <string name="may_look">May SyncBridge look for your computer?</string>
     <string name="may_look_detail">Android will ask about nearby devices. SyncBridge only uses this to reach your computer on the same network.</string>
     <string name="go_on">Continue</string>
@@ -108,6 +113,12 @@
     <string name="file_received">Saved in Download, %1$s</string>
     <string name="file_stop">Stop %1$s</string>
     <string name="file_forget">Take %1$s off the list</string>
+    <!-- Why a file or a text didn't make it, when the reason is on this phone -->
+    <string name="problem_not_sent">It couldn’t be sent</string>
+    <string name="problem_not_saved">It couldn’t be saved</string>
+    <string name="problem_cannot_open">That file can’t be opened</string>
+    <string name="problem_no_room">No room for it</string>
+    <string name="problem_share_again">Share it again from the app it came from</string>
 
     <!-- In other apps' share menus -->
     <string name="share_label">Send to my computer</string>
@@ -120,6 +131,12 @@
     <string name="notice_away">Away. Connects by itself when it’s back</string>
     <string name="notice_receiving">Receiving %1$s</string>
     <string name="notice_sending">Sending %1$s</string>
+    <string name="notice_saved">Saved files</string>
+    <string name="notice_saved_detail">Says what arrived from your computer without a question</string>
+    <plurals name="notice_saved_count">
+        <item quantity="one">%d file saved in Download</item>
+        <item quantity="other">%d files saved in Download</item>
+    </plurals>
 
     <!-- Clipboard. %1$s is "your Mac" -->
     <string name="clip_copied_on">Copied on %1$s</string>

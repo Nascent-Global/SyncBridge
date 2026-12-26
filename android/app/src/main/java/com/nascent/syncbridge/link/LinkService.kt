@@ -69,7 +69,9 @@ class LinkService : Service() {
           // If it was allowed, the question also comes up by itself, over whatever is open.
           val unasked = now.offers.map { it.id }.filter { it !in asked }
           if (unasked.isNotEmpty() && Settings.canDrawOverlays(this@LinkService)) OfferActivity.show(this@LinkService)
-          asked = now.offers.map { it.id }.toSet()
+          // Everything that's offered, not only what this would ask about now: while the question
+          // is open the app counts as on screen, and closing it must not open it a second time.
+          asked = bridge.transfers.filter { it.status == Status.Offered }.map { it.id }.toSet()
           notices.clip(now)
           notices.saved(now)
           // Let go after an hour whatever happens, so a mistake here can never drain the battery.

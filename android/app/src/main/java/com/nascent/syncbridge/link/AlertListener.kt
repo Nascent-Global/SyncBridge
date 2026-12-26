@@ -2,9 +2,12 @@ package com.nascent.syncbridge.link
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.os.BundleCompat
 import com.nascent.syncbridge.SyncBridgeApp
 
 /**
@@ -53,7 +56,7 @@ class AlertListener : NotificationListenerService() {
     if (said.size >= MOST_REMEMBERED) said.clear()
     said[posted.key] = now
 
-    bridge.sendAlert(posted.key, appName(posted.packageName), title, text)
+    bridge.sendAlert(posted.key, appName(posted), title, text)
   }
 
   override fun onNotificationRemoved(removed: StatusBarNotification) {
@@ -64,10 +67,32 @@ class AlertListener : NotificationListenerService() {
   private fun isInUse(): Boolean =
     getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-  /** The app's name as the phone shows it, or its package name if the phone won't say. */
-  private fun appName(packageName: String): String =
-    runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString() }
-      .getOrDefault(packageName)
+  /**
+   * The app's name as the phone shows it above the notification. The notification carries it
+   * itself: a name that stands in for the app's own, and what Android knows about the app, which
+   * it adds to each one. That also works for apps without an icon on the home screen, which this
+   * app can't look up. If neither says, it's nothing: a package name tells nobody anything.
+   */
+  private fun appName(posted: StatusBarNotification): String {
+    val extras = posted.notification.extras
+    // Any app can write a stand-in name into its notification, to pass for another app. Android
+    // only believes the few it gave the right to, and so does this.
+    val mayStandIn = packageManager.checkPermission(SUBSTITUTE_PERMISSION, posted.packageName) == PackageManager.PERMISSION_GRANTED
+    val standIn = if (mayStandIn) runCatching { extras.getString(SUBSTITUTE_APP_NAME) }.getOrNull()?.trim() else null
+    if (!standIn.isNullOrEmpty()) return standIn
+    val label = runCatching {
+      val app = BundleCompat.getParcelable(extras, APP_INFO, ApplicationInfo::class.java)
+        ?: packageManager.getApplicationInfo(posted.packageName, 0)
+      packageManager.getApplicationLabel(app).toString().trim()
+    }.getOrNull()
+    // An app without a name of its own is given its package name as its label.
+    return label.takeUnless { it == posted.packageName }.orEmpty()
+  }
 }
+
+/** Android's own names for these. They aren't in the list an app can use by name. */
+private const val SUBSTITUTE_APP_NAME = "android.substName"
+private const val SUBSTITUTE_PERMISSION = "android.permission.SUBSTITUTE_NOTIFICATION_APP_NAME"
+private const val APP_INFO = "android.appInfo"
 
 private const val MOST_REMEMBERED = 200

@@ -26,7 +26,10 @@ data class Standing(
   val tellsWhatWasSaved: Boolean = false,
 )
 
-/** The notifications: a quiet one while connected, and one for each file that's offered. */
+/**
+ * The notifications: a quiet one while connected, one for each file that's offered, and quiet
+ * ones for text that was copied on the computer and for files that were saved without a question.
+ */
 class Notices(private val context: Context) {
   private val manager = context.getSystemService(NotificationManager::class.java)
   private var shown = emptySet<Long>()
@@ -37,15 +40,21 @@ class Notices(private val context: Context) {
   /** The last text there was a notification about. It isn't offered a second time. */
   private var offeredClip: String? = null
 
+  /** The files that the notification about saved ones counts. */
+  private var told = emptyList<Transfer>()
+
   init {
     val link = NotificationChannel(LINK, context.getString(R.string.notice_link), NotificationManager.IMPORTANCE_LOW)
     link.description = context.getString(R.string.notice_link_detail)
     link.setShowBadge(false)
     val offers = NotificationChannel(OFFERS, context.getString(R.string.notice_offers), NotificationManager.IMPORTANCE_HIGH)
     offers.description = context.getString(R.string.notice_offers_detail)
-    val clips = NotificationChannel(CLIPS, context.getString(R.string.notice_clips), NotificationManager.IMPORTANCE_DEFAULT)
+    // Quiet, both of them: text is copied all day, and a file that needed no question needs no sound.
+    val clips = NotificationChannel(CLIPS, context.getString(R.string.notice_clips), NotificationManager.IMPORTANCE_LOW)
     clips.description = context.getString(R.string.notice_clips_detail)
-    manager.createNotificationChannels(listOf(link, offers, clips))
+    val saved = NotificationChannel(SAVED_FILES, context.getString(R.string.notice_saved), NotificationManager.IMPORTANCE_LOW)
+    saved.description = context.getString(R.string.notice_saved_detail)
+    manager.createNotificationChannels(listOf(link, offers, clips, saved))
   }
 
   /** The quiet one. It says how things stand with the computer. */
@@ -128,16 +137,23 @@ class Notices(private val context: Context) {
     known = now.saved.map { it.id }.toSet()
     // What was here before this started watching is old news.
     if (before == null || !now.tellsWhatWasSaved) return
-    for (file in now.saved.filter { it.id !in before }) {
-      val notice = Notification.Builder(context, OFFERS)
-        .setSmallIcon(R.drawable.ic_notice)
-        .setContentTitle(file.name)
-        .setContentText(context.getString(R.string.file_saved))
-        .setContentIntent(openApp())
-        .setAutoCancel(true)
-        .build()
-      runCatching { manager.notify(SAVED, file.id.toInt(), notice) }
-    }
+    val fresh = now.saved.filter { it.id !in before }
+    if (fresh.isEmpty()) return
+    // One notification for all of them, not one each. It counts on for as long as it's there:
+    // once it was tapped or swiped away, the next file starts a new one.
+    val isStillThere = runCatching { manager.activeNotifications.any { it.tag == SAVED && it.id == SAVED_ID } }.getOrDefault(false)
+    told = fresh + if (isStillThere) told else emptyList()
+    val only = told.singleOrNull()
+    // A folder counts as the files in it.
+    val count = told.sumOf { it.files ?: 1 }
+    val notice = Notification.Builder(context, SAVED_FILES)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(only?.name ?: context.resources.getQuantityString(R.plurals.notice_saved_count, count, count))
+      .setContentText(if (only != null) context.getString(R.string.file_saved) else told.joinToString { it.name })
+      .setContentIntent(openApp())
+      .setAutoCancel(true)
+      .build()
+    runCatching { manager.notify(SAVED, SAVED_ID, notice) }
   }
 
   fun forgetOffers() {
@@ -157,10 +173,39 @@ class Notices(private val context: Context) {
     /** The number of the quiet notification. Offers use their file's number, under [OFFER]. */
     const val LINK_ID = 1
     const val CLIP_ID = 2
-    private const val CLIPS = "clips"
+
+    /** The one notification about saved files, under [SAVED]. */
+    private const val SAVED_ID = 0
     private const val LINK = "link"
     private const val OFFERS = "offers"
+
+    // Android never lets an app make a channel quieter than it was made. So these two have names
+    // of their own, and the loud one that copied text used to have is taken away.
+    private const val CLIPS = "copied"
+    private const val SAVED_FILES = "saved"
+    private const val OLD_CLIPS = "clips"
     private const val OFFER = "offer"
     private const val SAVED = "saved"
+
+    /**
+     * Tidies up after an earlier run of the app, when this one starts: takes away its questions
+     * about files, its copied text and its notes about saved files. What they were about is gone
+     * with that run, so a tap on them could do nothing any more. The quiet notification that keeps
+     * the app running is never touched.
+     */
+    fun forgetLeftovers(context: Context) {
+      val manager = context.getSystemService(NotificationManager::class.java)
+      runCatching { manager.deleteNotificationChannel(OLD_CLIPS) }
+      runCatching {
+        for (old in manager.activeNotifications) {
+          val isLeftover = when (old.tag) {
+            OFFER, SAVED -> true
+            null -> old.id == CLIP_ID
+            else -> false
+          }
+          if (isLeftover) manager.cancel(old.tag, old.id)
+        }
+      }
+    }
   }
 }

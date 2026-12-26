@@ -21,7 +21,7 @@ The app asks for things with the functions of `Engine`. It reads what happened w
 
 Nothing in the engine waits for the network, with one exception: ending a pairing or a connection says goodbye first, which can take half a second. So the app calls every function from a background thread.
 
-Inside, `Engine` holds a `Search`, a pairing `Session`, a `Link` and the paired `Device` behind one lock (`State` in `lib.rs`). These are the same `core` types the desktop app uses. See [architecture.md](architecture.md#core).
+Inside, `Engine` holds a `Search`, a pairing `Session`, a second one that waits for a computer to ask, a `Link` and the paired `Device` behind one lock (`State` in `lib.rs`). These are the same `core` types the desktop app uses. See [architecture.md](architecture.md#core).
 
 ## Functions
 
@@ -39,15 +39,17 @@ Rust names are given here. In Kotlin they are in camel case: `stop_looking` is `
 
 | Function | What it does |
 |---|---|
-| `look()` | Starts looking for computers on the network. Android must have allowed that. Can fail |
-| `stop_looking()` | Stops looking |
+| `look()` | Starts looking for computers on the network. Android must have allowed that. While nothing is paired, computers can also find this phone and ask to pair. Can fail |
+| `stop_looking()` | Stops looking, and being found. Call it when the app leaves the screen, and `look` when it is back. Both are quick and can be called twice. If a computer was asking, that ends with `PairingFailed` |
 | `nearby()` | The computers that answered lately, in the order they were found |
 | `is_blocked()` | True when the network cannot be searched: no connection, or no permission. The Kotlin app does not call it today |
 | `connect(id)` | Asks a computer from `nearby` to pair. Both then show a number. Can fail |
 | `use_code(code)` | Pairs with the computer whose QR code said `code`. Can fail, also when the address in the code is not on a local network |
-| `answer_number(matches)` | Says whether the computer shows the same number |
-| `stop_pairing()` | Drops the pairing that is under way |
-| `disconnect()` | Forgets the computer. It has to be paired again afterwards. Can fail |
+| `answer_number(number, matches)` | Says whether the computer shows the same number. `number` is the one that was on the screen, and the answer never counts for another one. A no ends the pairing without an event, also after a yes. A yes for a number that is over is answered with `PairingFailed` |
+| `stop_pairing()` | Ends the pairing that is under way, whoever started it. The phone can still be found while the app is looking |
+| `disconnect()` | Forgets the computer, and tells it so if it is connected. It has to be paired again afterwards. A pairing that is under way ends, and one that had just worked is forgotten too. Also call it after `Forgotten`. Can fail, and then the two are still paired |
+
+A pairing can work just before the app ends it. Then the computer counts the two as paired, so the engine does too: `stop_pairing`, `stop_looking`, `connect`, `use_code` and a no are all followed by `Paired` in that case, and `connect` and `use_code` start nothing new.
 
 ### The connection
 
@@ -75,6 +77,7 @@ There is no function for sending a folder from the phone.
 |---|---|
 | `send_clip(text)` | Sends copied text to the computer. `ClipSent` or `ClipFailed` follows, with the id this returns. Can fail |
 | `send_alert(key, app, title, text)` | Shows a notification from this phone on the computer. Nothing follows. While the computer is away it is dropped |
+| `send_alert_gone(key)` | Takes a notification away on the computer. `key` is what it was sent with. Nothing follows. While the computer is away it is dropped |
 | `send_details(os, battery, is_charging)` | Tells the computer about this phone: the system, like "Android 16", and the battery from 0 to 100. Nothing follows |
 
 ### Reading what happened
@@ -89,11 +92,12 @@ There is no function for sending a folder from the phone.
 
 | Event | Fields | Meaning |
 |---|---|---|
-| `Number` | `number` | Ask the person whether the computer shows the same number. Answer with `answer_number` |
+| `Number` | `number`, `name` | Ask the person whether the computer called `name` shows the same number. Answer with `answer_number`. Can come by itself while the app is looking, when a computer asks |
 | `Paired` | `computer` | Both trust each other from now on. The engine has replaced any earlier computer and started connecting |
 | `PairingFailed` | `why`, `reason` | Pairing did not work. `why` is a `Problem`. `reason` is English text for the log |
 | `Here` | | The computer is connected. The engine has saved its address, so next time it calls there first. Also comes again when the computer has another address |
 | `Away` | | The connection is gone. The engine keeps trying. Nothing can be sent until `Here` |
+| `Forgotten` | | Someone disconnected this phone, on the computer. Follows `Away`. The engine has stopped connecting, and `wake` does nothing. Call `disconnect` to forget the computer here too |
 | `Offered` | `id`, `name`, `size`, `files` | The computer wants to send this. `files` is the number of files when it is a folder, and then `size` is all of them together. Answer with `accept`, `accept_folder` or `decline` |
 | `Progress` | `id`, `bytes`, `size` | How far a file is, in either direction |
 | `Saved` | `id` | A file or folder from the computer is complete |
@@ -117,7 +121,7 @@ There is no function for sending a folder from the phone.
 
 `Computer` is a record with `id` (the fingerprint as text), `name`, and `is_mac`. `is_mac` is true when the computer's model is exactly "Mac", which is what the desktop app sends on macOS.
 
-Two things `core` reports never reach Kotlin. A `LinkEvent::Alert` is dropped, because only a phone sends those. The pairing events `Waiting` and `Code` are dropped, because the phone never waits to be found and never shows a code.
+Some things `core` reports never reach Kotlin. `LinkEvent::Alert` and `LinkEvent::AlertGone` are dropped, because only a phone sends those. The pairing events `Waiting` and `Code` are dropped, because there is nothing to show for them, and the phone never shows a code.
 
 ## How Kotlin polls it
 
@@ -150,4 +154,4 @@ For the tools this needs and the exact steps, see the [README at the top of the 
 
 ## Tests
 
-`rust/crates/mobile/src/tests.rs` has three tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `ids_are_never_used_again` checks that a new link never repeats an id. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.
+`rust/crates/mobile/src/tests.rs` has twelve tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `ids_are_never_used_again` checks that a new link never repeats an id. `a_computer_finds_the_phone_and_asks` and `the_phone_asks_while_a_computer_asks_too` cover being found, and need a network that carries multicast. `disconnecting_reaches_the_other_side` and `a_notification_can_be_taken_away` cover those two. `a_no_after_a_yes_hangs_up`, `a_yes_only_counts_for_the_number_that_was_seen`, `pairing_that_just_worked_counts`, `stopping_in_the_middle_leaves_nothing_half_done` and `looking_can_stop_and_start_often` cover pairings that are interrupted. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.

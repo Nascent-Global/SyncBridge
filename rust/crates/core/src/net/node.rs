@@ -1,6 +1,7 @@
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
@@ -29,6 +30,13 @@ const PAIRING_WINDOW: u32 = 16 * 1024;
 /// are refused.
 const PAIRING_CONNECTIONS: usize = 128;
 
+/// Closing a QUIC connection carries a number that says why. This one is for every ordinary reason,
+/// like quitting, and also what older versions always send. QUIC itself uses it too, when a program
+/// lets go of a connection without a word.
+pub(super) const GOODBYE: u32 = 0;
+/// Someone disconnected the two devices. Only `Link::disconnect` sends this.
+const FORGOTTEN: u32 = 1;
+
 /// This computer's address on the local network.
 pub fn local_address() -> io::Result<IpAddr> {
     // Nothing is sent. This only asks the system which address it would use to get out.
@@ -41,6 +49,8 @@ pub fn local_address() -> io::Result<IpAddr> {
 pub struct Node {
     endpoint: quinn::Endpoint,
     arrivals: Mutex<mpsc::Receiver<Connection>>,
+    /// Whether closing means that this device forgets the others.
+    is_forgetting: Arc<AtomicBool>,
 }
 
 impl Node {
@@ -140,7 +150,14 @@ impl Node {
         Ok(Self {
             endpoint,
             arrivals: Mutex::new(arrivals),
+            is_forgetting: Arc::default(),
         })
+    }
+
+    /// Lets someone else decide, before this node closes, that it closes for good.
+    pub(super) fn forgetting_when(mut self, is_forgetting: Arc<AtomicBool>) -> Self {
+        self.is_forgetting = is_forgetting;
+        self
     }
 
     pub fn address(&self) -> Result<SocketAddr> {
@@ -165,14 +182,23 @@ impl Node {
 
     /// Ends every connection and tells the other devices.
     pub async fn close(&self) {
-        self.endpoint.close(0u32.into(), b"closed");
+        self.say_goodbye();
         self.endpoint.wait_idle().await;
+    }
+
+    fn say_goodbye(&self) {
+        let why = if self.is_forgetting.load(Ordering::Relaxed) {
+            FORGOTTEN
+        } else {
+            GOODBYE
+        };
+        self.endpoint.close(why.into(), b"closed");
     }
 }
 
 impl Drop for Node {
     fn drop(&mut self) {
-        self.endpoint.close(0u32.into(), b"closed");
+        self.say_goodbye();
     }
 }
 
@@ -207,6 +233,18 @@ impl Connection {
         let shown = self.0.peer_identity()?;
         let certificates = shown.downcast::<Vec<CertificateDer>>().ok()?;
         certificates.first().map(Fingerprint::of)
+    }
+
+    /// Whether this connection ended because the other device forgot us. The answer is no while
+    /// it's open, and for every other end: silence, an error, or an ordinary goodbye. The number
+    /// arrives encrypted, so nobody else can make it up.
+    pub(super) fn was_forgotten(&self) -> bool {
+        match self.0.close_reason() {
+            Some(quinn::ConnectionError::ApplicationClosed(why)) => {
+                why.error_code == FORGOTTEN.into()
+            }
+            _ => false,
+        }
     }
 
     /// Waits until the connection ends, for whatever reason.

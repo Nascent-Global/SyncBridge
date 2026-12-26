@@ -10,17 +10,17 @@
 //! Inside, one task (`Hub`) makes every decision. The others only wait for something slow, and
 //! then leave it a `Note`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use tokio::task::{AbortHandle, JoinSet};
+use tokio::task::{AbortHandle, JoinSet, yield_now};
 use tokio::time::{sleep, timeout};
 
 use super::alert::{self, Alert};
@@ -28,6 +28,7 @@ use super::background::Background;
 use super::clip;
 use super::details::{self, Details};
 use super::nearby::{AskPaired, Beacon};
+use super::node::GOODBYE;
 use super::protocol::{self, About, Outgoing};
 use super::receive::Offer;
 use super::{
@@ -48,6 +49,13 @@ const PING_PATIENCE: Duration = Duration::from_secs(4);
 const SPARE_LASTS: Duration = Duration::from_secs(2);
 /// How long the port may still be in use, by a link that was just dropped.
 const PORT_PATIENCE: Duration = Duration::from_secs(2);
+/// How long to wait before the goodbye, for everything that's still in its way.
+const MAKE_ROOM: Duration = Duration::from_millis(250);
+/// Notifications that wait for the ones before them. The oldest are dropped.
+const MAX_ALERTS: usize = 50;
+/// The same for news that one is gone, which only takes a few bytes. It's far more than a computer
+/// keeps on its list, because one that's dropped leaves a notification there for good.
+const MAX_GONE: usize = 1000;
 /// Often enough to look smooth.
 const PROGRESS_EVERY: Duration = Duration::from_millis(30);
 /// Addresses to try in one round. More would only come from someone playing tricks.
@@ -68,6 +76,10 @@ pub enum LinkEvent {
     /// The connection is gone. The link keeps trying, and nothing can be sent until `Here`. A link
     /// starts out like this, without an event.
     Away,
+    /// Someone disconnected the two devices, over there. It follows `Away`, and the link is over:
+    /// it doesn't call any more. It's up to the interface to forget the other device. Like after
+    /// `Stopped`, there may be no event for files that were under way.
+    Forgotten,
     /// The other device wants to send this. Reply with `Link::accept` or `Link::decline`.
     Offered {
         id: u64,
@@ -88,6 +100,9 @@ pub enum LinkEvent {
     Clip { text: String },
     /// A notification showed up on the phone.
     Alert { alert: Alert },
+    /// The notification with this key isn't on the phone any more. Older phones never say so, and
+    /// it can be about one that was never shown here.
+    AlertGone { key: String },
     /// The other device said this about itself. It says so again now and then, with newer numbers.
     Details { details: Details },
     /// The other device has the text that was sent with `Link::send_clip`.
@@ -112,17 +127,25 @@ pub enum Save {
 pub struct Link {
     background: Background<LinkEvent>,
     commands: UnboundedSender<Command>,
+    is_forgetting: Arc<AtomicBool>,
 }
 
 enum Command {
     Send(u64, Source),
     Clip(u64, String),
     Details(Details),
-    Alert(Alert),
+    Alert(AlertNews),
     /// `None` says no.
     Answer(u64, Option<Save>),
     Cancel(u64),
     Wake,
+}
+
+/// What happened to a notification on the phone.
+enum AlertNews {
+    Shown(Alert),
+    /// The one with this key.
+    Gone(String),
 }
 
 enum Source {
@@ -152,11 +175,16 @@ impl Link {
     ) -> io::Result<Self> {
         let (commands, commanded) = unbounded_channel();
         let my_fingerprint = me.fingerprint();
+        let is_forgetting = Arc::<AtomicBool>::default();
+        let forgetting = is_forgetting.clone();
         let background = Background::start(
             "link",
             LinkEvent::Stopped,
-            async move || open(places.listen, &me, other).await,
-            async move |node, events| {
+            async move || {
+                let node = open(places.listen, &me, other).await?;
+                Ok(node.forgetting_when(forgetting))
+            },
+            async move |node, events, leaving| {
                 let _beacon = beacon(node.address()?.port())?;
                 let (notes, noted) = unbounded_channel();
                 let hub = Hub {
@@ -171,14 +199,27 @@ impl Link {
                     announced: None,
                     transfers: HashMap::new(),
                     calling: None,
+                    is_over: false,
+                    clips: Vec::new(),
+                    alerts: VecDeque::new(),
+                    is_sending_alert: false,
                 };
-                hub.run(commanded, noted).await
+                hub.run(commanded, noted, leaving).await
             },
         )?;
         Ok(Self {
             background,
             commands,
+            is_forgetting,
         })
+    }
+
+    /// Ends the link because someone disconnects the two devices, and tells the other one if it's
+    /// here. If it's away it isn't told, and nothing is kept to tell it later. Dropping a link
+    /// tells it only that this device is away for now. Both take a moment, half a second at most.
+    pub fn disconnect(self) {
+        self.is_forgetting.store(true, Ordering::Relaxed);
+        // Dropping it does the rest: the way it closes says why.
     }
 
     /// Everything that has happened since last time.
@@ -215,7 +256,14 @@ impl Link {
     /// Shows a notification from this phone on the computer. Nothing follows, and while the
     /// computer is away it's dropped: a notification that's hours old is no use there.
     pub fn send_alert(&self, alert: Alert) {
-        self.command(Command::Alert(alert));
+        self.command(Command::Alert(AlertNews::Shown(alert)));
+    }
+
+    /// Takes a notification away on the computer, because it's gone from this phone. `key` is what
+    /// it was sent with. Nothing follows, and while the computer is away it's dropped. An older
+    /// computer doesn't know this, and keeps the notification.
+    pub fn send_alert_gone(&self, key: String) {
+        self.command(Command::Alert(AlertNews::Gone(key)));
     }
 
     /// Tells the other device about this one. Nothing follows: if it doesn't arrive, the
@@ -247,7 +295,7 @@ impl Link {
     }
 
     fn command(&self, command: Command) {
-        // It only fails after `Stopped`, which the interface has heard about.
+        // It only fails after `Stopped` or `Forgotten`, which the interface has heard about.
         let _ = self.commands.send(command);
     }
 }
@@ -282,6 +330,8 @@ enum Note {
     Ready(Connection, Caller),
     /// A line was lost.
     Ended(u64),
+    /// The other device closed a line because it forgot us.
+    Forgotten,
     /// Time to see if an extra line can go.
     CheckSpare(u64),
     Offered(u64, Offer),
@@ -291,6 +341,10 @@ enum Note {
     Details(Details),
     /// A notification from the phone.
     Alert(Alert),
+    /// One that's gone from the phone, by its key.
+    AlertGone(String),
+    /// Ready to send the next news about a notification.
+    AlertSent,
     /// A file is done, one way or the other.
     Over(u64),
 }
@@ -339,6 +393,13 @@ struct Hub {
     transfers: HashMap<u64, Transfer>,
     /// Only while the other device is away.
     calling: Option<Calling>,
+    /// There's nobody to stay connected to any more.
+    is_over: bool,
+    /// Texts that are being sent, and some that were.
+    clips: Vec<AbortHandle>,
+    /// News about notifications, waiting for the one that's being sent.
+    alerts: VecDeque<AlertNews>,
+    is_sending_alert: bool,
 }
 
 impl Hub {
@@ -346,11 +407,16 @@ impl Hub {
         mut self,
         mut commands: UnboundedReceiver<Command>,
         mut notes: UnboundedReceiver<Note>,
+        mut leaving: oneshot::Receiver<()>,
     ) -> Result<()> {
         self.call(Duration::ZERO);
         let node = self.node.clone();
-        loop {
+        while !self.is_over {
             tokio::select! {
+                _ = &mut leaving => {
+                    self.make_room().await;
+                    return Ok(());
+                }
                 Some(command) = commands.recv() => self.obey(command),
                 Some(note) = notes.recv() => self.read(note),
                 connection = node.accept() => {
@@ -364,6 +430,26 @@ impl Hub {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Clears the way for the goodbye. While a file fills the connection, everything that's sent
+    /// waits for its turn, and in quinn that goes for closing too. But a connection that's closing
+    /// never gets a turn any more. So the other device wouldn't hear it, however long we waited.
+    async fn make_room(&mut self) {
+        let transfers = self.transfers.values().map(|transfer| &transfer.task);
+        for task in transfers.chain(&self.clips) {
+            task.abort();
+        }
+        // The tasks stop here, which throws away what they hadn't sent yet.
+        yield_now().await;
+        // An answer means that there was room for the question, and so for all that came before it.
+        let mut asked = JoinSet::new();
+        for line in &self.lines {
+            let connection = line.connection.clone();
+            asked.spawn(async move { is_there(&connection).await });
+        }
+        let _ = timeout(MAKE_ROOM, asked.join_all()).await;
     }
 
     fn obey(&mut self, command: Command) {
@@ -371,7 +457,7 @@ impl Hub {
             Command::Send(id, source) => self.send(id, source),
             Command::Clip(id, text) => self.send_clip(id, text),
             Command::Details(details) => self.send_details(details),
-            Command::Alert(alert) => self.send_alert(alert),
+            Command::Alert(news) => self.send_alert(news),
             Command::Answer(id, save) => {
                 let transfer = self.transfers.get_mut(&id);
                 if let Some(answer) = transfer.and_then(|transfer| transfer.answer.take()) {
@@ -390,7 +476,7 @@ impl Hub {
                     let connection = line.connection.clone();
                     tokio::spawn(async move {
                         if !is_there(&connection).await {
-                            connection.0.close(0u32.into(), b"no answer");
+                            connection.0.close(GOODBYE.into(), b"no answer");
                         }
                     });
                 }
@@ -402,6 +488,13 @@ impl Hub {
         match note {
             Note::Ready(connection, caller) => self.add_line(connection, caller),
             Note::Ended(id) => self.remove_line(id),
+            Note::Forgotten => {
+                // All of them: the other device closed any others along with this one.
+                self.lines.clear();
+                self.announce();
+                self.event(LinkEvent::Forgotten);
+                self.is_over = true;
+            }
             Note::CheckSpare(id) => self.check_spare(id),
             Note::Offered(line, offer) => self.offered(line, offer),
             Note::Clip(text) => self.event(LinkEvent::Clip { text }),
@@ -411,6 +504,11 @@ impl Hub {
                 self.announce();
             }
             Note::Alert(alert) => self.event(LinkEvent::Alert { alert }),
+            Note::AlertGone(key) => self.event(LinkEvent::AlertGone { key }),
+            Note::AlertSent => {
+                self.is_sending_alert = false;
+                self.send_next_alert();
+            }
             Note::Over(id) => {
                 self.transfers.remove(&id);
             }
@@ -472,7 +570,12 @@ impl Hub {
         let notes = self.notes.clone();
         tokio::spawn(async move {
             serve(id, &connection, &notes).await;
-            let _ = notes.send(Note::Ended(id));
+            // Only connections that both devices agreed on get here, so a stranger never does.
+            let _ = notes.send(if connection.was_forgotten() {
+                Note::Forgotten
+            } else {
+                Note::Ended(id)
+            });
         });
         if self.side == Side::Computer {
             let spares = &self.lines[..self.lines.len() - 1];
@@ -532,7 +635,7 @@ impl Hub {
             self.check_spare_later(id);
         } else {
             let line = &self.lines[index].connection;
-            line.0.close(0u32.into(), b"not needed");
+            line.0.close(GOODBYE.into(), b"not needed");
         }
     }
 
@@ -571,20 +674,22 @@ impl Hub {
         self.transfers.insert(id, transfer);
     }
 
-    /// A clip is small and quick, so unlike a file it can't be stopped halfway.
-    fn send_clip(&self, id: u64, text: String) {
+    /// A clip is small and quick, so unlike a file nobody can stop it halfway.
+    fn send_clip(&mut self, id: u64, text: String) {
         let Some(line) = self.lines.last() else {
             let error = Error::Away;
             return self.event(LinkEvent::ClipFailed { id, error });
         };
         let (connection, events) = (line.connection.clone(), self.events.clone());
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let sent = timeout(ROUND, connection.send_clip(&text)).await;
             let _ = events.send(match sent.unwrap_or(Err(Error::NoAnswer)) {
                 Ok(()) => LinkEvent::ClipSent { id },
                 Err(error) => LinkEvent::ClipFailed { id, error },
             });
         });
+        self.clips.retain(|task| !task.is_finished());
+        self.clips.push(task.abort_handle());
     }
 
     /// Nobody waits for this one, so nothing is said if it doesn't arrive.
@@ -598,14 +703,39 @@ impl Hub {
         });
     }
 
-    /// Nobody waits for this one either.
-    fn send_alert(&self, alert: Alert) {
+    /// Nobody waits for this one either, except for the next one. Streams can overtake each other,
+    /// and a notification that arrives after the news that it's gone would stay for good.
+    fn send_alert(&mut self, news: AlertNews) {
+        if self.lines.is_empty() {
+            return;
+        }
+        add_alert(&mut self.alerts, news);
+        self.send_next_alert();
+    }
+
+    fn send_next_alert(&mut self) {
+        if self.is_sending_alert {
+            return;
+        }
         let Some(line) = self.lines.last() else {
+            // Nothing is kept for later.
+            self.alerts.clear();
             return;
         };
-        let connection = line.connection.clone();
+        let Some(news) = self.alerts.pop_front() else {
+            return;
+        };
+        self.is_sending_alert = true;
+        let (connection, notes) = (line.connection.clone(), self.notes.clone());
         tokio::spawn(async move {
-            let _ = timeout(ROUND, connection.send_alert(&alert)).await;
+            let send = async {
+                match news {
+                    AlertNews::Shown(alert) => connection.send_alert(&alert).await,
+                    AlertNews::Gone(key) => connection.send_alert_gone(&key).await,
+                }
+            };
+            let _ = timeout(ROUND, send).await;
+            let _ = notes.send(Note::AlertSent);
         });
     }
 
@@ -648,6 +778,29 @@ impl Hub {
             size,
             folder,
         });
+    }
+}
+
+/// Puts news about a notification in line, and keeps the line short when a computer is slow.
+fn add_alert(line: &mut VecDeque<AlertNews>, news: AlertNews) {
+    let is_gone = |news: &AlertNews| matches!(news, AlertNews::Gone(_));
+    // What waits here about the same one is out of date, and the computer never heard of it. But
+    // one that's gone and then shown again is two things: the second could still be dropped.
+    line.retain(|waiting| match (waiting, &news) {
+        (AlertNews::Shown(old), AlertNews::Shown(new)) => old.key != new.key,
+        (AlertNews::Shown(Alert { key, .. }) | AlertNews::Gone(key), AlertNews::Gone(gone)) => {
+            key != gone
+        }
+        (AlertNews::Gone(_), AlertNews::Shown(_)) => true,
+    });
+    let gone = is_gone(&news);
+    line.push_back(news);
+    // Each kind has a limit of its own, so notifications never push out the news that one is gone.
+    let most = if gone { MAX_GONE } else { MAX_ALERTS };
+    if line.iter().filter(|news| is_gone(news) == gone).count() > most
+        && let Some(oldest) = line.iter().position(|news| is_gone(news) == gone)
+    {
+        line.remove(oldest);
     }
 }
 
@@ -744,8 +897,12 @@ async fn serve(line: u64, connection: &Connection, notes: &UnboundedSender<Note>
                     let _ = notes.send(Note::Clip(text));
                 }
                 About::Alert => {
-                    let alert = alert::receive(to, from).await?;
-                    let _ = notes.send(Note::Alert(alert));
+                    let tell = |alert| drop(notes.send(Note::Alert(alert)));
+                    alert::receive(to, from, tell).await?;
+                }
+                About::AlertGone => {
+                    let tell = |key| drop(notes.send(Note::AlertGone(key)));
+                    alert::receive_gone(to, from, tell).await?;
                 }
                 About::Details => {
                     let details = details::receive(to, from).await?;
@@ -789,7 +946,6 @@ fn report_progress(id: u64, size: u64, events: mpsc::Sender<LinkEvent>) -> impl 
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv6Addr, UdpSocket};
-    use std::sync::atomic::AtomicBool;
     use std::{fs, thread};
 
     use super::super::nearby::reply_to_paired;
@@ -890,14 +1046,21 @@ mod tests {
         }
     }
 
+    /// Nothing in these tests is a reason to forget anyone, except where it says so.
     fn here(link: &Link) {
-        wait_for(link, |event| {
-            matches!(event, LinkEvent::Here { .. }).then_some(())
+        wait_for(link, |event| match event {
+            LinkEvent::Here { .. } => Some(()),
+            LinkEvent::Forgotten => panic!("forgotten by mistake"),
+            _ => None,
         });
     }
 
     fn away(link: &Link) {
-        wait_for(link, |event| matches!(event, LinkEvent::Away).then_some(()));
+        wait_for(link, |event| match event {
+            LinkEvent::Away => Some(()),
+            LinkEvent::Forgotten => panic!("forgotten by mistake"),
+            _ => None,
+        });
     }
 
     fn offered(link: &Link) -> u64 {
@@ -1006,6 +1169,148 @@ mod tests {
             _ => None,
         });
         assert!(matches!(error, Error::Away), "{error:?}");
+    }
+
+    fn notification(key: &str) -> Alert {
+        Alert {
+            key: key.into(),
+            app: "Messages".into(),
+            title: "Zoë".into(),
+            text: "See you at six?".into(),
+        }
+    }
+
+    #[test]
+    fn notifications_come_and_go_in_order() {
+        let folder = Folder::new("alerts");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_phone = phone.link(&computer, computer.address);
+        // Nobody is there yet, so this one is dropped and never comes.
+        at_phone.send_alert(notification("too early"));
+        at_phone.send_alert_gone("too early".into());
+        let at_computer = computer.link(&phone, phone.address);
+        here(&at_phone);
+        here(&at_computer);
+
+        // Each one is taken away right after it was sent.
+        let keys: Vec<String> = (0..50).map(|number| format!("chat|{number}")).collect();
+        for key in &keys {
+            at_phone.send_alert(notification(key));
+            at_phone.send_alert_gone(key.clone());
+        }
+        for expected in &keys {
+            let gone = wait_for(&at_computer, |event| match event {
+                // Most are gone before it was their turn, so they never come. If one does, it's
+                // before the news that it's gone.
+                LinkEvent::Alert { alert } => {
+                    assert_eq!(&alert.key, expected);
+                    None
+                }
+                LinkEvent::AlertGone { key } => Some(key),
+                _ => None,
+            });
+            assert_eq!(&gone, expected);
+        }
+    }
+
+    /// Plays a computer by hand, up to the point where both agreed on a connection.
+    async fn computer_by_hand(
+        computer: &TestDevice,
+        phone: &TestDevice,
+    ) -> (Node, Link, Connection) {
+        let trusted = vec![phone.identity().fingerprint()];
+        let node = Node::open(computer.address, &computer.identity(), trusted).unwrap();
+        let link = phone.link(computer, computer.address);
+        let connection = node.accept().await.unwrap();
+        agree(Side::Computer, &connection).await.unwrap();
+        while !link
+            .events()
+            .any(|event| matches!(event, LinkEvent::Here { .. }))
+        {
+            sleep(Duration::from_millis(5)).await;
+        }
+        (node, link, connection)
+    }
+
+    #[tokio::test]
+    async fn news_about_a_notification_waits_for_the_one_before() {
+        let folder = Folder::new("alerts-wait");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        link.send_alert(notification("chat|42"));
+        link.send_alert_gone("chat|42".into());
+
+        // As long as the computer hasn't said that it has the first one, the second doesn't come.
+        let (to, mut from) = connection.0.accept_bi().await.unwrap();
+        assert_eq!(protocol::read_about(&mut from).await.unwrap(), About::Alert);
+        let next = timeout(Duration::from_millis(300), connection.0.accept_bi()).await;
+        assert!(next.is_err(), "it overtook the first one");
+        alert::receive(to, from, |_| ()).await.unwrap();
+        let (_to, mut from) = connection.0.accept_bi().await.unwrap();
+        let about = protocol::read_about(&mut from).await.unwrap();
+        assert_eq!(about, About::AlertGone);
+    }
+
+    #[tokio::test]
+    async fn a_slow_computer_misses_old_notifications_but_no_goodbyes() {
+        let folder = Folder::new("alerts-many");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        // This one arrives, and the computer takes its time to say so.
+        link.send_alert(notification("first"));
+        let (to, mut from) = connection.0.accept_bi().await.unwrap();
+        assert_eq!(protocol::read_about(&mut from).await.unwrap(), About::Alert);
+
+        // Of three times too many, the oldest are dropped. All that's gone is still said once.
+        const MANY: usize = 3 * MAX_ALERTS;
+        for number in 0..MANY {
+            link.send_alert(notification(&format!("new {number}")));
+            link.send_alert_gone(format!("old {number}"));
+            link.send_alert_gone(format!("old {number}"));
+        }
+        link.send_alert(notification("first"));
+        link.send_alert_gone("first".into());
+        alert::receive(to, from, |_| ()).await.unwrap();
+        let (mut shown, mut gone) = (Vec::new(), Vec::new());
+        while gone.last().is_none_or(|key| key != "first") {
+            let (to, mut from) = connection.0.accept_bi().await.unwrap();
+            match protocol::read_about(&mut from).await.unwrap() {
+                About::Alert => alert::receive(to, from, |alert| shown.push(alert.key)).await,
+                _ => alert::receive_gone(to, from, |key| gone.push(key)).await,
+            }
+            .unwrap();
+        }
+        // "first" was in line for a moment, and pushed one more out.
+        let expected: Vec<_> = (MANY - MAX_ALERTS + 1..MANY)
+            .map(|number| format!("new {number}"))
+            .collect();
+        assert_eq!(shown, expected);
+        assert_eq!(gone.len(), MANY + 1);
+    }
+
+    #[tokio::test]
+    async fn an_older_computer_refuses_what_it_does_not_know() {
+        let folder = Folder::new("older-alerts");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        link.send_alert_gone("chat|42".into());
+        let sent = link.send_clip("Dinner at 7".into());
+        for _ in 0..2 {
+            let (to, mut from) = connection.0.accept_bi().await.unwrap();
+            let mut about = [0];
+            from.read_exact(&mut about).await.unwrap();
+            // The highest number it knows is 7. For any other it drops the stream, like here.
+            if about[0] <= 7 {
+                assert_eq!(clip::receive(to, from).await.unwrap(), "Dinner at 7");
+            }
+        }
+        sleep(Duration::from_millis(200)).await;
+        let events: Vec<_> = link.events().collect();
+        assert!(
+            matches!(events[..], [LinkEvent::ClipSent { id }] if id == sent),
+            "{events:?}"
+        );
+        assert!(connection.0.close_reason().is_none());
     }
 
     #[test]
@@ -1153,6 +1458,194 @@ mod tests {
         here(&at_phone);
         try_out(&at_computer, &at_phone, &phone, folder.file("found", 10));
         assert_eq!(phone.received(), 1);
+    }
+
+    #[test]
+    fn disconnecting_tells_the_other_device() {
+        let folder = Folder::new("disconnecting");
+        for computer_disconnects in [true, false] {
+            let (computer, phone) = TestDevice::pair(&folder);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_computer);
+            here(&at_phone);
+            let (leaves, stays, who_left, who_stays) = if computer_disconnects {
+                (at_computer, at_phone, &computer, &phone)
+            } else {
+                (at_phone, at_computer, &phone, &computer)
+            };
+
+            leaves.disconnect();
+            let mut events = Vec::new();
+            let start = Instant::now();
+            while !matches!(events.last(), Some(LinkEvent::Forgotten)) {
+                assert!(start.elapsed() < Duration::from_secs(5), "{events:?}");
+                events.extend(stays.events());
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                matches!(events[..], [LinkEvent::Away, LinkEvent::Forgotten]),
+                "{events:?}"
+            );
+
+            // It stopped calling, and isn't listening either, even if the other one is back.
+            stays.wake();
+            let back = who_left.link(who_stays, who_stays.address);
+            thread::sleep(FIRST_PAUSE + Duration::from_millis(500));
+            assert_eq!(back.events().count() + stays.events().count(), 0);
+        }
+    }
+
+    /// A file that fills the connection must not keep the other device from hearing the goodbye.
+    #[test]
+    fn disconnecting_is_heard_while_files_move() {
+        let folder = Folder::new("disconnect-busy");
+        let big = folder.0.join("big");
+        fs::File::create(&big).unwrap().set_len(1 << 40).unwrap();
+        let is_heard = |leaver_sends: bool, leaver_receives: bool| {
+            let pair = Folder::new(&format!("busy-{}", new_id()));
+            let (computer, phone) = TestDevice::pair(&pair);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_computer);
+            here(&at_phone);
+            let start = |from: &Link, to: &Link, receiver: &TestDevice| {
+                from.send(big.clone());
+                let id = offered(to);
+                to.accept(id, receiver.save());
+                wait_for(to, |event| match event {
+                    LinkEvent::Progress { id: moving, .. } => (moving == id).then_some(()),
+                    _ => None,
+                });
+            };
+            if leaver_sends {
+                start(&at_phone, &at_computer, &computer);
+            }
+            if leaver_receives {
+                start(&at_computer, &at_phone, &phone);
+            }
+            thread::sleep(Duration::from_millis(50));
+            let start = Instant::now();
+            at_phone.disconnect();
+            // As long as before, and a little more because the computer is busy.
+            assert!(start.elapsed() < Duration::from_millis(800));
+            while start.elapsed() < Duration::from_secs(3) {
+                if at_computer
+                    .events()
+                    .any(|event| matches!(event, LinkEvent::Forgotten))
+                {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            false
+        };
+        for (sends, receives) in [(true, false), (false, true), (true, true)] {
+            let heard = thread::scope(|scope| {
+                let threads = [(); 4]
+                    .map(|()| scope.spawn(|| (0..5).filter(|_| is_heard(sends, receives)).count()));
+                threads
+                    .map(|thread| thread.join().unwrap())
+                    .iter()
+                    .sum::<usize>()
+            });
+            assert_eq!(heard, 20, "sends: {sends}, receives: {receives}");
+        }
+    }
+
+    #[test]
+    fn quitting_and_coming_back_forgets_nobody() {
+        let folder = Folder::new("quitting");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let mut at_computer = computer.link(&phone, phone.address);
+        let mut at_phone = phone.link(&computer, computer.address);
+        for phone_restarts in [true, false, true] {
+            here(&at_computer);
+            here(&at_phone);
+            // Both of these panic if anyone feels forgotten.
+            if phone_restarts {
+                drop(at_phone);
+                away(&at_computer);
+                at_phone = phone.link(&computer, computer.address);
+            } else {
+                drop(at_computer);
+                away(&at_phone);
+                at_computer = computer.link(&phone, phone.address);
+            }
+        }
+        here(&at_computer);
+        here(&at_phone);
+    }
+
+    #[test]
+    fn both_disconnecting_at_once_is_fine() {
+        let folder = Folder::new("both-disconnect");
+        for _ in 0..5 {
+            let (computer, phone) = TestDevice::pair(&folder);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_computer);
+            here(&at_phone);
+            let start = Instant::now();
+            let other = thread::spawn(move || at_phone.disconnect());
+            at_computer.disconnect();
+            other.join().unwrap();
+            assert!(start.elapsed() < Duration::from_secs(2));
+        }
+        // Nobody there to tell.
+        let (computer, phone) = TestDevice::pair(&folder);
+        computer.link(&phone, phone.address).disconnect();
+    }
+
+    /// Plays a phone by hand, up to the point where both agreed on a connection.
+    async fn phone_by_hand(computer: &TestDevice, phone: &TestDevice) -> (Node, Link, Connection) {
+        let trusted = vec![computer.identity().fingerprint()];
+        let node = Node::open(phone.address, &phone.identity(), trusted).unwrap();
+        let link = computer.link(phone, phone.address);
+        let connection = node.accept().await.unwrap();
+        agree(Side::Phone, &connection).await.unwrap();
+        let start = Instant::now();
+        while !link
+            .events()
+            .any(|event| matches!(event, LinkEvent::Here { .. }))
+        {
+            assert!(start.elapsed() < Duration::from_secs(5), "waited too long");
+            sleep(Duration::from_millis(5)).await;
+        }
+        (node, link, connection)
+    }
+
+    #[tokio::test]
+    async fn an_older_version_only_says_goodbye() {
+        let folder = Folder::new("older-goodbye");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (node, link, connection) = phone_by_hand(&computer, &phone).await;
+
+        // It closes like it always did. The link calls again, so it hasn't given up.
+        connection.0.close(0u32.into(), b"closed");
+        let again = timeout(Duration::from_secs(5), node.accept()).await;
+        let again = again.expect("nobody called").unwrap();
+        // This one says it forgot us before there was a yes. That's no reason to believe it.
+        again.0.close(1u32.into(), b"closed");
+        let again = timeout(Duration::from_secs(10), node.accept()).await;
+        let again = again.expect("nobody called").unwrap();
+        agree(Side::Phone, &again).await.unwrap();
+        sleep(Duration::from_millis(200)).await;
+        let events: Vec<_> = link.events().collect();
+        assert!(
+            matches!(events[..], [LinkEvent::Away, LinkEvent::Here { .. }]),
+            "{events:?}"
+        );
+
+        // The other way round, it hears an ordinary goodbye and doesn't look at the number.
+        let disconnecting = thread::spawn(move || link.disconnect());
+        let heard = Error::from(again.0.closed().await);
+        assert!(
+            matches!(&heard, Error::Connection(why) if why == "the other device left"),
+            "{heard:?}"
+        );
+        assert!(again.was_forgotten());
+        disconnecting.join().unwrap();
     }
 
     /// Passes everything on between two addresses, until it's cut. Nobody is told about that.
@@ -1403,7 +1896,10 @@ mod tests {
             for link in [&at_computer, &at_phone] {
                 for event in link.events() {
                     assert!(
-                        !matches!(event, LinkEvent::Away | LinkEvent::Here { .. }),
+                        !matches!(
+                            event,
+                            LinkEvent::Away | LinkEvent::Here { .. } | LinkEvent::Forgotten
+                        ),
                         "{event:?}"
                     );
                 }

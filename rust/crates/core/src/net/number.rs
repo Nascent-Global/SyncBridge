@@ -49,12 +49,14 @@ const VISITS_PER: Duration = Duration::from_secs(3 * 60);
 /// How long people get to compare.
 const TIME_TO_COMPARE: Duration = Duration::from_secs(2 * 60);
 
-/// The side that picked the other one from its list. `show` gets that device and the number.
+/// The side that picked the other one from its list. `show` gets that device and the number. `save`
+/// runs the moment both people have agreed, before anything else is waited for.
 pub(super) async fn ask(
     connection: &Connection,
     me: &Me,
     show: impl FnOnce(&Device, String),
     agree: impl Future<Output = bool>,
+    save: impl FnOnce(&Device) -> std::io::Result<()>,
 ) -> Result<Device> {
     let greeting = async {
         let (mut to, mut from) = connection.0.open_bi().await?;
@@ -71,7 +73,7 @@ pub(super) async fn ask(
         .await
         .map_err(|_| Error::NoAnswer)??;
     show(&phone, number);
-    compare(to, from, agree).await?;
+    compare(to, from, agree, || save(&phone)).await?;
     Ok(phone)
 }
 
@@ -186,6 +188,7 @@ pub(super) async fn answer(
     me: &Me,
     show: impl FnOnce(&Device, String),
     agree: impl Future<Output = bool>,
+    save: impl FnOnce(&Device) -> std::io::Result<()>,
 ) -> Result<Device> {
     let Visitor {
         connection: _connection,
@@ -213,15 +216,16 @@ pub(super) async fn answer(
         .await
         .map_err(|_| Error::NoAnswer)??;
     show(&computer, number);
-    compare(to, from, agree).await?;
+    compare(to, from, agree, || save(&computer)).await?;
     Ok(computer)
 }
 
-/// Waits until both people say yes. One no is enough to stop.
+/// Waits until both people say yes, and then saves that. One no is enough to stop.
 async fn compare(
     mut to: quinn::SendStream,
     mut from: quinn::RecvStream,
     agree: impl Future<Output = bool>,
+    save: impl FnOnce() -> std::io::Result<()>,
 ) -> Result<()> {
     let both = async {
         let (mut agree, mut their_answer) = (pin!(agree), pin!(protocol::read_answer(&mut from)));
@@ -243,18 +247,21 @@ async fn compare(
                 }
             }
         }
-        // Make sure our answer arrives before the connection ends.
-        let _ = to.finish();
-        let _ = timeout(PATIENCE, to.stopped()).await;
-        if we_agree && they_agree {
-            Ok(())
-        } else {
-            Err(Error::Declined)
-        }
+        Ok::<_, Error>(we_agree && they_agree)
     };
-    timeout(TIME_TO_COMPARE, both)
+    let both = timeout(TIME_TO_COMPARE, both)
         .await
-        .map_err(|_| Error::NoAnswer)?
+        .map_err(|_| Error::NoAnswer)??;
+    // The other device may save us any moment now. So this one doesn't wait with that.
+    let saved = if both {
+        save().map_err(Error::from)
+    } else {
+        Err(Error::Declined)
+    };
+    // Make sure our answer arrives before the connection ends.
+    let _ = to.finish();
+    let _ = timeout(PATIENCE, to.stopped()).await;
+    saved
 }
 
 /// Six digits, like "482 913". Each try of an attacker has a chance of one in a million, and
@@ -290,6 +297,15 @@ mod tests {
         (a, b, to_b.unwrap(), to_a.unwrap())
     }
 
+    async fn ask(
+        connection: &Connection,
+        me: &Me,
+        show: impl FnOnce(&Device, String),
+        agree: impl Future<Output = bool>,
+    ) -> Result<Device> {
+        super::ask(connection, me, show, agree, |_| Ok(())).await
+    }
+
     /// Both steps of the side that was picked, for a single visitor.
     async fn answer(
         connection: &Connection,
@@ -297,7 +313,7 @@ mod tests {
         show: impl FnOnce(&Device, String),
         agree: impl Future<Output = bool>,
     ) -> Result<Device> {
-        super::answer(hear(connection).await?, me, show, agree).await
+        super::answer(hear(connection).await?, me, show, agree, |_| Ok(())).await
     }
 
     #[tokio::test]

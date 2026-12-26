@@ -3,10 +3,11 @@
 //! The interface starts a session, reads its events whenever it likes, and drops it to stop. Once
 //! two devices are paired, a `Link` takes over.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -49,8 +50,9 @@ pub enum Event {
 pub struct Session {
     background: Background<Event>,
     answers: inside::UnboundedSender<Answer>,
-    /// How many numbers the interface has read from the events.
+    /// How many numbers the interface has read from the events, and the last one.
     numbers_read: Cell<u32>,
+    last_number: RefCell<String>,
     is_paused: Arc<AtomicBool>,
 }
 
@@ -68,7 +70,7 @@ impl Session {
             let me = me.clone();
             move || Node::open_for_pairing(address, &me.identity, Guests::Anyone, BY_CODE)
         };
-        Self::start(open, async move |node, events, _| {
+        Self::start(open, async move |node, events, _, _| {
             let address = SocketAddr::new(reachable, node.address()?.port());
             let code = Code::new(me.identity.fingerprint(), address)?;
             let _ = events.send(Event::Code(code.clone()));
@@ -88,10 +90,9 @@ impl Session {
             let guests = Guests::Only(vec![code.fingerprint]);
             move || Node::open_for_pairing(from, &me.identity, guests, BY_CODE)
         };
-        Self::start(open, async move |node, events, _| {
-            let save = |device: &Device| Paired::load(&list)?.add(device.clone());
-            let device = pairing::join(node, &code, &me, save).await?;
-            let _ = events.send(Event::Paired(device));
+        Self::start(open, async move |node, events, _, is_settled| {
+            let save = |device: &Device| settle(device, &list, events, is_settled);
+            pairing::join(node, &code, &me, save).await?;
             Ok(())
         })
     }
@@ -105,12 +106,11 @@ impl Session {
             let guests = Guests::Only(vec![device.fingerprint]);
             move || Node::open_for_pairing(from, &me.identity, guests, BY_NUMBER)
         };
-        Self::start(open, async move |node, events, answers| {
+        Self::start(open, async move |node, events, answers, is_settled| {
             let connection = node.connect(device.address).await?;
             let show = show_number(events);
-            let device = number::ask(&connection, &me, show, answer_about(1, answers)).await?;
-            Paired::load(&list)?.add(device.clone())?;
-            let _ = events.send(Event::Paired(device));
+            let save = |device: &Device| settle(device, &list, events, is_settled);
+            number::ask(&connection, &me, show, answer_about(1, answers), save).await?;
             Ok(())
         })
     }
@@ -135,7 +135,7 @@ impl Session {
             let me = me.clone();
             move || Node::open_for_pairing(address, &me.identity, Guests::Anyone, BY_NUMBER)
         };
-        let session = Self::start(open, async move |node, events, answers| {
+        let session = Self::start(open, async move |node, events, answers, is_settled| {
             let port = node.address()?.port();
             let _beacon = Beacon::for_everyone(side, &me, port)?;
             let _ = events.send(Event::Waiting);
@@ -163,21 +163,16 @@ impl Session {
                         show_number(events)(device, number);
                     };
                     let agree = answer_about(numbers + 1, answers);
-                    let paired = number::answer(visitor, &me, show, agree).await;
+                    let save = |device: &Device| settle(device, &list, events, is_settled);
+                    let paired = number::answer(visitor, &me, show, agree, save).await;
+                    // Ready for the next one.
+                    is_settled.set(false);
                     numbers += u32::from(is_shown);
-                    let saved = paired.and_then(|device| {
-                        Paired::load(&list)?.add(device.clone())?;
-                        Ok(device)
-                    });
-                    match saved {
-                        Ok(device) => {
-                            let _ = events.send(Event::Paired(device));
-                        }
-                        Err(error) if is_shown => {
-                            let _ = events.send(Event::Failed(error));
-                        }
-                        // Left before there was a number, so nobody has seen anything of it.
-                        Err(_) => {}
+                    // One that left before there was a number was never seen by anyone.
+                    if let Err(error) = paired
+                        && is_shown
+                    {
+                        let _ = events.send(Event::Failed(error));
                     }
                 }
             };
@@ -203,10 +198,18 @@ impl Session {
     /// Everything that has happened since last time.
     pub fn events(&self) -> impl Iterator<Item = Event> + '_ {
         self.background.events().inspect(|event| {
-            if let Event::Number { .. } = event {
+            if let Event::Number { number, .. } = event {
                 self.numbers_read.set(self.numbers_read.get() + 1);
+                self.last_number.replace(number.clone());
             }
         })
+    }
+
+    /// Ends the session like dropping it, and returns its last events. The other device may have
+    /// said yes just now, and then the two are paired: look for `Event::Paired`.
+    pub fn finish(mut self) -> Vec<Event> {
+        self.background.stop();
+        self.events().collect()
     }
 
     /// Says if the other device shows the same number: the last one that `events` returned. If
@@ -215,24 +218,64 @@ impl Session {
         let _ = self.answers.send((self.numbers_read.get(), accept));
     }
 
+    /// Like `answer`, for the number that was on the screen when the person decided. By now there
+    /// can be another one, which arrived just before they tapped. Then nothing happens.
+    pub fn answer_to(&self, number: &str, accept: bool) {
+        if *self.last_number.borrow() == number {
+            self.answer(accept);
+        }
+    }
+
     fn start(
         open: impl FnOnce() -> Result<Node> + Send + 'static,
-        work: impl AsyncFnOnce(&Node, &mpsc::Sender<Event>, &mut Answers) -> Result<()> + Send + 'static,
+        work: impl AsyncFnOnce(&Node, &mpsc::Sender<Event>, &mut Answers, &Cell<bool>) -> Result<()>
+        + Send
+        + 'static,
     ) -> io::Result<Self> {
         let (sender, mut answers) = inside::unbounded_channel();
         let background = Background::start(
             "pairing",
             Event::Failed,
             async move || open(),
-            async move |node, events| work(&node, &events, &mut answers).await,
+            async move |node, events, leaving| {
+                let is_settled = Cell::new(false);
+                let mut work = pin!(work(&node, &events, &mut answers, &is_settled));
+                tokio::select! {
+                    result = &mut work => return result,
+                    _ = leaving => {}
+                }
+                // This device counts the two as paired, so the other one has to hear our yes.
+                while is_settled.get() {
+                    tokio::select! {
+                        result = &mut work => return result,
+                        () = tokio::time::sleep(Duration::from_millis(5)) => {}
+                    }
+                }
+                Ok(())
+            },
         )?;
         Ok(Self {
             background,
             answers: sender,
             numbers_read: Cell::new(0),
+            last_number: RefCell::default(),
             is_paused: Arc::default(),
         })
     }
+}
+
+/// Both sides agreed. Saving that and saying so is one step, so the interface always hears about
+/// what's in the list. `is_settled` keeps the session going until the other device knows it too.
+fn settle(
+    device: &Device,
+    list: &Path,
+    events: &mpsc::Sender<Event>,
+    is_settled: &Cell<bool>,
+) -> io::Result<()> {
+    Paired::load(list)?.add(device.clone())?;
+    let _ = events.send(Event::Paired(device.clone()));
+    is_settled.set(true);
+    Ok(())
 }
 
 fn show_number(events: &mpsc::Sender<Event>) -> impl FnOnce(&Device, String) {

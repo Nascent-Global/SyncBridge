@@ -283,6 +283,8 @@ impl FilesScreen {
             }
             LinkEvent::Details { details } => cx.emit(PhoneDetails(details)),
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
+            LinkEvent::Forgotten => {}
+            LinkEvent::AlertGone { .. } => {}
             LinkEvent::Saved { id, path } => {
                 if let Some(id) = self.end(id, finished(), cx)
                     && let Some(transfer) = self.find(id)

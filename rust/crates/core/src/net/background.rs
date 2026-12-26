@@ -1,6 +1,7 @@
 //! A thread for the network, so that an interface never has to wait for it.
 
 use std::io;
+use std::pin::pin;
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -21,12 +22,16 @@ pub(super) struct Background<E> {
 }
 
 impl<E: Send + 'static> Background<E> {
-    /// `failed` turns what stopped the work into the last event.
+    /// `failed` turns what stopped the work into the last event. When this is dropped, `work` hears
+    /// it from its `Receiver`. It can still finish something then, but has to be quick: that and
+    /// saying goodbye share the time of `GOODBYE`.
     pub fn start(
         name: &str,
         failed: impl FnOnce(Error) -> E + Send + 'static,
         open: impl AsyncFnOnce() -> Result<Node> + Send + 'static,
-        work: impl AsyncFnOnce(Arc<Node>, mpsc::Sender<E>) -> Result<()> + Send + 'static,
+        work: impl AsyncFnOnce(Arc<Node>, mpsc::Sender<E>, oneshot::Receiver<()>) -> Result<()>
+        + Send
+        + 'static,
     ) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -40,13 +45,22 @@ impl<E: Send + 'static> Background<E> {
                     node = open() => Arc::new(node?),
                     _ = &mut stopped => return Ok(()),
                 };
-                let result = tokio::select! {
-                    result = work(node.clone(), sender.clone()) => result,
-                    _ = stopped => Ok(()),
+                let (leave, leaving) = oneshot::channel();
+                let mut work = pin!(work(node.clone(), sender.clone(), leaving));
+                let mut result = tokio::select! {
+                    result = &mut work => Some(result),
+                    _ = stopped => None,
                 };
-                // Say goodbye, so the other side doesn't have to notice the silence.
-                let _ = tokio::time::timeout(GOODBYE, node.close()).await;
-                result
+                let goodbye = async {
+                    if result.is_none() {
+                        let _ = leave.send(());
+                        result = Some(work.await);
+                    }
+                    // So the other side doesn't have to notice the silence.
+                    node.close().await;
+                };
+                let _ = tokio::time::timeout(GOODBYE, goodbye).await;
+                result.unwrap_or(Ok(()))
             });
             if let Err(error) = result {
                 let _ = sender.send(failed(error));
@@ -65,12 +79,19 @@ impl<E: Send + 'static> Background<E> {
     }
 }
 
-impl<E> Drop for Background<E> {
-    fn drop(&mut self) {
+impl<E> Background<E> {
+    /// Ends the work and waits for it. There can still be events from before that.
+    pub fn stop(&mut self) {
         self.stop.take();
         // Quick, and it makes sure that half-finished files are gone.
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+impl<E> Drop for Background<E> {
+    fn drop(&mut self) {
+        self.stop();
     }
 }

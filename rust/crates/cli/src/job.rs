@@ -260,6 +260,12 @@ impl Job {
                 linked.is_here = false;
                 self.log.push("Lost the connection. Calling again".into());
             }
+            LinkEvent::Forgotten => {
+                linked.is_here = false;
+                linked.offers.clear();
+                self.log
+                    .push("The other device disconnected. Pair again".into());
+            }
             LinkEvent::Offered {
                 id,
                 name,
@@ -281,6 +287,9 @@ impl Job {
                 "On the phone, from {}: {} {}",
                 alert.app, alert.title, alert.text
             )),
+            LinkEvent::AlertGone { key } => {
+                self.log.push(format!("Gone from the phone: {key}"));
+            }
             LinkEvent::Details { details } => {
                 self.log.push(format!("About the computer: {details:?}"))
             }

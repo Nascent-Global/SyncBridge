@@ -187,7 +187,8 @@ async fn welcome(visitor: Visitor, me: &Me) -> Result<Device> {
     Ok(phone)
 }
 
-/// The phone's side. `save` runs before the computer hears that all went well.
+/// The phone's side. `save` runs before the computer hears that all went well. From then on the two
+/// are paired as far as this one knows, so nothing after it can fail any more.
 pub(super) async fn join(
     node: &Node,
     code: &Code,
@@ -204,12 +205,18 @@ pub(super) async fn join(
         }
         let device = device(&connection, &mut from).await?;
         save(&device)?;
-        protocol::write_answer(&mut to, true).await?;
+        Ok::<_, Error>((to, device))
+    };
+    let (mut to, device) = timeout(PATIENCE, talk)
+        .await
+        .map_err(|_| Error::NoAnswer)??;
+    let last_word = async {
+        let _ = protocol::write_answer(&mut to, true).await;
         let _ = to.finish();
         let _ = to.stopped().await;
-        Ok(device)
     };
-    timeout(PATIENCE, talk).await.map_err(|_| Error::NoAnswer)?
+    let _ = timeout(PATIENCE, last_word).await;
+    Ok(device)
 }
 
 /// Reads what the other device says about itself. The fingerprint comes from the connection, so

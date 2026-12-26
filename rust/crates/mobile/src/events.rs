@@ -2,9 +2,9 @@
 
 use std::fmt;
 
-use syncbridge_core::net::{Device, Error, Event, Found, LinkEvent, Paired};
+use syncbridge_core::net::{Device, Error, Event, Found, LinkEvent, Paired, Session};
 
-use crate::{Engine, State};
+use crate::{By, Engine, Shown, State};
 
 /// A computer nearby, or the one this phone belongs to.
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -35,10 +35,17 @@ impl Computer {
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum EngineEvent {
-    /// Ask if the computer shows the same number. Reply with `Engine::answer_number`.
-    Number { number: String },
+    /// Ask if the computer shows the same number. Reply with `Engine::answer_number`, and
+    /// say which number it was. This can
+    /// also come by itself while the app is looking: then a computer found this phone, and asks.
+    Number {
+        number: String,
+        /// What the computer calls itself.
+        name: String,
+    },
     /// Both trust each other from now on, and the engine starts connecting.
     Paired { computer: Computer },
+    /// Whoever started it. The phone can still be found, as long as the app is looking.
     PairingFailed {
         why: Problem,
         /// In English, for the log and for problems that have no words of their own.
@@ -49,6 +56,9 @@ pub enum EngineEvent {
     Here,
     /// The connection is gone. The engine keeps trying, and nothing can be sent until `Here`.
     Away,
+    /// Someone disconnected this phone, on the computer. It follows `Away`. The engine has stopped
+    /// connecting. Call `Engine::disconnect` to forget the computer here too.
+    Forgotten,
     /// The computer wants to send this. Reply with `Engine::accept` or `Engine::decline`, or with
     /// `Engine::accept_folder` when it's a folder.
     Offered {
@@ -114,6 +124,15 @@ pub enum Problem {
     Other,
 }
 
+impl EngineEvent {
+    pub(crate) fn pairing_failed(error: &Error) -> Self {
+        Self::PairingFailed {
+            why: Problem::of(error),
+            reason: error.to_string(),
+        }
+    }
+}
+
 impl Problem {
     pub(crate) fn of(error: &Error) -> Self {
         match error {
@@ -157,33 +176,71 @@ impl From<std::io::Error> for EngineError {
 
 impl Engine {
     pub(crate) fn pairing_events(&self, state: &mut State, events: &mut Vec<EngineEvent>) {
-        let Some(pairing) = &state.pairing else {
-            return;
-        };
-        let news: Vec<Event> = pairing.events().collect();
+        let news: Vec<Event> = state.pairing.iter().flat_map(Session::events).collect();
         for event in news {
             match event {
-                Event::Number { number, .. } => events.push(EngineEvent::Number { number }),
-                Event::Paired(computer) => {
-                    state.pairing = None;
-                    state.search = None;
-                    events.push(match self.keep(state, computer) {
-                        Ok(computer) => EngineEvent::Paired { computer },
-                        Err(error) => EngineEvent::PairingFailed {
-                            why: Problem::Other,
-                            reason: error.to_string(),
-                        },
+                Event::Number { number, name } => {
+                    state.number = Some(Shown {
+                        number: number.clone(),
+                        by: By::Us,
                     });
+                    events.push(EngineEvent::Number { number, name });
                 }
+                Event::Paired(computer) => events.push(self.keep_or_fail(state, computer)),
                 Event::Failed(error) => {
                     state.pairing = None;
-                    events.push(EngineEvent::PairingFailed {
-                        why: Problem::of(&error),
-                        reason: error.to_string(),
-                    });
+                    state.number = None;
+                    events.push(EngineEvent::pairing_failed(&error));
                 }
                 Event::Waiting | Event::Code(_) => {}
             }
+        }
+
+        // After a pairing that was started here, this is gone already, and has no events.
+        let news: Vec<Event> = state.findable.iter().flat_map(Session::events).collect();
+        for event in news {
+            match event {
+                Event::Number { number, name } => {
+                    if state.pairing.is_none() {
+                        state.number = Some(Shown {
+                            number: number.clone(),
+                            by: By::Them { said_yes: false },
+                        });
+                        events.push(EngineEvent::Number { number, name });
+                    } else if let Some(findable) = &state.findable {
+                        // Busy with a pairing that was started here. Two numbers at once would
+                        // only confuse people.
+                        findable.answer(false);
+                    }
+                }
+                Event::Paired(computer) => {
+                    events.push(self.keep_or_fail(state, computer));
+                    return;
+                }
+                // That computer left or said no. The session goes on, for the next one.
+                Event::Failed(error) if state.take_number_if(|by| by != By::Us) => {
+                    events.push(EngineEvent::pairing_failed(&error));
+                }
+                // It was turned away here, so nobody is waiting to hear about it.
+                Event::Failed(_) | Event::Waiting | Event::Code(_) => {}
+            }
+        }
+    }
+
+    /// Pairing worked, whoever started it. That ends every other way to pair.
+    pub(crate) fn keep_or_fail(&self, state: &mut State, computer: Device) -> EngineEvent {
+        // Before the list is saved, because these sessions write to it too. And before the link
+        // starts, because it answers questions on the same port.
+        state.pairing = None;
+        state.search = None;
+        state.number = None;
+        state.findable = None;
+        match self.keep(state, computer) {
+            Ok(computer) => EngineEvent::Paired { computer },
+            Err(error) => EngineEvent::PairingFailed {
+                why: Problem::Other,
+                reason: error.to_string(),
+            },
         }
     }
 
@@ -191,6 +248,7 @@ impl Engine {
     fn keep(&self, state: &mut State, computer: Device) -> std::io::Result<Computer> {
         self.paired()?.replace(Some(computer.clone()))?;
         state.link = None;
+        state.is_forgotten = false;
         state.computer = Some(computer);
         self.start_link(state)?;
         Ok(state.computer.as_ref().map(Computer::of).expect("just set"))
@@ -212,6 +270,11 @@ impl Engine {
                     EngineEvent::Here
                 }
                 LinkEvent::Away => EngineEvent::Away,
+                LinkEvent::Forgotten => {
+                    state.link = None;
+                    state.is_forgotten = true;
+                    EngineEvent::Forgotten
+                }
                 LinkEvent::Offered {
                     id,
                     name,
@@ -236,7 +299,7 @@ impl Engine {
                 LinkEvent::Sent { id } => EngineEvent::Sent { id: id as i64 },
                 LinkEvent::Clip { text } => EngineEvent::Clip { text },
                 // Only a phone sends these, and the computer isn't one.
-                LinkEvent::Alert { .. } => continue,
+                LinkEvent::Alert { .. } | LinkEvent::AlertGone { .. } => continue,
                 LinkEvent::Details { details } => EngineEvent::Details {
                     os: details.os,
                     model: details.model,

@@ -36,6 +36,12 @@
 //! 1. Phone:    length of the text (4 bytes), then the text (see `alert.rs`)
 //! 2. Computer: YES
 //!
+//! ALERT GONE, from the phone, when that notification isn't there any more:
+//! 1. Phone:    length of its key (2 bytes), then the key, the same as in ALERT
+//! 2. Computer: YES
+//!
+//! An older computer doesn't know this one, and refuses it. Then the notification stays there.
+//!
 //! PICKED, from the computer, always the first stream on a connection:
 //! 1. Computer: nothing more. It means "let's use this connection from now on"
 //! 2. Phone:    YES
@@ -82,6 +88,7 @@ pub(super) enum About {
     Clip = 5,
     Details = 6,
     Alert = 7,
+    AlertGone = 8,
 }
 
 pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result<()> {
@@ -99,6 +106,7 @@ pub(super) async fn read_about(stream: &mut RecvStream) -> Result<About> {
         About::Clip,
         About::Details,
         About::Alert,
+        About::AlertGone,
     ];
     all.into_iter()
         .find(|known| *known as u8 == about[0])
@@ -241,6 +249,12 @@ pub(super) async fn write_alert(stream: &mut SendStream, text: &str) -> Result<(
 /// What comes after the first byte.
 pub(super) async fn read_alert(stream: &mut RecvStream) -> Result<String> {
     read_long_text(stream, MAX_ALERT).await
+}
+
+/// Which notification is gone: only its key, which is short.
+pub(super) async fn write_alert_gone(stream: &mut SendStream, key: &str) -> Result<()> {
+    write_about(stream, About::AlertGone).await?;
+    write_text(stream, key).await
 }
 
 /// Text that can be long: its length (4 bytes), then the text.

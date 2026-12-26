@@ -175,7 +175,9 @@ One device picks the other from a list of devices found on the network. Both scr
 5. The asker sends its random value. The answerer checks it against the hash. If it does not fit, pairing stops and no number is shown.
 6. Both work out the number: a BLAKE3 hash in key-derivation mode (context `syncbridge 2026 pairing number`) of the asker's fingerprint, the answerer's fingerprint, the asker's value and the answerer's value, reduced to six digits and shown like `482 913`.
 7. Both show the number. Each sends YES or NO when its person has answered. One NO is enough to stop, with `Error::Declined`.
-8. If both said YES, both save the other device.
+8. If both said YES, both save the other device, each as soon as it knows.
+
+A session can be ended at any moment, also just after that. If this device has already saved the other one, the session still delivers its YES first, so that both have the same idea. `Session::finish` ends a session and returns its last events, which can include `Paired`.
 
 The number is made from both certificates. Someone in the middle would have to use a different certificate towards each side, and that produces two different numbers. Because the random values are locked in first, nobody can pick a value that makes the numbers match, and each try has a chance of one in a million.
 
@@ -193,9 +195,9 @@ The cost is that a stranger can use up the five visits, and so block pairing by 
 
 The device that waits listens to everyone who connects at the same time (`greet`), so one who connects and says nothing does not hold up the real device. Sixteen of them together still can, for 10 seconds at a time. Steps 4 to 8 happen with one visitor at a time. That keeps one number on the screen, and it is needed for safety: whoever has the answerer's random value can work out the number before anyone sees it. A visitor waits in line for at most 10 seconds, which is when the asker gives up too.
 
-The interface hears `Failed` only about a visitor whose number was shown. An answer from the person counts only for the last number the interface has read, never for the next one.
+The interface hears `Failed` only about a visitor whose number was shown. An answer from the person counts only for the last number the interface has read, never for the next one. `Session::answer_to` also takes the number that was on the screen, for when another one arrived just before the person tapped.
 
-The protocol lets either kind of device ask. In the apps today, the phone asks and the computer waits: the Android engine never calls `Session::be_found`. The desktop app does look for phones and can ask one, but the only thing that answers as a phone is the CLI's "Be a phone nearby".
+The protocol lets either kind of device ask. In the apps, both do both. The computer waits while its Connect screen is open, and the phone's engine waits while the app is looking for a computer and nothing is paired (`Engine::look`). When a phone is busy with a pairing it started itself, it says NO to a computer that asks.
 
 ## The link
 
@@ -236,6 +238,21 @@ The link does not save the new address itself. The interface does that with `Pai
 
 A device that vanishes without a goodbye is noticed after 15 seconds, when the idle timeout runs out. A device that quits says goodbye by closing the connection, which is noticed at once.
 
+### Disconnecting
+
+Closing a QUIC connection carries a number that says why. There are two, in `net/node.rs`:
+
+| Number | Constant | Meaning |
+|---|---|---|
+| 0 | `GOODBYE` | Every ordinary reason: quitting, a link that starts again, a connection that isn't needed or doesn't answer. Older versions only send this |
+| 1 | `FORGOTTEN` | Someone disconnected the two devices. Only `Link::disconnect` sends it, on every connection to the other device |
+
+The device that hears `FORGOTTEN` reports `Away` and then `Forgotten`, and stops calling and listening. Its interface decides what to do about that. It counts only on a connection that both agreed on with PICKED. Those are encrypted and belong to the paired device, so nobody else can send it. Silence, an error, or any other number is an ordinary goodbye.
+
+While a file is being sent, quinn holds the closing message back until there is room on the connection, and once a connection is closing there never is. So a link that ends stops its files and texts first, and sends a PING. The answer means that the way is clear. It waits at most 250 milliseconds for that (`MAKE_ROOM`), which is part of the half second that ending a link may take.
+
+Nobody confirms it. If the other device is away, or the message is lost, the other device is not told, and nothing is kept to tell it later. An older version looks at no number, so it sees an ordinary goodbye.
+
 ### Wake and PING
 
 An interface calls `Link::wake` when the network changed, the device woke up, or someone tapped "Try again".
@@ -262,6 +279,7 @@ Everything on the link gets its own bidirectional QUIC stream, so nothing can ho
 | 5 | CLIP | Whoever copied text | No |
 | 6 | DETAILS | Either, about itself | No |
 | 7 | ALERT | The phone | No |
+| 8 | ALERT GONE | The phone | No |
 
 Any other first byte is refused (`Error::BadMessage`).
 
@@ -366,6 +384,17 @@ The text is four parts, separated by line breaks:
 
 The key is the same for a notification and for what replaces it later, like a chat that gets another message. It means nothing else to the computer. The key, the app name and the title are each put on one line and cut to 200 characters (`MAX_LINE`). An alert without an app name, or with neither a title nor a text, is refused on both ends.
 
+Notifications go one at a time: the next ALERT or ALERT GONE waits for the YES to the one before, or for 5 seconds. Streams can overtake each other, and a notification that arrived after the news that it's gone would stay.
+
+The line has a limit for a computer that is slow: 50 ALERTs (`MAX_ALERTS`) and 1,000 ALERT GONEs (`MAX_GONE`), and the oldest of that kind is dropped. A notification never pushes out the news that one is gone. When one is gone or replaced before it was sent, the old one leaves the line. When the computer goes away, the line is emptied.
+
+### ALERT GONE
+
+1. Phone: the key of a notification that isn't there any more, as short text.
+2. Computer: YES.
+
+The key is tidied and cut to 200 characters like in ALERT, so the two match. An empty one is refused on both ends. It can be about a notification that the computer never got. An older computer doesn't know this byte, refuses the stream, and keeps the notification. The connection goes on.
+
 ### PICKED and PING
 
 Both are one byte from the opener and a YES back. PICKED is only valid as the first stream of a connection. A PICKED that arrives later is refused.
@@ -378,6 +407,7 @@ Both are one byte from the opener and a YES back. PICKED is only valid as the fi
 |---|---|
 | `Here { address }` | The other device is connected, at this address |
 | `Away` | The connection is gone. The link keeps trying |
+| `Forgotten` | Someone disconnected the two devices, over there. Follows `Away`. The link is over. Files that were under way may get no event of their own |
 | `Offered { id, name, size, folder }` | The other device wants to send this. `folder` is the number of files when it is a folder. Answer with `accept` or `decline` |
 | `Progress { id, bytes_done, size }` | How far a file is, in either direction |
 | `Saved { id, path }` | It arrived. The path is missing when it went into a file that was already open |
@@ -386,6 +416,7 @@ Both are one byte from the opener and a YES back. PICKED is only valid as the fi
 | `Clip { text }` | The other device copied this text |
 | `ClipSent { id }`, `ClipFailed { id, error }` | How sending a clip went |
 | `Alert { alert }` | A notification showed up on the phone |
+| `AlertGone { key }` | The notification with this key isn't on the phone any more |
 | `Details { details }` | The other device said this about itself |
 | `Stopped(error)` | The link itself cannot work and has given up, for example because its port could not be opened. Start a new one to try again |
 

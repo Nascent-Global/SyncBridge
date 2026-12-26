@@ -134,7 +134,7 @@ Source: `rust/crates/core/src/net/receive.rs`.
 
 These follow from the code and from what its comments and the notes say.
 
-**Finding devices is not authenticated.** The questions and answers are plain text, and anyone on the network can send either. An answer proves nothing. While a device waits to be paired, it tells its fingerprint, name and kind to anyone on the local network who asks.
+**Finding devices is not authenticated.** The questions and answers are plain text, and anyone on the network can send either. An answer proves nothing. While a device waits to be paired, it tells its fingerprint, name and kind to anyone on the local network who asks. The phone does this while the app is looking for a computer.
 
 **"Where are you?" can be recognised by someone who knows both fingerprints.** The comment in `net/nearby.rs` says so. Such a person could tell that the question is for a certain device, and so that the pair exists on this network. They cannot use it to get in. A device does not answer the same question twice, among the last 64 it answered.
 
@@ -144,7 +144,7 @@ These follow from the code and from what its comments and the notes say.
 
 **Strangers can get in the way while a device waits to be paired.** They get 16 KB each and 128 connections in all, so they can't fill its memory. But with enough silent connections they can hold up pairing for about 10 seconds at a time.
 
-**Trust does not expire.** A paired device stays trusted until "Disconnect". Disconnecting forgets the other device on this device only. Nothing tells the other device, which keeps its record until it is disconnected there too.
+**Trust does not expire.** A paired device stays trusted until "Disconnect". Disconnecting tells the other device if it's connected. If it's away, or the message is lost, it keeps its record until it's disconnected there too.
 
 **Whoever has the identity file can pretend to be the device.** On a computer the file is readable only by the user. On the phone it is in the app's private files and left out of backups and transfers. So are the phone's two preference files. Nothing else the app keeps on the phone is excluded from backup (`android:allowBackup="true"` in the manifest).
 

@@ -41,6 +41,9 @@ class Notices(private val context: Context) {
   /** The last text there was a notification about. It isn't offered a second time. */
   private var offeredClip: String? = null
 
+  /** What the quiet one last said. */
+  private var said: List<Any?>? = null
+
   /** The files that the notification about saved ones counts. */
   private var told = emptyList<Transfer>()
 
@@ -75,6 +78,7 @@ class Notices(private val context: Context) {
       .setOngoing(true)
       .setShowWhen(false)
       .setOnlyAlertOnce(true)
+      .setDeleteIntent(putAway())
       .setCategory(Notification.CATEGORY_SERVICE)
       .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
       .apply { if (now.reach == Reach.Here) addAction(sendCopied()) }
@@ -184,6 +188,18 @@ class Notices(private val context: Context) {
       .setAuthenticationRequired(true)
       .build()
 
+  /** Changes what the quiet one says, if it says something else by now. [evenIfSame] shows it again after it was put away. */
+  fun update(now: Standing, evenIfSame: Boolean = false) {
+    val says = listOf(now.computer?.name, now.reach, now.moving?.id)
+    if (says == said && !evenIfSame) return
+    said = says
+    runCatching { manager.notify(LINK_ID, link(now)) }
+  }
+
+  /** Tells [LinkService] that it was swiped away. */
+  private fun putAway() =
+    PendingIntent.getBroadcast(context, 0, Intent(PUT_AWAY).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE)
+
   private fun openApp(): PendingIntent {
     val app = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return PendingIntent.getActivity(context, 0, app, PendingIntent.FLAG_IMMUTABLE)
@@ -192,6 +208,9 @@ class Notices(private val context: Context) {
   companion object {
     /** The number of the quiet notification. Offers use their file's number, under [OFFER]. */
     const val LINK_ID = 1
+
+    /** The quiet notification was swiped away. */
+    const val PUT_AWAY = "com.nascent.syncbridge.PUT_AWAY"
     const val CLIP_ID = 2
 
     /** Says that the computer disconnected. It stays when the app starts anew, because it's still true. */

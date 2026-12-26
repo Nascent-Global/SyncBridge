@@ -52,6 +52,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 | The bubble under the menu bar icon asking about a file from the phone | A real phone and a Mac. A faint frame around it was fixed afterwards, and the fix has not been seen |
 | The phone's notifications reaching the computer, the Alerts tab's main switch, and "Only while this phone is locked" holding them back while the phone is in use | A real phone and a Mac, with notifications posted over adb. The Mac's log showed each one delivered, without a banner |
 | "SyncBridge" in the Mac's Share menu | Reported working on a Mac, once switched on in System Settings |
+| Staying connected after the app was swiped away; staying stopped after a force stop, "Stop" in the list of active apps, and a killed process; opening it again; and the notification staying away and unchanged while the computer comes and goes | The same emulator, on 2026-12-26. Not tried on a phone maker's own list of background apps, which may leave other words behind |
 | "Send what I copied" on the phone's quiet notification, also for text that came from the computer; starting it from outside, which Android refused; and a code that fails while a computer is paired | The same emulator and stand-in, on 2026-12-26. Not tried: the locked phone, a picture, a password |
 | Pairing through a link with the new question, a file to the phone and opening it, copied text to the phone, a notification arriving, being updated and leaving again, and disconnecting from either side with the phone app open and closed | An emulator (Android 16) against a stand-in computer, on 2026-12-26 |
 
@@ -112,6 +113,7 @@ From the notes:
 
 From reading the code, not stated in the notes:
 
+- **A phone's own cleaner can stop SyncBridge for good.** When a phone maker's battery saver kills it without saying why, that looks the same as a person stopping it, so it stays stopped until it's opened.
 - **"Connect" on the question about a link can take up to 7 seconds to count** when the app was opened only just before, as seen twice right after installing it. It's the guard against taps that were meant for something else, and it waits that long when Android doesn't say that the screen has opened.
 - **A Mac shows the phone's notifications without a banner until someone allows banners.** macOS asks whether SyncBridge may show notifications when the first one arrives, in a small prompt that leaves after a few seconds. Unanswered, notifications still land in the notification centre and in SyncBridge's list, silently. The fix is in System Settings, under Notifications, SyncBridge. The empty Alerts screen says so; once there are alerts in the list, nothing does.
 

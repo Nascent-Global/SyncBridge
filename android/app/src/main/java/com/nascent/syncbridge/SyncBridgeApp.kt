@@ -9,17 +9,28 @@ import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import com.nascent.syncbridge.link.EngineBridge
 import com.nascent.syncbridge.link.LinkService
+import com.nascent.syncbridge.link.Stopped
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+/**
+ * When a stopped app that Android started leaves again. For about 10 seconds after an app died,
+ * Android may still attach its notification listener once more, and leaving while that's attached
+ * makes Android start the app yet again.
+ */
+private const val LEAVE_AFTER = 15_000L
 
 class SyncBridgeApp : Application() {
   /** One for the whole app, so the connection outlives the screens. */
@@ -31,15 +42,26 @@ class SyncBridgeApp : Application() {
   /** Whether the app is on screen. If it is, a file that's offered needs no notification. */
   val isWatched get() = screens > 0
 
+  /**
+   * Someone stopped the app on purpose, and hasn't opened it since. Android may still start it, to
+   * bring back its service or for the phone's notifications. Then it connects to nothing, shows
+   * nothing, and leaves again. Nothing may touch [bridge] while this is true.
+   */
+  var isStopped by mutableStateOf(false)
+    private set
+  private val stopped by lazy { Stopped(this) }
+
   private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
   override fun onCreate() {
     super.onCreate()
+    isStopped = stopped.check()
     announceChanges()
     registerActivityLifecycleCallbacks(
       object : ActivityLifecycleCallbacks {
         override fun onActivityStarted(activity: Activity) = watch(1)
         override fun onActivityStopped(activity: Activity) = watch(-1)
+        override fun onActivityPreCreated(activity: Activity, saved: Bundle?) = opened()
         override fun onActivityCreated(activity: Activity, saved: Bundle?) = Unit
         override fun onActivityResumed(activity: Activity) = Unit
         override fun onActivityPaused(activity: Activity) = Unit
@@ -47,7 +69,18 @@ class SyncBridgeApp : Application() {
         override fun onActivityDestroyed(activity: Activity) = Unit
       },
     )
-    main.launch { stayConnectedIfChosen() }
+    if (isStopped) Handler(Looper.getMainLooper()).postDelayed({ if (isStopped) exitProcess(0) }, LEAVE_AFTER)
+    main.launch {
+      snapshotFlow { isStopped }.first { !it }
+      stayConnectedIfChosen()
+    }
+  }
+
+  /** Someone opened one of the app's screens. */
+  private fun opened() {
+    if (!isStopped) return
+    isStopped = false
+    stopped.forget()
   }
 
   private fun watch(change: Int) {

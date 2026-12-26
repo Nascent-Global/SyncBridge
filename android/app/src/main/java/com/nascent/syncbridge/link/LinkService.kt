@@ -1,13 +1,17 @@
 package com.nascent.syncbridge.link
 
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.ContextCompat
 import com.nascent.syncbridge.SyncBridgeApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,13 +37,30 @@ class LinkService : Service() {
   /** The offers that the pop-up was already opened for. */
   private var asked = emptySet<Long>()
 
+  /** What the notification says about the computer. Short gaps aren't in it. */
+  private var shown: Reach? = null
+
+  /**
+   * Someone swiped the quiet notification away, which Android allows from version 14 on. It stays
+   * away until the app was open again, whatever happens to the connection.
+   */
+  private var isPutAway = false
+  private val putAway = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      isPutAway = true
+    }
+  }
+
   override fun onCreate() {
     super.onCreate()
     val app = application as SyncBridgeApp
-    val bridge = app.bridge
     notices = Notices(this)
     awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "syncbridge:file")
     awake.setReferenceCounted(false)
+    // Android brings its services back after someone stopped the app. This one doesn't want that.
+    if (app.isStopped) return stopSelf()
+    val bridge = app.bridge
+    ContextCompat.registerReceiver(this, putAway, IntentFilter(Notices.PUT_AWAY), ContextCompat.RECEIVER_NOT_EXPORTED)
 
     fun standing(): Standing {
       val files = bridge.transfers
@@ -50,7 +71,7 @@ class LinkService : Service() {
       // With sync on it's on the clipboard already, so there's nothing to ask.
       val clip = if (app.isWatched || bridge.syncsClipboard) null else bridge.clip
       val saved = files.filter { it.direction == Direction.ToPhone && it.status == Status.Finished }
-      return Standing(bridge.computer, bridge.reach, moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking)
+      return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking)
     }
 
     try {
@@ -62,9 +83,12 @@ class LinkService : Service() {
       return
     }
     scope.launch {
-      snapshotFlow { standing() to bridge.transfers.any { it.status is Status.Moving || it.status == Status.Waiting } }
-        .collect { (now, isBusy) ->
-          startForeground(Notices.LINK_ID, notices.link(now), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+      snapshotFlow { Triple(standing(), bridge.transfers.any { it.status is Status.Moving || it.status == Status.Waiting }, app.isWatched) }
+        .collect { (now, isBusy, isWatched) ->
+          shown = now.reach
+          val comesBack = isPutAway && isWatched
+          if (comesBack) isPutAway = false
+          if (!isPutAway) notices.update(now, evenIfSame = comesBack)
           notices.offers(now)
           // If it was allowed, the question also comes up by itself, over whatever is open.
           val unasked = now.offers.map { it.id }.filter { it !in asked }
@@ -83,8 +107,12 @@ class LinkService : Service() {
   /** Android starts it again if it had to stop it. */
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
 
+  /** Swiped out of the recent apps. The connection stays, and this is remembered in case the phone ends the app for it. */
+  override fun onTaskRemoved(rootIntent: Intent?) = Stopped.swiped(this)
+
   override fun onDestroy() {
     scope.cancel()
+    runCatching { unregisterReceiver(putAway) }
     notices.forgetOffers()
     if (awake.isHeld) awake.release()
     super.onDestroy()
@@ -92,3 +120,10 @@ class LinkService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 }
+
+/**
+ * What the notification says about the computer, when it said [before]. At the edge of the Wi-Fi the
+ * connection comes and goes, and every change would touch the notification. So while it's looking,
+ * it goes on saying what it said, and only a computer that stays away counts as away.
+ */
+internal fun steady(before: Reach?, now: Reach): Reach = if (now == Reach.Reconnecting) before ?: now else now

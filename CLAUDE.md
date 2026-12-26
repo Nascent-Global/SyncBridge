@@ -30,7 +30,8 @@ These were said in so many words. They outrank your own taste.
 5. **The owner installs tools and adds libraries.** Don't run installers and don't add a dependency to a build file. If a change needs one, stop and say which, with the exact line and command.
 6. **Commit finished, tested pieces as you go** on the work branch, one piece per commit, a short lowercase first line and a plain body. Never push, merge or open a pull request unasked. Never commit to `main`.
 7. **Networking is taught, not dumped.** New work in `core/src/net` is written into the project and then explained to the owner one idea at a time. Keep such changes small and say what each one is for.
-8. **Plain words everywhere:** in the app, in comments, in notes. Short, and about the person's things ("Take it", "Send up to your Mac"). An error says what happened and what to do next. Use the computer's real name where it fits.
+8. **Closing keeps it running, stopping keeps it stopped.** Swiping the phone app away must not end the connection. Stopping it on purpose must not be undone by anything but opening it. And while the computer is out of range, no repeated notifications.
+9. **Plain words everywhere:** in the app, in comments, in notes. Short, and about the person's things ("Take it", "Send up to your Mac"). An error says what happened and what to do next. Use the computer's real name where it fits.
 
 ## Rules of the craft
 

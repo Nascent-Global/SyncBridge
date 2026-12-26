@@ -2,6 +2,7 @@ package com.nascent.syncbridge.link
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.content.ComponentName
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Handler
@@ -21,7 +22,8 @@ import com.nascent.syncbridge.SyncBridgeApp
  * apps may pass, and whether only while the phone is locked.
  */
 class AlertListener : NotificationListenerService() {
-  private val bridge get() = (application as SyncBridgeApp).bridge
+  private val app get() = application as SyncBridgeApp
+  private val bridge get() = app.bridge
   private val choices by lazy { AlertChoices(this) }
 
   /** What was passed on, so that the same thing isn't shown twice, and what's gone goes there too. */
@@ -40,10 +42,22 @@ class AlertListener : NotificationListenerService() {
   }
 
   override fun onListenerConnected() {
+    // Android starts the app for this, also after someone stopped it. Then it lets go, until it's opened.
+    if (app.isStopped) return letGo()
     bridge.canReadAlerts = true
   }
 
+  /**
+   * Android ignores the wish to let go if it heard it before, even when it attached the listener
+   * again since. So this takes the earlier one back first.
+   */
+  private fun letGo() {
+    runCatching { requestRebind(ComponentName(this, AlertListener::class.java)) }
+    runCatching { requestUnbind() }
+  }
+
   override fun onListenerDisconnected() {
+    if (app.isStopped) return
     bridge.canReadAlerts = false
     passed.forget()
   }
@@ -54,6 +68,7 @@ class AlertListener : NotificationListenerService() {
   }
 
   override fun onNotificationPosted(posted: StatusBarNotification) {
+    if (app.isStopped) return
     // Also for one that isn't passed on this time: it's on the phone, so it isn't gone.
     passed.isHere(posted.key)
     if (!bridge.showsAlerts) return
@@ -79,6 +94,7 @@ class AlertListener : NotificationListenerService() {
   }
 
   override fun onNotificationRemoved(removed: StatusBarNotification) {
+    if (app.isStopped) return
     passed.belongTo(bridge.computer?.id)
     if (bridge.showsAlerts) passed.remove(removed.key) else passed.drop(removed.key)
   }

@@ -112,7 +112,7 @@ The notes call this "the helper". It is a foreground service of the type "connec
 
 The connection does not live in the service. It lives in the bridge. The service only watches the bridge and:
 
-- keeps one quiet notification up to date ("Connected", "Reconnecting", "Away. Connects by itself when it's back", or which file is moving);
+- keeps one quiet notification up to date ("Connected", "Away. Connects by itself when it's back", or which file is moving). It is only touched when it would say something else, and short gaps don't count (`steady`). Swiped away, it stays away until the app was open again;
 - posts a notification for each file the computer offers while the app is not on screen, with "No thanks" and "Take it" (`link/Answer.kt` receives the tap);
 - opens the offer sheet by itself if "Ask over other apps" was allowed, once for each offer. Tapped away, the question is in the notification again;
 - posts a quiet notification with "Copy here" for text from the computer, when sync is off and the app is not on screen (`link/CopyHere.kt` receives the tap);
@@ -128,6 +128,7 @@ Compose only tells listeners about changed state while a screen is showing. `Syn
 | Started when there is a computer and "Connect by itself" is on. Stopped otherwise | `stayConnectedIfChosen` in `SyncBridgeApp.kt` |
 | Started again after the phone restarts or the app is updated, if "Connect by itself" is on | `link/Starter.kt` |
 | Android starts it again if it had to stop it | `START_STICKY` in `LinkService.kt` |
+| It stays stopped when someone stopped it on purpose | `Stopped.kt`. When the app starts, it looks up how its last run ended. After a force stop, "Stop" in the list of active apps, or a kill while it was at work, it connects to nothing, shows nothing, lets go of the notification listener and leaves after 15 seconds. Opening the app ends that. Swiping the app away doesn't count |
 | The person exempts the app from battery saving, and allows it to start by itself | The "Keep SyncBridge running" page, `settings/KeepRunningPage.kt` |
 
 With "Only while SyncBridge is open" chosen instead of "Yes, every time", the service does not run, and nothing happens once the app is closed.

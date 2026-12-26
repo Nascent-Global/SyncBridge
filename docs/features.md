@@ -214,6 +214,8 @@ The small sending window can be hidden while the files go on. It comes back if o
 
 **On the phone.** With "Connect by itself" on, a foreground service keeps the app alive with one quiet notification that says how things stand. It starts again after the phone restarts or the app is updated. When the network changes, the phone calls the computer again. With "Ask me first", nothing runs once the app is closed. The "Keep SyncBridge running" page in Settings lists what a phone needs so the service is not stopped. More in [android.md](android.md#the-foreground-service).
 
+Closing the app, also by swiping it away, keeps it connected. Stopping it on purpose, with "Force stop" or from the list of apps running in the background, keeps it stopped until someone opens it. While the computer is out of range the notification changes once, to "Away", and when it was swiped away it isn't shown again until the app was open.
+
 **Tried.** Coming back after a restart and the computer going away were tried on an emulator. Starting at login on a Mac with the LaunchAgent in place was not tried. Real phones with battery savers were not tried.
 
 ## Not built

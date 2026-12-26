@@ -17,6 +17,12 @@ pub fn is_on() -> bool {
     entry().is_ok_and(|entry| works(&entry))
 }
 
+/// Where the system's own entry is, or would be.
+#[cfg(target_os = "macos")]
+pub fn place() -> Option<PathBuf> {
+    entry().ok()
+}
+
 /// Called when the app starts. If the entry still names the place where the app used to be, it
 /// names this one from now on. A program that's being worked on leaves the entry alone.
 pub fn catch_up() {

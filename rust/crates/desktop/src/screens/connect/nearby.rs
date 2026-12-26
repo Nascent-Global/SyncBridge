@@ -8,6 +8,7 @@ use gpui::{
 use syncbridge_core::net::Found;
 
 use super::ConnectScreen;
+use crate::permissions::Permission;
 use crate::theme::Theme;
 use crate::ui::{artwork, button, on_frame, primary_button};
 
@@ -49,11 +50,8 @@ impl ConnectScreen {
         }
         if self.is_blocked && self.has_network && cfg!(target_os = "macos") {
             let settings = on_frame(button(theme, "Open settings"), theme);
-            return row.child(settings.on_click(|_, _, cx| {
-                cx.open_url(
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
-                )
-            }));
+            return row
+                .child(settings.on_click(|_, _, cx| Permission::LocalNetwork.open_settings(cx)));
         }
         let phones = self.found.iter().take(MOST).map(|phone| {
             let id = SharedString::from(phone.fingerprint.to_string());

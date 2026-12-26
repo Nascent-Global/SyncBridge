@@ -29,6 +29,8 @@ All paths are under `rust/crates/desktop/src/`.
 | `alerts.rs` | Shows a notification from the phone as a system notification |
 | `settings.rs` | The choices remembered between runs, in a small text file |
 | `startup.rs` | Opening SyncBridge when the computer starts |
+| `permissions/` | What macOS has to allow: whether it does, and the page of System Settings for each. See [Permissions](#permissions) |
+| `remote/` | Moving the pointer, clicking, scrolling and turning slides. `mac.rs` tells macOS. Nothing uses it yet. See [The remote](#the-remote) |
 | `outside/` | Files handed in from outside the app. `mod.rs` turns every way in into paths on one channel. `service.rs` is the macOS Service |
 | `tray/` | The icon in the menu bar or system tray. `mac.rs` and `linux.rs` |
 | `small/` | The two small windows. `bubble.rs` hangs under the menu bar icon. `sending.rs` shows files handed in from outside |
@@ -182,6 +184,31 @@ Everything that can be pressed is made by `control` in `ui/control.rs`, or `swit
 | Enter, Escape while "Disconnect (name)?" is there | Disconnects, stays connected. Tab goes between the two |
 
 The ring shows only while the keyboard is used, and only the keyboard moves the focus. No answer to a file or to a pairing number has the focus by itself. Those answers belong to one file or number, so Enter pressed twice doesn't say yes to the next one too.
+
+## Permissions
+
+`permissions/` knows each thing that macOS has to allow. `Permission::state` says what macOS tells about it and never makes macOS ask anyone. It can take a moment, so it's asked away from the main thread. `Permission::open_settings` opens the page for it.
+
+| Permission | What macOS tells an app |
+|---|---|
+| Local network | Nothing. `local_network` works it out: another device was heard, so it's allowed; there's a network and the socket refuses to send, so it isn't, or its question is still open; silence says nothing |
+| Notifications | Allowed, refused or not asked yet. Only to an app bundle |
+| Banners | Whether they're switched on, once notifications are allowed |
+| Accessibility | Allowed or not. Not whether anyone was asked |
+| Share menu | Nothing. An address from the extension that arrives shows that it's on |
+| Opening at login | Whether it's switched off in System Settings, though SyncBridge's own entry is there |
+
+`accessibility::ask` makes macOS show its question. `accessibility::watch` looks once a second and tells when it was allowed or taken away, while the app runs.
+
+The pages were looked up in macOS 27.3, without opening them: the name in each page's `Info.plist`, and the same address in macOS's own programs. One exception: the part of the address that leads to Local Network isn't in macOS 27.3 any more, so that button may stop at Privacy & Security.
+
+macOS remembers Accessibility for one exact build, because the app is signed without a certificate. After building again, the switch still looks on and doesn't count.
+
+## The remote
+
+`Remote` in `remote/mod.rs` moves the pointer, presses its buttons, scrolls, and presses the arrow keys that turn slides, on a thread of its own. The pointer stays on the screens there are, and a second click soon after the first and in the same place is a double click. Nothing starts without the Accessibility permission. `let_go` releases whatever is held, and works at any time. The engine and the screens don't use it yet.
+
+On Linux `Remote::start` returns nothing. The screens have to say so (`NOT_HERE`) instead of showing something that does nothing.
 
 ## Running in the background
 
@@ -359,6 +386,7 @@ The CLI can play the phone too. See [architecture.md](architecture.md#the-cli).
 | "Send to phone", "Open With", dropping on the Dock icon, the Share menu | They come from the app bundle's `Info.plist`, a Service and a share extension |
 | Not reading the clipboard to see if it changed | Uses the pasteboard's change count |
 | Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer |
+| The remote, and asking about permissions | Uses CoreGraphics, and macOS's own permissions |
 | "Open notification settings" on the Alerts screen | Opens SyncBridge's page in System Settings |
 | Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks |
 | "Open settings" when local network access was refused | Opens a macOS settings page |

@@ -4,8 +4,10 @@ mod app;
 mod assets;
 mod background;
 mod outside;
+mod permissions;
 #[cfg(debug_assertions)]
 mod pretend;
+mod remote;
 mod screens;
 mod settings;
 mod sidebar;

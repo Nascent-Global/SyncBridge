@@ -1,0 +1,235 @@
+//! What SyncBridge needs to be allowed on a Mac: whether it is, as far as macOS lets an app know,
+//! and the exact page of System Settings for each. Nobody has to go and find a setting.
+//!
+//! Linux has no such permissions, so there's nothing to ask or to know there.
+
+// The screen that asks for all of them comes next, and it uses all of this.
+#![allow(dead_code)]
+
+#[cfg(target_os = "macos")]
+pub mod accessibility;
+#[cfg(target_os = "macos")]
+mod mac;
+
+use gpui::App;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    /// Finding the phone and talking to it.
+    LocalNetwork,
+    /// The phone's notifications in the notification centre.
+    Notifications,
+    /// The same as banners on the screen, which someone can switch off by themselves.
+    Banners,
+    /// Moving the pointer and pressing keys, for the remote.
+    Accessibility,
+    /// "SyncBridge" in the Share menu.
+    ShareMenu,
+    /// Being started by macOS when someone logs in.
+    OpenAtLogin,
+}
+
+/// What can be known about one of them. macOS doesn't tell everything, and then this says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Granted,
+    Refused,
+    /// Nobody was asked yet, or nobody switched it on in SyncBridge.
+    NotAsked,
+    /// It doesn't work right now. macOS doesn't say whether that was refused or never answered.
+    NotGranted,
+    /// Nobody can tell.
+    Unknown,
+}
+
+impl Permission {
+    /// What macOS says about it. This can take a moment, so ask away from the main thread. It never
+    /// makes macOS ask anyone anything.
+    ///
+    /// Two of them can't be asked about. For the local network `local_network` works it out from
+    /// what the search saw. The Share menu's extension is known to be on once an address from it
+    /// arrives (`outside::is_shared`), and never known to be off.
+    #[cfg(target_os = "macos")]
+    pub fn state(self) -> State {
+        match self {
+            Permission::LocalNetwork | Permission::ShareMenu => State::Unknown,
+            Permission::Notifications => notifications(mac::notifications()),
+            Permission::Banners => banners(mac::notifications()),
+            Permission::Accessibility if accessibility::is_allowed() => State::Granted,
+            Permission::Accessibility => State::NotGranted,
+            Permission::OpenAtLogin => mac::login(),
+        }
+    }
+
+    /// Where someone can change it. Each of these was looked up in macOS 27.3 itself: the page
+    /// says in its `Info.plist` that it goes by that name, and macOS uses the same address. Only
+    /// the part after "?" for the local network isn't in there any more. Then it's the page above
+    /// it, Privacy & Security.
+    pub fn settings(self) -> &'static str {
+        match self {
+            Permission::LocalNetwork => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"
+            }
+            // Both switches are on SyncBridge's own page.
+            Permission::Notifications | Permission::Banners => {
+                "x-apple.systempreferences:com.apple.preference.notifications?id=com.nascent.syncbridge"
+            }
+            Permission::Accessibility => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"
+            }
+            Permission::ShareMenu => {
+                "x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.share-services"
+            }
+            Permission::OpenAtLogin => {
+                "x-apple.systempreferences:com.apple.LoginItems-Settings.extension?BackgroundItems"
+            }
+        }
+    }
+
+    /// Only for a Mac. Elsewhere there's no such page.
+    pub fn open_settings(self, cx: &App) {
+        if cfg!(target_os = "macos") {
+            cx.open_url(self.settings());
+        }
+    }
+}
+
+/// What the search for phones saw, which is all there is to go by for the local network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// This computer has an address on a network.
+    pub has_network: bool,
+    /// The socket said no when it sent the question (`Search::is_blocked`).
+    pub is_blocked: bool,
+    /// Another device was heard, or is connected.
+    pub has_heard: bool,
+}
+
+/// Whether the local network can be used, from what was seen. Silence means nothing: there may be
+/// no phone, and macOS can hold back a new program's questions for a while without an error.
+pub fn local_network(seen: Seen) -> State {
+    if seen.has_heard {
+        State::Granted
+    } else if seen.has_network && seen.is_blocked {
+        State::NotGranted
+    } else {
+        State::Unknown
+    }
+}
+
+/// What macOS has about SyncBridge's notifications, as the numbers in `UNNotificationSettings.h`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Notifying {
+    authorization: isize,
+    alert: isize,
+    style: isize,
+}
+
+fn notifications(notifying: Option<Notifying>) -> State {
+    match notifying.map(|notifying| notifying.authorization) {
+        Some(0) => State::NotAsked,
+        Some(1) => State::Refused,
+        // Also "provisional": they arrive in the notification centre without a sound.
+        Some(2 | 3) => State::Granted,
+        _ => State::Unknown,
+    }
+}
+
+fn banners(notifying: Option<Notifying>) -> State {
+    match (notifications(notifying), notifying) {
+        (State::Granted, Some(Notifying { alert, style, .. })) => {
+            // "Enabled", and any style but "none".
+            if alert == 2 && style != 0 {
+                State::Granted
+            } else {
+                State::Refused
+            }
+        }
+        (state, _) => state,
+    }
+}
+
+/// `is_on` is SyncBridge's own switch, and `status` the number in `SMAppService.h`. Someone can
+/// switch it off in System Settings while SyncBridge's own entry is still there.
+fn login(is_on: bool, status: Option<isize>) -> State {
+    match (is_on, status) {
+        (false, _) => State::NotAsked,
+        (true, Some(1)) => State::Granted,
+        (true, Some(2)) => State::Refused,
+        _ => State::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [Permission; 6] = [
+        Permission::LocalNetwork,
+        Permission::Notifications,
+        Permission::Banners,
+        Permission::Accessibility,
+        Permission::ShareMenu,
+        Permission::OpenAtLogin,
+    ];
+
+    #[test]
+    fn every_permission_has_a_page_of_system_settings() {
+        for permission in ALL {
+            let page = permission.settings();
+            assert!(
+                page.starts_with("x-apple.systempreferences:com.apple."),
+                "{page}"
+            );
+            assert!(page.contains('?'), "{page} is only a front page");
+        }
+    }
+
+    #[test]
+    fn silence_on_the_network_proves_nothing() {
+        let state = |has_network, is_blocked, has_heard| {
+            local_network(Seen {
+                has_network,
+                is_blocked,
+                has_heard,
+            })
+        };
+        assert_eq!(state(true, false, false), State::Unknown);
+        assert_eq!(state(true, true, false), State::NotGranted);
+        assert_eq!(state(true, false, true), State::Granted);
+        // Without a network the socket says no as well.
+        assert_eq!(state(false, true, false), State::Unknown);
+    }
+
+    #[test]
+    fn banners_can_be_off_while_notifications_are_on() {
+        let states = |authorization, alert, style| {
+            let notifying = Some(Notifying {
+                authorization,
+                alert,
+                style,
+            });
+            (notifications(notifying), banners(notifying))
+        };
+        assert_eq!(states(0, 0, 0), (State::NotAsked, State::NotAsked));
+        assert_eq!(states(1, 1, 0), (State::Refused, State::Refused));
+        assert_eq!(states(2, 2, 1), (State::Granted, State::Granted));
+        assert_eq!(states(2, 2, 0), (State::Granted, State::Refused));
+        assert_eq!(states(2, 1, 1), (State::Granted, State::Refused));
+        // Outside an app bundle there's no answer.
+        assert_eq!(
+            (notifications(None), banners(None)),
+            (State::Unknown, State::Unknown)
+        );
+    }
+
+    #[test]
+    fn opening_at_login_can_be_switched_off_by_the_system() {
+        assert_eq!(login(false, Some(1)), State::NotAsked);
+        assert_eq!(login(true, Some(1)), State::Granted);
+        assert_eq!(login(true, Some(2)), State::Refused);
+        // Written a moment ago, so macOS doesn't know it yet.
+        assert_eq!(login(true, Some(3)), State::Unknown);
+        assert_eq!(login(true, None), State::Unknown);
+    }
+}

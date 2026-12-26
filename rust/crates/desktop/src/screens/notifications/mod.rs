@@ -13,14 +13,13 @@ use syncbridge_core::net::Alert;
 
 use super::{Screen, pane_header};
 use crate::alerts;
+use crate::permissions::Permission;
 use crate::settings::Settings;
 use crate::theme::{self, Theme};
 use crate::ui::{button, icon, icon_button, switch};
 
 /// What the switch is called, here and in Settings.
 pub const SWITCH: &str = "Show alerts on this computer";
-/// The page about SyncBridge in System Settings.
-const BANNER_SETTINGS: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.nascent.syncbridge";
 /// Older ones drop off the end.
 const MOST: usize = 100;
 
@@ -229,7 +228,7 @@ fn about_banners(theme: &Theme) -> impl IntoElement + use<> {
         )
         .child(
             button(theme, "Open notification settings")
-                .on_click(|_, _, cx| cx.open_url(BANNER_SETTINGS)),
+                .on_click(|_, _, cx| Permission::Banners.open_settings(cx)),
         )
 }
 

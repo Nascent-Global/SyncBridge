@@ -90,6 +90,13 @@ The pictures are `round11.html`, made by `round11.py`. Built from them, with the
 - Files slide in when they're added, and not again each time the screen is opened.
 - "Ring my phone" isn't built. It's not decided.
 
+### The remote and the permissions (built, not used by a screen yet)
+
+- `remote/` declares CoreGraphics' functions by hand, as they are in C, so no library is added. What to do is decided in `remote/mod.rs` and tested with a pretend computer. `remote/mac.rs` only passes it on, and its tests make events without posting them.
+- **After moving the pointer, its own place counts for a tenth of a second.** The system can still name the place before, and quick small steps would be lost.
+- `permissions/` has every address of System Settings in one place. macOS changes them, so look them up again with a new macOS.
+- The answer about notifications comes through a C block, written out by hand in `permissions/mac.rs` for the same reason.
+
 ### Keeping motion smooth
 
 - For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.

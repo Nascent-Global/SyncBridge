@@ -68,8 +68,12 @@ build_cli() {
 build_android() {
     local task=assembleDebug apk="app-debug.apk" name="SyncBridge-debug.apk"
     if [ "$mode" = release ]; then
-        # Nothing signs it yet, so phones will refuse to install it.
-        task=assembleRelease apk="app-release-unsigned.apk" name="SyncBridge-release-unsigned.apk"
+        task=assembleRelease apk="app-release.apk" name="SyncBridge-release.apk"
+        # The key is in android/signing/, which isn't in git. Without it nothing signs the app,
+        # and phones will refuse to install it.
+        if [ ! -f "$root/android/signing/keystore.properties" ]; then
+            apk="app-release-unsigned.apk" name="SyncBridge-release-unsigned.apk"
+        fi
     fi
     check_android || return
     # The engine first: the part written in Rust, and its Kotlin half. Neither is in the

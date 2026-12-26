@@ -59,6 +59,9 @@ use super::{Error, Result};
 
 pub(super) const CHUNK: usize = 64 * 1024;
 pub(super) const MAX_TEXT: usize = 1024;
+/// The most files in one folder. More than this isn't a folder someone meant to send. The sender
+/// stops there, and the receiver refuses more, because it can't count on the sender.
+pub(super) const MAX_FILES: u32 = 100_000;
 /// The most text that fits in one clip. Whole chapters fit, a film doesn't.
 pub const MAX_CLIP: usize = 1024 * 1024;
 /// A notification is short, and a long one is cut off.

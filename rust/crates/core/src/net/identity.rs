@@ -21,17 +21,23 @@ impl Identity {
     }
 
     pub fn load_or_create(path: &Path) -> io::Result<Self> {
-        match fs::read(path) {
-            Ok(bytes) => Self::from_bytes(&bytes).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "The saved identity is damaged")
-            }),
+        match Self::load(path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let identity = Self::create()?;
-                identity.save(path)?;
-                Ok(identity)
+                match identity.save(path) {
+                    // Another process was a moment faster. This device is who that one says.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Self::load(path),
+                    saved => saved.map(|()| identity),
+                }
             }
-            Err(error) => Err(error),
+            loaded => loaded,
         }
+    }
+
+    fn load(path: &Path) -> io::Result<Self> {
+        Self::from_bytes(&fs::read(path)?).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "The saved identity is damaged")
+        })
     }
 
     pub fn fingerprint(&self) -> Fingerprint {
@@ -42,21 +48,35 @@ impl Identity {
         self.key.clone().into()
     }
 
+    /// Writes a new file beside the real place and then moves it there, so a crash can't leave half
+    /// an identity. Never replaces one that's already there.
     fn save(&self, path: &Path) -> io::Result<()> {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
         }
         let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
+        // A crash may have left this file behind. Then it's used again.
+        options.write(true).create(true).truncate(false);
         // Whoever has the key can pretend to be this device, so nobody else may read it.
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 
-        let mut file = options.open(path)?;
+        let new = path.with_extension("new");
+        let mut file = options.open(&new)?;
+        // Moving a file replaces what's there. So only one process at a time gets past this line,
+        // and it looks first. The lock goes away with `file`, also after a crash.
+        file.lock()?;
+        if path.symlink_metadata().is_ok() {
+            // Ours, or left by the process that was faster. There's nothing in it that's needed.
+            let _ = fs::remove_file(&new);
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        file.set_len(0)?;
         file.write_all(&(self.certificate.len() as u32).to_be_bytes())?;
         file.write_all(&self.certificate)?;
         file.write_all(&self.key)?;
-        file.sync_all()
+        file.sync_all()?;
+        fs::rename(new, path)
     }
 
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -134,6 +154,45 @@ mod tests {
         // Never silently replaced: every paired device would stop trusting this one.
         fs::write(&path, b"damaged").unwrap();
         assert!(Identity::load_or_create(&path).is_err());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_crash_while_saving_does_no_harm() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-crash-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (path, new) = (folder.join("identity"), folder.join("identity.new"));
+
+        // What a crash halfway leaves: a part of the new file, longer than what comes next.
+        fs::write(&new, vec![7; 5000]).unwrap();
+        let first = Identity::load_or_create(&path).unwrap();
+        let again = Identity::load_or_create(&path).unwrap();
+        assert_eq!(first.fingerprint(), again.fingerprint());
+        assert!(!new.exists());
+
+        // One that's already there is never replaced, whatever is in it.
+        for there in [fs::read(&path).unwrap(), b"damaged".to_vec(), vec![]] {
+            fs::write(&path, &there).unwrap();
+            let error = Identity::create().unwrap().save(&path).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&path).unwrap(), there);
+            assert!(!new.exists());
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn starting_twice_at_once_makes_one_identity() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-twice-{}", std::process::id()));
+        for round in 0..20 {
+            let path = folder.join(round.to_string()).join("identity");
+            let made: Vec<_> = std::thread::scope(|scope| {
+                let start = || Identity::load_or_create(&path).unwrap().fingerprint();
+                let threads = [(); 8].map(|()| scope.spawn(start));
+                threads.map(|thread| thread.join().unwrap()).into()
+            });
+            assert!(made.iter().all(|one| *one == made[0]));
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 

@@ -30,8 +30,13 @@ pub struct IconPlace {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Open,
+    /// Someone wants to pick files for the phone.
+    SendFiles,
     Quit,
-    /// Linux panels can stop and start again.
+    /// The phone controls this computer, and shouldn't any more. Only a Mac can be controlled.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
+    StopRemote,
+    /// Linux panels can stop and start again, or start after SyncBridge.
     #[cfg_attr(target_os = "macos", expect(dead_code))]
     IconIsGone,
     #[cfg_attr(target_os = "macos", expect(dead_code))]

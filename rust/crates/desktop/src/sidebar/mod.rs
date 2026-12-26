@@ -4,13 +4,13 @@ mod device;
 mod header;
 mod nav;
 
-use std::time::Duration;
+pub use header::header;
 
-use gpui::{Animation, AnimationExt, Context, div, ease_out_quint, prelude::*, px};
+use gpui::{Context, div, prelude::*, px};
 
 use crate::app::SyncBridge;
 use crate::screens::Screen;
-use crate::theme::{self, COLLAPSED, EXPANDED};
+use crate::theme::{EXPANDED, Theme};
 
 const ROW: f32 = 40.;
 const ABOVE_ROWS: f32 = 10.;
@@ -33,11 +33,12 @@ pub fn row_top(screen: Screen, window_height: f32) -> f32 {
 impl SyncBridge {
     pub fn sidebar(
         &self,
+        theme: &Theme,
         phone_is_there: bool,
         away: f32,
         highlight: Highlight,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         // Stretches a little while it moves, like a drop.
         let stretch = (highlight.speed.abs() * 0.022).min(18.);
         let highlight = div()
@@ -46,26 +47,21 @@ impl SyncBridge {
             .right(px(8.))
             .top(px(highlight.top - stretch / 2.))
             .h(px(ROW + stretch))
-            .rounded(px(9.))
-            .bg(theme::light().selected);
+            .rounded(px(8.))
+            .bg(theme.selected);
 
-        let (from, to) = if self.collapsed {
-            (EXPANDED, COLLAPSED)
-        } else {
-            (COLLAPSED, EXPANDED)
-        };
-
-        // Laid out at its final width straight away, so nothing shifts while the edge slides.
-        let content = div()
+        div()
             .relative()
-            .w(px(to))
+            .flex_none()
+            .w(px(EXPANDED))
             .h_full()
+            .overflow_hidden()
             .pb(px(BELOW_ROWS))
             .flex()
             .flex_col()
             .child(highlight)
             .child(header::header())
-            .child(self.device(phone_is_there, away, cx))
+            .child(self.device(theme, phone_is_there, away, cx))
             // Takes the leftover height, and scrolls when the window is short.
             .child(
                 div()
@@ -75,30 +71,13 @@ impl SyncBridge {
                     .overflow_y_scroll()
                     .mt(px(ABOVE_ROWS))
                     .px(px(8.))
-                    .children(Screen::FEATURES.map(|screen| self.nav_row(screen, cx))),
+                    .children(Screen::FEATURES.map(|screen| self.nav_row(theme, screen, cx))),
             )
             .child(
                 div()
                     .flex_none()
                     .px(px(8.))
-                    .child(self.nav_row(Screen::Settings, cx)),
-            );
-
-        let bar = div()
-            .flex_none()
-            .w(px(to))
-            .h_full()
-            .overflow_hidden()
-            .child(content);
-
-        if self.toggles == 0 {
-            return bar.into_any_element();
-        }
-        bar.with_animation(
-            ("sidebar", self.toggles),
-            Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-            move |bar, progress| bar.w(px(from + (to - from) * progress)),
-        )
-        .into_any_element()
+                    .child(self.nav_row(theme, Screen::Settings, cx)),
+            )
     }
 }

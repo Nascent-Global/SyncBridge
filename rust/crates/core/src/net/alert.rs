@@ -76,14 +76,56 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// Says that a notification isn't on the phone any more, and waits until the other device
+    /// knows. An older version refuses this, which is fine.
+    pub async fn send_alert_gone(&self, key: &str) -> Result<()> {
+        // The same shape as in the notification itself. Otherwise the two wouldn't match.
+        let key = line(key);
+        if key.is_empty() {
+            return Err(Error::BadMessage);
+        }
+        let (to, mut from) = self.0.open_bi().await?;
+        let mut to = Outgoing::new(to);
+        protocol::write_alert_gone(&mut to, &key).await?;
+        let knows = protocol::read_answer(&mut from).await?;
+        to.finish().await;
+        if knows { Ok(()) } else { Err(Error::Declined) }
+    }
+}
+
 /// Reads what a stream about a notification carries, and says thanks.
-pub(super) async fn receive(to: SendStream, mut from: RecvStream) -> Result<Alert> {
+///
+/// `tell` comes before the thanks. The phone waits for those before it sends the next one, so
+/// whoever listens here hears about everything in the order it happened.
+pub(super) async fn receive(
+    to: SendStream,
+    mut from: RecvStream,
+    tell: impl FnOnce(Alert),
+) -> Result<()> {
     let mut to = Outgoing::new(to);
     let text = protocol::read_alert(&mut from).await?;
-    let alert = Alert::read(&text).ok_or(Error::BadMessage)?;
+    tell(Alert::read(&text).ok_or(Error::BadMessage)?);
     protocol::write_answer(&mut to, true).await?;
     to.finish().await;
-    Ok(alert)
+    Ok(())
+}
+
+/// The same for one that's gone. `tell` gets its key.
+pub(super) async fn receive_gone(
+    to: SendStream,
+    mut from: RecvStream,
+    tell: impl FnOnce(String),
+) -> Result<()> {
+    let mut to = Outgoing::new(to);
+    let key = line(&protocol::read_text(&mut from).await?);
+    if key.is_empty() {
+        return Err(Error::BadMessage);
+    }
+    tell(key);
+    protocol::write_answer(&mut to, true).await?;
+    to.finish().await;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -154,14 +196,51 @@ mod tests {
                 protocol::read_about(&mut from).await?,
                 protocol::About::Alert
             );
-            receive(to, from).await
+            let mut heard = None;
+            receive(to, from, |alert| heard = Some(alert)).await?;
+            Ok::<_, Error>(heard)
         };
         let alert = message();
         let (sent, received) = tokio::join!(to_b.send_alert(&alert), receiving);
         sent.unwrap();
-        assert_eq!(received.unwrap(), message());
+        assert_eq!(received.unwrap(), Some(message()));
 
         let nothing = to_b.send_alert(&Alert::default()).await;
         assert!(matches!(nothing, Err(Error::BadMessage)));
+    }
+
+    #[tokio::test]
+    async fn the_same_key_arrives_when_it_is_gone() {
+        let (_a, _b, to_b, to_a) = pair().await;
+        let receive_one = async || {
+            let (to, mut from) = to_a.0.accept_bi().await?;
+            let about = protocol::read_about(&mut from).await?;
+            assert_eq!(about, protocol::About::AlertGone);
+            let mut heard = None;
+            receive_gone(to, from, |key| heard = Some(key)).await?;
+            Ok::<_, Error>(heard)
+        };
+        // However odd the key is, both messages make the same thing of it.
+        for key in ["chat|42".into(), " a\n b ".into(), "é😀".repeat(500)] {
+            let alert = Alert { key, ..message() };
+            let as_shown = Alert::read(&alert.write()).unwrap().key;
+            let (sent, heard) = tokio::join!(to_b.send_alert_gone(&alert.key), receive_one());
+            sent.unwrap();
+            assert_eq!(heard.unwrap(), Some(as_shown));
+        }
+        let nothing = to_b.send_alert_gone(" \n").await;
+        assert!(matches!(nothing, Err(Error::BadMessage)));
+
+        // A length that's too long is refused before anything else is read.
+        for length in [0u16, 1025, u16::MAX] {
+            let (mut to, _from) = to_b.0.open_bi().await.unwrap();
+            protocol::write_about(&mut to, protocol::About::AlertGone)
+                .await
+                .unwrap();
+            to.write_all(&length.to_be_bytes()).await.unwrap();
+            let quick = std::time::Duration::from_secs(2);
+            let heard = tokio::time::timeout(quick, receive_one()).await.unwrap();
+            assert!(matches!(heard, Err(Error::BadMessage)), "{heard:?}");
+        }
     }
 }

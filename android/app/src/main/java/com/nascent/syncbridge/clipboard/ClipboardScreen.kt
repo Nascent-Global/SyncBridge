@@ -3,23 +3,26 @@ package com.nascent.syncbridge.clipboard
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,28 +39,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.ui.AwayNote
 import com.nascent.syncbridge.ui.ComputerChip
 import com.nascent.syncbridge.ui.Drawings
+import com.nascent.syncbridge.ui.Handset
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
+import com.nascent.syncbridge.ui.LAPTOP_WIDTH
+import com.nascent.syncbridge.ui.Laptop
+import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.LocalLook
 import kotlinx.coroutines.delay
 
-/** What this phone's clipboard holds. [isPrivate] means it was marked as a password or the like. */
-internal data class Copied(val text: String, val isPrivate: Boolean)
+/**
+ * What this phone's clipboard holds. [isPrivate] means it was marked as a password or the like, and
+ * [isOurs] that SyncBridge put it there, so the computer has it already.
+ */
+internal data class Copied(val text: String, val isPrivate: Boolean, val copiedAt: Long, val isOurs: Boolean)
 
 /**
  * While sync is on and the app is in front, what this phone has copied goes up by itself. Android
@@ -73,9 +91,11 @@ fun SendWhatWasCopied(bridge: Bridge) {
   var sent by remember { mutableStateOf<String?>(null) }
   val send = {
     val held = clipboard.copied(context)
-    if (held != null && !held.isPrivate && held.text != sent && bridge.reach == Reach.Here && bridge.clips.none { it.text == held.text }) {
+    // Old text stays here too: by now something newer may be on the computer's clipboard.
+    val isNew = held != null && !held.isPrivate && !held.isOurs && held.copiedAt > bridge.copiedUpTo
+    if (held != null && isNew && held.text != sent && bridge.reach == Reach.Here && bridge.clips.none { it.text == held.text }) {
       sent = held.text
-      bridge.sendClip(held.text)
+      bridge.sendClip(held.text, held.copiedAt)
     }
   }
   val isInFront = LocalWindowInfo.current.isWindowFocused
@@ -88,12 +108,32 @@ fun SendWhatWasCopied(bridge: Bridge) {
 }
 
 /**
+ * What this phone's clipboard holds right now. Android only lets an app read it while it's on
+ * screen and in front, so it's read again each time that begins, and whenever something is copied.
+ */
+@Composable
+internal fun rememberCopied(): Copied? {
+  val context = LocalContext.current
+  val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
+  var held by remember { mutableStateOf<Copied?>(null) }
+  val isInFront = LocalWindowInfo.current.isWindowFocused
+  LaunchedEffect(isInFront) { if (isInFront) held = clipboard.copied(context) }
+  DisposableEffect(clipboard) {
+    val listener = ClipboardManager.OnPrimaryClipChangedListener { held = clipboard.copied(context) }
+    clipboard.addPrimaryClipChangedListener(listener)
+    onDispose { clipboard.removePrimaryClipChangedListener(listener) }
+  }
+  return held
+}
+
+/** Whether the computer has this text already: it came from there, or it went there. */
+internal fun Bridge.has(copied: Copied) = copied.isOurs || clips.any { it.text == copied.text }
+
+/**
  * Everything that was copied lately, on either device, as one list of cards. Darker cards are
- * from the computer and have a copy icon. Lighter ones are from this phone and have a send icon.
- * Sync and clearing the list are two icons in the top row.
- *
- * Android only lets an app read the clipboard while it's on screen and in front, so the phone's
- * own card is read here and nowhere else.
+ * from the computer and have a copy icon, and "Open" when they're a web address. Lighter ones are
+ * from this phone and have a send icon. Sync and clearing the list are two icons in the top row.
+ * While the computer is away, a card on top says that nothing can be sent.
  */
 @Composable
 fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
@@ -103,15 +143,6 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   val computer = bridge.computer
   val appName = stringResource(R.string.app_name)
 
-  var mine by remember { mutableStateOf<Copied?>(null) }
-  val isInFront = LocalWindowInfo.current.isWindowFocused
-  // Coming back from another app, something else may have been copied.
-  LaunchedEffect(isInFront) { if (isInFront) mine = clipboard.copied(context) }
-  DisposableEffect(clipboard) {
-    val listener = ClipboardManager.OnPrimaryClipChangedListener { mine = clipboard.copied(context) }
-    clipboard.addPrimaryClipChangedListener(listener)
-    onDispose { clipboard.removePrimaryClipChangedListener(listener) }
-  }
   // Counts the minutes, so "5 min ago" stays true while the screen is open.
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
   LaunchedEffect(Unit) {
@@ -123,7 +154,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
 
   val clips = bridge.clips
   // What this phone holds and the computer doesn't have yet. Once it's in the list, it's there.
-  val waiting = mine?.takeIf { held -> clips.none { it.text == held.text } }
+  val waiting = rememberCopied()?.takeUnless { bridge.has(it) }
   val send = stringResource(R.string.clip_send, computer.inWords())
   val canSend = reach != Reach.Away
 
@@ -133,50 +164,66 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       val sync = stringResource(R.string.clip_sync)
       Box(
         Modifier
-          .padding(end = 4.dp)
-          .size(40.dp)
+          .size(48.dp)
           .clip(CircleShape)
-          .background(if (isOn) look.accent else Color.Transparent)
-          .border(1.5.dp, if (isOn) Color.Transparent else look.text.copy(alpha = .28f), CircleShape)
           .toggleable(isOn, role = Role.Switch, onValueChange = bridge::syncClipboard)
-          .semantics { contentDescription = sync },
+          .semantics { contentDescription = sync }
+          .padding(4.dp)
+          .background(if (isOn) look.accent else Color.Transparent, CircleShape)
+          .border(1.5.dp, if (isOn) Color.Transparent else look.off, CircleShape),
         Alignment.Center,
       ) {
-        Icon(Icons.Sync, null, Modifier.size(20.dp), if (isOn) look.front else look.text.copy(alpha = .7f))
+        Icon(Icons.Sync, null, Modifier.size(20.dp), if (isOn) look.front else look.quiet)
       }
-      RoundButton(Icons.Trash, stringResource(R.string.clip_clear), 48.dp, Color.Transparent, look.text.copy(alpha = if (clips.isEmpty()) .3f else 1f), iconSize = 21.dp) {
+      RoundButton(Icons.Trash, stringResource(R.string.clip_clear), 48.dp, Color.Transparent, look.text, iconSize = 21.dp, isOn = clips.isNotEmpty()) {
         bridge.clearClips()
       }
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       item { Spacer(Modifier.height(2.dp)) }
+      if (!canSend) item(key = "away") { AwayNote(bridge, Modifier.animateItem(Motion.fade, null, Motion.fade)) }
       if (waiting != null) {
         item(key = "waiting") {
-          Card(false, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
-            RoundButton(Icons.Send, send, 44.dp, Color.Transparent, look.softText.copy(alpha = if (canSend) 1f else .35f), iconSize = 21.dp) {
-              if (canSend) bridge.sendClip(waiting.text)
+          Card(null, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
+            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
+              bridge.sendClip(waiting.text, waiting.copiedAt, waiting.isPrivate)
             }
           }
         }
       }
       items(clips, key = { it.id }) { clip ->
-        Card(clip.isFromComputer, ago(clip.time, now), clip.text, null) {
+        var problem by remember { mutableStateOf<String?>(null) }
+        val from = if (clip.isFromComputer) computer?.name ?: computer.inWords() else null
+        Card(from, ago(clip.time, now), if (clip.isPrivate) stringResource(R.string.clip_private) else clip.text, problem) {
           if (clip.isFromComputer) {
-            RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 44.dp, Color.Transparent, look.softText, iconSize = 21.dp) {
+            val address = remember(clip.text) { webAddressIn(clip.text) }
+            if (address != null) {
+              val noApp = stringResource(R.string.open_link_nothing)
+              Box(
+                Modifier.clip(CircleShape).clickable(role = Role.Button) { problem = if (context.browse(address)) null else noApp }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                Alignment.Center,
+              ) {
+                Text(stringResource(R.string.open), color = look.accent, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+              }
+            }
+            RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 48.dp, Color.Transparent, look.accent, iconSize = 21.dp) {
               clipboard.setPrimaryClip(ClipData.newPlainText(appName, clip.text))
             }
           } else {
-            RoundButton(Icons.Send, send, 44.dp, Color.Transparent, look.softText.copy(alpha = if (canSend) 1f else .35f), iconSize = 21.dp) {
-              if (canSend) bridge.sendClip(clip.text)
+            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
+              bridge.sendClip(clip.text, isPrivate = clip.isPrivate)
             }
           }
         }
       }
       item {
         if (clips.isEmpty() && waiting == null) {
-          Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.clip_empty), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-            Small(stringResource(R.string.clip_empty_detail, computer.inWords()), Modifier.padding(top = 6.dp), TextAlign.Center)
+          Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Between()
+            Text(stringResource(R.string.clip_empty), Modifier.padding(top = 28.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            // What the entry over selected text is called on this phone.
+            val entry = stringResource(if (computer?.isMac == true) R.string.send_to_mac else R.string.send_to_computer)
+            Small(stringResource(R.string.clip_empty_detail, entry), Modifier.padding(top = 6.dp), TextAlign.Center)
           }
         } else {
           Spacer(Modifier.height(12.dp))
@@ -186,39 +233,61 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   }
 }
 
-/**
- * One thing that was copied. Its shade says which device it's from: darker for the computer,
- * lighter for this phone, with that device's drawing in small. [action] is the one thing that
- * can be done with it, at the side.
- */
+/** The two devices with a note between them, for as long as nothing was copied. A screen reader has the words under it. */
 @Composable
-private fun Card(isFromComputer: Boolean, time: String, text: String, problem: String?, action: @Composable () -> Unit) {
+private fun Between() {
   val look = LocalLook.current
-  val shade = when {
-    look.isDark -> if (isFromComputer) look.stripe else look.raised
-    else -> if (isFromComputer) look.back else look.soft
-  }
-  val from = if (isFromComputer) stringResource(R.string.clip_from_computer, "") else stringResource(R.string.clip_from_phone)
-  Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(shade).padding(start = 16.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
-    Arrangement.spacedBy(8.dp),
-    Alignment.CenterVertically,
-  ) {
-    Column(Modifier.weight(1f)) {
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (isFromComputer) Drawings.Laptop else Drawings.Phone, from.trim(), Modifier.size(18.dp), look.accent)
-        Text(time, color = look.text.copy(alpha = .7f), maxLines = 1, style = MaterialTheme.typography.bodySmall)
-      }
-      Text(text, Modifier.padding(top = 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-      if (problem != null) Small(problem, Modifier.padding(top = 6.dp))
+  Row(Modifier.clearAndSetSemantics {}, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+    Laptop(Modifier.size(132.dp, (132f * LAPTOP_HEIGHT / LAPTOP_WIDTH).dp))
+    Column(Modifier.background(look.soft, RoundedCornerShape(10.dp)).padding(10.dp, 12.dp), Arrangement.spacedBy(6.dp)) {
+      for (width in listOf(30, 30, 18)) Box(Modifier.size(width.dp, 4.dp).background(look.accent.copy(alpha = .45f), CircleShape))
     }
-    action()
+    Handset(92.dp)
   }
 }
 
+/**
+ * One thing that was copied. Its shade says which device it's from: darker for [computer], by its
+ * name, and lighter for this phone, with that device's drawing in small. [actions] is what can be
+ * done with it, at the side, or below it when the text is large.
+ */
+@Composable
+private fun Card(computer: String?, time: String, text: String, problem: String?, actions: @Composable () -> Unit) {
+  val look = LocalLook.current
+  val from = if (computer != null) stringResource(R.string.clip_from_computer, computer) else stringResource(R.string.clip_from_phone)
+  val words = @Composable {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      Icon(if (computer != null) Drawings.Laptop else Drawings.Phone, from, Modifier.size(18.dp), look.accent)
+      Text(time, color = look.quiet, style = MaterialTheme.typography.bodySmall)
+    }
+    Text(text, Modifier.padding(top = 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+    if (problem != null) Small(problem, Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
+  }
+  val card = Modifier
+    .fillMaxWidth()
+    .clip(RoundedCornerShape(22.dp))
+    .background(if (computer != null) look.fromComputer else look.fromPhone)
+    .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+  if (isTextLarge(1.6f)) {
+    Column(card) {
+      Column(Modifier.padding(end = 10.dp)) { words() }
+      Row(Modifier.fillMaxWidth(), Arrangement.End) { actions() }
+    }
+  } else {
+    Row(card, verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f)) { words() }
+      actions()
+    }
+  }
+}
+
+/** Opens a web address in the phone's browser. Whether there was one. */
+private fun Context.browse(address: String) =
+  runCatching { startActivity(Intent(Intent.ACTION_VIEW, address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.isSuccess
+
 @Composable
 private fun Small(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Start) {
-  Text(text, modifier, color = LocalLook.current.text.copy(alpha = .74f), style = MaterialTheme.typography.bodySmall, textAlign = align)
+  Text(text, modifier, color = LocalLook.current.quiet, style = MaterialTheme.typography.bodySmall, textAlign = align)
 }
 
 /** "Just now", or how long ago in the phone's own words. */
@@ -231,8 +300,7 @@ private fun ago(time: Long, now: Long): String {
 /** The text on the clipboard, if it holds text. Android shows a note the first time each one is read. */
 internal fun ClipboardManager.copied(context: Context): Copied? {
   val clip = runCatching { primaryClip }.getOrNull()?.takeIf { it.itemCount > 0 } ?: return null
-  val text = clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotBlank() } ?: return null
-  // Password managers set this. Android knows the name from version 13 on, and older ones never set it.
-  val isPrivate = clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
-  return Copied(text, isPrivate)
+  val text = clip.getItemAt(0).words(context)?.takeIf { it.isNotBlank() } ?: return null
+  val isOurs = clip.description.label == context.getString(R.string.app_name)
+  return Copied(text, clip.description.isPrivate, clip.description.timestamp, isOurs)
 }

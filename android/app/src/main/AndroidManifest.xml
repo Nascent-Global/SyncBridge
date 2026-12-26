@@ -27,6 +27,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Keeps the phone awake while a file is moving, and only then. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Keeps other apps' windows from covering the question about a pairing link. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
 
     <!-- To list the apps on this phone, for choosing whose alerts go to the computer. -->
     <queries>
@@ -118,6 +120,15 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
+
+        <!-- "Send what I copied" on the quiet notification. It sends the clipboard without asking, so
+             no other app may start it. -->
+        <activity
+            android:name=".share.SendCopiedActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Syncbridge.Sheet" />
 
         <!-- The question about a file from the computer, in a small sheet over whatever is open. -->
         <activity

@@ -2,6 +2,7 @@
 name = "syncbridge-mobile"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # Android loads this as libsyncbridge.so. The plain "lib" is for the tests and for the tool below.
 [lib]

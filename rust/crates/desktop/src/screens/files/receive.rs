@@ -1,15 +1,14 @@
 //! The white side: a slot that files from the phone come out of.
 
-use std::time::Duration;
+use gpui::{Context, Div, SharedString, Window, div, prelude::*, px};
+use syncbridge_core::{Direction, Transfer};
 
-use gpui::{Context, Div, TimedTransformation, Transformation, Window, div, prelude::*, px, svg};
-use syncbridge_core::Direction;
-
-use super::FilesScreen;
 use super::item::{file_art, how_much};
-use super::send::{clear_link, side_title, trail};
-use crate::theme;
-use crate::ui::{artwork, between, button, primary_button};
+use super::send::{NOTHING_KEPT, side_title, trail};
+use super::{FilesScreen, Question, Whereabouts, may_it_control};
+use crate::screens::problem::{self, During};
+use crate::theme::Theme;
+use crate::ui::{artwork, between, button, link, primary_button};
 
 const SLOT: f32 = 132.;
 const PAPER: (f32, f32) = (92., 112.);
@@ -17,12 +16,12 @@ const PAPER: (f32, f32) = (92., 112.);
 impl FilesScreen {
     pub(super) fn receive_side(
         &mut self,
+        theme: &Theme,
         width: f32,
         height: f32,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let theme = theme::light();
         let offer = self.offer().cloned();
         let has_files = self
             .all(Direction::FromPhone)
@@ -33,7 +32,7 @@ impl FilesScreen {
             1.
         } else if !self.arriving.is_empty() {
             0.7
-        } else if self.is_receive_hovered {
+        } else if self.is_receive_hovered && !cx.reduce_motion() {
             0.42
         } else {
             0.2
@@ -44,16 +43,15 @@ impl FilesScreen {
             .as_ref()
             .or(self.arriving())
             .map_or("file-text", |file| file_art(file));
-        let is_listening = self.is_phone_here();
+        let is_listening = self.link.is_some() && self.whereabouts() == Whereabouts::Here;
         let can_clear = self
             .all(Direction::FromPhone)
             .any(|transfer| transfer.is_over());
-        let below = self.below_slot(offer.as_ref(), cx);
-        let items: Vec<_> = self
-            .all(Direction::FromPhone)
-            .filter(|transfer| Some(transfer.id) != offer.as_ref().map(|offer| offer.id))
-            .map(|transfer| self.item(transfer, cx))
-            .collect();
+        self.look_at_question();
+        let below = self.below_slot(theme, offer.as_ref(), cx);
+        let asked = offer.as_ref().map(|offer| offer.id);
+        let (items, focused) = self.items(theme, Direction::FromPhone, asked, window, cx);
+        self.received_list.keep_in_sight(focused, window);
 
         div()
             .w(px(width))
@@ -62,7 +60,7 @@ impl FilesScreen {
             .flex_col()
             .child(
                 side_title("From your phone", "down", theme.text).when(can_clear, |row| {
-                    row.child(clear_link("clear-received", theme.text).on_click(
+                    row.child(link("clear-received", "Clear", theme.muted).on_click(
                         cx.listener(|this, _, _, cx| this.clear(Direction::FromPhone, cx)),
                     ))
                 }),
@@ -81,6 +79,7 @@ impl FilesScreen {
                         cx.notify();
                     }))
                     .child(slot(
+                        theme,
                         art,
                         peek,
                         is_listening,
@@ -93,6 +92,7 @@ impl FilesScreen {
             .child(
                 div()
                     .id("received")
+                    .track_scroll(&self.received_list.scroll)
                     .flex_1()
                     .min_h_0()
                     .mt(px(18.))
@@ -104,13 +104,12 @@ impl FilesScreen {
                     .overflow_y_scroll()
                     .children(items),
             )
-            .children(self.debug_button(cx))
+            .children(self.debug_button(theme, cx))
     }
 
     /// The question about a file, or what this side is doing.
-    fn below_slot(&self, offer: Option<&syncbridge_core::Transfer>, cx: &mut Context<Self>) -> Div {
-        let theme = theme::light();
-        let words = |title: String, hint: String| {
+    fn below_slot(&self, theme: &Theme, offer: Option<&Transfer>, cx: &mut Context<Self>) -> Div {
+        let headline = |title: String| {
             div()
                 .w_full()
                 .px(px(18.))
@@ -124,82 +123,117 @@ impl FilesScreen {
                         .text_size(px(20.))
                         .child(title),
                 )
-                .child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_color(theme.muted)
-                        .child(hint),
-                )
         };
+        let hint = |hint: String| div().max_w_full().text_color(theme.muted).child(hint);
+        let words = |title: String, detail: String| headline(title).child(hint(detail).truncate());
 
+        let question = self.question();
+        if question == Some(Question::Remote) {
+            let asks = may_it_control(&self.phone_name());
+            return div()
+                .w_full()
+                .px(px(18.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(div().text_size(px(17.)).text_center().child(asks))
+                .child(self.answers(theme, Question::Remote, "Allow", cx));
+        }
         if let Some(offer) = offer {
-            let hint = format!("{} from {}", how_much(offer), self.phone_name());
-            return words(offer.name.clone(), hint).child(
-                div()
-                    .mt(px(14.))
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        button("No thanks")
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
-                    )
-                    .child(
-                        primary_button("Take it")
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(true, cx))),
-                    ),
-            );
+            let is_asked = question == Some(Question::File(offer.id));
+            let hint = if is_asked {
+                format!("{} from {}", how_much(offer), self.phone_name())
+            } else {
+                // The phone's own pointer could take it.
+                "You can take it once the remote is off".into()
+            };
+            return words(offer.name.clone(), hint).when(is_asked, |asks| {
+                asks.child(self.answers(theme, Question::File(offer.id), "Take it", cx))
+            });
         }
         if let Some(problem) = &self.receive_problem {
-            return words("Can’t receive right now".into(), problem.clone()).child(
-                div().mt(px(14.)).child(
-                    button("Try again").on_click(cx.listener(|this, _, _, cx| this.start_link(cx))),
-                ),
-            );
+            // All of it can be read, because it says what to do.
+            return headline("Can’t receive right now".into())
+                .child(hint(problem.clone()).text_center())
+                .child(
+                    div().mt(px(14.)).child(
+                        button(theme, "Try again")
+                            .on_click(cx.listener(|this, _, _, cx| this.start_link(cx))),
+                    ),
+                );
         }
         let (title, hint) = if !self.arriving.is_empty() {
             ("Here it comes".into(), "It’s safe to do something else")
-        } else if self.is_away {
-            let title = format!("Waiting for {}", self.phone_name());
-            (title, "It connects by itself when it’s back")
         } else {
-            ("Ready to receive".into(), "Files from your phone land here")
+            let phone = self.phone_name();
+            match self.whereabouts() {
+                Whereabouts::Here => ("Ready to receive".into(), "Files from your phone land here"),
+                Whereabouts::Looking => (format!("Looking for {phone}"), "It connects by itself"),
+                Whereabouts::Away => {
+                    let title = format!("{phone} is away");
+                    (title, NOTHING_KEPT)
+                }
+            }
         };
         words(title, hint.into()).child(
-            div()
-                .id("open-folder")
+            link("open-folder", "Open the folder", theme.accent)
                 .mt(px(8.))
-                .px(px(10.))
-                .py(px(3.))
-                .rounded_full()
-                .text_size(px(12.))
-                .text_color(theme.accent)
-                .hover(|link| link.bg(theme.accent.opacity(0.08)))
-                .cursor_pointer()
-                .child("Open the folder")
                 .on_click(cx.listener(|this, _, _, cx| {
                     let folder = this.inbox().and_then(|folder| {
                         std::fs::create_dir_all(&folder)?;
                         Ok(folder)
                     });
-                    if let Ok(folder) = folder {
-                        cx.open_with_system(&folder);
+                    match folder {
+                        Ok(folder) => cx.open_with_system(&folder),
+                        // Files couldn't be saved either.
+                        Err(error) => {
+                            let phone = this.phone_name();
+                            let why = problem::words(error, During::Receiving, &phone);
+                            this.receive_problem = Some(why);
+                            cx.notify();
+                        }
                     }
                 })),
         )
     }
 
+    /// The two answers to a question. They belong to this one. When another one follows right after
+    /// it, the keyboard isn't at its answers, so pressing Enter twice doesn't say yes to both.
+    fn answers(
+        &self,
+        theme: &Theme,
+        to: Question,
+        yes: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = |answer: &str| SharedString::from(format!("{answer} {to:?}"));
+        div()
+            .mt(px(14.))
+            .flex()
+            .gap(px(8.))
+            .child(
+                button(theme, "No thanks")
+                    .id(id("no"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(to, false, cx))),
+            )
+            .child(
+                primary_button(theme, yes)
+                    .id(id("yes"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.answer(to, true, cx))),
+            )
+    }
+
     #[cfg(not(debug_assertions))]
-    fn debug_button(&self, _: &mut Context<Self>) -> Option<Div> {
+    fn debug_button(&self, _: &Theme, _: &mut Context<Self>) -> Option<Div> {
         None
     }
 
     #[cfg(debug_assertions)]
-    fn debug_button(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn debug_button(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         self.pretend.as_ref()?;
         Some(
             div().flex_none().p(px(14.)).flex().justify_end().child(
-                button("Debug: send me something")
+                button(theme, "Debug: send me something")
                     .on_click(cx.listener(|this, _, _, cx| this.send_me_something(cx))),
             ),
         )
@@ -208,13 +242,13 @@ impl FilesScreen {
 
 /// A paper coming out of a slot, `peek` of the way.
 fn slot(
+    theme: &Theme,
     art: &'static str,
     peek: f32,
     is_listening: bool,
     has_trail: bool,
     scale: f32,
-) -> impl IntoElement {
-    let theme = theme::light();
+) -> impl IntoElement + use<> {
     let (width, height) = (PAPER.0 * scale, PAPER.1 * scale);
 
     div()
@@ -244,7 +278,7 @@ fn slot(
                         .rounded_b(px(13. * scale))
                         .border_1()
                         .border_color(theme.accent.opacity(0.35))
-                        .bg(theme.frame)
+                        .bg(theme.paper)
                         .child(artwork(art, 40. * scale, theme.accent)),
                 ),
         )
@@ -261,7 +295,10 @@ fn slot(
                 .pr(px(5.))
                 .rounded_full()
                 .bg(theme.ink)
-                .when(is_listening, |slot| slot.child(light())),
+                .when(is_listening, |slot| {
+                    // The light says that it's ready for files.
+                    slot.child(div().size(px(5.)).rounded_full().bg(theme.slot_light))
+                }),
         )
         .when(has_trail, |slot| {
             slot.child(
@@ -275,21 +312,4 @@ fn slot(
                     .child(trail(false, theme.accent)),
             )
         })
-}
-
-/// Breathes while the computer is ready for files.
-fn light() -> impl IntoElement {
-    svg()
-        .data(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>"##)
-        .size(px(5.))
-        .text_color(gpui::rgb(0xB9A4FF))
-        .with_timed_transformation(
-            TimedTransformation::new(Duration::from_millis(2600))
-                .from(Transformation::alpha(1.))
-                .to(Transformation::alpha(0.25))
-                .with_easing(gpui::Easing::EaseInOut)
-                .alternate()
-                // It's always there, so keep it cheap.
-                .with_max_fps(30.),
-        )
 }

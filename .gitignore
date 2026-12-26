@@ -22,7 +22,9 @@ local.properties
 /android/app/src/main/jniLibs/
 /android/app/src/main/java/com/nascent/syncbridge/engine/
 
-# Android signing secrets
+# Android signing secrets: the release key and its password live in android/signing/,
+# which never goes into git. Without that folder a release build is left unsigned.
+/android/signing/
 *.jks
 *.keystore
 keystore.properties

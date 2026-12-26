@@ -1,0 +1,109 @@
+//! The lines that Settings, Permissions and Remote are made of.
+
+use gpui::{Div, SharedString, Stateful, div, prelude::*, px};
+
+use super::control::{control, ring_inside};
+use super::icon;
+use crate::theme::Theme;
+
+/// A list doesn't get wider than this. In a wide window it stays in the middle.
+const WIDEST: f32 = 640.;
+
+/// What a scrolling list of lines looks like. Its children go through `fit`.
+pub fn list(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_h_0()
+        .px(px(24.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .overflow_y_scroll()
+}
+
+/// As wide as the list, and no wider than what can be read comfortably.
+pub fn fit<E: Styled>(line: E) -> E {
+    line.flex_none().w_full().max_w(px(WIDEST))
+}
+
+/// The shape of a line, with nothing in it.
+pub fn bare_line(theme: &Theme) -> Div {
+    div()
+        .min_h(px(52.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .border_b_1()
+        .border_color(theme.line)
+}
+
+/// One line: what it is, and maybe a sentence about it, which can wrap. What it ends in is added as
+/// a child.
+pub fn line(theme: &Theme, title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
+    line_with(theme, title, detail, None)
+}
+
+/// The same with something of its own under the words.
+pub fn line_with(
+    theme: &Theme,
+    title: impl Into<SharedString>,
+    detail: Option<SharedString>,
+    below: Option<Div>,
+) -> Div {
+    bare_line(theme).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .line_height(px(16.))
+            .child(title.into())
+            .children(detail.map(|detail| div().mt(px(2.)).text_color(theme.muted).child(detail)))
+            .children(below),
+    )
+}
+
+/// A line that leads somewhere.
+pub fn way_to(
+    theme: &Theme,
+    id: &'static str,
+    title: &'static str,
+    detail: Option<SharedString>,
+) -> Stateful<Div> {
+    control(id, title)
+        .rounded(px(8.))
+        .hover(|way| way.bg(theme.row_hover))
+        .active(|way| way.bg(theme.track))
+        .focus_visible(|way| way.shadow(ring_inside(theme.accent)))
+        .child(line(theme, title, detail).child(icon("caret", theme.muted).size(px(16.))))
+}
+
+/// The name of a group of lines, above them.
+pub fn group(theme: &Theme, name: impl Into<SharedString>) -> Div {
+    div()
+        .mt(px(16.))
+        .mb(px(2.))
+        .text_size(px(12.))
+        .line_height(px(15.))
+        .text_color(theme.muted)
+        .child(name.into())
+}
+
+/// How something stands, with an icon and in words, because a colour alone says nothing to some.
+pub fn stands(theme: &Theme, icon_name: Option<&str>, words: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .line_height(px(16.))
+        .children(icon_name.map(|name| {
+            // The check is violet, because it's live.
+            let color = if name == "check" {
+                theme.accent
+            } else {
+                theme.muted
+            };
+            icon(name, color).size(px(16.))
+        }))
+        .child(words.into())
+}

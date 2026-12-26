@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 use quinn::{RecvStream, SendStream};
 use tokio::fs::{self, File, OpenOptions};
@@ -39,6 +40,10 @@ impl Offer {
     pub async fn read_folder(to: SendStream, mut from: RecvStream) -> Result<Self> {
         let to = Outgoing::new(to);
         let (name, size, files) = protocol::read_folder_offer(&mut from).await?;
+        // Every file costs room on the disk, even an empty one, so the count has a limit too.
+        if files > protocol::MAX_FILES {
+            return Err(Error::BadMessage);
+        }
         Ok(Self {
             name: safe_name(&name),
             size,
@@ -66,6 +71,9 @@ impl Offer {
     /// `on_progress` gets the bytes received so far. Drop the future to cancel.
     pub async fn accept(mut self, folder: &Path, on_progress: impl FnMut(u64)) -> Result<PathBuf> {
         fs::create_dir_all(folder).await?;
+        // Goes on by itself. Nobody has to wait for it, and it doesn't matter if it fails.
+        let place = folder.to_owned();
+        tokio::task::spawn_blocking(move || remove_leftovers(&place, LEFT_BEHIND_AFTER));
         if let Some(files) = self.folder {
             return self.accept_folder(folder, files, on_progress).await;
         }
@@ -180,9 +188,87 @@ async fn download(
     if checksum.finalize() != expected {
         return Err(Error::Damaged);
     }
-    // Make sure it's really on the disk before saying so.
+    // Make sure it's really on the disk before saying so. Tokio writes in the background, so the
+    // last piece can still fail here, on a full disk for example. Only `flush` tells us about that:
+    // `sync_all` waits for that piece too, but keeps its error to itself.
+    file.flush().await?;
     file.sync_all().await?;
     Ok(())
+}
+
+/// What the names of files and folders that are still arriving end with.
+const PART: &str = ".part";
+const FOLDER: &str = ".folder";
+
+/// The hidden name of something that's still arriving. The process id keeps two running apps out
+/// of each other's way.
+fn partial_name(process: u32, count: u64, ending: &str) -> String {
+    format!(".syncbridge-{process}-{count}{ending}")
+}
+
+/// Something that hasn't changed for this long isn't arriving any more.
+const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Removes what an earlier run of the app left in `folder`. A partial file removes itself, but not
+/// when the app was killed or the power went out.
+///
+/// This deletes things on someone's disk, so it only takes what is surely ours and surely
+/// abandoned. Anything else stays, and so does everything we can't be certain about.
+fn remove_leftovers(folder: &Path, unchanged_for: Duration) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some((process, ending)) = name.to_str().and_then(read_partial_name) else {
+            continue;
+        };
+        if process == std::process::id() {
+            continue;
+        }
+        let path = entry.path();
+        // An error means that the time is in the future, so the clock can't be relied on.
+        let is_old = last_changed(&path)
+            .and_then(|changed| changed.elapsed().ok())
+            .is_some_and(|since| since >= unchanged_for);
+        // This doesn't follow shortcuts (symlinks), and neither does removing.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if is_old && ending == PART && kind.is_file() {
+            let _ = std::fs::remove_file(path);
+        } else if is_old && ending == FOLDER && kind.is_dir() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Which process made this name and how it ends, if it's exactly one that `partial_name` makes.
+fn read_partial_name(name: &str) -> Option<(u32, &'static str)> {
+    let ending = [PART, FOLDER]
+        .into_iter()
+        .find(|ending| name.ends_with(ending))?;
+    let numbers = name.strip_prefix(".syncbridge-")?.strip_suffix(ending)?;
+    let (process, count) = numbers.split_once('-')?;
+    let (process, count) = (process.parse().ok()?, count.parse().ok()?);
+    // Making the name again catches what reading numbers lets through, like "+1" and "007".
+    (partial_name(process, count, ending) == name).then_some((process, ending))
+}
+
+/// When a file changed, or the newest thing in a folder. A folder's own time only says when
+/// something was added right inside it. `None` if anything is odd, like a shortcut, which we never
+/// make.
+fn last_changed(path: &Path) -> Option<SystemTime> {
+    let about = path.symlink_metadata().ok()?;
+    let mut newest = about.modified().ok()?;
+    if about.is_dir() {
+        for entry in std::fs::read_dir(path).ok()? {
+            newest = newest.max(last_changed(&entry.ok()?.path())?);
+        }
+    } else if !about.is_file() {
+        return None;
+    }
+    Some(newest)
 }
 
 /// A file that's still arriving. It deletes itself unless it's kept, also when cancelled.
@@ -196,8 +282,7 @@ impl Partial {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         loop {
             let count = COUNT.fetch_add(1, Ordering::Relaxed);
-            let name = format!(".syncbridge-{}-{count}.part", std::process::id());
-            let path = folder.join(name);
+            let path = folder.join(partial_name(std::process::id(), count, PART));
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -270,8 +355,7 @@ impl PartialFolder {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         loop {
             let count = COUNT.fetch_add(1, Ordering::Relaxed);
-            let name = format!(".syncbridge-{}-{count}.folder", std::process::id());
-            let path = folder.join(name);
+            let path = folder.join(partial_name(std::process::id(), count, FOLDER));
             match fs::create_dir(&path).await {
                 Ok(()) => {
                     let is_kept = false;
@@ -345,6 +429,11 @@ fn safe_part(part: &str) -> Option<String> {
     if clean.chars().all(|c| c == '.') {
         return None;
     }
+    // It would look like something of ours that never finished arriving, and be removed a day
+    // later. Without the dot it's an ordinary name.
+    if read_partial_name(clean).is_some() {
+        return Some(clean.trim_start_matches('.').into());
+    }
     if clean.len() <= MAX {
         return Some(clean.into());
     }
@@ -356,8 +445,6 @@ fn safe_part(part: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::super::node::tests::pair;
     use super::super::{Connection, FileToSend, FolderToSend};
     use super::*;
@@ -472,6 +559,44 @@ mod tests {
         });
         assert!(matches!(sent, Err(Error::FileChanged)), "{sent:?}");
         assert!(matches!(received, Err(Error::Cancelled)), "{received:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_grew_does_not_count_as_sent() {
+        let (_a, _b, to_b, to_a) = pair().await;
+        let (outbox, inbox) = (Folder::new("grew-out"), Folder::new("grew-in"));
+        let path = outbox.0.join("log.txt");
+
+        // Also when there was nothing in it at first.
+        for size in [0, 100_000] {
+            std::fs::write(&path, vec![1; size]).unwrap();
+            let file = FileToSend::open(&path).await.unwrap();
+            std::fs::write(&path, vec![1; size + 1]).unwrap();
+            let (sent, received) = tokio::join!(to_b.send(file, |_| {}), async {
+                to_a.next_offer().await?.accept(&inbox.0, |_| {}).await
+            });
+            assert!(matches!(sent, Err(Error::FileChanged)), "{sent:?}");
+            assert!(matches!(received, Err(Error::Cancelled)), "{received:?}");
+            assert_eq!(inbox.files(), [""; 0]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_written_does_not_count_as_saved() {
+        let (_a, _b, to_b, to_a) = pair().await;
+        let folder = Folder::new("full");
+        let (from, into) = (folder.0.join("from"), folder.0.join("into"));
+        std::fs::write(&from, vec![5; 1000]).unwrap();
+        std::fs::write(&into, "").unwrap();
+
+        let (sent, received) = tokio::join!(to_b.send_file(&from, |_| {}), async {
+            // Open for reading only, so writing fails, like on a full disk. The file is small
+            // enough to be one piece, which is the last one too.
+            let file = std::fs::File::open(&into).unwrap();
+            to_a.next_offer().await?.accept_into(file, |_| {}).await
+        });
+        assert!(matches!(received, Err(Error::Io(_))), "{received:?}");
+        assert!(matches!(sent, Err(Error::Damaged)), "{sent:?}");
     }
 
     #[tokio::test]
@@ -689,6 +814,141 @@ mod tests {
         assert!(!inbox.0.parent().unwrap().join("outside.txt").exists());
     }
 
+    #[tokio::test]
+    async fn a_folder_with_too_many_files_is_refused() {
+        let (_a, _b, to_b, to_a) = pair().await;
+        for (files, is_fine) in [
+            (protocol::MAX_FILES, true),
+            (protocol::MAX_FILES + 1, false),
+            (u32::MAX, false),
+        ] {
+            let (mut to, _from) = to_b.0.open_bi().await.unwrap();
+            protocol::write_folder_offer(&mut to, "Trip", 0, files)
+                .await
+                .unwrap();
+            match to_a.next_offer().await {
+                Ok(offer) => assert!(is_fine && offer.folder == Some(files), "{files}"),
+                Err(error) => assert!(!is_fine && matches!(error, Error::BadMessage), "{files}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn leftovers_are_removed_and_nothing_else() {
+        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+        let (folder, outside) = (Folder::new("leftovers"), Folder::new("leftovers-outside"));
+        let (inside, elsewhere) = (|name: &str| folder.0.join(name), outside.0.join("precious"));
+        let make_older = |path: &Path| {
+            let long_ago = SystemTime::now() - DAY - Duration::from_secs(60);
+            let file = std::fs::File::open(path).unwrap();
+            file.set_modified(long_ago).unwrap();
+        };
+        let mine = std::process::id();
+        let other = mine + 1;
+
+        // Ours, but from another process, and old.
+        let old_file = format!(".syncbridge-{other}-0.part");
+        let old_folder = format!(".syncbridge-{other}-12.folder");
+        std::fs::write(inside(&old_file), "half").unwrap();
+        std::fs::create_dir_all(inside(&old_folder).join("deep")).unwrap();
+        std::fs::write(inside(&old_folder).join("deep/a"), "half").unwrap();
+        for path in ["deep/a", "deep", ""] {
+            make_older(&inside(&old_folder).join(path));
+        }
+        make_older(&inside(&old_file));
+
+        // Old too, but not exactly our naming, or from this process.
+        let names = [
+            "photo.jpg".into(),
+            ".syncbridge-1-2".into(),
+            ".syncbridge-1-2.part.txt".into(),
+            ".syncbridge-1-2.PART".into(),
+            ".syncbridge-1.part".into(),
+            ".syncbridge-1-2-3.part".into(),
+            ".syncbridge--2.part".into(),
+            ".syncbridge-1-.part".into(),
+            ".syncbridge-+1-2.part".into(),
+            ".syncbridge-01-2.part".into(),
+            ".syncbridge-1-2a.part".into(),
+            ".syncbridge-1-2 .part".into(),
+            "syncbridge-1-2.part".into(),
+            "my.syncbridge-1-2.part".into(),
+            // A file with a folder's name.
+            format!(".syncbridge-{other}-3.folder"),
+            format!(".syncbridge-{mine}-999999.part"),
+        ];
+        for name in &names {
+            std::fs::write(inside(name), "keep").unwrap();
+            make_older(&inside(name));
+        }
+        let mut kept = names.to_vec();
+        // The right name, but not right inside the folder.
+        std::fs::create_dir(inside("Trip")).unwrap();
+        let deeper = inside("Trip").join(format!(".syncbridge-{other}-0.part"));
+        std::fs::write(&deeper, "keep").unwrap();
+        make_older(&deeper);
+        kept.push("Trip".into());
+        // A folder with a file's name.
+        let odd = format!(".syncbridge-{other}-4.part");
+        std::fs::create_dir(inside(&odd)).unwrap();
+        make_older(&inside(&odd));
+        kept.push(odd);
+        // Changed not long ago. For the folder, only deep inside.
+        let new_file = format!(".syncbridge-{other}-5.part");
+        std::fs::write(inside(&new_file), "keep").unwrap();
+        let new_folder = format!(".syncbridge-{other}-5.folder");
+        std::fs::create_dir_all(inside(&new_folder).join("deep")).unwrap();
+        std::fs::write(inside(&new_folder).join("deep/a"), "keep").unwrap();
+        for path in ["deep", ""] {
+            make_older(&inside(&new_folder).join(path));
+        }
+
+        // Saving something is what clears them away.
+        let (_a, _b, to_b, to_a) = pair().await;
+        std::fs::create_dir(&elsewhere).unwrap();
+        let new = elsewhere.join("new.txt");
+        std::fs::write(&new, "keep").unwrap();
+        let (sent, saved) = tokio::join!(to_b.send_file(&new, |_| {}), async {
+            to_a.next_offer().await?.accept(&folder.0, |_| {}).await
+        });
+        sent.unwrap();
+        saved.unwrap();
+        kept.push("new.txt".into());
+        let mut expected = kept.clone();
+        expected.extend([new_file, new_folder]);
+        expected.sort();
+        let start = std::time::Instant::now();
+        while folder.files() != expected {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                folder.files()
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(deeper.exists());
+
+        // Shortcuts stay, and so does what they lead to, however old they are. That's why this
+        // asks for no age at all, which takes the two new ones from before.
+        let links = [
+            (format!(".syncbridge-{other}-6.part"), "new.txt"),
+            (format!(".syncbridge-{other}-6.folder"), ""),
+        ];
+        for (name, target) in links {
+            std::os::unix::fs::symlink(elsewhere.join(target), inside(&name)).unwrap();
+            kept.push(name);
+        }
+        // Someone else put a shortcut in here, because we never do.
+        let touched = format!(".syncbridge-{other}-7.folder");
+        std::fs::create_dir(inside(&touched)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, inside(&touched).join("link")).unwrap();
+        kept.push(touched);
+        kept.sort();
+        remove_leftovers(&folder.0, Duration::ZERO);
+        assert_eq!(folder.files(), kept);
+        assert_eq!(std::fs::read_to_string(new).unwrap(), "keep");
+    }
+
     #[test]
     fn paths_in_a_folder_stay_in_it() {
         for (sent, expected) in [
@@ -709,6 +969,55 @@ mod tests {
         }
         assert_eq!(safe_place(&"a/".repeat(40)).unwrap().iter().count(), 40);
         assert_eq!(safe_place(&"a/".repeat(41)), None);
+    }
+
+    #[test]
+    fn names_that_look_like_ours_get_another_one() {
+        let mine = format!(".syncbridge-{}-0.part", std::process::id());
+        for (sent, expected) in [
+            (".syncbridge-1-1.part", "syncbridge-1-1.part"),
+            (".syncbridge-1-1.folder", "syncbridge-1-1.folder"),
+            (&*mine, &mine[1..]),
+            // It only looks like one after cleaning.
+            (" .syncbridge-1-\u{7}1.part\n", "syncbridge-1-1.part"),
+            // These don't look like one, so they're left alone.
+            (".syncbridge-1.part", ".syncbridge-1.part"),
+            (".syncbridge-1-1.txt", ".syncbridge-1-1.txt"),
+            (".hidden", ".hidden"),
+        ] {
+            assert_eq!(safe_name(sent), expected, "{sent:?}");
+            let inside = safe_place(&format!("Trip/{sent}/{sent}")).unwrap();
+            assert_eq!(inside, Path::new("Trip").join(expected).join(expected));
+            assert_eq!(read_partial_name(expected), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_looks_like_ours_is_not_removed_later() {
+        let (_a, _b, to_b, to_a) = pair().await;
+        let (outbox, inbox) = (Folder::new("alike-out"), Folder::new("alike-in"));
+        let file = outbox.0.join(".syncbridge-1-1.part");
+        let folder = outbox.0.join(".syncbridge-1-1.folder");
+        std::fs::write(&file, "keep").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a"), "keep").unwrap();
+        // Twice, because the second one gets a "(2)".
+        for _ in 0..2 {
+            let (sent, saved) = tokio::join!(to_b.send_file(&file, |_| {}), async {
+                to_a.next_offer().await?.accept(&inbox.0, |_| {}).await
+            });
+            sent.unwrap();
+            saved.unwrap();
+            let (sent, saved) = tokio::join!(to_b.send_a_folder(&folder, |_| {}), async {
+                to_a.next_offer().await?.accept(&inbox.0, |_| {}).await
+            });
+            sent.unwrap();
+            saved.unwrap();
+        }
+        let arrived = inbox.files();
+        assert_eq!(arrived.len(), 4, "{arrived:?}");
+        remove_leftovers(&inbox.0, Duration::ZERO);
+        assert_eq!(inbox.files(), arrived);
     }
 
     #[test]

@@ -1,21 +1,29 @@
 //! Small building blocks shared by every part of the window.
 
 mod button;
+mod control;
 mod drag_area;
 mod drawings;
 mod icon;
+mod keyboard;
+mod line;
 mod motion;
 mod progress_line;
 mod qr;
 mod switch;
-mod vertical_label;
 
-pub use button::{button, icon_button, primary_button};
+pub use button::{button, danger_button, icon_button, on, pressed_button, primary_button};
+pub use control::{
+    Follows, control, focus_of, link, ring, ring_inside, round_button, round_word, row_button,
+};
 pub use drag_area::window_drag_area;
-pub use drawings::{card_to_phone, laptop_drawing, phone_drawing};
+pub use drawings::{card_to_phone, laptop_drawing, laptop_showing, phone_drawing};
 pub use icon::{artwork, icon};
-pub use motion::{Motion, Spring, between, during};
+pub use keyboard::{
+    NextControl, PreviousControl, follow_tab, follow_window, set_tab_keys, stay_inside,
+};
+pub use line::{bare_line, fit, group, line, line_with, list, stands, way_to};
+pub use motion::{Glide, Motion, Spring, between, during, follow_reduce_motion};
 pub use progress_line::progress_line;
 pub use qr::Qr;
-pub use switch::{switch, toggle};
-pub use vertical_label::vertical_label;
+pub use switch::{switch, switch_in, switch_out_of_reach};

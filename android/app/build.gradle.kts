@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
 }
+
+// The release key and its password are in android/signing/, which is never in git. Without that
+// folder a release build still works, and is left unsigned.
+val signing =
+  rootProject.file("signing/keystore.properties").takeIf { it.exists() }?.let { file ->
+    Properties().apply { file.inputStream().use(::load) }
+  }
 
 android {
   namespace = "com.nascent.syncbridge"
@@ -19,11 +28,26 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  signingConfigs {
+    if (signing != null) {
+      create("release") {
+        storeFile = rootProject.file(signing.getProperty("storeFile"))
+        storePassword = signing.getProperty("storePassword")
+        keyAlias = signing.getProperty("keyAlias")
+        keyPassword = signing.getProperty("keyPassword")
+      }
+    }
+  }
+
   buildTypes {
     release {
+      signingConfig = signingConfigs.findByName("release")
+      // The shrinker is off. Switched on for the libraries only, it moved a class of theirs out of
+      // its package while the class it extends stayed private to that package, and the app
+      // stopped at its first line on a real phone (IllegalAccessError, 2026-12-26). It can come
+      // back once a release build has been tried screen by screen.
       optimization {
-        enable = true
-        packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+        enable = false
       }
     }
   }

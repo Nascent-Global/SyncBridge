@@ -3,14 +3,16 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, ClipboardItem, Context, SharedString, ease_out_quint, prelude::*,
+    Animation, AnimationExt, ClipboardItem, Context, SharedString, Task, ease_out_quint, prelude::*,
 };
 use syncbridge_core::net::{Code, Session, local_address};
 
-use super::{ConnectScreen, drop_later, list, me};
+use super::{ConnectScreen, NO_NETWORK, list, me};
 use crate::ui::Qr;
 
 pub(super) const QR: f32 = 192.;
+/// How long it says that the link was copied.
+const SAY_COPIED: Duration = Duration::from_secs(2);
 
 /// A code on the screen, waiting to be scanned.
 pub(super) struct Showing {
@@ -23,32 +25,44 @@ pub(super) struct Showing {
 pub(super) struct Drawing {
     link: SharedString,
     qr: Qr,
-    pub copied: bool,
+    /// `Some` while it says that the link was copied.
+    pub copied: Option<Task<()>>,
+    /// It can't be used, because there's no network.
+    is_dead: bool,
 }
 
 impl ConnectScreen {
     /// Also replaces an old code with a new one.
     pub(super) fn show_code(&mut self, cx: &mut Context<Self>) {
         self.hide_code(cx);
-        let session = local_address().and_then(|address| {
+        let address = local_address();
+        self.has_network = address.is_ok();
+        let session = address.and_then(|address| {
             // Any free port will do, because the code says which one it is.
             Session::show_code(me()?, ([0, 0, 0, 0], 0).into(), address, list()?)
         });
-        self.has_network = session.is_ok();
+        // If it's not the network, `be_findable` failed in the same way and said why.
         if let Ok(session) = session {
             self.showing = Some(Showing {
                 session,
                 code: None,
             });
         } else {
-            self.drawing = None;
+            // There's nothing to scan, and an empty card would say nothing. The code stands there in
+            // grey, and what's in it is that there's no network.
+            self.drawing = Qr::new(NO_NETWORK).map(|qr| Drawing {
+                link: NO_NETWORK.into(),
+                qr,
+                copied: None,
+                is_dead: true,
+            });
         }
         cx.notify();
     }
 
     pub(super) fn hide_code(&mut self, cx: &mut Context<Self>) {
         if let Some(showing) = self.showing.take() {
-            drop_later(showing, cx);
+            self.let_go(showing.session, false, cx);
         }
     }
 
@@ -57,7 +71,8 @@ impl ConnectScreen {
         self.drawing = Qr::new(&link).map(|qr| Drawing {
             link: link.into(),
             qr,
-            copied: false,
+            copied: None,
+            is_dead: false,
         });
         if let Some(showing) = &mut self.showing {
             showing.code = Some(code);
@@ -80,7 +95,15 @@ impl ConnectScreen {
     pub(super) fn copy_link(&mut self, cx: &mut Context<Self>) {
         if let Some(drawing) = &mut self.drawing {
             cx.write_to_clipboard(ClipboardItem::new_string(drawing.link.to_string()));
-            drawing.copied = true;
+            drawing.copied = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SAY_COPIED).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(drawing) = &mut this.drawing {
+                        drawing.copied = None;
+                        cx.notify();
+                    }
+                });
+            }));
             cx.notify();
         }
     }
@@ -90,9 +113,10 @@ impl ConnectScreen {
         let drawing = self.drawing.as_ref()?;
         let fade = Animation::new(Duration::from_millis(500)).with_easing(ease_out_quint());
         let qr = drawing.qr.draw(QR);
+        let clear = if drawing.is_dead { 0.25 } else { 1. };
         Some(
-            qr.with_animation(drawing.link.clone(), fade, |qr, progress| {
-                qr.opacity(progress)
+            qr.with_animation(drawing.link.clone(), fade, move |qr, progress| {
+                qr.opacity(progress * clear)
             }),
         )
     }

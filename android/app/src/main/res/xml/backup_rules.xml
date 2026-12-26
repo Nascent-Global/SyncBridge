@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- This phone's identity stays on this phone. A copy could pretend to be it. -->
+<!-- This phone's identity stays on this phone. A copy could pretend to be it. What was
+     answered here stays too: "Connect by itself", whether notifications were asked for, and whose
+     alerts go to the computer. A restored phone has no computer yet, and is asked again. -->
 <full-backup-content>
     <exclude domain="file" path="engine/" />
+    <exclude domain="sharedpref" path="settings.xml" />
+    <exclude domain="sharedpref" path="alerts.xml" />
 </full-backup-content>

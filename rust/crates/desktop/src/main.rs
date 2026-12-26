@@ -4,13 +4,17 @@ mod app;
 mod assets;
 mod background;
 mod outside;
+mod permissions;
 #[cfg(debug_assertions)]
 mod pretend;
+mod remote;
 mod screens;
 mod settings;
 mod sidebar;
 mod small;
 mod startup;
+#[cfg(test)]
+mod testing;
 mod theme;
 mod tray;
 mod ui;
@@ -39,7 +43,11 @@ fn main() {
     let opened = handed.clone();
     app.on_open_urls(move |urls| {
         let files = outside::from_urls(&urls);
-        if !files.is_empty() {
+        if urls.iter().any(|url| outside::is_shared(url)) {
+            permissions::share_menu_works();
+        }
+        // When nothing that was shared may be sent, the small window says so.
+        if !files.is_empty() || urls.iter().any(|url| outside::is_shared(url)) {
             let _ = opened.unbounded_send(files);
         }
     });

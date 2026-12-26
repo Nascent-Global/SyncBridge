@@ -33,7 +33,7 @@ const ASK_PAIRED_EVERY: Duration = Duration::from_secs(1);
 const FORGET_AFTER: Duration = Duration::from_secs(7);
 /// How often to see if there's a new network to listen on, like a hotspot that was switched on.
 const CHECK_NETWORKS_EVERY: Duration = Duration::from_secs(3);
-/// How quickly a background thread notices that it should stop.
+/// How quickly a search notices that it should stop, and how long to wait when something is wrong.
 const NOTICE: Duration = Duration::from_millis(100);
 const MAX_FOUND: usize = 32;
 const MAX_TEXT: usize = 60;
@@ -272,15 +272,10 @@ impl Beacon {
     ) -> io::Result<Self> {
         let mut socket: Option<UdpSocket> = None;
         let mut checked = Instant::now();
-        let running = Running::start("beacon", move || {
+        let mut running = Running::start("beacon", move || {
             // The port can still be in use for a moment, by the beacon before this one.
             let Some(open) = &socket else {
-                socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, side.question_port()))
-                    .and_then(|socket| {
-                        socket.set_read_timeout(Some(NOTICE))?;
-                        Ok(socket)
-                    })
-                    .ok();
+                socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, side.question_port())).ok();
                 match &socket {
                     Some(socket) => join_networks(socket),
                     None => thread::sleep(NOTICE),
@@ -288,12 +283,19 @@ impl Beacon {
                 checked = Instant::now();
                 return;
             };
-            if checked.elapsed() > CHECK_NETWORKS_EVERY {
+            let left = CHECK_NETWORKS_EVERY.saturating_sub(checked.elapsed());
+            if left.is_zero() {
                 checked = Instant::now();
                 join_networks(open);
+                return;
+            }
+            // Sleeps until there's a question, or until it's time to look for networks again.
+            if open.set_read_timeout(Some(left)).is_err() {
+                thread::sleep(NOTICE);
             }
             answer_next(open, &mut reply);
         })?;
+        running.wake = Some((Ipv4Addr::LOCALHOST, side.question_port()).into());
         Ok(Self { _running: running })
     }
 
@@ -303,8 +305,9 @@ impl Beacon {
         socket: UdpSocket,
         mut reply: impl FnMut(&[u8]) -> Option<String> + Send + 'static,
     ) -> io::Result<Self> {
-        socket.set_read_timeout(Some(NOTICE))?;
-        let running = Running::start("beacon", move || answer_next(&socket, &mut reply))?;
+        let address = socket.local_addr()?;
+        let mut running = Running::start("beacon", move || answer_next(&socket, &mut reply))?;
+        running.wake = Some(address);
         Ok(Self { _running: running })
     }
 }
@@ -334,6 +337,8 @@ fn answer_next(socket: &UdpSocket, reply: &mut impl FnMut(&[u8]) -> Option<Strin
 /// A background thread that repeats something short until it's dropped.
 struct Running {
     stop: Arc<AtomicBool>,
+    /// Where the thread waits for something to arrive, if it can wait there for long.
+    wake: Option<SocketAddr>,
 }
 
 impl Running {
@@ -345,13 +350,19 @@ impl Running {
                 repeat();
             }
         })?;
-        Ok(Self { stop })
+        Ok(Self { stop, wake: None })
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        // An empty message from this device to itself ends the wait, so the thread sees that it
+        // should stop. Without it that would still happen, only a few seconds later.
+        if let Some(address) = self.wake {
+            let _ = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+                .and_then(|socket| socket.send_to(&[], address));
+        }
     }
 }
 
@@ -563,6 +574,35 @@ mod tests {
             assert!(!search.is_blocked());
             drop(beacon);
             wait_for(0);
+        }
+    }
+
+    #[test]
+    fn a_beacon_stops_right_away() {
+        // The reply is dropped together with the thread, and this notices.
+        let sign_of_life = || {
+            let alive = Arc::new(());
+            let watch = Arc::downgrade(&alive);
+            let reply = move |_: &[u8]| {
+                let _ = &alive;
+                None
+            };
+            (reply, watch)
+        };
+        let (on_socket, socket_watch) = sign_of_life();
+        let (on_network, network_watch) = sign_of_life();
+        let beacons = [
+            Beacon::on(local_socket().0, on_socket).unwrap(),
+            Beacon::listen(Side::Phone, on_network).unwrap(),
+        ];
+        // Long enough for both to be waiting.
+        thread::sleep(Duration::from_millis(300));
+        assert!(socket_watch.upgrade().is_some() && network_watch.upgrade().is_some());
+        drop(beacons);
+        let start = Instant::now();
+        while socket_watch.strong_count() + network_watch.strong_count() > 0 {
+            assert!(start.elapsed() < Duration::from_secs(1), "still running");
+            thread::sleep(Duration::from_millis(5));
         }
     }
 

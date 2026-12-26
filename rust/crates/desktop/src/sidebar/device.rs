@@ -1,11 +1,10 @@
-use gpui::{Context, div, prelude::*, px, white};
+use gpui::{Context, div, prelude::*, px};
 
 use crate::app::SyncBridge;
-use crate::screens::CARD;
-use crate::theme;
-use crate::ui::{between, card_to_phone, vertical_label};
+use crate::screens::{CARD, Whereabouts};
+use crate::theme::Theme;
+use crate::ui::{between, card_to_phone, danger_button, on};
 
-/// The same in both states, so what follows doesn't move when the sidebar collapses.
 pub(super) const HEIGHT: f32 = 298.;
 
 /// The line under the name. It keeps its height when there's nothing to say, so nothing jumps.
@@ -15,16 +14,15 @@ const STATE: f32 = 16.;
 const DIMMED: f32 = 0.4;
 
 impl SyncBridge {
-    /// The connected phone, or a colour bar with its name when collapsed.
-    /// `is_there` is false while it's still flying in. `away` goes to 1 when it can't be reached,
-    /// and then the phone goes dark.
+    /// The connected phone. `is_there` is false while it's still flying in. `away` goes to 1 when
+    /// it can't be reached, and then the phone goes dark.
     pub(super) fn device(
         &self,
+        theme: &Theme,
         is_there: bool,
         away: f32,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::light();
+    ) -> impl IntoElement + use<> {
         let area = div()
             .flex_none()
             .w_full()
@@ -36,20 +34,8 @@ impl SyncBridge {
             return area;
         };
 
-        if self.collapsed {
-            return area.child(
-                div()
-                    .rounded(px(11.))
-                    .bg(theme.device.opacity(between(1., DIMMED, away)))
-                    .child(vertical_label(&phone.name, &phone.model, HEIGHT, white())),
-            );
-        }
-        let name = if self.is_away {
-            format!("{} is away", phone.name)
-        } else {
-            phone.name.clone()
-        };
-        let drawing = card_to_phone(CARD, 1.).opacity(between(1., DIMMED, away));
+        let is_here = self.files.read(cx).whereabouts() == Whereabouts::Here;
+        let drawing = card_to_phone(theme, CARD, 1.).opacity(between(1., DIMMED, away));
         area.child(drawing.when(!is_there, |phone| phone.invisible()))
             .child(
                 div()
@@ -57,12 +43,13 @@ impl SyncBridge {
                     .max_w(px(212.))
                     .truncate()
                     .text_size(px(15.))
-                    .text_color(if self.is_away {
-                        theme.frame_text
-                    } else {
+                    .line_height(px(20.))
+                    .text_color(if is_here {
                         theme.text
+                    } else {
+                        theme.frame_text
                     })
-                    .child(name),
+                    .child(self.about_phone(phone, cx)),
             )
             .child(
                 div()
@@ -72,8 +59,12 @@ impl SyncBridge {
                     .items_center()
                     .gap(px(6.))
                     .text_size(px(12.))
+                    .line_height(px(16.))
                     .text_color(theme.frame_text)
-                    .children(self.phone_battery.map(|(percent, _)| battery(percent)))
+                    .children(
+                        self.phone_battery
+                            .map(|(percent, _)| battery(theme, percent)),
+                    )
                     .children(self.phone_battery.map(|(percent, is_charging)| {
                         if is_charging {
                             format!("{percent}%, charging")
@@ -83,27 +74,15 @@ impl SyncBridge {
                     })),
             )
             .child(
-                div()
-                    .id("disconnect")
+                on(theme.frame, theme, danger_button(theme, "Disconnect"))
                     .mt(px(8.))
-                    .h(px(24.))
-                    .px(px(11.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .bg(theme.selected.opacity(0.7))
-                    .text_size(px(12.))
-                    .text_color(theme.frame_text)
-                    .hover(|pill| pill.bg(theme.pane))
-                    .child("Disconnect")
                     .on_click(cx.listener(|this, _, _, cx| this.ask_to_disconnect(true, cx))),
             )
     }
 }
 
 /// A small battery, filled as far as the phone's is.
-fn battery(percent: u8) -> impl IntoElement {
-    let theme = theme::light();
+fn battery(theme: &Theme, percent: u8) -> impl IntoElement + use<> {
     const INSIDE: f32 = 14.;
 
     div()

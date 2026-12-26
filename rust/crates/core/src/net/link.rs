@@ -10,17 +10,17 @@
 //! Inside, one task (`Hub`) makes every decision. The others only wait for something slow, and
 //! then leave it a `Note`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use tokio::task::{AbortHandle, JoinSet};
+use tokio::task::{AbortHandle, JoinSet, yield_now};
 use tokio::time::{sleep, timeout};
 
 use super::alert::{self, Alert};
@@ -28,8 +28,14 @@ use super::background::Background;
 use super::clip;
 use super::details::{self, Details};
 use super::nearby::{AskPaired, Beacon};
+use super::node::GOODBYE;
+use super::number::Visits;
 use super::protocol::{self, About, Outgoing};
+use super::question::{self, ANSWER_PATIENCE, Answer, AskEvent, Asker, Quiet, Reply, Topic};
 use super::receive::Offer;
+use super::remote::{
+    Ask, Outbox, RemoteEvent, RemoteInput, RemoteRefusal, Running, TakesText, TypingKey,
+};
 use super::{
     Connection, Device, Error, FileToSend, Fingerprint, FolderToSend, Identity, Node, Result, Side,
 };
@@ -48,10 +54,28 @@ const PING_PATIENCE: Duration = Duration::from_secs(4);
 const SPARE_LASTS: Duration = Duration::from_secs(2);
 /// How long the port may still be in use, by a link that was just dropped.
 const PORT_PATIENCE: Duration = Duration::from_secs(2);
+/// How long to wait before the goodbye, for everything that's still in its way.
+const MAKE_ROOM: Duration = Duration::from_millis(250);
+/// Notifications that wait for the ones before them. The oldest are dropped.
+const MAX_ALERTS: usize = 50;
+/// The same for news that one is gone, which only takes a few bytes. It's far more than a computer
+/// keeps on its list, because one that's dropped leaves a notification there for good.
+const MAX_GONE: usize = 1000;
+/// How often the remote can start, in how much time. Only a phone gone wrong does it more often, and
+/// each time is news for the interface.
+const MAX_REMOTES: usize = 20;
+const REMOTES_PER: Duration = Duration::from_secs(10);
 /// Often enough to look smooth.
 const PROGRESS_EVERY: Duration = Duration::from_millis(30);
 /// Addresses to try in one round. More would only come from someone playing tricks.
 const MAX_TRIES: usize = 8;
+
+/// The next id for a file, a clip or a line. All links share it, so an interface that starts a new
+/// link never gets an id it already knows from the one before.
+fn new_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Debug)]
 pub enum LinkEvent {
@@ -61,6 +85,10 @@ pub enum LinkEvent {
     /// The connection is gone. The link keeps trying, and nothing can be sent until `Here`. A link
     /// starts out like this, without an event.
     Away,
+    /// Someone disconnected the two devices, over there. It follows `Away`, and the link is over:
+    /// it doesn't call any more. It's up to the interface to forget the other device. Like after
+    /// `Stopped`, there may be no event for files that were under way.
+    Forgotten,
     /// The other device wants to send this. Reply with `Link::accept` or `Link::decline`.
     Offered {
         id: u64,
@@ -81,6 +109,14 @@ pub enum LinkEvent {
     Clip { text: String },
     /// A notification showed up on the phone.
     Alert { alert: Alert },
+    /// The notification with this key isn't on the phone any more. Older phones never say so, and
+    /// it can be about one that was never shown here.
+    AlertGone { key: String },
+    /// The phone is a trackpad or slide remote for the computer, or wanted to be.
+    Remote(RemoteEvent),
+    /// About the question whether the phone will show its notifications on the computer. On the
+    /// phone reply to `Asked` with `Link::answer_alerts`. The computer gets the answer.
+    AlertsAsk(AskEvent),
     /// The other device said this about itself. It says so again now and then, with newer numbers.
     Details { details: Details },
     /// The other device has the text that was sent with `Link::send_clip`.
@@ -105,18 +141,34 @@ pub enum Save {
 pub struct Link {
     background: Background<LinkEvent>,
     commands: UnboundedSender<Command>,
-    ids: Arc<AtomicU64>,
+    is_forgetting: Arc<AtomicBool>,
+    outbox: Arc<Outbox>,
 }
 
 enum Command {
     Send(u64, Source),
     Clip(u64, String),
     Details(Details),
-    Alert(Alert),
+    Alert(AlertNews),
     /// `None` says no.
     Answer(u64, Option<Save>),
     Cancel(u64),
     Wake,
+    AllowRemote(bool),
+    SetTakesText(bool),
+    EndRemote,
+    SetAlertsOn(bool),
+    Ask(Topic),
+    Reply(Topic, bool),
+    OpenRemote,
+    CloseRemote,
+}
+
+/// What happened to a notification on the phone.
+enum AlertNews {
+    Shown(Alert),
+    /// The one with this key.
+    Gone(String),
 }
 
 enum Source {
@@ -145,14 +197,19 @@ impl Link {
         beacon: impl FnOnce(u16) -> io::Result<Beacon> + Send + 'static,
     ) -> io::Result<Self> {
         let (commands, commanded) = unbounded_channel();
-        let ids = Arc::<AtomicU64>::default();
-        let hub_ids = ids.clone();
         let my_fingerprint = me.fingerprint();
+        let is_forgetting = Arc::<AtomicBool>::default();
+        let forgetting = is_forgetting.clone();
+        let outbox = Arc::<Outbox>::default();
+        let hub_outbox = outbox.clone();
         let background = Background::start(
             "link",
             LinkEvent::Stopped,
-            async move || open(places.listen, &me, other).await,
-            async move |node, events| {
+            async move || {
+                let node = open(places.listen, &me, other).await?;
+                Ok(node.forgetting_when(forgetting))
+            },
+            async move |node, events, leaving| {
                 let _beacon = beacon(node.address()?.port())?;
                 let (notes, noted) = unbounded_channel();
                 let hub = Hub {
@@ -163,20 +220,43 @@ impl Link {
                     places,
                     events,
                     notes,
-                    ids: hub_ids,
                     lines: Vec::new(),
                     announced: None,
                     transfers: HashMap::new(),
                     calling: None,
+                    is_over: false,
+                    clips: Vec::new(),
+                    alerts: VecDeque::new(),
+                    is_sending_alert: false,
+                    allows_remote: false,
+                    takes_text: TakesText::default(),
+                    remote: None,
+                    remotes: Visits::new(MAX_REMOTES, REMOTES_PER),
+                    alerts_on: None,
+                    topics: Default::default(),
+                    details: None,
+                    is_sending_details: false,
+                    has_newer_details: false,
+                    outbox: hub_outbox,
+                    controlling: None,
                 };
-                hub.run(commanded, noted).await
+                hub.run(commanded, noted, leaving).await
             },
         )?;
         Ok(Self {
             background,
             commands,
-            ids,
+            is_forgetting,
+            outbox,
         })
+    }
+
+    /// Ends the link because someone disconnects the two devices, and tells the other one if it's
+    /// here. If it's away it isn't told, and nothing is kept to tell it later. Dropping a link
+    /// tells it only that this device is away for now. Both take a moment, half a second at most.
+    pub fn disconnect(self) {
+        self.is_forgetting.store(true, Ordering::Relaxed);
+        // Dropping it does the rest: the way it closes says why.
     }
 
     /// Everything that has happened since last time.
@@ -197,7 +277,7 @@ impl Link {
     }
 
     fn send_from(&self, source: Source) -> u64 {
-        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let id = new_id();
         self.command(Command::Send(id, source));
         id
     }
@@ -205,7 +285,7 @@ impl Link {
     /// Sends copied text, for pasting on the other device. `ClipSent` or `ClipFailed` follows,
     /// with the id that this returns. While the other device is away it fails right away.
     pub fn send_clip(&self, text: String) -> u64 {
-        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        let id = new_id();
         self.command(Command::Clip(id, text));
         id
     }
@@ -213,11 +293,19 @@ impl Link {
     /// Shows a notification from this phone on the computer. Nothing follows, and while the
     /// computer is away it's dropped: a notification that's hours old is no use there.
     pub fn send_alert(&self, alert: Alert) {
-        self.command(Command::Alert(alert));
+        self.command(Command::Alert(AlertNews::Shown(alert)));
+    }
+
+    /// Takes a notification away on the computer, because it's gone from this phone. `key` is what
+    /// it was sent with. Nothing follows, and while the computer is away it's dropped. An older
+    /// computer doesn't know this, and keeps the notification.
+    pub fn send_alert_gone(&self, key: String) {
+        self.command(Command::Alert(AlertNews::Gone(key)));
     }
 
     /// Tells the other device about this one. Nothing follows: if it doesn't arrive, the
-    /// next time will do.
+    /// next time will do. Call it when the other device is here, and now and then after that. The
+    /// link repeats the last one by itself when what may be done here changes.
     pub fn send_details(&self, details: Details) {
         self.command(Command::Details(details));
     }
@@ -244,8 +332,98 @@ impl Link {
         self.command(Command::Wake);
     }
 
+    /// On the computer: whether the phone may control it. Off at first, for every new link.
+    /// Switching it off ends a remote that's running.
+    pub fn allow_remote(&self, is_allowed: bool) {
+        self.command(Command::AllowRemote(is_allowed));
+    }
+
+    /// On the computer: whether it can type what the phone sends in the remote. Off at first, for
+    /// every new link. The phone hears it with the details, and offers its keyboard only if it's
+    /// on. While it's off, text that still comes is thrown away.
+    pub fn set_takes_text(&self, takes_text: bool) {
+        self.command(Command::SetTakesText(takes_text));
+    }
+
+    /// On the computer: someone said stop. It ends the remote that's running, if any, and the phone
+    /// can't start another one until `allow_remote(true)`. Otherwise it could be back at once.
+    pub fn end_remote(&self) {
+        self.command(Command::EndRemote);
+    }
+
+    /// On the computer: replies to `RemoteEvent::Asked`. A yes only tells the phone. So call
+    /// `allow_remote(true)` first, once the system lets this app move the pointer. Nothing happens
+    /// if there's no question any more.
+    pub fn answer_remote(&self, is_allowed: bool) {
+        self.command(Command::Reply(Topic::Remote, is_allowed));
+    }
+
+    /// On the phone: asks the person at the computer to allow the remote. `RemoteEvent::Answered`
+    /// follows, after 2 minutes at the latest. Asking again before that does nothing.
+    pub fn ask_remote(&self) {
+        self.command(Command::Ask(Topic::Remote));
+    }
+
+    /// On the computer: asks the person at the phone to show its notifications here.
+    /// `AskEvent::Answered` follows, after 2 minutes at the latest. Asking again before that does
+    /// nothing.
+    pub fn ask_alerts(&self) {
+        self.command(Command::Ask(Topic::Alerts));
+    }
+
+    /// On the phone: replies to `AskEvent::Asked`. Say yes once it really works, so after Android
+    /// allowed it, and call `set_alerts_on(true)` first. Nothing happens if there's no question any
+    /// more.
+    pub fn answer_alerts(&self, is_on: bool) {
+        self.command(Command::Reply(Topic::Alerts, is_on));
+    }
+
+    /// On the phone: whether its notifications are shown on the computer. The computer hears it
+    /// with the next details, and again right away when it changes. While it's on, a question about
+    /// it is answered with yes, and nobody is asked. Call it for every new link.
+    pub fn set_alerts_on(&self, is_on: bool) {
+        self.command(Command::SetAlertsOn(is_on));
+    }
+
+    /// On the phone: asks to control the computer. `RemoteEvent::Opened` or `Refused` follows. If
+    /// one was open already, this one takes its place.
+    pub fn open_remote(&self) {
+        self.command(Command::OpenRemote);
+    }
+
+    /// On the phone: the remote screen is closed.
+    pub fn close_remote(&self) {
+        self.command(Command::CloseRemote);
+    }
+
+    /// On the phone: passes on something the person did. Nothing happens unless the remote is open.
+    /// Call it as often as you like, because movements are added up.
+    pub fn remote_input(&self, input: RemoteInput) {
+        self.outbox.add(input);
+    }
+
+    /// On the phone: types this on the computer, as the keyboard handed it over. A new line is
+    /// Enter, and anything else that isn't text is left out. It's all or nothing, and false means
+    /// nothing: the remote isn't open, the computer can't type, or it's more than 4096 bytes in a
+    /// second. For longer text there's `send_clip`.
+    pub fn remote_text(&self, text: &str) -> bool {
+        self.outbox.add_text(text)
+    }
+
+    /// On the phone: presses a key that belongs to typing, this many times. False means the same.
+    pub fn remote_typing(&self, key: TypingKey, times: u16) -> bool {
+        self.outbox.add_key(key, times)
+    }
+
+    /// On the phone: a finger is still down, and there's nothing else to say. Call this every half
+    /// second for as long as a button or key is held, from what the screen itself does. Without
+    /// this or any input for a second and a half, everything is let go on the computer.
+    pub fn remote_still_down(&self) {
+        self.outbox.still_down();
+    }
+
     fn command(&self, command: Command) {
-        // It only fails after `Stopped`, which the interface has heard about.
+        // It only fails after `Stopped` or `Forgotten`, which the interface has heard about.
         let _ = self.commands.send(command);
     }
 }
@@ -280,6 +458,8 @@ enum Note {
     Ready(Connection, Caller),
     /// A line was lost.
     Ended(u64),
+    /// The other device closed a line because it forgot us.
+    Forgotten,
     /// Time to see if an extra line can go.
     CheckSpare(u64),
     Offered(u64, Offer),
@@ -289,6 +469,20 @@ enum Note {
     Details(Details),
     /// A notification from the phone.
     Alert(Alert),
+    /// One that's gone from the phone, by its key.
+    AlertGone(String),
+    /// Ready to send the next news about a notification.
+    AlertSent,
+    /// The phone wants to control this computer.
+    RemoteAsked(u64, Ask),
+    /// The other device would like something to be allowed here.
+    Asked(u64, Topic, Asker),
+    /// Nobody waits for the answer to the question with this id any more.
+    QuestionOver(Topic, u64),
+    /// Ready to send newer details.
+    DetailsSent,
+    /// The remote with this id is over.
+    RemoteOver(u64),
     /// A file is done, one way or the other.
     Over(u64),
 }
@@ -313,6 +507,42 @@ struct Transfer {
     answer: Option<oneshot::Sender<Option<Save>>>,
 }
 
+/// The phone that's controlling this computer.
+struct Controlled {
+    id: u64,
+    line: u64,
+    running: Running,
+}
+
+/// Everything about one thing that can be asked about.
+#[derive(Default)]
+struct Asking {
+    /// What the person here is asked.
+    question: Option<Question>,
+    quiet: Quiet,
+    /// The last question from here.
+    sent: Option<Sent>,
+}
+
+/// A question to the other device's person.
+struct Sent {
+    line: u64,
+    task: AbortHandle,
+}
+
+impl Sent {
+    /// There's no answer yet.
+    fn is_waiting(&self) -> bool {
+        !self.task.is_finished()
+    }
+}
+
+struct Question {
+    id: u64,
+    line: u64,
+    answer: oneshot::Sender<Reply>,
+}
+
 /// Stops the task when it's dropped.
 struct Calling(AbortHandle);
 
@@ -330,8 +560,6 @@ struct Hub {
     places: Places,
     events: mpsc::Sender<LinkEvent>,
     notes: UnboundedSender<Note>,
-    /// For files and lines. Nothing ever gets the same one.
-    ids: Arc<AtomicU64>,
     /// The last one is in use. Others are left over, and close when nothing uses them.
     lines: Vec<Line>,
     /// What the interface knows: where the other device is, or `None` when it's away.
@@ -339,6 +567,29 @@ struct Hub {
     transfers: HashMap<u64, Transfer>,
     /// Only while the other device is away.
     calling: Option<Calling>,
+    /// There's nobody to stay connected to any more.
+    is_over: bool,
+    /// Texts that are being sent, and some that were.
+    clips: Vec<AbortHandle>,
+    /// News about notifications, waiting for the one that's being sent.
+    alerts: VecDeque<AlertNews>,
+    is_sending_alert: bool,
+    /// Only on the computer. Someone has to switch it on there.
+    allows_remote: bool,
+    takes_text: TakesText,
+    remote: Option<Controlled>,
+    remotes: Visits,
+    /// Only on the phone. `None` until the app has said.
+    alerts_on: Option<bool>,
+    /// In the order of `Topic::ALL`.
+    topics: [Asking; Topic::ALL.len()],
+    /// What the interface said about this device last, since the other one is here.
+    details: Option<Details>,
+    is_sending_details: bool,
+    has_newer_details: bool,
+    /// Only on the phone.
+    outbox: Arc<Outbox>,
+    controlling: Option<AbortHandle>,
 }
 
 impl Hub {
@@ -346,15 +597,26 @@ impl Hub {
         mut self,
         mut commands: UnboundedReceiver<Command>,
         mut notes: UnboundedReceiver<Note>,
+        mut leaving: oneshot::Receiver<()>,
     ) -> Result<()> {
         self.call(Duration::ZERO);
         let node = self.node.clone();
-        loop {
+        let mut result = Ok(());
+        while !self.is_over {
             tokio::select! {
+                _ = &mut leaving => {
+                    // First, so that a held button isn't stuck while saying goodbye.
+                    self.end_remote();
+                    self.make_room().await;
+                    break;
+                }
                 Some(command) = commands.recv() => self.obey(command),
                 Some(note) = notes.recv() => self.read(note),
                 connection = node.accept() => {
-                    let connection = connection.ok_or(Error::Connection("stopped".into()))?;
+                    let Some(connection) = connection else {
+                        result = Err(Error::Connection("stopped".into()));
+                        break;
+                    };
                     let (side, notes) = (self.side, self.notes.clone());
                     tokio::spawn(async move {
                         if agree(side, &connection).await.is_ok() {
@@ -364,6 +626,29 @@ impl Hub {
                 }
             }
         }
+        // Nothing gets here any more to say that they're over.
+        self.end_remote();
+        self.end_questions();
+        result
+    }
+
+    /// Clears the way for the goodbye. While a file fills the connection, everything that's sent
+    /// waits for its turn, and in quinn that goes for closing too. But a connection that's closing
+    /// never gets a turn any more. So the other device wouldn't hear it, however long we waited.
+    async fn make_room(&mut self) {
+        let transfers = self.transfers.values().map(|transfer| &transfer.task);
+        for task in transfers.chain(&self.clips) {
+            task.abort();
+        }
+        // The tasks stop here, which throws away what they hadn't sent yet.
+        yield_now().await;
+        // An answer means that there was room for the question, and so for all that came before it.
+        let mut asked = JoinSet::new();
+        for line in &self.lines {
+            let connection = line.connection.clone();
+            asked.spawn(async move { is_there(&connection).await });
+        }
+        let _ = timeout(MAKE_ROOM, asked.join_all()).await;
     }
 
     fn obey(&mut self, command: Command) {
@@ -371,7 +656,7 @@ impl Hub {
             Command::Send(id, source) => self.send(id, source),
             Command::Clip(id, text) => self.send_clip(id, text),
             Command::Details(details) => self.send_details(details),
-            Command::Alert(alert) => self.send_alert(alert),
+            Command::Alert(news) => self.send_alert(news),
             Command::Answer(id, save) => {
                 let transfer = self.transfers.get_mut(&id);
                 if let Some(answer) = transfer.and_then(|transfer| transfer.answer.take()) {
@@ -383,13 +668,39 @@ impl Hub {
                     transfer.task.abort();
                 }
             }
+            Command::AllowRemote(is_allowed) => {
+                self.set_allows_remote(is_allowed);
+                if !is_allowed {
+                    self.end_remote();
+                }
+            }
+            Command::SetTakesText(takes_text) => {
+                if self.takes_text.swap(takes_text, Ordering::Relaxed) != takes_text {
+                    self.details_changed();
+                }
+            }
+            Command::EndRemote => {
+                self.set_allows_remote(false);
+                self.end_remote();
+            }
+            Command::SetAlertsOn(is_on) => {
+                let is_new = self.alerts_on.replace(is_on) != Some(is_on);
+                if is_new {
+                    self.details_changed();
+                }
+            }
+            Command::Ask(topic) => self.ask(topic),
+            Command::Reply(topic, is_yes) => self.reply(topic, is_yes),
+            Command::OpenRemote => self.open_remote(),
+            Command::CloseRemote => self.outbox.close(),
             Command::Wake if self.lines.is_empty() => self.call(Duration::ZERO),
             Command::Wake => {
+                self.announce();
                 for line in &self.lines {
                     let connection = line.connection.clone();
                     tokio::spawn(async move {
                         if !is_there(&connection).await {
-                            connection.0.close(0u32.into(), b"no answer");
+                            connection.0.close(GOODBYE.into(), b"no answer");
                         }
                     });
                 }
@@ -401,11 +712,50 @@ impl Hub {
         match note {
             Note::Ready(connection, caller) => self.add_line(connection, caller),
             Note::Ended(id) => self.remove_line(id),
+            Note::Forgotten => {
+                self.end_remote();
+                // The interface forgets the other device next, so this comes before.
+                self.end_questions();
+                // All of them: the other device closed any others along with this one.
+                self.lines.clear();
+                self.announce();
+                self.event(LinkEvent::Forgotten);
+                self.is_over = true;
+            }
             Note::CheckSpare(id) => self.check_spare(id),
             Note::Offered(line, offer) => self.offered(line, offer),
             Note::Clip(text) => self.event(LinkEvent::Clip { text }),
-            Note::Details(details) => self.event(LinkEvent::Details { details }),
+            Note::Details(details) => {
+                self.outbox.set_takes_text(details.takes_text == Some(true));
+                self.event(LinkEvent::Details { details });
+                // These come every minute. So if the other device moved, that's noticed soon.
+                self.announce();
+            }
             Note::Alert(alert) => self.event(LinkEvent::Alert { alert }),
+            Note::AlertGone(key) => self.event(LinkEvent::AlertGone { key }),
+            Note::AlertSent => {
+                self.is_sending_alert = false;
+                self.send_next_alert();
+            }
+            Note::RemoteAsked(line, ask) => self.remote_asked(line, ask),
+            Note::Asked(line, topic, asker) => self.asked(line, topic, asker),
+            Note::QuestionOver(topic, id) => {
+                let question = &mut self.topics[topic as usize].question;
+                if question.take_if(|question| question.id == id).is_some() {
+                    self.ask_event(topic, AskEvent::AskOver);
+                }
+            }
+            Note::DetailsSent => {
+                self.is_sending_details = false;
+                if std::mem::take(&mut self.has_newer_details) {
+                    self.details_changed();
+                }
+            }
+            Note::RemoteOver(id) => {
+                if self.remote.take_if(|remote| remote.id == id).is_some() {
+                    self.event(LinkEvent::Remote(RemoteEvent::Ended));
+                }
+            }
             Note::Over(id) => {
                 self.transfers.remove(&id);
             }
@@ -414,10 +764,6 @@ impl Hub {
 
     fn event(&self, event: LinkEvent) {
         let _ = self.events.send(event);
-    }
-
-    fn new_id(&self) -> u64 {
-        self.ids.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Calls the other device until one of the calls works.
@@ -447,7 +793,7 @@ impl Hub {
     }
 
     fn add_line(&mut self, connection: Connection, caller: Caller) {
-        let id = self.new_id();
+        let id = new_id();
         let line = Line {
             id,
             connection: connection.clone(),
@@ -471,7 +817,12 @@ impl Hub {
         let notes = self.notes.clone();
         tokio::spawn(async move {
             serve(id, &connection, &notes).await;
-            let _ = notes.send(Note::Ended(id));
+            // Only connections that both devices agreed on get here, so a stranger never does.
+            let _ = notes.send(if connection.was_forgotten() {
+                Note::Forgotten
+            } else {
+                Note::Ended(id)
+            });
         });
         if self.side == Side::Computer {
             let spares = &self.lines[..self.lines.len() - 1];
@@ -483,10 +834,19 @@ impl Hub {
     }
 
     fn remove_line(&mut self, id: u64) {
+        if self.remote.as_ref().is_some_and(|remote| remote.line == id) {
+            self.end_remote();
+        }
         if let Some(index) = self.lines.iter().position(|line| line.id == id) {
             let line = self.lines.remove(index);
             // It can move without losing the connection, so this may be newer than what we had.
             self.places.other = line.connection.address();
+        }
+        if self.lines.is_empty() {
+            // They'd be old by the time the other device is back.
+            self.details = None;
+            // It may be another version when it comes back.
+            self.outbox.set_takes_text(false);
         }
         if self.lines.is_empty() && self.calling.is_none() {
             self.call(BREATH);
@@ -494,7 +854,9 @@ impl Hub {
         self.announce();
     }
 
-    /// Tells the interface, if something changed for it.
+    /// Tells the interface, if something changed for it. The other device can get another address
+    /// while the connection goes on, and nothing says so when it happens. So this is also called
+    /// now and then, just to look.
     fn announce(&mut self) {
         let address = self.lines.last().map(|line| line.connection.address());
         if let Some(address) = address {
@@ -518,17 +880,26 @@ impl Hub {
         });
     }
 
-    fn check_spare(&self, id: u64) {
+    fn check_spare(&mut self, id: u64) {
+        self.announce();
         let Some(index) = self.lines.iter().position(|line| line.id == id) else {
             return;
         };
         if index == self.lines.len() - 1 {
             // The better one was lost, so this one is in use after all.
-        } else if self.transfers.values().any(|transfer| transfer.line == id) {
+        } else if self.transfers.values().any(|transfer| transfer.line == id)
+            || self.remote.as_ref().is_some_and(|remote| remote.line == id)
+            || self.topics.iter().any(|asking| {
+                // In both directions. A person takes longer to answer than a connection is spare.
+                let (question, sent) = (asking.question.as_ref(), asking.sent.as_ref());
+                question.is_some_and(|question| question.line == id)
+                    || sent.is_some_and(|sent| sent.line == id && sent.is_waiting())
+            })
+        {
             self.check_spare_later(id);
         } else {
             let line = &self.lines[index].connection;
-            line.0.close(0u32.into(), b"not needed");
+            line.0.close(GOODBYE.into(), b"not needed");
         }
     }
 
@@ -567,46 +938,247 @@ impl Hub {
         self.transfers.insert(id, transfer);
     }
 
-    /// A clip is small and quick, so unlike a file it can't be stopped halfway.
-    fn send_clip(&self, id: u64, text: String) {
+    /// A clip is small and quick, so unlike a file nobody can stop it halfway.
+    fn send_clip(&mut self, id: u64, text: String) {
         let Some(line) = self.lines.last() else {
             let error = Error::Away;
             return self.event(LinkEvent::ClipFailed { id, error });
         };
         let (connection, events) = (line.connection.clone(), self.events.clone());
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let sent = timeout(ROUND, connection.send_clip(&text)).await;
             let _ = events.send(match sent.unwrap_or(Err(Error::NoAnswer)) {
                 Ok(()) => LinkEvent::ClipSent { id },
                 Err(error) => LinkEvent::ClipFailed { id, error },
             });
         });
+        self.clips.retain(|task| !task.is_finished());
+        self.clips.push(task.abort_handle());
     }
 
     /// Nobody waits for this one, so nothing is said if it doesn't arrive.
-    fn send_details(&self, details: Details) {
-        let Some(line) = self.lines.last() else {
+    fn send_details(&mut self, details: Details) {
+        if !self.lines.is_empty() {
+            self.details = Some(details);
+            self.details_changed();
+        }
+    }
+
+    fn set_allows_remote(&mut self, is_allowed: bool) {
+        if self.allows_remote != is_allowed {
+            self.allows_remote = is_allowed;
+            self.details_changed();
+        }
+    }
+
+    /// Sends the last details again, with what may be done here as it is now. All of them, because
+    /// the other device takes what's missing for unknown. Before the interface has said anything,
+    /// this waits for that.
+    ///
+    /// One at a time, and then only the newest: streams can overtake each other, and what arrives
+    /// last is what the other device believes.
+    fn details_changed(&mut self) {
+        let (Some(line), Some(details)) = (self.lines.last(), &self.details) else {
             return;
         };
-        let connection = line.connection.clone();
+        if self.is_sending_details {
+            self.has_newer_details = true;
+            return;
+        }
+        self.is_sending_details = true;
+        let mut details = details.clone();
+        match self.side {
+            Side::Phone => details.alerts_on = self.alerts_on,
+            Side::Computer => {
+                details.allows_remote = Some(self.allows_remote);
+                details.takes_text = Some(self.takes_text.load(Ordering::Relaxed));
+            }
+        }
+        let (connection, notes) = (line.connection.clone(), self.notes.clone());
         tokio::spawn(async move {
             let _ = timeout(ROUND, connection.send_details(&details)).await;
+            let _ = notes.send(Note::DetailsSent);
         });
     }
 
-    /// Nobody waits for this one either.
-    fn send_alert(&self, alert: Alert) {
+    /// Nobody waits for this one either, except for the next one. Streams can overtake each other,
+    /// and a notification that arrives after the news that it's gone would stay for good.
+    fn send_alert(&mut self, news: AlertNews) {
+        if self.lines.is_empty() {
+            return;
+        }
+        add_alert(&mut self.alerts, news);
+        self.send_next_alert();
+    }
+
+    fn send_next_alert(&mut self) {
+        if self.is_sending_alert {
+            return;
+        }
         let Some(line) = self.lines.last() else {
+            // Nothing is kept for later.
+            self.alerts.clear();
             return;
         };
-        let connection = line.connection.clone();
+        let Some(news) = self.alerts.pop_front() else {
+            return;
+        };
+        self.is_sending_alert = true;
+        let (connection, notes) = (line.connection.clone(), self.notes.clone());
         tokio::spawn(async move {
-            let _ = timeout(ROUND, connection.send_alert(&alert)).await;
+            let send = async {
+                match news {
+                    AlertNews::Shown(alert) => connection.send_alert(&alert).await,
+                    AlertNews::Gone(key) => connection.send_alert_gone(&key).await,
+                }
+            };
+            let _ = timeout(ROUND, send).await;
+            let _ = notes.send(Note::AlertSent);
         });
+    }
+
+    fn remote_asked(&mut self, line: u64, ask: Ask) {
+        // Only a computer can be controlled, and only when someone allowed it there.
+        let is_fine = self.side == Side::Computer && self.allows_remote;
+        if !is_fine || self.remotes.pause().is_some() {
+            tokio::spawn(ask.refuse());
+            return;
+        }
+        self.remotes.count();
+        // There's one at a time, and the newest counts. The one before may be left over from a
+        // connection that nobody has noticed is gone.
+        self.end_remote();
+        let id = new_id();
+        let (remote, running, work) = ask.accept(self.takes_text.clone());
+        let notes = self.notes.clone();
+        tokio::spawn(async move {
+            work.await;
+            let _ = notes.send(Note::RemoteOver(id));
+        });
+        self.remote = Some(Controlled { id, line, running });
+        self.event(LinkEvent::Remote(RemoteEvent::Started { remote }));
+    }
+
+    /// The other device would like something to be allowed here.
+    fn asked(&mut self, line: u64, topic: Topic, asker: Asker) {
+        let is_allowed = match topic {
+            Topic::Remote => self.allows_remote,
+            Topic::Alerts => self.alerts_on == Some(true),
+        };
+        let asking = &mut self.topics[topic as usize];
+        let wait = asking.quiet.wait(tokio::time::Instant::now());
+        // While a question is open, asking again is the same question. The other device may have
+        // come back over another connection, so the answer goes to the newest one.
+        let is_open = asking.question.is_some();
+        let reply = if self.side != topic.decided_by() {
+            Some(Err(Duration::ZERO))
+        } else if is_allowed {
+            Some(Ok(()))
+        } else if !is_open && !wait.is_zero() {
+            Some(Err(wait))
+        } else {
+            None
+        };
+        if let Some(reply) = reply {
+            tokio::spawn(asker.reply(reply));
+            return;
+        }
+        let id = new_id();
+        let (answer, answered) = oneshot::channel();
+        let notes = self.notes.clone();
+        tokio::spawn(async move {
+            asker.wait(answered).await;
+            let _ = notes.send(Note::QuestionOver(topic, id));
+        });
+        asking.question = Some(Question { id, line, answer });
+        if !is_open {
+            asking.quiet.asked();
+            self.ask_event(topic, AskEvent::Asked);
+        }
+    }
+
+    /// The person here has answered.
+    fn reply(&mut self, topic: Topic, is_yes: bool) {
+        let asking = &mut self.topics[topic as usize];
+        if let Some(question) = asking.question.take() {
+            let now = tokio::time::Instant::now();
+            let reply = if is_yes {
+                Ok(())
+            } else {
+                asking.quiet.refused(now);
+                Err(asking.quiet.wait(now))
+            };
+            let _ = question.answer.send(reply);
+        }
+    }
+
+    /// Asks the other device's person.
+    fn ask(&mut self, topic: Topic) {
+        let sent = &mut self.topics[topic as usize].sent;
+        // One at a time. The answer to the first is the answer to all of them.
+        if sent.as_ref().is_some_and(Sent::is_waiting) {
+            return;
+        }
+        let Some(line) = self.lines.last() else {
+            let (answer, wait) = (Answer::Away, Duration::ZERO);
+            return self.ask_event(topic, AskEvent::Answered { answer, wait });
+        };
+        let (line, connection) = (line.id, line.connection.clone());
+        let events = self.events.clone();
+        let asking = tokio::spawn(async move {
+            let (answer, wait) = question::ask(&connection, topic, ANSWER_PATIENCE).await;
+            let _ = events.send(about(topic, AskEvent::Answered { answer, wait }));
+        });
+        let task = asking.abort_handle();
+        *sent = Some(Sent { line, task });
+    }
+
+    /// The link is over, so nobody waits for an answer any more, on either side.
+    fn end_questions(&mut self) {
+        for topic in Topic::ALL {
+            let asking = &mut self.topics[topic as usize];
+            let was_asked = asking.question.take().is_some();
+            let sent = asking.sent.take().filter(Sent::is_waiting);
+            if was_asked {
+                self.ask_event(topic, AskEvent::AskOver);
+            }
+            if let Some(sent) = sent {
+                // It would say the same, but it might not get the time for that.
+                sent.task.abort();
+                let (answer, wait) = (Answer::Away, Duration::ZERO);
+                self.ask_event(topic, AskEvent::Answered { answer, wait });
+            }
+        }
+    }
+
+    fn ask_event(&self, topic: Topic, event: AskEvent) {
+        self.event(about(topic, event));
+    }
+
+    fn end_remote(&mut self) {
+        if let Some(remote) = self.remote.take() {
+            remote.running.end();
+            self.event(LinkEvent::Remote(RemoteEvent::Ended));
+        }
+    }
+
+    fn open_remote(&mut self) {
+        if let Some(before) = self.controlling.take() {
+            before.abort();
+        }
+        let Some(line) = self.lines.last() else {
+            let why = RemoteRefusal::Away;
+            return self.event(LinkEvent::Remote(RemoteEvent::Refused { why }));
+        };
+        let (connection, events) = (line.connection.clone(), self.events.clone());
+        self.outbox.reset();
+        let outbox = self.outbox.clone();
+        let task = tokio::spawn(async move { outbox.run(connection, events).await });
+        self.controlling = Some(task.abort_handle());
     }
 
     fn offered(&mut self, line: u64, mut offer: Offer) {
-        let id = self.new_id();
+        let id = new_id();
         let (name, size, folder) = (offer.name.clone(), offer.size, offer.folder);
         let (answer, answered) = oneshot::channel();
         let (events, notes) = (self.events.clone(), self.notes.clone());
@@ -644,6 +1216,41 @@ impl Hub {
             size,
             folder,
         });
+    }
+}
+
+/// Puts news about a notification in line, and keeps the line short when a computer is slow.
+fn add_alert(line: &mut VecDeque<AlertNews>, news: AlertNews) {
+    let is_gone = |news: &AlertNews| matches!(news, AlertNews::Gone(_));
+    // What waits here about the same one is out of date, and the computer never heard of it. But
+    // one that's gone and then shown again is two things: the second could still be dropped.
+    line.retain(|waiting| match (waiting, &news) {
+        (AlertNews::Shown(old), AlertNews::Shown(new)) => old.key != new.key,
+        (AlertNews::Shown(Alert { key, .. }) | AlertNews::Gone(key), AlertNews::Gone(gone)) => {
+            key != gone
+        }
+        (AlertNews::Gone(_), AlertNews::Shown(_)) => true,
+    });
+    let gone = is_gone(&news);
+    line.push_back(news);
+    // Each kind has a limit of its own, so notifications never push out the news that one is gone.
+    let most = if gone { MAX_GONE } else { MAX_ALERTS };
+    if line.iter().filter(|news| is_gone(news) == gone).count() > most
+        && let Some(oldest) = line.iter().position(|news| is_gone(news) == gone)
+    {
+        line.remove(oldest);
+    }
+}
+
+/// What the interface hears about a question.
+fn about(topic: Topic, event: AskEvent) -> LinkEvent {
+    match topic {
+        Topic::Alerts => LinkEvent::AlertsAsk(event),
+        Topic::Remote => LinkEvent::Remote(match event {
+            AskEvent::Asked => RemoteEvent::Asked,
+            AskEvent::AskOver => RemoteEvent::AskOver,
+            AskEvent::Answered { answer, wait } => RemoteEvent::Answered { answer, wait },
+        }),
     }
 }
 
@@ -740,12 +1347,25 @@ async fn serve(line: u64, connection: &Connection, notes: &UnboundedSender<Note>
                     let _ = notes.send(Note::Clip(text));
                 }
                 About::Alert => {
-                    let alert = alert::receive(to, from).await?;
-                    let _ = notes.send(Note::Alert(alert));
+                    let tell = |alert| drop(notes.send(Note::Alert(alert)));
+                    alert::receive(to, from, tell).await?;
+                }
+                About::AlertGone => {
+                    let tell = |key| drop(notes.send(Note::AlertGone(key)));
+                    alert::receive_gone(to, from, tell).await?;
                 }
                 About::Details => {
-                    let details = details::receive(to, from).await?;
-                    let _ = notes.send(Note::Details(details));
+                    let tell = |details| drop(notes.send(Note::Details(details)));
+                    details::receive(to, from, tell).await?;
+                }
+                About::Remote => {
+                    let _ = notes.send(Note::RemoteAsked(line, Ask::new(to, from)));
+                }
+                About::RemoteAsk => {
+                    let _ = notes.send(Note::Asked(line, Topic::Remote, Asker::new(to, from)));
+                }
+                About::AlertsAsk => {
+                    let _ = notes.send(Note::Asked(line, Topic::Alerts, Asker::new(to, from)));
                 }
                 About::Ping => protocol::write_answer(&mut to, true).await?,
                 About::Picked => return Err(Error::BadMessage),
@@ -784,12 +1404,12 @@ fn report_progress(id: u64, size: u64, events: mpsc::Sender<LinkEvent>) -> impl 
 
 #[cfg(test)]
 mod tests {
-    use std::net::UdpSocket;
-    use std::sync::atomic::AtomicBool;
+    use std::net::{Ipv6Addr, UdpSocket};
     use std::{fs, thread};
 
     use super::super::nearby::reply_to_paired;
     use super::super::node::tests::HERE;
+    use super::super::remote::{Remote, RemoteButton, RemoteKey};
     use super::*;
 
     struct Folder(PathBuf);
@@ -886,14 +1506,21 @@ mod tests {
         }
     }
 
+    /// Nothing in these tests is a reason to forget anyone, except where it says so.
     fn here(link: &Link) {
-        wait_for(link, |event| {
-            matches!(event, LinkEvent::Here { .. }).then_some(())
+        wait_for(link, |event| match event {
+            LinkEvent::Here { .. } => Some(()),
+            LinkEvent::Forgotten => panic!("forgotten by mistake"),
+            _ => None,
         });
     }
 
     fn away(link: &Link) {
-        wait_for(link, |event| matches!(event, LinkEvent::Away).then_some(()));
+        wait_for(link, |event| match event {
+            LinkEvent::Away => Some(()),
+            LinkEvent::Forgotten => panic!("forgotten by mistake"),
+            _ => None,
+        });
     }
 
     fn offered(link: &Link) -> u64 {
@@ -1002,6 +1629,1109 @@ mod tests {
             _ => None,
         });
         assert!(matches!(error, Error::Away), "{error:?}");
+    }
+
+    fn notification(key: &str) -> Alert {
+        Alert {
+            key: key.into(),
+            app: "Messages".into(),
+            title: "Zoë".into(),
+            text: "See you at six?".into(),
+        }
+    }
+
+    #[test]
+    fn notifications_come_and_go_in_order() {
+        let folder = Folder::new("alerts");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_phone = phone.link(&computer, computer.address);
+        // Nobody is there yet, so this one is dropped and never comes.
+        at_phone.send_alert(notification("too early"));
+        at_phone.send_alert_gone("too early".into());
+        let at_computer = computer.link(&phone, phone.address);
+        here(&at_phone);
+        here(&at_computer);
+
+        // Each one is taken away right after it was sent.
+        let keys: Vec<String> = (0..50).map(|number| format!("chat|{number}")).collect();
+        for key in &keys {
+            at_phone.send_alert(notification(key));
+            at_phone.send_alert_gone(key.clone());
+        }
+        for expected in &keys {
+            let gone = wait_for(&at_computer, |event| match event {
+                // Most are gone before it was their turn, so they never come. If one does, it's
+                // before the news that it's gone.
+                LinkEvent::Alert { alert } => {
+                    assert_eq!(&alert.key, expected);
+                    None
+                }
+                LinkEvent::AlertGone { key } => Some(key),
+                _ => None,
+            });
+            assert_eq!(&gone, expected);
+        }
+    }
+
+    /// Plays a computer by hand, up to the point where both agreed on a connection.
+    async fn computer_by_hand(
+        computer: &TestDevice,
+        phone: &TestDevice,
+    ) -> (Node, Link, Connection) {
+        let trusted = vec![phone.identity().fingerprint()];
+        let node = Node::open(computer.address, &computer.identity(), trusted).unwrap();
+        let link = phone.link(computer, computer.address);
+        let connection = node.accept().await.unwrap();
+        agree(Side::Computer, &connection).await.unwrap();
+        while !link
+            .events()
+            .any(|event| matches!(event, LinkEvent::Here { .. }))
+        {
+            sleep(Duration::from_millis(5)).await;
+        }
+        (node, link, connection)
+    }
+
+    #[tokio::test]
+    async fn news_about_a_notification_waits_for_the_one_before() {
+        let folder = Folder::new("alerts-wait");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        link.send_alert(notification("chat|42"));
+        link.send_alert_gone("chat|42".into());
+
+        // As long as the computer hasn't said that it has the first one, the second doesn't come.
+        let (to, mut from) = connection.0.accept_bi().await.unwrap();
+        assert_eq!(protocol::read_about(&mut from).await.unwrap(), About::Alert);
+        let next = timeout(Duration::from_millis(300), connection.0.accept_bi()).await;
+        assert!(next.is_err(), "it overtook the first one");
+        alert::receive(to, from, |_| ()).await.unwrap();
+        let (_to, mut from) = connection.0.accept_bi().await.unwrap();
+        let about = protocol::read_about(&mut from).await.unwrap();
+        assert_eq!(about, About::AlertGone);
+    }
+
+    #[tokio::test]
+    async fn a_slow_computer_misses_old_notifications_but_no_goodbyes() {
+        let folder = Folder::new("alerts-many");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        // This one arrives, and the computer takes its time to say so.
+        link.send_alert(notification("first"));
+        let (to, mut from) = connection.0.accept_bi().await.unwrap();
+        assert_eq!(protocol::read_about(&mut from).await.unwrap(), About::Alert);
+
+        // Of three times too many, the oldest are dropped. All that's gone is still said once.
+        const MANY: usize = 3 * MAX_ALERTS;
+        for number in 0..MANY {
+            link.send_alert(notification(&format!("new {number}")));
+            link.send_alert_gone(format!("old {number}"));
+            link.send_alert_gone(format!("old {number}"));
+        }
+        link.send_alert(notification("first"));
+        link.send_alert_gone("first".into());
+        alert::receive(to, from, |_| ()).await.unwrap();
+        let (mut shown, mut gone) = (Vec::new(), Vec::new());
+        while gone.last().is_none_or(|key| key != "first") {
+            let (to, mut from) = connection.0.accept_bi().await.unwrap();
+            match protocol::read_about(&mut from).await.unwrap() {
+                About::Alert => alert::receive(to, from, |alert| shown.push(alert.key)).await,
+                _ => alert::receive_gone(to, from, |key| gone.push(key)).await,
+            }
+            .unwrap();
+        }
+        // "first" was in line for a moment, and pushed one more out.
+        let expected: Vec<_> = (MANY - MAX_ALERTS + 1..MANY)
+            .map(|number| format!("new {number}"))
+            .collect();
+        assert_eq!(shown, expected);
+        assert_eq!(gone.len(), MANY + 1);
+    }
+
+    #[tokio::test]
+    async fn an_older_computer_refuses_what_it_does_not_know() {
+        let folder = Folder::new("older-alerts");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        link.send_alert_gone("chat|42".into());
+        let sent = link.send_clip("Dinner at 7".into());
+        for _ in 0..2 {
+            let (to, mut from) = connection.0.accept_bi().await.unwrap();
+            let mut about = [0];
+            from.read_exact(&mut about).await.unwrap();
+            // The highest number it knows is 7. For any other it drops the stream, like here.
+            if about[0] <= 7 {
+                assert_eq!(clip::receive(to, from).await.unwrap(), "Dinner at 7");
+            }
+        }
+        sleep(Duration::from_millis(200)).await;
+        let events: Vec<_> = link.events().collect();
+        assert!(
+            matches!(events[..], [LinkEvent::ClipSent { id }] if id == sent),
+            "{events:?}"
+        );
+        assert!(connection.0.close_reason().is_none());
+    }
+
+    fn button(is_down: bool) -> RemoteInput {
+        let button = RemoteButton::Left;
+        RemoteInput::Button { button, is_down }
+    }
+
+    fn started(link: &Link) -> Remote {
+        wait_for(link, |event| match event {
+            LinkEvent::Remote(RemoteEvent::Started { remote }) => Some(remote),
+            _ => None,
+        })
+    }
+
+    fn opened(link: &Link) {
+        wait_for(link, |event| match event {
+            LinkEvent::Remote(RemoteEvent::Opened) => Some(()),
+            LinkEvent::Remote(other) => panic!("{other:?}"),
+            _ => None,
+        });
+    }
+
+    fn refused(link: &Link) -> RemoteRefusal {
+        wait_for(link, |event| match event {
+            LinkEvent::Remote(RemoteEvent::Refused { why }) => Some(why),
+            LinkEvent::Remote(other) => panic!("{other:?}"),
+            _ => None,
+        })
+    }
+
+    fn closed_by_computer(link: &Link) -> bool {
+        wait_for(link, |event| match event {
+            LinkEvent::Remote(RemoteEvent::Closed { by_computer }) => Some(by_computer),
+            _ => None,
+        })
+    }
+
+    fn ended(link: &Link) {
+        wait_for(link, |event| {
+            matches!(event, LinkEvent::Remote(RemoteEvent::Ended)).then_some(())
+        });
+    }
+
+    #[test]
+    fn the_phone_controls_the_computer_if_allowed() {
+        let folder = Folder::new("remote");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_phone = phone.link(&computer, computer.address);
+        at_phone.open_remote();
+        assert_eq!(refused(&at_phone), RemoteRefusal::Away);
+        let at_computer = computer.link(&phone, phone.address);
+        here(&at_phone);
+        here(&at_computer);
+        // Nobody allowed it yet, and after switching it off nobody does any more.
+        at_phone.open_remote();
+        assert_eq!(refused(&at_phone), RemoteRefusal::NotAllowed);
+        at_computer.allow_remote(true);
+        at_computer.allow_remote(false);
+        thread::sleep(Duration::from_millis(20));
+        at_phone.open_remote();
+        assert_eq!(refused(&at_phone), RemoteRefusal::NotAllowed);
+
+        at_computer.allow_remote(true);
+        thread::sleep(Duration::from_millis(20));
+        at_phone.remote_input(button(true));
+        at_phone.open_remote();
+        let remote = started(&at_computer);
+        opened(&at_phone);
+        // The press from before it was open isn't here.
+        let key = |key, is_down| RemoteInput::Key { key, is_down };
+        let inputs = [
+            RemoteInput::Move { dx: 12.5, dy: -3. },
+            button(true),
+            RemoteInput::Move { dx: 1., dy: 0. },
+            button(false),
+            RemoteInput::Scroll { dx: 0., dy: 40. },
+            key(RemoteKey::Next, true),
+            key(RemoteKey::Next, false),
+            key(RemoteKey::Back, true),
+            key(RemoteKey::Back, false),
+        ];
+        for input in &inputs {
+            at_phone.remote_input(input.clone());
+        }
+        // Closing right away loses nothing of what was done.
+        at_phone.close_remote();
+        assert_eq!(
+            std::iter::from_fn(|| remote.next_soon()).collect::<Vec<_>>(),
+            inputs
+        );
+        assert_eq!(remote.next_soon(), None);
+        ended(&at_computer);
+        assert!(!closed_by_computer(&at_phone));
+
+        // The other way round there's nothing to control.
+        at_phone.allow_remote(true);
+        at_computer.open_remote();
+        assert_eq!(refused(&at_computer), RemoteRefusal::NotAllowed);
+
+        // A new link starts with a no again.
+        drop(at_computer);
+        away(&at_phone);
+        let at_computer = computer.link(&phone, phone.address);
+        here(&at_phone);
+        here(&at_computer);
+        at_phone.open_remote();
+        assert_eq!(refused(&at_phone), RemoteRefusal::NotAllowed);
+    }
+
+    /// A button is held down, and then something happens. The computer always hears that it's over,
+    /// and hears it soon.
+    #[test]
+    fn the_remote_ends_on_every_way_out() {
+        type Act = fn(&mut Option<Link>, &mut Option<Link>, &mut Option<Remote>);
+        let ways: [(&str, Act, Option<bool>); 7] = [
+            (
+                "the phone closes it",
+                |_, phone, _| phone.as_ref().unwrap().close_remote(),
+                Some(false),
+            ),
+            (
+                "the phone opens it again",
+                |_, phone, _| phone.as_ref().unwrap().open_remote(),
+                None,
+            ),
+            ("the phone's app quits", |_, phone, _| *phone = None, None),
+            (
+                "the computer's app quits",
+                |computer, _, _| *computer = None,
+                Some(true),
+            ),
+            (
+                "it's switched off",
+                |computer, _, _| computer.as_ref().unwrap().allow_remote(false),
+                Some(true),
+            ),
+            (
+                "Escape",
+                |computer, _, _| computer.as_ref().unwrap().end_remote(),
+                Some(true),
+            ),
+            (
+                "nobody reads any more",
+                |_, _, remote| *remote = None,
+                Some(true),
+            ),
+        ];
+        for (way, act, closed) in ways {
+            let folder = Folder::new("remote-ends");
+            let (computer, phone) = TestDevice::pair(&folder);
+            let mut at_computer = Some(computer.link(&phone, phone.address));
+            let mut at_phone = Some(phone.link(&computer, computer.address));
+            here(at_computer.as_ref().unwrap());
+            here(at_phone.as_ref().unwrap());
+            at_computer.as_ref().unwrap().allow_remote(true);
+            thread::sleep(Duration::from_millis(20));
+            at_phone.as_ref().unwrap().open_remote();
+            let mut remote = Some(started(at_computer.as_ref().unwrap()));
+            opened(at_phone.as_ref().unwrap());
+            at_phone.as_ref().unwrap().remote_input(button(true));
+            assert_eq!(remote.as_ref().unwrap().next_soon(), Some(button(true)));
+
+            let start = Instant::now();
+            act(&mut at_computer, &mut at_phone, &mut remote);
+            if let Some(remote) = &remote {
+                assert_eq!(remote.next_soon(), None, "{way}");
+            }
+            if let Some(at_computer) = &at_computer {
+                ended(at_computer);
+            }
+            if let Some(by_computer) = closed {
+                assert_eq!(
+                    closed_by_computer(at_phone.as_ref().unwrap()),
+                    by_computer,
+                    "{way}"
+                );
+            }
+            assert!(start.elapsed() < Duration::from_secs(1), "{way}");
+        }
+    }
+
+    /// Both connected, and the phone controls the computer.
+    fn controlled(folder: &Folder) -> (Link, Link, Remote) {
+        let (computer, phone) = TestDevice::pair(folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+        at_computer.allow_remote(true);
+        thread::sleep(Duration::from_millis(20));
+        at_phone.open_remote();
+        let remote = started(&at_computer);
+        opened(&at_phone);
+        (at_computer, at_phone, remote)
+    }
+
+    /// Everything that's read until it's over, with text as it is.
+    fn typed(remote: &Remote) -> Vec<String> {
+        std::iter::from_fn(|| remote.next_soon())
+            .map(|input| match input {
+                RemoteInput::Text(text) => text.as_str().to_owned(),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    fn details_from_computer(at_computer: &Link, at_phone: &Link) {
+        at_computer.send_details(Details::default());
+        wait_for(at_phone, |event| {
+            matches!(event, LinkEvent::Details { .. }).then_some(())
+        });
+    }
+
+    #[test]
+    fn what_is_typed_arrives_in_order() {
+        let folder = Folder::new("remote-typing");
+        let (at_computer, at_phone, remote) = controlled(&folder);
+        // A computer that hasn't said it can type, like an older one. Nothing is sent, and that
+        // doesn't end the remote either.
+        details_from_computer(&at_computer, &at_phone);
+        assert!(!at_phone.remote_text("too early"));
+        assert!(!at_phone.remote_typing(TypingKey::Enter, 1));
+        at_phone.remote_input(RemoteInput::Move { dx: 1., dy: 0. });
+        assert!(matches!(remote.next_soon(), Some(RemoteInput::Move { .. })));
+
+        at_computer.set_takes_text(true);
+        details_from_computer(&at_computer, &at_phone);
+        at_phone.remote_input(button(true));
+        at_phone.remote_input(button(false));
+        assert!(at_phone.remote_text("Zoë’s 📷"));
+        assert!(at_phone.remote_typing(TypingKey::Backspace, 3));
+        assert!(at_phone.remote_text("photo\n"));
+        at_phone.remote_input(RemoteInput::Move { dx: 1., dy: 0. });
+        assert!(at_phone.remote_text("bye"));
+        at_phone.close_remote();
+        assert!(!at_phone.remote_text("too late"));
+        assert_eq!(
+            typed(&remote),
+            [
+                "Button { button: Left, is_down: true }",
+                "Button { button: Left, is_down: false }",
+                "Zoë’s 📷",
+                "Typing { key: Backspace, times: 3 }",
+                "photo",
+                "Typing { key: Enter, times: 1 }",
+                "Move { dx: 1.0, dy: 0.0 }",
+                "bye",
+            ]
+        );
+        // It's over, and what's typed now goes nowhere, also not into the next one.
+        assert!(!closed_by_computer(&at_phone));
+        assert!(!at_phone.remote_text("too late"));
+        at_phone.open_remote();
+        let remote = started(&at_computer);
+        opened(&at_phone);
+        assert!(at_phone.remote_text("new"));
+        at_computer.end_remote();
+        assert!(typed(&remote).iter().all(|text| text == "new"));
+        closed_by_computer(&at_phone);
+        assert!(!at_phone.remote_text("stopped"));
+    }
+
+    #[test]
+    fn a_stop_at_the_computer_holds() {
+        let folder = Folder::new("remote-stop");
+        let (at_computer, at_phone, remote) = controlled(&folder);
+        // Also when it's over already, because the two can cross.
+        for _ in 0..2 {
+            at_computer.end_remote();
+            assert_eq!(remote.next_soon(), None);
+            for _ in 0..3 {
+                at_phone.open_remote();
+                let why = wait_for(&at_phone, |event| match event {
+                    LinkEvent::Remote(RemoteEvent::Refused { why }) => Some(why),
+                    LinkEvent::Remote(RemoteEvent::Opened) => panic!("it's back"),
+                    _ => None,
+                });
+                assert_eq!(why, RemoteRefusal::NotAllowed);
+            }
+        }
+        at_computer.allow_remote(true);
+        thread::sleep(Duration::from_millis(20));
+        at_phone.open_remote();
+        started(&at_computer);
+        opened(&at_phone);
+    }
+
+    #[test]
+    fn a_finger_that_rests_keeps_the_button_down() {
+        let folder = Folder::new("remote-rest");
+        let (_at_computer, at_phone, remote) = controlled(&folder);
+        at_phone.remote_input(button(true));
+        assert_eq!(remote.next_soon(), Some(button(true)));
+        // Longer than the computer waits for a sign of life. The finger trembles by less than one
+        // step, or doesn't move at all, and the screen reports both.
+        let start = Instant::now();
+        let mut dx = 0.01;
+        while start.elapsed() < Duration::from_millis(3500) {
+            at_phone.remote_input(RemoteInput::Move { dx, dy: 0. });
+            at_phone.remote_input(RemoteInput::Move { dx: 0., dy: 0. });
+            dx = -dx;
+            assert_eq!(remote.look(), None, "after {:?}", start.elapsed());
+            thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    #[test]
+    fn an_app_that_froze_lets_go() {
+        let folder = Folder::new("remote-frozen");
+        let (_at_computer, at_phone, remote) = controlled(&folder);
+        at_phone.remote_input(button(true));
+        assert_eq!(remote.next_soon(), Some(button(true)));
+        // As often as the app has to say it.
+        for _ in 0..4 {
+            thread::sleep(Duration::from_millis(500));
+            at_phone.remote_still_down();
+            assert_eq!(remote.look(), None);
+        }
+        let start = Instant::now();
+        assert_eq!(remote.next_soon(), Some(button(false)));
+        let took = start.elapsed();
+        assert!(took > Duration::from_millis(1300), "{took:?}");
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+        // It thaws, and the remote still works. The late "up" is no news.
+        at_phone.remote_input(button(false));
+        let step = RemoteInput::Move { dx: 1., dy: 0. };
+        at_phone.remote_input(step);
+        let next = remote.next_soon();
+        assert_eq!(next, Some(RemoteInput::Move { dx: 1., dy: 0. }));
+    }
+
+    fn answered(link: &Link) -> Answer {
+        wait_for(link, |event| match event {
+            LinkEvent::Remote(RemoteEvent::Answered { answer, .. }) => Some(answer),
+            LinkEvent::Remote(other) => panic!("{other:?}"),
+            _ => None,
+        })
+    }
+
+    /// Only questions, and whether they go away.
+    fn asked(link: &Link) -> bool {
+        wait_for(link, |event| match event {
+            LinkEvent::Remote(RemoteEvent::Asked) => Some(true),
+            LinkEvent::Remote(RemoteEvent::AskOver) => Some(false),
+            LinkEvent::Remote(other) => panic!("{other:?}"),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_phone_asks_to_control_the_computer() {
+        let folder = Folder::new("remote-ask");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_phone = phone.link(&computer, computer.address);
+        at_phone.ask_remote();
+        assert_eq!(answered(&at_phone), Answer::Away);
+        let at_computer = computer.link(&phone, phone.address);
+        here(&at_phone);
+        here(&at_computer);
+
+        // Impatience brings up one question, and gets one answer.
+        for _ in 0..5 {
+            at_phone.ask_remote();
+        }
+        assert!(asked(&at_computer));
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(at_computer.events().count() + at_phone.events().count(), 0);
+        // A yes doesn't allow anything by itself: that's a step of its own.
+        at_computer.answer_remote(true);
+        assert_eq!(answered(&at_phone), Answer::Yes);
+        at_phone.open_remote();
+        assert_eq!(refused(&at_phone), RemoteRefusal::NotAllowed);
+
+        // After a no, asking again is a no, and nobody at the computer is bothered.
+        at_phone.ask_remote();
+        assert!(asked(&at_computer));
+        at_computer.answer_remote(false);
+        assert_eq!(answered(&at_phone), Answer::No);
+        for _ in 0..3 {
+            at_phone.ask_remote();
+            assert_eq!(answered(&at_phone), Answer::No);
+        }
+        // Neither is anyone when it's allowed already. An answer without a question does nothing.
+        at_computer.answer_remote(false);
+        at_computer.allow_remote(true);
+        thread::sleep(Duration::from_millis(20));
+        at_phone.ask_remote();
+        assert_eq!(answered(&at_phone), Answer::Yes);
+        assert_eq!(at_computer.events().count(), 0);
+
+        // A computer can't ask a phone for this.
+        at_computer.ask_remote();
+        assert_eq!(answered(&at_computer), Answer::No);
+        assert_eq!(at_phone.events().count(), 0);
+    }
+
+    fn alerts_ask(link: &Link) -> AskEvent {
+        wait_for(link, |event| match event {
+            LinkEvent::AlertsAsk(event) => Some(event),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_computer_asks_for_the_phones_notifications() {
+        let folder = Folder::new("alerts-ask");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let answered = |answer| AskEvent::Answered {
+            answer,
+            wait: Duration::ZERO,
+        };
+        at_computer.ask_alerts();
+        assert_eq!(alerts_ask(&at_computer), answered(Answer::Away));
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_phone);
+        here(&at_computer);
+
+        // The two questions don't know of each other: one is open on each side.
+        for _ in 0..3 {
+            at_computer.ask_alerts();
+            at_phone.ask_remote();
+        }
+        assert_eq!(alerts_ask(&at_phone), AskEvent::Asked);
+        assert!(asked(&at_computer));
+        // An answer to the wrong one does nothing.
+        at_phone.answer_remote(true);
+        at_computer.answer_alerts(true);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(at_computer.events().count() + at_phone.events().count(), 0);
+
+        // A no says how long it lasts, and asking before that gets the rest of it.
+        at_phone.answer_alerts(false);
+        let mut last = Duration::from_secs(31);
+        for _ in 0..2 {
+            let AskEvent::Answered { answer, wait } = alerts_ask(&at_computer) else {
+                panic!("that's no answer");
+            };
+            assert_eq!(answer, Answer::No);
+            assert!(wait < last && wait > Duration::from_secs(25), "{wait:?}");
+            last = wait;
+            thread::sleep(Duration::from_millis(1100));
+            at_computer.ask_alerts();
+        }
+        alerts_ask(&at_computer);
+        assert_eq!(at_phone.events().count(), 0);
+
+        // Once it's on, nobody has to be asked.
+        at_phone.set_alerts_on(true);
+        thread::sleep(Duration::from_millis(20));
+        at_computer.ask_alerts();
+        assert_eq!(alerts_ask(&at_computer), answered(Answer::Yes));
+        // A phone can't ask a computer for its notifications.
+        at_phone.ask_alerts();
+        assert_eq!(alerts_ask(&at_phone), answered(Answer::No));
+
+        // The question about the remote is still there, until the phone is gone.
+        drop(at_phone);
+        assert!(!asked(&at_computer));
+    }
+
+    #[test]
+    fn each_side_knows_what_is_allowed_on_the_other() {
+        let folder = Folder::new("standing");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        // Said before the other one is here, like an app that starts.
+        at_phone.set_alerts_on(false);
+        here(&at_phone);
+        here(&at_computer);
+        let next = |link: &Link| {
+            wait_for(link, |event| match event {
+                LinkEvent::Details { details } => Some(details),
+                _ => None,
+            })
+        };
+        let about = |os: &str| Details {
+            os: Some(os.into()),
+            battery: Some((82, false)),
+            ..Details::default()
+        };
+
+        // Nothing goes out before there's something to say about the device itself.
+        at_phone.set_alerts_on(true);
+        at_phone.set_alerts_on(false);
+        at_computer.allow_remote(false);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(at_computer.events().count() + at_phone.events().count(), 0);
+        at_phone.send_details(about("Android 16"));
+        at_computer.send_details(about("macOS 27.3"));
+        let mut from_phone = about("Android 16");
+        from_phone.alerts_on = Some(false);
+        let mut from_computer = about("macOS 27.3");
+        from_computer.allows_remote = Some(false);
+        from_computer.takes_text = Some(false);
+        assert_eq!(next(&at_computer), from_phone);
+        assert_eq!(next(&at_phone), from_computer);
+
+        // A change is told right away, along with everything else.
+        at_phone.set_alerts_on(true);
+        from_phone.alerts_on = Some(true);
+        assert_eq!(next(&at_computer), from_phone);
+        at_computer.allow_remote(true);
+        from_computer.allows_remote = Some(true);
+        assert_eq!(next(&at_phone), from_computer);
+        at_computer.set_takes_text(true);
+        from_computer.takes_text = Some(true);
+        assert_eq!(next(&at_phone), from_computer);
+        // Stopping the remote is a change too.
+        at_computer.end_remote();
+        from_computer.allows_remote = Some(false);
+        assert_eq!(next(&at_phone), from_computer);
+
+        // The same again is no news. And after many changes, the last one is what counts.
+        at_phone.set_alerts_on(true);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(at_computer.events().count(), 0);
+        for number in 0..100 {
+            at_phone.set_alerts_on(number % 2 == 1);
+        }
+        thread::sleep(Duration::from_millis(300));
+        let heard: Vec<_> = at_computer.events().collect();
+        assert!(
+            matches!(heard.last(), Some(LinkEvent::Details { details }) if details.alerts_on == Some(true)),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn questions_are_over_before_a_device_is_forgotten() {
+        let folder = Folder::new("ask-forgotten");
+        // It depends on timing, so this needs a few tries, from both sides.
+        for round in 0..12 {
+            let (computer, phone) = TestDevice::pair(&folder);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_phone);
+            here(&at_computer);
+            at_computer.ask_alerts();
+            assert_eq!(alerts_ask(&at_phone), AskEvent::Asked);
+            at_phone.ask_remote();
+            assert!(asked(&at_computer));
+            let (leaves, stays) = if round % 2 == 0 {
+                (at_computer, at_phone)
+            } else {
+                (at_phone, at_computer)
+            };
+            leaves.disconnect();
+
+            let mut news = Vec::new();
+            wait_for(&stays, |event| {
+                news.push(format!("{event:?}"));
+                matches!(event, LinkEvent::Forgotten).then_some(())
+            });
+            // The question that's on the screen here, and the one that was sent from here.
+            for expected in ["AskOver", "answer: Away"] {
+                let times = news.iter().filter(|news| news.contains(expected)).count();
+                assert_eq!(times, 1, "round {round}, {expected}: {news:?}");
+            }
+            assert_eq!(news.len(), 4, "{news:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_keeps_its_connection() {
+        let folder = Folder::new("ask-spare");
+        let (computer, phone) = TestDevice::pair(&folder);
+        // Both questions are open on the computer's call when the phone's call takes its place.
+        let (node, link, computers_call) = phone_by_hand(&computer, &phone).await;
+        link.ask_alerts();
+        let (mut to_asker, mut from_asker) = computers_call.0.accept_bi().await.unwrap();
+        let about = protocol::read_about(&mut from_asker).await.unwrap();
+        assert_eq!(about, About::AlertsAsk);
+        let (mut to, mut from) = computers_call.0.open_bi().await.unwrap();
+        protocol::write_about(&mut to, About::RemoteAsk)
+            .await
+            .unwrap();
+        let phones_call = node.connect(computer.address).await.unwrap();
+        agree(Side::Phone, &phones_call).await.unwrap();
+
+        // Long after a spare connection would have been closed, both answers still get through. One
+        // question is enough to keep it, so the phone's is answered first.
+        sleep(SPARE_LASTS + Duration::from_millis(700)).await;
+        link.answer_remote(true);
+        assert!(protocol::read_answer(&mut from).await.unwrap());
+        sleep(SPARE_LASTS).await;
+        assert!(computers_call.0.close_reason().is_none());
+        to_asker.write_all(&[1]).await.unwrap();
+        to_asker.finish().unwrap();
+        let start = Instant::now();
+        let answer = loop {
+            let heard = link.events().find_map(|event| match event {
+                LinkEvent::AlertsAsk(AskEvent::Answered { answer, .. }) => Some(answer),
+                _ => None,
+            });
+            if let Some(answer) = heard {
+                break answer;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "waited too long");
+            sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(answer, Answer::Yes);
+        // Then it's a spare one like any other.
+        timeout(SPARE_LASTS * 3, computers_call.closed())
+            .await
+            .expect("the extra connection stayed");
+        assert!(phones_call.0.close_reason().is_none());
+    }
+
+    #[test]
+    fn the_question_goes_away_with_the_connection() {
+        let folder = Folder::new("remote-ask-lost");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_phone);
+        here(&at_computer);
+        at_phone.ask_remote();
+        assert!(asked(&at_computer));
+        drop(at_phone);
+        assert!(!asked(&at_computer));
+
+        // The same the other way round: the phone doesn't wait for a computer that's gone.
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_phone);
+        at_phone.ask_remote();
+        assert!(asked(&at_computer));
+        at_computer.ask_alerts();
+        assert_eq!(alerts_ask(&at_phone), AskEvent::Asked);
+        drop(at_computer);
+        // Both hear it: the one who asked, and the one who was asked.
+        let (mut answer, mut is_over) = (None, false);
+        wait_for(&at_phone, |event| {
+            match event {
+                LinkEvent::Remote(RemoteEvent::Answered { answer: heard, .. }) => {
+                    answer = Some(heard);
+                }
+                LinkEvent::AlertsAsk(event) => is_over = event == AskEvent::AskOver,
+                _ => {}
+            }
+            (answer.is_some() && is_over).then_some(())
+        });
+        assert_eq!(answer, Some(Answer::Away));
+    }
+
+    #[tokio::test]
+    async fn a_phone_cannot_flood_the_computer_with_questions() {
+        let folder = Folder::new("remote-ask-flood");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = phone_by_hand(&computer, &phone).await;
+        let ask = async || {
+            let (mut to, from) = connection.0.open_bi().await.unwrap();
+            protocol::write_about(&mut to, About::RemoteAsk)
+                .await
+                .unwrap();
+            (to, from)
+        };
+        // Many at once are one question. The newest gets the answer, and the others hear nothing.
+        let mut open = Vec::new();
+        for _ in 0..20 {
+            open.push(ask().await);
+            sleep(Duration::from_millis(5)).await;
+        }
+        let events: Vec<_> = link.events().collect();
+        assert!(
+            matches!(events[..], [LinkEvent::Remote(RemoteEvent::Asked)]),
+            "{events:?}"
+        );
+        link.answer_remote(true);
+        let (_to, mut newest) = open.pop().unwrap();
+        assert!(protocol::read_answer(&mut newest).await.unwrap());
+        for (_to, mut from) in open {
+            assert!(protocol::read_answer(&mut from).await.is_err());
+        }
+
+        // Asking and taking it back, again and again.
+        for _ in 0..30 {
+            let (mut to, _from) = ask().await;
+            sleep(Duration::from_millis(5)).await;
+            let _ = to.reset(0u32.into());
+            sleep(Duration::from_millis(5)).await;
+        }
+        let is_question =
+            |event: &LinkEvent| matches!(event, LinkEvent::Remote(RemoteEvent::Asked));
+        let questions = link.events().filter(is_question).count();
+        assert!((1..=5).contains(&questions), "{questions}");
+    }
+
+    /// Opens a stream by hand and says what it's about, like a phone that asks for the remote.
+    async fn ask_by_hand(connection: &Connection) -> (quinn::SendStream, quinn::RecvStream) {
+        let (mut to, mut from) = connection.0.open_bi().await.unwrap();
+        protocol::write_about(&mut to, About::Remote).await.unwrap();
+        assert!(protocol::read_answer(&mut from).await.unwrap());
+        (to, from)
+    }
+
+    #[tokio::test]
+    async fn a_phone_gone_wrong_is_cut_off() {
+        let folder = Folder::new("remote-wrong");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = phone_by_hand(&computer, &phone).await;
+        link.allow_remote(true);
+        sleep(Duration::from_millis(20)).await;
+        let next_remote = async || {
+            let start = Instant::now();
+            loop {
+                let mut events = link.events();
+                if let Some(remote) = events.find_map(|event| match event {
+                    LinkEvent::Remote(RemoteEvent::Started { remote }) => Some(remote),
+                    _ => None,
+                }) {
+                    return remote;
+                }
+                assert!(start.elapsed() < Duration::from_secs(5));
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let press = [[3, 0, 0, 0, 1], [3, 0, 0, 0, 0]].concat();
+        // Something that isn't a frame, half a frame, a letter, far too many movements, far too
+        // many clicks, and silence with a button held down.
+        let wrongs = [
+            vec![9; 5],
+            vec![1, 0, 0],
+            vec![4, 0, 65, 0, 1],
+            [1, 0, 16, 0, 0].repeat(20_000),
+            press.repeat(200),
+            vec![3, 0, 0, 0, 1],
+        ];
+        for (number, wrong) in wrongs.into_iter().enumerate() {
+            let (mut to, mut from) = ask_by_hand(&connection).await;
+            let remote = next_remote().await;
+            // It can be cut off before it has said everything.
+            let _ = to.write_all(&wrong).await;
+            // Half a frame only shows when it ends.
+            if number == 1 {
+                to.finish().unwrap();
+            }
+            let reading = tokio::task::spawn_blocking(move || {
+                std::iter::from_fn(|| remote.next_soon()).count()
+            });
+            let heard = timeout(Duration::from_secs(5), reading).await;
+            assert!(heard.is_ok(), "{number} is still going on");
+            // The phone hears it, and the connection is still fine.
+            assert!(from.read_exact(&mut [0]).await.is_err(), "{number}");
+        }
+        assert!(connection.0.close_reason().is_none());
+
+        // The second one takes the place of the first.
+        let (_to, mut from) = ask_by_hand(&connection).await;
+        let first = next_remote().await;
+        let (mut to, _from) = ask_by_hand(&connection).await;
+        let second = next_remote().await;
+        assert!(from.read_exact(&mut [0]).await.is_err());
+        to.write_all(&press).await.unwrap();
+        let reading = tokio::task::spawn_blocking(move || (first.next_soon(), second.next_soon()));
+        assert_eq!(reading.await.unwrap(), (None, Some(button(true))));
+
+        // Starting it all the time is refused after a while, so the interface isn't kept busy.
+        let mut refusals = 0;
+        for _ in 0..=2 * MAX_REMOTES {
+            let (mut to, mut from) = connection.0.open_bi().await.unwrap();
+            protocol::write_about(&mut to, About::Remote).await.unwrap();
+            refusals += usize::from(!protocol::read_answer(&mut from).await.unwrap());
+        }
+        assert!(refusals > 0);
+    }
+
+    /// The version before this one knows the remote and its question, and nothing about waiting or
+    /// notifications.
+    #[tokio::test]
+    async fn the_version_before_gets_along() {
+        let folder = Folder::new("ask-older");
+        let answer = async |link: Link, ask: fn(&Link)| {
+            let heard = tokio::task::spawn_blocking(move || {
+                ask(&link);
+                let answer = wait_for(&link, |event| match event {
+                    LinkEvent::Remote(RemoteEvent::Answered { answer, wait })
+                    | LinkEvent::AlertsAsk(AskEvent::Answered { answer, wait }) => {
+                        Some((answer, wait))
+                    }
+                    _ => None,
+                });
+                (answer, link)
+            });
+            heard.await.unwrap()
+        };
+
+        // Its computer says no with a single byte.
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        let old_computer = async {
+            let (mut to, mut from) = connection.0.accept_bi().await.unwrap();
+            let mut about = [0];
+            from.read_exact(&mut about).await.unwrap();
+            assert_eq!(about, [10]);
+            to.write_all(&[0]).await.unwrap();
+            to.finish().unwrap();
+            let _ = to.stopped().await;
+        };
+        let ((heard, _link), ()) = tokio::join!(answer(link, Link::ask_remote), old_computer);
+        assert_eq!(heard, (Answer::No, Duration::from_secs(30)));
+
+        // Its phone doesn't know the question about notifications.
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = phone_by_hand(&computer, &phone).await;
+        let old_phone = async {
+            let (to, mut from) = connection.0.accept_bi().await.unwrap();
+            let mut about = [0];
+            from.read_exact(&mut about).await.unwrap();
+            assert_eq!(about, [11]);
+            drop((to, from));
+        };
+        let ((heard, link), ()) = tokio::join!(answer(link, Link::ask_alerts), old_phone);
+        assert_eq!(heard, (Answer::TooOld, Duration::ZERO));
+
+        // And it reads one byte of an answer, and lets go of the rest.
+        let (mut to, mut from) = connection.0.open_bi().await.unwrap();
+        to.write_all(&[10]).await.unwrap();
+        let start = Instant::now();
+        while !link
+            .events()
+            .any(|event| matches!(event, LinkEvent::Remote(RemoteEvent::Asked)))
+        {
+            assert!(start.elapsed() < Duration::from_secs(5), "waited too long");
+            sleep(Duration::from_millis(5)).await;
+        }
+        link.answer_remote(false);
+        assert!(!protocol::read_answer(&mut from).await.unwrap());
+        drop((to, from));
+        assert!(connection.0.close_reason().is_none());
+    }
+
+    /// Text from a phone that doesn't keep to the rules. Each of these ends the remote, and nothing
+    /// of it is typed. What came before still is.
+    #[tokio::test]
+    async fn broken_text_ends_the_remote() {
+        let folder = Folder::new("remote-broken-text");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = phone_by_hand(&computer, &phone).await;
+        link.allow_remote(true);
+        sleep(Duration::from_millis(20)).await;
+        let text = |length: u16, text: &[u8]| {
+            let [a, b] = length.to_be_bytes();
+            [&[5, a, b, 0, 0], text].concat()
+        };
+        // A computer that can't type throws good text away, and goes on with what comes after it.
+        let (mut to, _from) = ask_by_hand(&connection).await;
+        to.write_all(&text(2, b"no")).await.unwrap();
+        to.write_all(&[6, 0, 0, 0, 1, 1, 0, 16, 0, 0])
+            .await
+            .unwrap();
+        let read = tokio::task::spawn_blocking(move || (started(&link).next_soon(), link));
+        let (first, link) = read.await.unwrap();
+        assert_eq!(first, Some(RemoteInput::Move { dx: 1., dy: 0. }));
+
+        link.set_takes_text(true);
+        sleep(Duration::from_millis(20)).await;
+        let mut link = link;
+        for (number, broken) in [
+            // Longer than a piece may be, and as long as it can say.
+            text(257, &[b'x'; 257]),
+            text(u16::MAX, b"x"),
+            text(0, b""),
+            // Not UTF-8, cut in the middle of a letter, and a key in disguise.
+            text(3, &[0xff, 0xfe, b'x']),
+            text(1, &"é".as_bytes()[..1]),
+            text(1, &[3]),
+            // More than anyone types in a second.
+            text(256, &[b'x'; 256]).repeat(100),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut to, mut from) = ask_by_hand(&connection).await;
+            to.write_all(&text(2, b"ok")).await.unwrap();
+            let read = tokio::task::spawn_blocking(move || {
+                let remote = started(&link);
+                let first = match remote.next_soon() {
+                    Some(RemoteInput::Text(text)) => text.as_str().to_owned(),
+                    other => panic!("{other:?}"),
+                };
+                (first, remote, link)
+            });
+            let (first, remote, back) = read.await.unwrap();
+            link = back;
+            assert_eq!(first, "ok");
+            let _ = to.write_all(&broken).await;
+            let rest = tokio::task::spawn_blocking(move || typed(&remote));
+            let rest = rest.await.unwrap();
+            assert!(
+                rest.is_empty() || number == 6 && rest.concat().len() <= 16 * 1024,
+                "{number}"
+            );
+            assert!(from.read_exact(&mut [0]).await.is_err(), "{number}");
+        }
+        assert!(connection.0.close_reason().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_older_computer_does_not_know_the_remote() {
+        let folder = Folder::new("remote-older");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (_node, link, connection) = computer_by_hand(&computer, &phone).await;
+        link.open_remote();
+        let (to, mut from) = connection.0.accept_bi().await.unwrap();
+        let mut about = [0];
+        from.read_exact(&mut about).await.unwrap();
+        assert_eq!(about, [9]);
+        // What it does with a number it doesn't know.
+        drop((to, from));
+        let why = tokio::task::spawn_blocking(move || (refused(&link), link));
+        let (why, link) = why.await.unwrap();
+        assert_eq!(why, RemoteRefusal::TooOld);
+        link.ask_remote();
+        let (to, mut from) = connection.0.accept_bi().await.unwrap();
+        from.read_exact(&mut about).await.unwrap();
+        assert_eq!(about, [10]);
+        drop((to, from));
+        let answer = tokio::task::spawn_blocking(move || (answered(&link), link));
+        assert_eq!(answer.await.unwrap().0, Answer::TooOld);
+        assert!(connection.0.close_reason().is_none());
+    }
+
+    #[test]
+    fn movements_arrive_while_a_file_is_moving() {
+        let folder = Folder::new("remote-busy");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let at_computer = computer.link(&phone, phone.address);
+        let at_phone = phone.link(&computer, computer.address);
+        here(&at_computer);
+        here(&at_phone);
+        at_computer.allow_remote(true);
+        thread::sleep(Duration::from_millis(20));
+        at_phone.open_remote();
+        let remote = started(&at_computer);
+        opened(&at_phone);
+
+        let big = folder.0.join("big");
+        fs::File::create(&big).unwrap().set_len(1 << 40).unwrap();
+        at_phone.send(big);
+        let offer = offered(&at_computer);
+        at_computer.accept(offer, computer.save());
+        wait_for(&at_computer, |event| {
+            matches!(event, LinkEvent::Progress { .. }).then_some(())
+        });
+        let mut took: Vec<_> = (0..40)
+            .map(|_| {
+                thread::sleep(Duration::from_millis(8));
+                let start = Instant::now();
+                at_phone.remote_input(RemoteInput::Move { dx: 1., dy: 0. });
+                assert_eq!(
+                    remote.next_soon(),
+                    Some(RemoteInput::Move { dx: 1., dy: 0. })
+                );
+                start.elapsed()
+            })
+            .collect();
+        took.sort();
+        println!("half within {:?}, all within {:?}", took[20], took[39]);
+        assert!(took[20] < Duration::from_millis(50), "{took:?}");
     }
 
     #[test]
@@ -1151,6 +2881,194 @@ mod tests {
         assert_eq!(phone.received(), 1);
     }
 
+    #[test]
+    fn disconnecting_tells_the_other_device() {
+        let folder = Folder::new("disconnecting");
+        for computer_disconnects in [true, false] {
+            let (computer, phone) = TestDevice::pair(&folder);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_computer);
+            here(&at_phone);
+            let (leaves, stays, who_left, who_stays) = if computer_disconnects {
+                (at_computer, at_phone, &computer, &phone)
+            } else {
+                (at_phone, at_computer, &phone, &computer)
+            };
+
+            leaves.disconnect();
+            let mut events = Vec::new();
+            let start = Instant::now();
+            while !matches!(events.last(), Some(LinkEvent::Forgotten)) {
+                assert!(start.elapsed() < Duration::from_secs(5), "{events:?}");
+                events.extend(stays.events());
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                matches!(events[..], [LinkEvent::Away, LinkEvent::Forgotten]),
+                "{events:?}"
+            );
+
+            // It stopped calling, and isn't listening either, even if the other one is back.
+            stays.wake();
+            let back = who_left.link(who_stays, who_stays.address);
+            thread::sleep(FIRST_PAUSE + Duration::from_millis(500));
+            assert_eq!(back.events().count() + stays.events().count(), 0);
+        }
+    }
+
+    /// A file that fills the connection must not keep the other device from hearing the goodbye.
+    #[test]
+    fn disconnecting_is_heard_while_files_move() {
+        let folder = Folder::new("disconnect-busy");
+        let big = folder.0.join("big");
+        fs::File::create(&big).unwrap().set_len(1 << 40).unwrap();
+        let is_heard = |leaver_sends: bool, leaver_receives: bool| {
+            let pair = Folder::new(&format!("busy-{}", new_id()));
+            let (computer, phone) = TestDevice::pair(&pair);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_computer);
+            here(&at_phone);
+            let start = |from: &Link, to: &Link, receiver: &TestDevice| {
+                from.send(big.clone());
+                let id = offered(to);
+                to.accept(id, receiver.save());
+                wait_for(to, |event| match event {
+                    LinkEvent::Progress { id: moving, .. } => (moving == id).then_some(()),
+                    _ => None,
+                });
+            };
+            if leaver_sends {
+                start(&at_phone, &at_computer, &computer);
+            }
+            if leaver_receives {
+                start(&at_computer, &at_phone, &phone);
+            }
+            thread::sleep(Duration::from_millis(50));
+            let start = Instant::now();
+            at_phone.disconnect();
+            // As long as before, and a little more because the computer is busy.
+            assert!(start.elapsed() < Duration::from_millis(800));
+            while start.elapsed() < Duration::from_secs(3) {
+                if at_computer
+                    .events()
+                    .any(|event| matches!(event, LinkEvent::Forgotten))
+                {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            false
+        };
+        for (sends, receives) in [(true, false), (false, true), (true, true)] {
+            let heard = thread::scope(|scope| {
+                let threads = [(); 4]
+                    .map(|()| scope.spawn(|| (0..5).filter(|_| is_heard(sends, receives)).count()));
+                threads
+                    .map(|thread| thread.join().unwrap())
+                    .iter()
+                    .sum::<usize>()
+            });
+            assert_eq!(heard, 20, "sends: {sends}, receives: {receives}");
+        }
+    }
+
+    #[test]
+    fn quitting_and_coming_back_forgets_nobody() {
+        let folder = Folder::new("quitting");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let mut at_computer = computer.link(&phone, phone.address);
+        let mut at_phone = phone.link(&computer, computer.address);
+        for phone_restarts in [true, false, true] {
+            here(&at_computer);
+            here(&at_phone);
+            // Both of these panic if anyone feels forgotten.
+            if phone_restarts {
+                drop(at_phone);
+                away(&at_computer);
+                at_phone = phone.link(&computer, computer.address);
+            } else {
+                drop(at_computer);
+                away(&at_phone);
+                at_computer = computer.link(&phone, phone.address);
+            }
+        }
+        here(&at_computer);
+        here(&at_phone);
+    }
+
+    #[test]
+    fn both_disconnecting_at_once_is_fine() {
+        let folder = Folder::new("both-disconnect");
+        for _ in 0..5 {
+            let (computer, phone) = TestDevice::pair(&folder);
+            let at_computer = computer.link(&phone, phone.address);
+            let at_phone = phone.link(&computer, computer.address);
+            here(&at_computer);
+            here(&at_phone);
+            let start = Instant::now();
+            let other = thread::spawn(move || at_phone.disconnect());
+            at_computer.disconnect();
+            other.join().unwrap();
+            assert!(start.elapsed() < Duration::from_secs(2));
+        }
+        // Nobody there to tell.
+        let (computer, phone) = TestDevice::pair(&folder);
+        computer.link(&phone, phone.address).disconnect();
+    }
+
+    /// Plays a phone by hand, up to the point where both agreed on a connection.
+    async fn phone_by_hand(computer: &TestDevice, phone: &TestDevice) -> (Node, Link, Connection) {
+        let trusted = vec![computer.identity().fingerprint()];
+        let node = Node::open(phone.address, &phone.identity(), trusted).unwrap();
+        let link = computer.link(phone, phone.address);
+        let connection = node.accept().await.unwrap();
+        agree(Side::Phone, &connection).await.unwrap();
+        let start = Instant::now();
+        while !link
+            .events()
+            .any(|event| matches!(event, LinkEvent::Here { .. }))
+        {
+            assert!(start.elapsed() < Duration::from_secs(5), "waited too long");
+            sleep(Duration::from_millis(5)).await;
+        }
+        (node, link, connection)
+    }
+
+    #[tokio::test]
+    async fn an_older_version_only_says_goodbye() {
+        let folder = Folder::new("older-goodbye");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let (node, link, connection) = phone_by_hand(&computer, &phone).await;
+
+        // It closes like it always did. The link calls again, so it hasn't given up.
+        connection.0.close(0u32.into(), b"closed");
+        let again = timeout(Duration::from_secs(5), node.accept()).await;
+        let again = again.expect("nobody called").unwrap();
+        // This one says it forgot us before there was a yes. That's no reason to believe it.
+        again.0.close(1u32.into(), b"closed");
+        let again = timeout(Duration::from_secs(10), node.accept()).await;
+        let again = again.expect("nobody called").unwrap();
+        agree(Side::Phone, &again).await.unwrap();
+        sleep(Duration::from_millis(200)).await;
+        let events: Vec<_> = link.events().collect();
+        assert!(
+            matches!(events[..], [LinkEvent::Away, LinkEvent::Here { .. }]),
+            "{events:?}"
+        );
+
+        // The other way round, it hears an ordinary goodbye and doesn't look at the number.
+        let disconnecting = thread::spawn(move || link.disconnect());
+        let heard = Error::from(again.0.closed().await);
+        assert!(
+            matches!(&heard, Error::Connection(why) if why == "the other device left"),
+            "{heard:?}"
+        );
+        assert!(again.was_forgotten());
+        disconnecting.join().unwrap();
+    }
+
     /// Passes everything on between two addresses, until it's cut. Nobody is told about that.
     struct Relay {
         /// Leads to the computer.
@@ -1273,6 +3191,113 @@ mod tests {
     }
 
     #[test]
+    fn says_so_when_the_other_device_moved_without_leaving() {
+        let folder = Folder::new("moved-along");
+        let (computer, phone) = TestDevice::pair(&folder);
+        // The computer can be reached in two ways, "127.0.0.1" and "::1". The phone goes through
+        // this relay, which first uses one and then the other. To the computer it's a phone that
+        // got another address.
+        let to_phone = UdpSocket::bind(HERE).unwrap();
+        let relay = to_phone.local_addr().unwrap();
+        let has_moved = Arc::<AtomicBool>::default();
+        let stop = Arc::<AtomicBool>::default();
+        let port = computer.address.port();
+        let ways: [(UdpSocket, SocketAddr); 2] = [
+            (
+                UdpSocket::bind(HERE).unwrap(),
+                (Ipv4Addr::LOCALHOST, port).into(),
+            ),
+            (
+                UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).unwrap(),
+                (Ipv6Addr::LOCALHOST, port).into(),
+            ),
+        ];
+        let mut threads = Vec::new();
+        for (way, _) in &ways {
+            let (way, to_phone) = (way.try_clone().unwrap(), to_phone.try_clone().unwrap());
+            let (stop, phone) = (stop.clone(), phone.address);
+            way.set_read_timeout(Some(Duration::from_millis(50)))
+                .unwrap();
+            threads.push(thread::spawn(move || {
+                let mut buffer = [0; 65536];
+                while !stop.load(Ordering::Relaxed) {
+                    if let Ok((length, _)) = way.recv_from(&mut buffer) {
+                        let _ = to_phone.send_to(&buffer[..length], phone);
+                    }
+                }
+            }));
+        }
+        to_phone
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let (moved, stopped) = (has_moved.clone(), stop.clone());
+        threads.push(thread::spawn(move || {
+            let mut buffer = [0; 65536];
+            while !stopped.load(Ordering::Relaxed) {
+                if let Ok((length, _)) = to_phone.recv_from(&mut buffer) {
+                    let (way, target) = &ways[usize::from(moved.load(Ordering::Relaxed))];
+                    let _ = way.send_to(&buffer[..length], target);
+                }
+            }
+        }));
+
+        // Only the phone knows where to call, and nobody answers questions.
+        let nowhere = || UdpSocket::bind(HERE).unwrap();
+        let (no_questions, unused) = (nowhere(), nowhere());
+        let start = |device: &TestDevice, listen, other: &TestDevice, address| {
+            let places = Places {
+                listen,
+                other: address,
+                ask: no_questions.local_addr().unwrap(),
+            };
+            let theirs = other.identity().fingerprint();
+            let questions = nowhere();
+            Link::start_at(places, device.identity(), device.side, theirs, move |_| {
+                Beacon::on(questions, |_| None)
+            })
+            .unwrap()
+        };
+        let everywhere = (Ipv6Addr::UNSPECIFIED, port).into();
+        let unused = unused.local_addr().unwrap();
+        let at_computer = start(&computer, everywhere, &phone, unused);
+        let at_phone = start(&phone, phone.address, &computer, relay);
+        let address = |event| match event {
+            LinkEvent::Here { address } => Some(address.to_canonical()),
+            LinkEvent::Away => panic!("the connection was lost"),
+            _ => None,
+        };
+        assert_eq!(wait_for(&at_computer, address), Ipv4Addr::LOCALHOST);
+        here(&at_phone);
+
+        for (moves_to, is_wake) in [(1, true), (0, false)] {
+            has_moved.store(moves_to == 1, Ordering::Relaxed);
+            if is_wake {
+                // The phone says something, so the computer can see where that comes from.
+                at_phone.wake();
+                thread::sleep(Duration::from_millis(500));
+                at_computer.wake();
+            } else {
+                at_phone.send_details(Details {
+                    os: Some("Android 16".into()),
+                    ..Details::default()
+                });
+            }
+            let expected: IpAddr = if is_wake {
+                Ipv6Addr::LOCALHOST.into()
+            } else {
+                Ipv4Addr::LOCALHOST.into()
+            };
+            assert_eq!(wait_for(&at_computer, address), expected);
+        }
+
+        drop((at_computer, at_phone));
+        stop.store(true, Ordering::Relaxed);
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
     fn both_calling_at_once_ends_in_one_connection() {
         let folder = Folder::new("both-call");
         for round in 0..8 {
@@ -1292,7 +3317,10 @@ mod tests {
             for link in [&at_computer, &at_phone] {
                 for event in link.events() {
                     assert!(
-                        !matches!(event, LinkEvent::Away | LinkEvent::Here { .. }),
+                        !matches!(
+                            event,
+                            LinkEvent::Away | LinkEvent::Here { .. } | LinkEvent::Forgotten
+                        ),
                         "{event:?}"
                     );
                 }
@@ -1391,6 +3419,18 @@ mod tests {
         here(&at_phone);
         thread::sleep(Duration::from_millis(300));
         assert_eq!(at_phone.events().count(), 0);
+    }
+
+    #[test]
+    fn a_new_link_uses_new_ids() {
+        let folder = Folder::new("ids");
+        let (computer, phone) = TestDevice::pair(&folder);
+        let mut ids = HashSet::new();
+        for _ in 0..3 {
+            let link = computer.link(&phone, phone.address);
+            assert!(ids.insert(link.send(folder.file("a", 10))));
+            assert!(ids.insert(link.send_clip("Dinner at 7".into())));
+        }
     }
 
     #[test]

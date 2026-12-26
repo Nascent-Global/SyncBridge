@@ -5,51 +5,53 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.nascent.syncbridge.ui.Icons
-import com.nascent.syncbridge.ui.PillButton
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.ui.AppName
 import com.nascent.syncbridge.ui.Detail
 import com.nascent.syncbridge.ui.Heading
+import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.Motion
+import com.nascent.syncbridge.ui.PillButton
+import com.nascent.syncbridge.ui.SoftButton
 import com.nascent.syncbridge.ui.mix
-import com.nascent.syncbridge.ui.theme.Night
-import com.nascent.syncbridge.ui.theme.Violet
+import com.nascent.syncbridge.ui.theme.AlwaysDark
+import com.nascent.syncbridge.ui.theme.LocalLook
 import kotlin.math.hypot
 
 private enum class Sight { Unknown, Allowed, Refused }
@@ -66,7 +68,8 @@ fun ScanScreen(
   onCode: (String) -> Unit,
   onOpenSettings: () -> Unit,
   onClose: () -> Unit,
-) {
+) = AlwaysDark {
+  val look = LocalLook.current
   val context = LocalContext.current
   fun mayLook() = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
   var sight by remember { mutableStateOf(if (mayLook()) Sight.Allowed else Sight.Unknown) }
@@ -87,14 +90,16 @@ fun ScanScreen(
   Box(
     Modifier
       .fillMaxSize()
+      // When nothing should move, it doesn't grow: it fades in.
+      .graphicsLayer { alpha = if (Motion.isStill) open().coerceIn(0f, 1f) else 1f }
       .drawWithContent {
         val centre = button()
         val start = 42.dp.toPx()
-        val radius = mix(start, hypot(size.width, size.height), open().coerceIn(0f, 1f))
+        val radius = mix(start, hypot(size.width, size.height), if (Motion.isStill) 1f else open().coerceIn(0f, 1f))
         val hole = Path().apply { addOval(Rect(centre, radius)) }
         clipPath(hole) { this@drawWithContent.drawContent() }
       }
-      .background(Night)
+      .background(look.front)
       // Nothing behind this screen can be touched.
       .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
   ) {
@@ -116,11 +121,11 @@ fun ScanScreen(
     Canvas(Modifier.fillMaxSize()) {
       val centre = Offset(size.width / 2, size.height * .385f)
       // Dims the camera's picture, most at the edges, so the words stay readable.
-      val middle = if (hasPicture) Color(0x334A3F7C) else Color(0xFF4A3F7C)
-      val edge = if (hasPicture) Night.copy(alpha = .78f) else Night
+      val middle = if (hasPicture) look.raised.copy(alpha = .2f) else look.raised
+      val edge = if (hasPicture) look.front.copy(alpha = .78f) else look.front
       drawRect(Brush.radialGradient(listOf(middle, edge), centre, size.height * .42f))
       for ((radius, alpha) in listOf(170f to .62f, 225f to .34f, 280f to .16f)) {
-        drawCircle(Violet, radius.dp.toPx(), centre, alpha, Stroke(2.dp.toPx()))
+        drawCircle(look.accent, radius.dp.toPx(), centre, alpha, Stroke(2.dp.toPx()))
       }
       val half = 115.dp.toPx()
       val bend = 22.dp.toPx()
@@ -132,19 +137,20 @@ fun ScanScreen(
         lineTo(centre.x - half + arm, centre.y - half)
       }
       for (turn in 0..3) rotate(turn * 90f, centre) {
-        drawPath(corner, Color.White, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(corner, look.text, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
       }
     }
-    AppName(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp), Color.White)
+    AppName(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
     Under(.69f, SCAN_ROOM) {
-      Heading(stringResource(R.string.point), colour = Color.White)
-      Detail(stringResource(R.string.point_detail), Modifier.padding(top = 6.dp), Color.White)
+      Heading(stringResource(R.string.point))
+      Detail(stringResource(R.string.point_detail), Modifier.padding(top = 6.dp))
     }
   }
 }
 
 @Composable
 private fun CannotSee(onOpenSettings: () -> Unit, onClose: () -> Unit) {
+  val look = LocalLook.current
   Canvas(Modifier.fillMaxSize()) {
     val centre = Offset(size.width / 2, size.height * .385f)
     val half = 115.dp.toPx()
@@ -157,24 +163,19 @@ private fun CannotSee(onOpenSettings: () -> Unit, onClose: () -> Unit) {
       lineTo(centre.x - half + arm, centre.y - half)
     }
     for (turn in 0..3) rotate(turn * 90f, centre) {
-      drawPath(corner, Color.White, .45f, Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+      drawPath(corner, look.text, .45f, Stroke(4.dp.toPx(), cap = StrokeCap.Round))
     }
   }
-  AppName(Modifier.fillMaxWidth().wrapContentWidth().statusBarsPadding().padding(top = 12.dp), Color.White)
+  AppName(Modifier.fillMaxWidth().wrapContentWidth().statusBarsPadding().padding(top = 12.dp))
   Column(Modifier.fillMaxSize()) {
     Spacer(Modifier.fillMaxHeight(.385f))
-    Icon(Icons.NoCamera, null, Modifier.align(Alignment.CenterHorizontally).offset(y = (-30).dp).size(60.dp), Color(0xFFB9A4FF))
+    Icon(Icons.NoCamera, null, Modifier.align(Alignment.CenterHorizontally).offset(y = (-30).dp).size(60.dp), look.accent)
   }
   // The round button under this closes the screen, so everything stays above it.
   Under(.56f, SCAN_ROOM) {
-    Heading(stringResource(R.string.cannot_see), colour = Color.White)
-    Detail(stringResource(R.string.cannot_see_detail), Modifier.padding(top = 6.dp, bottom = 28.dp), Color.White)
+    Heading(stringResource(R.string.cannot_see))
+    Detail(stringResource(R.string.cannot_see_detail), Modifier.padding(top = 6.dp, bottom = 28.dp))
     PillButton(stringResource(R.string.open_settings), Modifier.fillMaxWidth(), onClick = onOpenSettings)
-    PillButton(
-      stringResource(R.string.look_nearby),
-      Modifier.padding(top = 10.dp).fillMaxWidth(),
-      Color.White.copy(alpha = .11f),
-      onClick = onClose,
-    )
+    SoftButton(stringResource(R.string.look_nearby), Modifier.padding(top = 10.dp).fillMaxWidth(), onClick = onClose)
   }
 }

@@ -1,15 +1,19 @@
-//! The stylised QR code: round dots, violet corners, and the logo in the middle.
+//! The stylised QR code: round dots, violet corners, and the logo in the middle. It has colours of
+//! its own, which stay as they are in the dark (`theme.rs` has all others).
 
 use gpui::{Div, Hsla, Styled, Svg, div, prelude::*, px, rgb, svg};
 use qrcode::{Color, EcLevel};
-
-use crate::theme;
 
 /// How many squares the logo covers each way. A quarter of the code can be missing, and this is
 /// much less.
 const HOLE: usize = 11;
 /// The size of a corner.
 const CORNER: usize = 7;
+
+/// What the code has to be on.
+pub fn behind() -> Hsla {
+    rgb(0xFFFFFF).into()
+}
 
 pub struct Qr {
     /// GPUI draws an SVG in one colour, so each colour is a drawing of its own.
@@ -99,7 +103,7 @@ impl Qr {
             .flex_none()
             .size(px(size))
             .child(layer(&self.dots, ink))
-            .child(layer(&self.corners, theme::light().accent))
+            .child(layer(&self.corners, rgb(0x6242D6).into()))
             .child(layer(tile, ink))
             .child(layer(white_hook, rgb(0xF4F6F8).into()))
             .child(layer(violet_hook, rgb(0x9B7BFF).into()))

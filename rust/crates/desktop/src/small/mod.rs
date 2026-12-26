@@ -7,11 +7,11 @@
 mod bubble;
 mod sending;
 
-use gpui::{AnyWindowHandle, App, Div, Stateful, div, prelude::*, px};
+use gpui::{AnyWindowHandle, App, Div, Hsla, Stateful, div, prelude::*, px};
 use syncbridge_core::{Status, Transfer, format};
 
 use crate::screens::file_art;
-use crate::theme;
+use crate::theme::Theme;
 use crate::ui::{artwork, progress_line};
 
 pub use bubble::Bubble;
@@ -21,11 +21,21 @@ pub use sending::Sending;
 const ROW: f32 = 36.;
 const ROW_WITH_LINE: f32 = 46.;
 
-/// One file: its drawing, its name and a line about it. With `progress`, from 0 to 1, a thin
+/// One file: its drawing, its name on up to so many lines, and a line about it. With `progress`, from 0 to 1, a thin
 /// line under that fills up. Whatever is added to it goes at its right end.
-fn file_row(file: &Transfer, detail: String, progress: Option<f32>) -> Div {
-    let theme = theme::light();
-
+fn file_row(
+    theme: &Theme,
+    file: &Transfer,
+    name_lines: usize,
+    detail: Div,
+    progress: Option<f32>,
+) -> Div {
+    let name = div().text_size(px(14.)).child(file.name.clone());
+    let name = if name_lines > 1 {
+        name.line_clamp(name_lines).text_ellipsis()
+    } else {
+        name.truncate()
+    };
     div()
         .flex_none()
         .flex()
@@ -37,16 +47,22 @@ fn file_row(file: &Transfer, detail: String, progress: Option<f32>) -> Div {
                 .flex_1()
                 .min_w_0()
                 .line_height(px(18.))
-                .child(div().truncate().text_size(px(14.)).child(file.name.clone()))
+                .child(name)
                 .child(
-                    div()
-                        .truncate()
+                    detail
                         .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child(detail),
+                        .text_color(detail_color(theme, file)),
                 )
-                .children(progress.map(|progress| progress_line(progress).mt(px(6.)))),
+                .children(progress.map(|progress| progress_line(theme, progress).mt(px(6.)))),
         )
+}
+
+/// Why a file failed is in red, as on the phone.
+fn detail_color(theme: &Theme, file: &Transfer) -> Hsla {
+    match file.status {
+        Status::Failed { .. } => theme.danger,
+        _ => theme.muted,
+    }
 }
 
 /// How far a file has come, like "2.4 MB of 3.8 MB". `None` unless it's moving.
@@ -72,4 +88,63 @@ fn close(window: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
         let _ = window.update(cx, |_, window, _| window.remove_window());
     });
+}
+
+/// Does something with the system's own window for each window of the app that `is_it` picks.
+#[cfg(target_os = "macos")]
+fn with_native_windows(
+    is_it: impl Fn(&objc2::runtime::AnyObject) -> bool,
+    act: impl Fn(&objc2::runtime::AnyObject),
+) {
+    use objc2::runtime::AnyObject;
+
+    // SAFETY: `sharedApplication`, `windows` and `count` take nothing. `objectAtIndex:` gets an
+    // index below `count`. What isn't there is skipped.
+    unsafe {
+        let app: *mut AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = objc2::msg_send![app, windows];
+        if windows.is_null() {
+            return;
+        }
+        let count: usize = objc2::msg_send![windows, count];
+        for index in 0..count {
+            let window: *mut AnyObject = objc2::msg_send![windows, objectAtIndex: index];
+            if let Some(window) = window.as_ref().filter(|window| is_it(window)) {
+                act(window);
+            }
+        }
+    }
+}
+
+/// The one that's this wide. Only the small windows can be told apart like that.
+#[cfg(target_os = "macos")]
+fn is_wide(window: &objc2::runtime::AnyObject, width: f32) -> bool {
+    // SAFETY: a window's `frame` takes nothing and returns a rectangle.
+    let frame: objc2_foundation::NSRect = unsafe { objc2::msg_send![window, frame] };
+    (frame.size.width - f64::from(width)).abs() < 0.5
+}
+
+/// Puts a window in front of those of other apps without giving it the keyboard.
+#[cfg(target_os = "macos")]
+fn put_in_front(window: &objc2::runtime::AnyObject) {
+    // SAFETY: `orderFrontRegardless` takes nothing and returns nothing.
+    let _: () = unsafe { objc2::msg_send![window, orderFrontRegardless] };
+}
+
+/// The same for the big window, by its title. Not while the app is busy, because the system may
+/// answer right away.
+pub fn raise_window_called(title: &str) {
+    #[cfg(target_os = "macos")]
+    with_native_windows(
+        |window| {
+            use objc2::rc::Retained;
+            use objc2_foundation::NSString;
+            // SAFETY: a window's `title` takes nothing and returns a string.
+            let name: Retained<NSString> = unsafe { objc2::msg_send![window, title] };
+            name.to_string() == title
+        },
+        put_in_front,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
 }

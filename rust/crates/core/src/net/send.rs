@@ -101,9 +101,6 @@ impl FolderToSend {
 /// Adds the files in `folder` to `files`. `place` is where `folder` is inside the one being sent:
 /// empty for that folder itself, or something like "2026/June/".
 fn list(folder: &Path, place: &str, files: &mut Vec<Inside>) -> io::Result<()> {
-    /// More than this isn't a folder someone meant to send. It also fits the 4 bytes of the count.
-    const MAX_FILES: usize = 100_000;
-
     let mut entries = std::fs::read_dir(folder)?.collect::<io::Result<Vec<_>>>()?;
     // Always in the same order, whatever the disk does.
     entries.sort_by_key(|entry| entry.file_name());
@@ -122,7 +119,7 @@ fn list(folder: &Path, place: &str, files: &mut Vec<Inside>) -> io::Result<()> {
             if place.len() > protocol::MAX_TEXT {
                 return Err(io::Error::other(format!("This path is too long: {place}")));
             }
-            if files.len() == MAX_FILES {
+            if files.len() == protocol::MAX_FILES as usize {
                 return Err(io::Error::other("That folder has too many files"));
             }
             files.push(Inside {
@@ -223,6 +220,10 @@ async fn write_file(
         checksum.update(&chunk[..length]);
         sent += length as u64;
         on_progress(sent);
+    }
+    // It got longer. What was sent is only the start of it, and must not count as the whole file.
+    if file.read(&mut chunk[..1]).await? > 0 {
+        return Err(Error::FileChanged);
     }
     Ok(to.write_all(checksum.finalize().as_bytes()).await?)
 }

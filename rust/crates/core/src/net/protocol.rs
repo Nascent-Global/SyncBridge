@@ -36,6 +36,28 @@
 //! 1. Phone:    length of the text (4 bytes), then the text (see `alert.rs`)
 //! 2. Computer: YES
 //!
+//! ALERT GONE, from the phone, when that notification isn't there any more:
+//! 1. Phone:    length of its key (2 bytes), then the key, the same as in ALERT
+//! 2. Computer: YES
+//!
+//! An older computer doesn't know this one, and refuses it. Then the notification stays there.
+//!
+//! REMOTE, from the phone, while it's a trackpad or a slide remote for the computer:
+//! 1. Phone:    nothing more
+//! 2. Computer: YES or NO. It's NO unless someone switched the remote on there
+//! 3. Phone:    frames of 5 bytes, for as long as it lasts (see `remote.rs`). Nobody answers them
+//!
+//! Either side ends it by ending the stream. An older computer refuses this one too.
+//!
+//! REMOTE ASK and ALERTS ASK, when one device's person would like the other's to allow something.
+//! The phone asks for the remote, and the computer for the phone's notifications:
+//! 1. Asker: nothing more
+//! 2. Other: YES or NO, when the person there has answered, which can take a while. After a NO,
+//!    how many seconds it lasts (2 bytes)
+//!
+//! The asker takes the question back by resetting the stream. See `question.rs`. An older version
+//! refuses the ones it doesn't know.
+//!
 //! PICKED, from the computer, always the first stream on a connection:
 //! 1. Computer: nothing more. It means "let's use this connection from now on"
 //! 2. Phone:    YES
@@ -59,6 +81,9 @@ use super::{Error, Result};
 
 pub(super) const CHUNK: usize = 64 * 1024;
 pub(super) const MAX_TEXT: usize = 1024;
+/// The most files in one folder. More than this isn't a folder someone meant to send. The sender
+/// stops there, and the receiver refuses more, because it can't count on the sender.
+pub(super) const MAX_FILES: u32 = 100_000;
 /// The most text that fits in one clip. Whole chapters fit, a film doesn't.
 pub const MAX_CLIP: usize = 1024 * 1024;
 /// A notification is short, and a long one is cut off.
@@ -79,6 +104,10 @@ pub(super) enum About {
     Clip = 5,
     Details = 6,
     Alert = 7,
+    AlertGone = 8,
+    Remote = 9,
+    RemoteAsk = 10,
+    AlertsAsk = 11,
 }
 
 pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result<()> {
@@ -96,6 +125,10 @@ pub(super) async fn read_about(stream: &mut RecvStream) -> Result<About> {
         About::Clip,
         About::Details,
         About::Alert,
+        About::AlertGone,
+        About::Remote,
+        About::RemoteAsk,
+        About::AlertsAsk,
     ];
     all.into_iter()
         .find(|known| *known as u8 == about[0])
@@ -240,6 +273,12 @@ pub(super) async fn read_alert(stream: &mut RecvStream) -> Result<String> {
     read_long_text(stream, MAX_ALERT).await
 }
 
+/// Which notification is gone: only its key, which is short.
+pub(super) async fn write_alert_gone(stream: &mut SendStream, key: &str) -> Result<()> {
+    write_about(stream, About::AlertGone).await?;
+    write_text(stream, key).await
+}
+
 /// Text that can be long: its length (4 bytes), then the text.
 async fn read_long_text(stream: &mut RecvStream, most: usize) -> Result<String> {
     let mut length = [0; 4];
@@ -287,11 +326,16 @@ pub(super) async fn write_answer(stream: &mut SendStream, yes: bool) -> Result<(
 }
 
 pub(super) async fn read_answer(stream: &mut RecvStream) -> Result<bool> {
-    let mut answer = [0];
-    stream.read_exact(&mut answer).await?;
-    match answer[0] {
-        YES => Ok(true),
-        NO => Ok(false),
-        _ => Err(Error::BadMessage),
+    let mut byte = [0];
+    stream.read_exact(&mut byte).await?;
+    answer(byte[0]).ok_or(Error::BadMessage)
+}
+
+/// Yes or no, or `None` when it's neither.
+pub(super) fn answer(byte: u8) -> Option<bool> {
+    match byte {
+        YES => Some(true),
+        NO => Some(false),
+        _ => None,
     }
 }

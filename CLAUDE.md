@@ -1,0 +1,137 @@
+# Working on SyncBridge
+
+Everyone who works in this repository reads this first: the lead, every subagent, every new session. It holds what must not drift. The details live in the files it points to, so read those instead of guessing.
+
+## What it is
+
+Your Android phone and your Mac or Linux computer feel like one device. One phone with one computer, on the same Wi-Fi, with no account and no server. `design/GOAL.md` is the whole goal in 16 lines, and it is the judge of every idea: what it leaves out (internet transfers, screen mirroring, calls and SMS, iPhone, Windows) stays out.
+
+## Where things are
+
+| Read | For |
+|---|---|
+| `design/GOAL.md` | The goal, the promises, the stages |
+| `docs/status.md` | What is done, what was tried, the known gaps and risks |
+| `docs/features.md` | How every feature behaves today, with its switches and limits |
+| `docs/architecture.md`, `docs/protocol.md` | The pieces, the threads, what goes over the network |
+| `design/android/BUILD.md`, `design/desktop/BUILD.md` | Why each app is built the way it is, and its look, motion and words |
+| `PRODUCT.md` | Who it is for and how it should feel |
+| `DESIGN.md` | The design specification: every ruling with its source (section 0), the flows and every permission, where each feature is found, each screen with its states, the colours, type, spacing and motion, and the open questions for the owner. Pictures and builds are held to it |
+
+Code: `rust/crates/core` (the shared engine, no interface code), `rust/crates/desktop` (GPUI 0.3.0, macOS and Linux), `rust/crates/mobile` (the UniFFI bridge), `rust/crates/cli` (a test terminal app), `android/` (Kotlin, Jetpack Compose, minimum SDK 31).
+
+## Rules that come from the owner
+
+These were said in so many words. They outrank your own taste.
+
+1. **No made-up data in the app.** A screen with nothing real to show gets a personal, interactive empty screen. Mockups under `design/` may use made-up content.
+2. **A picture before the look changes.** A change to how a phone or desktop screen looks or is laid out is drawn first (the scripts in `design/android/` and `design/desktop/` write HTML pages of screens) and waits for the owner's yes. Fixing something that is broken doesn't need a picture.
+3. **Nothing that looks machine-made.** Phosphor icons, regular weight, for every small icon in both apps. No status pill with a glowing dot, no small capital labels above sections, no rows of identical cards, no gradient text, no glass for decoration, no coloured stripe down one side of a card.
+4. **SyncBridge's own motifs carry the look:** the slanted edge where things pass between the devices, papers, the slot, the lit laptop, violet for "live, or yours to press". The slanted edge is not decoration for every screen.
+5. **The owner installs tools and adds libraries.** Don't run installers and don't add a dependency to a build file. If a change needs one, stop and say which, with the exact line and command.
+6. **Commit finished, tested pieces as you go** on the work branch, one piece per commit, a short lowercase first line and a plain body. Never push, merge or open a pull request unasked. Never commit to `main`.
+7. **Networking is taught, not dumped.** New work in `core/src/net` is written into the project and then explained to the owner one idea at a time. Keep such changes small and say what each one is for.
+8. **Closing keeps it running, stopping keeps it stopped.** Swiping the phone app away must not end the connection. Stopping it on purpose must not be undone by anything but opening it. And while the computer is out of range, no repeated notifications.
+9. **Plain words everywhere:** in the app, in comments, in notes. Short, and about the person's things ("Take it", "Send up to your Mac"). An error says what happened and what to do next. Use the computer's real name where it fits.
+
+10. **Nothing is implicit.** Every permission either app needs is asked for by the app itself, up front, with one sentence of why, a button that asks or opens the exact settings page, and a line that shows whether it's allowed. Nobody is ever told to go and find a setting. The app guides people through what it can do, with motion that explains, not with text they have to read first.
+11. **A feature that shows has to work.** Nothing visible may be a drawing that does nothing, also not in the debug app that goes on the owner's phone.
+12. **Improve, don't only restore, and argue from the profession.** A design choice names the published guidance it follows (Material Design 3, Apple's Human Interface Guidelines, Android's and Apple's permission guidance, Nielsen Norman Group, WCAG 2.2). "It looks better" is no argument.
+
+## What the owner has ruled on
+
+These were decided, some of them twice. A picture or a change that goes against one is rejected without discussion. When the owner rules on something new, it's added here in the same piece of work.
+
+| Ruling | Said |
+|---|---|
+| The phone's Home has no "Send files" and no "Send what's copied" rows. Home is about the computer | Before round 6, and again on 2026-12-26 after round 11 brought them back |
+| The phone's Files screen has no labels at the slot or at the papers. Nothing may look cut off there | `BUILD.md`: "one screen with no halves and no labels". Again on 2026-12-26 |
+| "Disconnect" is a control that can't be missed, never quiet words | `BUILD.md`: "always visible". Again on 2026-12-26: "feels hidden" |
+| Dark mode is not near-black | 2026-12-26: "dark mode is too dark" |
+| A list is there at once. No lag while it fills | 2026-12-26, the apps on the Alerts tab |
+| The Alerts tab's look is not good enough | 2026-12-26 |
+| The remote (trackpad and slides) works | 2026-12-26 |
+| No Quick Settings tile | Set aside after round 8 |
+| On the phone's empty Files screen there's a drawing of nothing-here-yet, in the app's own motifs. No sentence like "Nothing has moved yet" | 2026-12-26, on round 12 |
+| The send button on Files carries its words, "Send files", at the normal size drawn in round 12 | 2026-12-26, on round 12 (question 10) |
+| The phone's Alerts tab doesn't list the apps. One row leads to a screen of its own with the apps and a search that filters while typing | 2026-12-26, on round 12 |
+| The phone asks the computer for the remote with a button ("Ask (name)") | 2026-12-26, on round 12: "great" |
+| Dark is set B of `DESIGN.md` 5.2 in both apps | 2026-12-26, on round 12 (question 1) |
+| The desktop is built as round 12 proposes. Nothing on it may be there and not work | 2026-12-26, on round 12 |
+| What was allowed for a device is remembered for that device. Reconnecting or pairing the same phone and computer again brings the choices back. A different device starts with nothing allowed | 2026-12-26, after trying round 12 |
+| The remote can type: a keyboard button under the click buttons brings up the phone's keyboard, and what's typed appears on the computer | 2026-12-26, after trying round 12 |
+| A tap on "Yes, they match" shows at once that it was taken and what it's waiting for | 2026-12-26, after trying round 12 |
+| A permission line says "Allowed" when it is. "macOS doesn't tell" is only for what the app truly can't find out | 2026-12-26, after trying round 12 |
+| Alerts and the remote are on from the start. Right after pairing the app itself asks for what each needs (reading notifications on the phone, Accessibility on the Mac), so nobody has to find a switch first. Both can be switched off, and that is remembered for the device. "Take files without asking" still starts off | 2026-12-26, after trying round 12: "enabled by default" |
+| The licence is MIT | 2026-12-26 |
+| No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
+
+## Rules of the craft
+
+- **Nothing arrives without a yes, nothing leaves the network, nothing is queued for later.** A change that bends one of the promises in `design/GOAL.md` is not a fix.
+- **Every state has a screen:** looking, connected, reconnecting, away, offered, moving, failed, empty. A feature isn't done until each one was looked at.
+- **Every gesture also has a button.** Touch targets at least 48 dp, text contrast at least 4.5:1, text at twice the size still fits, "Remove animations" turns movement into short fades, and a screen reader can read every state.
+- **Motion says what changed and nothing else.** Springs that can turn around halfway, 150 to 250 ms for ordinary changes, nothing moving at rest.
+- **One vocabulary.** The same thing looks and is worded the same on the phone and on the computer. Reuse `ui/` in each app before drawing something new.
+- **Notes follow the code.** When behaviour changes, the matching lines in `docs/` and the `BUILD.md` change in the same piece of work, and `docs/status.md` only says "tried" when someone tried it.
+
+## One word for each thing
+
+Both apps use these, exactly. If a screen needs a word that isn't here, look at how the other app says it first.
+
+| Thing | Words |
+|---|---|
+| The feature that shows the phone's notifications on the computer | **Alerts** (tab, sidebar row, screen title). The things themselves are "notifications" |
+| A file is offered | **Take it** and **No thanks** |
+| Comparing the pairing number | "Does (name) show (number)?" with **Yes, they match** and **No** |
+| A file waiting its turn | **Up next** |
+| A file reached the other device | **It arrived** |
+| A file was saved here | **Saved in Downloads/SyncBridge** on the computer, **Saved in Download/SyncBridge** on the phone |
+| The other device isn't reachable | **(name) is away**, and where there's room: "Nothing is kept for later" |
+| Still trying to reach it | **Looking for (name)** |
+| Forgetting the other device | "Disconnect (name)?" with **Disconnect** and **Stay connected** |
+| Emptying a list | The word **Clear** |
+| Showing where a file went | **Show** |
+| Sending again | **Try again** |
+
+## Building and trying
+
+- Rust: `cd rust && cargo check`, `cargo test -p <crate>`. The link and engine tests use the real ports, so run the core and mobile tests one after the other, with SyncBridge and the emulator closed.
+- Desktop: `cargo run -p` the desktop crate. In debug builds a pretend phone can be connected, so screens can be seen without a phone.
+- Android: `cd android && ./gradlew :app:assembleDebug --offline`. The debug app has a pretend computer behind "Try". `rust/crates/mobile/build-android.sh` rebuilds the engine for the phone.
+- A real phone or the emulator: pair by code link over adb, with a small program on `syncbridge-core` playing the computer. With two devices attached, set `ANDROID_SERIAL` on every `adb` call. On the owner's real phone, look at its state first, because pairing with a stand-in replaces their pairing, and tidy up afterwards.
+
+## Safety: the owner's computer, phone and code
+
+These hold for everyone, with no exceptions for convenience. `.claude/settings.json` blocks the worst commands outright; these rules cover what a list of commands can't.
+
+**The computer**
+- Work only inside this repository and the scratch folder you were given. Read nothing in `~/.ssh`, keychains or signing keys, and write nothing in the home folder, `~/Library` or the system.
+- No `sudo`, no installers, no downloads, no changes to system settings, login items, permissions or other apps. Stop only programs you started, by their process id.
+- **The real SyncBridge data is off limits:** `~/Library/Application Support/SyncBridge` holds the owner's identity and pairing. To run the desktop app or anything on `syncbridge-core`, start it with `HOME` set to a folder in the scratch space, so it makes an identity of its own and saves into its own Downloads. Never press Disconnect, pair, or flip "Open when the Mac starts" in an app that runs on the real home folder.
+- Don't run `build.sh`, `install.sh` or `bundle-mac.sh` unless your task says so: they register the app with macOS.
+
+**The phone**
+- Only the lead uses `adb`. Never uninstall the app, clear its data, reboot a real phone, or change its settings. Installing over the top keeps the data and is the only install allowed.
+- On the owner's real phone, look first and leave it as it was: the same pairing, no test files left in `Download/SyncBridge`.
+
+**The code**
+- Delete nothing with `rm`. A file that should go is removed with `git rm`, so it can come back. No `git reset --hard`, `clean`, `restore`, `rebase`, force anything, or pushing.
+- Builders don't commit. The lead reads every change, runs the checks, and commits it as its own piece, so any one piece can be undone alone.
+- **Never weaken a check to make something pass:** not a test, not a size limit, not the question before a file is taken, not the path cleaning in `receive.rs`, not a fingerprint or checksum comparison. If a check is in the way, say so and stop.
+- Anything that takes input from outside is hostile until checked: bytes from the network, a `syncbridge://` or `syncbridge-send:` address, a file or text shared by another app, a notification's contents. A length is checked before memory is set aside, a path is cleaned before it is opened, and nothing from outside is passed to a shell.
+- Nothing new leaves the device: no logging of clipboard text, file names, notification text or keys, and no new network destination.
+- No secrets, keys or personal details in code, comments, tests or commit messages.
+- A change to `core/src/net`, to an exported Android component, to the manifest, to an `Info.plist` or to anything that opens files from outside gets a second reader for security before it is committed.
+
+## When several agents work at once
+
+- **One writer per set of files.** Your task names the files you may change. Anything else you want changed goes in your report, not in the code.
+- **One agent builds at a time.** Only the agent whose task says so runs `cargo` or `gradlew`; they lock and they use the real ports.
+- **Say what you saw, not what you expect.** Every finding names a file and line and quotes what is there. Mark each claim as read in the code, run, or guessed. "Not checked" is a fine answer.
+- **Stay inside the task.** No tidying next door, no new abstractions, no files nobody asked for.
+- **Report in plain prose,** worst first, and end with what you didn't get to.
+- **Read the rulings before you start, and check your result against them before you report.** Your report says, for each ruling your work touches, how it holds.
+- **Done means shown.** "Built" with nothing to show for it doesn't count: a test that failed before and passes now, a picture, or the exact steps the owner can follow to see it.
+- **Build in the repository's own folders.** No copies of the project elsewhere: they filled the owner's disk. Scratch space is for small scripts and notes only.
+- **Don't decide what the owner hasn't.** Where a ruling doesn't cover something that shows, make the picture and say what the choice is. Don't build it on your own taste.

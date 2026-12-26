@@ -2,7 +2,34 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::Window;
+use gpui::{App, Window};
+
+/// Does what the system says about "Reduce motion": with it on, nothing glides, springs or repeats.
+/// The system is asked again whenever a window opens or comes to the front.
+pub fn follow_reduce_motion(cx: &mut App) {
+    cx.set_reduce_motion(reduces_motion());
+}
+
+#[cfg(target_os = "macos")]
+fn reduces_motion() -> bool {
+    use objc2::runtime::AnyObject;
+
+    // SAFETY: `sharedWorkspace` is a class method that takes nothing and returns an object, which
+    // is checked. `accessibilityDisplayShouldReduceMotion` takes nothing and returns yes or no.
+    unsafe {
+        let workspace: *mut AnyObject =
+            objc2::msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        workspace.as_ref().is_some_and(|workspace| {
+            objc2::msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+        })
+    }
+}
+
+/// Linux desktops each keep this somewhere else, and nothing here can ask them yet.
+#[cfg(not(target_os = "macos"))]
+fn reduces_motion() -> bool {
+    false
+}
 
 /// Something that moves between off (0) and on (1).
 pub struct Motion {
@@ -31,17 +58,27 @@ impl Motion {
         }
     }
 
+    pub fn is_on(&self) -> bool {
+        self.is_on
+    }
+
     /// Goes there without moving.
     pub fn jump(&mut self, is_on: bool) {
         *self = Self::new(is_on, self.duration);
     }
 
     /// Where it is now, from 0 to 1. Asks for another frame while it's moving.
-    pub fn follow(&self, window: &Window, cx: &gpui::App) -> f32 {
-        let end = if self.is_on { 1. } else { 0. };
+    pub fn follow(&self, window: &Window, cx: &App) -> f32 {
         if cx.reduce_motion() {
-            return end;
+            return if self.is_on { 1. } else { 0. };
         }
+        self.fade(window)
+    }
+
+    /// The same for something that only gets clearer or fainter, which it also does under "Reduce
+    /// motion".
+    pub fn fade(&self, window: &Window) -> f32 {
+        let end = if self.is_on { 1. } else { 0. };
         let position = self.position();
         if position != end {
             window.request_animation_frame();
@@ -57,6 +94,58 @@ impl Motion {
             self.from - moved
         };
         position.clamp(0., 1.)
+    }
+}
+
+/// A number on its way to another one, fast at first and then slower. Sent somewhere else halfway,
+/// it goes there from wherever it is.
+pub struct Glide {
+    from: f32,
+    to: f32,
+    since: Instant,
+    duration: Duration,
+}
+
+impl Glide {
+    pub fn new(at: f32, duration: Duration) -> Self {
+        Self {
+            from: at,
+            to: at,
+            since: Instant::now(),
+            duration,
+        }
+    }
+
+    pub fn go(&mut self, to: f32) {
+        if self.to != to {
+            self.from = self.position();
+            self.to = to;
+            self.since = Instant::now();
+        }
+    }
+
+    /// Goes there without moving.
+    pub fn jump(&mut self, to: f32) {
+        *self = Self::new(to, self.duration);
+    }
+
+    /// Where it is now.
+    pub fn position(&self) -> f32 {
+        if self.is_there() {
+            return self.to;
+        }
+        let left = 1. - self.since.elapsed().as_secs_f32() / self.duration.as_secs_f32();
+        between(self.to, self.from, left.max(0.).powi(3))
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.from == self.to || self.since.elapsed() >= self.duration
+    }
+
+    /// As if this much time went by.
+    #[cfg(test)]
+    pub fn pass(&mut self, time: Duration) {
+        self.since -= time;
     }
 }
 
@@ -94,7 +183,7 @@ impl Spring {
     }
 
     /// Pulls it towards `target`, and says where it is now. Asks for another frame while it moves.
-    pub fn pull(&mut self, target: f32, window: &Window, cx: &gpui::App) -> f32 {
+    pub fn pull(&mut self, target: f32, window: &Window, cx: &App) -> f32 {
         const STIFFNESS: f32 = 150.;
         /// Just enough to not swing back.
         const DAMPING: f32 = 22.;
@@ -139,6 +228,12 @@ impl Spring {
 mod tests {
     use super::*;
 
+    /// Only asks. What the answer is depends on who runs the tests.
+    #[test]
+    fn the_system_can_be_asked_about_motion() {
+        let _ = reduces_motion();
+    }
+
     #[test]
     fn turning_around_does_not_jump() {
         let mut motion = Motion::new(false, Duration::from_secs(10));
@@ -150,6 +245,22 @@ mod tests {
         assert!((motion.position() - before).abs() < 0.01);
         motion.since -= Duration::from_secs(10);
         assert_eq!(motion.position(), 0.);
+    }
+
+    #[test]
+    fn a_glide_goes_on_from_where_it_is() {
+        let mut glide = Glide::new(8., Duration::from_secs(10));
+        assert!(glide.is_there());
+        glide.go(0.);
+        assert!((glide.position() - 8.).abs() < 0.01 && !glide.is_there());
+        glide.pass(Duration::from_secs(3));
+        let before = glide.position();
+        assert!(before > 0. && before < 4., "most of the way comes first");
+        // Somewhere else, before it got there.
+        glide.go(-8.);
+        assert!((glide.position() - before).abs() < 0.01);
+        glide.pass(Duration::from_secs(10));
+        assert_eq!((glide.position(), glide.is_there()), (-8., true));
     }
 
     #[test]

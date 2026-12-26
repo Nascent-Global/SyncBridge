@@ -1,13 +1,8 @@
 package com.nascent.syncbridge.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -22,8 +17,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,16 +35,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -54,90 +50,82 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
-import androidx.compose.ui.res.stringResource
 import com.nascent.syncbridge.ui.theme.LocalLook
-import com.nascent.syncbridge.ui.theme.Violet
-import com.nascent.syncbridge.ui.theme.VioletDeep
 
-/** Shrinks a little under your finger. */
+/**
+ * How much of a control that can't be used right now is left to see. It fades, but its icon keeps
+ * at least 3:1 on everything it lies on.
+ */
+const val OFF = .7f
+
+/** Whether the phone's text is at least this many times its usual size. Then things that were beside each other go below each other. */
 @Composable
-fun Modifier.press(shape: androidx.compose.ui.graphics.Shape, colour: Color, onClick: () -> Unit): Modifier {
+fun isTextLarge(times: Float) = LocalDensity.current.fontScale >= times
+
+/** Shrinks a little under your finger. While it isn't [isOn], it can't be pressed, and a screen reader says so. */
+@Composable
+fun Modifier.press(shape: androidx.compose.ui.graphics.Shape, colour: Color, isOn: Boolean = true, onClick: () -> Unit): Modifier {
   val source = remember { MutableInteractionSource() }
   val isPressed by source.collectIsPressedAsState()
-  val size by animateFloatAsState(if (isPressed) .96f else 1f, Motion.fade, label = "press")
-  return graphicsLayer { scaleX = size; scaleY = size }
+  val size by animateFloatAsState(if (isPressed && !Motion.isStill) .96f else 1f, Motion.fade, label = "press")
+  return graphicsLayer { scaleX = size; scaleY = size; alpha = if (isOn) 1f else OFF }
     .clip(shape)
     .background(colour)
-    .clickable(source, ripple(), role = Role.Button, onClick = onClick)
+    .clickable(source, ripple(), isOn, role = Role.Button, onClick = onClick)
 }
 
 @Composable
 fun PillButton(
   text: String,
   modifier: Modifier = Modifier,
-  colour: Color = VioletDeep,
-  textColour: Color = Color.White,
-  height: Dp = 54.dp,
+  colour: Color = LocalLook.current.fill,
+  textColour: Color = LocalLook.current.onFill,
+  height: Dp = 56.dp,
   style: TextStyle = MaterialTheme.typography.labelLarge,
+  /** The room on both sides of the words. */
+  side: Dp = 24.dp,
+  /** Stands before the words. */
+  icon: ImageVector? = null,
+  isOn: Boolean = true,
   onClick: () -> Unit,
 ) {
-  Box(
+  Row(
     modifier
-      .press(CircleShape, colour, onClick)
+      .press(CircleShape, colour, isOn, onClick)
       .heightIn(min = height)
-      .padding(horizontal = 24.dp, vertical = 8.dp),
-    contentAlignment = Alignment.Center,
+      // With an icon, a little less room on its side puts the middle where the eye sees it.
+      .padding(start = if (icon == null) side else side - 4.dp, end = side, top = 8.dp, bottom = 8.dp),
+    Arrangement.spacedBy(if (icon == null) 0.dp else 10.dp, Alignment.CenterHorizontally),
+    Alignment.CenterVertically,
   ) {
+    if (icon != null) Icon(icon, null, Modifier.size(20.dp), textColour)
     Text(text, color = textColour, style = style, textAlign = TextAlign.Center)
   }
 }
 
-/** Says which way things go in this half of the screen: up to the computer, or down from it. */
+/** A button that's only an outline, with an icon and its word, in the one colour [ink]. [label] is what a screen reader says instead. */
 @Composable
-fun Way(text: String, isUp: Boolean, colour: Color, back: Color, modifier: Modifier = Modifier) {
+fun OutlineButton(text: String, icon: ImageVector, ink: Color, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
   Row(
-    modifier.clip(CircleShape).background(back).heightIn(min = 34.dp).padding(start = 10.dp, end = 14.dp),
+    modifier
+      .press(CircleShape, Color.Transparent, onClick = onClick)
+      .border(1.5.dp, ink, CircleShape)
+      .heightIn(min = 48.dp)
+      .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)
+      .clearAndSetSemantics { contentDescription = label },
     Arrangement.spacedBy(8.dp),
     Alignment.CenterVertically,
   ) {
-    Icon(if (isUp) Icons.Up else Icons.Down, null, Modifier.size(18.dp), colour)
-    Text(text, color = colour, style = MaterialTheme.typography.bodyLarge)
-  }
-}
-
-/**
- * Arrowheads that drift towards the other device, so it's plain which way files travel. They
- * stand still when the phone's animations are turned off.
- */
-@Composable
-fun Trail(isUp: Boolean, colour: Color, modifier: Modifier = Modifier) {
-  val time by rememberInfiniteTransition(label = "trail")
-    .animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "time")
-  Canvas(modifier.size(26.dp, 46.dp)) {
-    val head = Path().apply {
-      moveTo(3.dp.toPx(), 11.dp.toPx())
-      lineTo(13.dp.toPx(), 3.dp.toPx())
-      lineTo(23.dp.toPx(), 11.dp.toPx())
-    }
-    val pen = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    rotate(if (isUp) 0f else 180f) {
-      for (i in 0..2) {
-        // Each one rises a step and fades: in at the bottom, out at the top.
-        val along = (i + time) / 3f
-        val alpha = (if (along < .5f) along * 2 else (1 - along) * 2).coerceIn(0f, 1f)
-        translate(top = size.height - 14.dp.toPx() - along * (size.height - 14.dp.toPx())) {
-          drawPath(head, colour, alpha, pen)
-        }
-      }
-    }
+    Icon(icon, null, Modifier.size(20.dp), ink)
+    Text(text, color = ink, style = MaterialTheme.typography.labelLarge)
   }
 }
 
 /** The quieter one, for what isn't the main answer. */
 @Composable
-fun SoftButton(text: String, modifier: Modifier = Modifier, height: Dp = 54.dp, onClick: () -> Unit) {
+fun SoftButton(text: String, modifier: Modifier = Modifier, height: Dp = 56.dp, onClick: () -> Unit) {
   val look = LocalLook.current
-  PillButton(text, modifier, look.soft, look.softText, height, onClick = onClick)
+  PillButton(text, modifier, look.soft, look.text, height, onClick = onClick)
 }
 
 @Composable
@@ -149,30 +137,31 @@ fun RoundButton(
   tint: Color,
   modifier: Modifier = Modifier,
   iconSize: Dp = size * .42f,
+  isOn: Boolean = true,
   onClick: () -> Unit,
 ) {
-  Box(modifier.size(size).press(CircleShape, colour, onClick), contentAlignment = Alignment.Center) {
+  Box(modifier.size(size).press(CircleShape, colour, isOn, onClick), contentAlignment = Alignment.Center) {
     Icon(icon, label, Modifier.size(iconSize), tint)
   }
 }
 
 @Composable
-fun Heading(text: String, modifier: Modifier = Modifier, colour: Color = LocalLook.current.text) {
+fun Heading(text: String, modifier: Modifier = Modifier) {
   Text(
     text,
     modifier.semantics { heading() },
-    color = colour,
+    color = LocalLook.current.text,
     style = MaterialTheme.typography.headlineSmall,
     textAlign = TextAlign.Center,
   )
 }
 
 @Composable
-fun Detail(text: String, modifier: Modifier = Modifier, colour: Color = LocalLook.current.text) {
+fun Detail(text: String, modifier: Modifier = Modifier) {
   Text(
     text,
     modifier,
-    color = colour.copy(alpha = .74f),
+    color = LocalLook.current.quiet,
     style = MaterialTheme.typography.bodyLarge,
     textAlign = TextAlign.Center,
   )
@@ -180,30 +169,53 @@ fun Detail(text: String, modifier: Modifier = Modifier, colour: Color = LocalLoo
 
 /** The name of the app with its logo, at the top of the connecting screens. */
 @Composable
-fun AppName(modifier: Modifier = Modifier, colour: Color = LocalLook.current.text) {
-  val lower = if (colour == Color.White || LocalLook.current.isDark) Violet else VioletDeep
+fun AppName(modifier: Modifier = Modifier) {
+  val look = LocalLook.current
   Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     Spacer(
       Modifier.size(26.dp).drawBehind {
-        scale(size.width / 100f, Offset.Zero) { mark(colour, lower) }
+        scale(size.width / 100f, Offset.Zero) { mark(look.text, look.accent) }
       },
     )
-    Text(stringResource(R.string.app_name), color = colour, style = MaterialTheme.typography.labelLarge)
+    Text(stringResource(R.string.app_name), color = look.text, style = MaterialTheme.typography.labelLarge)
   }
 }
 
-/** A question that slides up from the bottom. */
+/** A question that slides up from the bottom. With large text it can be taller than the screen, and scrolls. */
 @Composable
 fun Sheet(modifier: Modifier = Modifier, colour: Color = LocalLook.current.front, content: @Composable ColumnScope.() -> Unit) {
   Column(
-    modifier
+    Modifier
+      .statusBarsPadding()
       .padding(10.dp)
       .navigationBarsPadding()
+      .then(modifier)
       .fillMaxWidth()
-      .clip(RoundedCornerShape(38.dp))
+      .clip(RoundedCornerShape(24.dp))
       .background(colour)
+      .verticalScroll(rememberScrollState())
       .padding(26.dp, 32.dp, 26.dp, 24.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     content = content,
   )
+}
+
+/**
+ * A question before something that can't be taken back. [leave] is the answer that changes
+ * nothing, and it's the big button. [change] is the other one, and [onAnswer] hears true for it.
+ */
+@Composable
+fun SheetQuestion(
+  title: String,
+  leave: String,
+  change: String,
+  onAnswer: (Boolean) -> Unit,
+  changeColour: Color = LocalLook.current.danger,
+  detail: @Composable ColumnScope.() -> Unit,
+) = Sheet(colour = LocalLook.current.raised) {
+  Heading(title)
+  detail()
+  // The second one is as faint as it can be: on the sheet in the dark, red words on more than that are hard to read.
+  PillButton(leave, Modifier.padding(top = 24.dp).fillMaxWidth()) { onAnswer(false) }
+  PillButton(change, Modifier.padding(top = 10.dp).fillMaxWidth(), LocalLook.current.faint, changeColour) { onAnswer(true) }
 }

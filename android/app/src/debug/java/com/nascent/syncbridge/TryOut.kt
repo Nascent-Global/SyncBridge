@@ -26,14 +26,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Clip
+import com.nascent.syncbridge.link.Comparing
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Direction
 import com.nascent.syncbridge.link.Fact
 import com.nascent.syncbridge.link.FactKind
+import com.nascent.syncbridge.link.LastAlert
+import com.nascent.syncbridge.link.Press
 import com.nascent.syncbridge.link.Problem
 import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.link.Remote
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
+import com.nascent.syncbridge.link.Way
+import java.text.BreakIterator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,7 +65,7 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
       if (isOpen) {
         val now = pretend
         if (now == null) {
-          for (count in listOf(1, 3)) Chip("$count nearby") {
+          for (count in listOf(0, 1, 3)) Chip("$count nearby") {
             isOpen = false
             pretend = Pretend(scope, count) { uri ->
               context.contentResolver.query(uri, null, null, null, null)?.use { row ->
@@ -71,16 +77,40 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
             }
           }
         } else {
+          Chip("A computer asks") { now.askThere(); isOpen = false }
+          Chip("Disconnect there") { now.disconnectThere(); isOpen = false }
           Chip("Fail to connect") { now.fail(); isOpen = false }
-          Chip("Offer a file") { now.offer(); isOpen = false }
-          Chip("Copy on the computer") { now.copyThere(); isOpen = false }
+          Chip("Offer a file") { now.offer("Pretend film.mov"); isOpen = false }
+          Chip("Offer while closed") { now.offer("Pretend later.pdf", way = Way.AnsweredLater); isOpen = false }
+          Chip("Offer a long name") { now.offer("Pretend agreement for the house by the river, signed by both and sent once more.pdf"); isOpen = false }
+          Chip("Offer an app") { now.offer("Pretend app.apk"); isOpen = false }
+          Chip("Offer a folder") { now.offer("Pretend trip", files = 12); isOpen = false }
+          Chip("Copy on the computer") { now.copyThere("Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"); isOpen = false }
+          Chip("Copy a link there") { now.copyThere("https://example.com/pretend/${System.currentTimeMillis() % 100_000}"); isOpen = false }
+          Chip("Alerts allowed") { now.showAlerts(true); isOpen = false }
+          Chip("Alerts not allowed") { now.showsAlerts = false; now.alertsNeedAccess = true; isOpen = false }
+          Chip("Ask for alerts") { now.askForAlerts(); isOpen = false }
+          Chip("Alerts question over") { now.alertsAsked = false; isOpen = false }
+          Chip("An alert goes") { now.lastAlert = LastAlert(System.currentTimeMillis(), "Pretend app"); isOpen = false }
           Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
           Chip("Away") { now.leave(); isOpen = false }
           Chip("Here") { now.reach = Reach.Here; isOpen = false }
+          Chip("Remote not allowed") { now.allowsRemote = false; now.remote = Remote.NotAllowed; isOpen = false }
+          Chip("Allow the remote there") { now.allowsRemote = true; if (now.remote != Remote.Off) now.openRemote(); isOpen = false }
+          Chip("Say yes to the remote") { now.answerRemote(null); isOpen = false }
+          Chip("Say no to the remote") { now.answerRemote(Remote.SaidNo); isOpen = false }
+          Chip("Don't answer the remote") { now.answerRemote(Remote.Unanswered); isOpen = false }
+          Chip("It can type, or not") { now.takesText = !now.takesText; isOpen = false }
+          Chip("Typing fails, or not") { now.typingFails = !now.typingFails; isOpen = false }
+          Chip("Remote too old") { now.remote = Remote.TooOld; isOpen = false }
+          Chip("Stop the remote there") { now.allowsRemote = false; now.remote = Remote.Ended; isOpen = false }
+          Chip("Can't start") { now.cannotStart = true; isOpen = false }
           Chip("Stop pretending") { pretend = null; isOpen = false }
         }
       }
       Chip(if (isOpen) "Hide" else "Try") { isOpen = !isOpen }
+      // What would stand on the computer.
+      pretend?.typed?.takeIf { it.isNotEmpty() }?.let { Chip(it) { pretend?.typed = "" } }
     }
   }
 }
@@ -100,11 +130,14 @@ private class Pretend(
   count: Int,
   private val about: (Uri) -> Pair<String, Long>,
 ) : Bridge {
+  override var cannotStart by mutableStateOf(false)
   override var nearby by mutableStateOf(
     listOf(Computer("1", "Pretend Mac", true), Computer("2", "Pretend Linux", false), Computer("3", "Another Mac", true)).take(count),
   )
-  override var number by mutableStateOf<String?>(null)
+  override var number by mutableStateOf<Comparing?>(null)
   override var problem by mutableStateOf<Problem?>(null)
+  override val problemWith get() = asked?.name
+  override var leftBy by mutableStateOf<String?>(null)
   override var computer by mutableStateOf<Computer?>(null)
   override var reach by mutableStateOf(Reach.Here)
   override var connectsByItself by mutableStateOf<Boolean?>(null)
@@ -115,6 +148,10 @@ private class Pretend(
   override var syncsClipboard by mutableStateOf(true)
   override var takesWithoutAsking by mutableStateOf(false)
   override var showsAlerts by mutableStateOf(false)
+  override var alertsNeedAccess by mutableStateOf(false)
+  override val canReadAlerts get() = !alertsNeedAccess
+  override var alertsAsked by mutableStateOf(false)
+  override var lastAlert by mutableStateOf<LastAlert?>(null)
 
   /** Made up, to see the whole list. The real bridge only has what the computer really said. */
   override val facts = listOf(
@@ -124,10 +161,73 @@ private class Pretend(
     Fact(FactKind.Link, "3.4 MB a second"), Fact(FactKind.Version, "1.0"),
   )
   override val clipProblem = null
+  override var remote by mutableStateOf(Remote.Off)
+  var allowsRemote = true
+  override var canAskRemote by mutableStateOf(true)
 
   private var asked: Computer? = null
   private var nextId = 1L
   private var sending: Job? = null
+
+  override fun startAgain() {
+    cannotStart = false
+  }
+
+  override fun openRemote() {
+    remote = Remote.Asking
+    scope.launch {
+      delay(200)
+      if (remote == Remote.Asking) remote = if (allowsRemote) Remote.On else Remote.NotAllowed
+    }
+  }
+
+  override fun askRemote() {
+    remote = Remote.Asked
+  }
+
+  /** What the person at the pretend computer says. Null is a yes. */
+  fun answerRemote(refusal: Remote?) {
+    if (remote != Remote.Asked) return
+    allowsRemote = refusal == null
+    if (refusal == null) openRemote() else remote = refusal
+    if (refusal == Remote.SaidNo) scope.launch {
+      canAskRemote = false
+      delay(5_000)
+      canAskRemote = true
+    }
+  }
+
+  override fun closeRemote() {
+    remote = Remote.Off
+  }
+
+  override fun movePointer(dx: Float, dy: Float) = Unit
+
+  override fun scroll(dx: Float, dy: Float) = Unit
+
+  override fun press(what: Press, isDown: Boolean) = Unit
+
+  override fun stillDown() = Unit
+
+  override var takesText by mutableStateOf(true)
+  var typingFails by mutableStateOf(false)
+  var typed by mutableStateOf("")
+
+  override suspend fun type(text: String): Boolean {
+    if (typingFails || remote != Remote.On) return false
+    typed += text
+    return true
+  }
+
+  override suspend fun erase(times: Int): Boolean {
+    if (typingFails || remote != Remote.On) return false
+    repeat(times) {
+      val letters = BreakIterator.getCharacterInstance().apply { setText(typed) }
+      letters.last()
+      typed = typed.take(letters.previous().coerceAtLeast(0))
+    }
+    return true
+  }
 
   override fun setLooking(on: Boolean) = Unit
 
@@ -135,27 +235,57 @@ private class Pretend(
 
   override fun forgetProblem() {
     problem = null
+    leftBy = null
+  }
+
+  /** Another computer than the ones nearby finds this phone. */
+  fun askThere() {
+    if (computer != null) return
+    forgetProblem()
+    asked = Computer("9", "Pretend desk computer", false)
+    number = Comparing("730164", "Pretend desk computer")
+  }
+
+  fun disconnectThere() {
+    val name = computer?.name ?: return
+    disconnect()
+    leftBy = name
   }
 
   fun fail() {
-    if (computer == null) problem = Problem.entries[(problem?.ordinal ?: -1).plus(1) % Problem.entries.size]
+    number = null
+    problem = Problem.entries[(problem?.ordinal ?: -1).plus(1) % Problem.entries.size]
   }
 
   override fun connect(to: Computer) {
-    problem = null
+    forgetProblem()
     asked = to
     scope.launch {
       delay(500)
-      number = "482915"
+      number = Comparing("482915", to.name)
     }
   }
 
-  override fun answerNumber(matches: Boolean) {
-    if (matches) {
+  /** What was chosen for each pretend computer. It's back when the same one is paired again. */
+  private val known = mutableMapOf<String, Triple<Boolean?, Boolean, Boolean>>()
+
+  override fun answerNumber(number: String, matches: Boolean) {
+    if (this.number?.number != number) return
+    this.number = this.number?.answered(number, matches)
+    // The person at the pretend computer takes a moment.
+    if (matches) scope.launch {
+      delay(4_000)
+      if (this@Pretend.number?.saidYes != true || this@Pretend.number?.number != number) return@launch
       reach = Reach.Here
       computer = asked
+      val (byItself, takes, alerts) = known[asked?.id] ?: Triple(null, false, true)
+      connectsByItself = byItself
+      takesWithoutAsking = takes
+      // Like a phone that doesn't let the app read notifications yet. "Allow" opens the real page, and "Alerts allowed" stands in for it.
+      showsAlerts = false
+      alertsNeedAccess = alerts
+      this@Pretend.number = null
     }
-    number = null
   }
 
   override fun setConnectsByItself(always: Boolean) {
@@ -164,8 +294,13 @@ private class Pretend(
 
   override fun disconnect() {
     sending?.cancel()
+    computer?.let { known[it.id] = Triple(connectsByItself, takesWithoutAsking, showsAlerts || alertsNeedAccess) }
     computer = null
     connectsByItself = null
+    takesWithoutAsking = false
+    showsAlerts = false
+    alertsNeedAccess = false
+    alertsAsked = false
     transfers = emptyList()
   }
 
@@ -177,11 +312,11 @@ private class Pretend(
     }
   }
 
-  fun offer() {
+  fun offer(name: String, files: Int? = null, way: Way = Way.Answered) {
     if (computer == null) return
-    val film = Transfer(nextId++, "Pretend film.mov", 430_000_000, Direction.ToPhone, Status.Offered)
-    transfers = listOf(film) + transfers
-    if (takesWithoutAsking) answerOffer(film.id, true)
+    val offered = Transfer(nextId++, name, 430_000_000, Direction.ToPhone, Status.Offered, files = files, way = way.takeUnless { takesWithoutAsking })
+    transfers = listOf(offered) + transfers
+    if (takesWithoutAsking) answerOffer(offered.id, true)
   }
 
   fun leave() {
@@ -192,10 +327,10 @@ private class Pretend(
     }
   }
 
-  override fun sendClip(text: String) {
+  override fun sendClip(text: String, copiedAt: Long?, isPrivate: Boolean) {
     scope.launch {
       delay(400)
-      clips = listOf(Clip(nextId++, text, isFromComputer = false)) + clips
+      clips = listOf(Clip(nextId++, text, isFromComputer = false, isPrivate = isPrivate)) + clips
     }
   }
 
@@ -211,19 +346,29 @@ private class Pretend(
     takesWithoutAsking = on
   }
 
+  /** The pretend phone allows it. What the real one says isn't asked. */
   override fun showAlerts(on: Boolean) {
     showsAlerts = on
+    alertsNeedAccess = false
   }
 
-  fun copyThere() {
+  fun askForAlerts() {
+    if (computer != null && !showsAlerts) alertsAsked = true
+  }
+
+  override fun answerAlerts(yes: Boolean) {
+    alertsAsked = false
+    showAlerts(yes)
+  }
+
+  fun copyThere(text: String) {
     if (computer == null) return
-    val text = "Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"
     clips = listOf(Clip(nextId++, text, isFromComputer = true)) + clips
   }
 
-  override fun send(files: List<Uri>) {
+  override fun send(files: List<Uri>, isPicked: Boolean) {
     transfers = files.map { about(it) }.map { (name, size) ->
-      Transfer(nextId++, name, size, Direction.ToComputer, Status.Waiting)
+      Transfer(nextId++, name, size, Direction.ToComputer, Status.Waiting, way = if (isPicked) Way.Picked else null)
     }.reversed() + transfers
     work()
   }
@@ -255,6 +400,8 @@ private class Pretend(
       delay(50)
     }
     set(id, Status.Finished)
+    // There's no such file, so opening it says that it's gone.
+    transfers = transfers.map { if (it.id == id && it.direction == Direction.ToPhone && it.files == null) it.copy(saved = Uri.parse("content://media/external/downloads/0")) else it }
   }
 
   private fun set(id: Long, status: Status) {

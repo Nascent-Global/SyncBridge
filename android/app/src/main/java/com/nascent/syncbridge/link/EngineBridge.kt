@@ -1,11 +1,15 @@
 package com.nascent.syncbridge.link
 
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
-import android.content.pm.PackageManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,33 +17,47 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.format.Formatter
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.nascent.syncbridge.MainActivity
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.engine.Computer as EngineComputer
 import com.nascent.syncbridge.engine.Engine
 import com.nascent.syncbridge.engine.EngineEvent
 import com.nascent.syncbridge.engine.EngineException
+import com.nascent.syncbridge.engine.Problem as EngineProblem
+import com.nascent.syncbridge.engine.RemoteAnswer
+import com.nascent.syncbridge.engine.RemoteButton
+import com.nascent.syncbridge.engine.RemoteKey
+import com.nascent.syncbridge.engine.RemoteProblem
+import com.nascent.syncbridge.engine.TypingKey
 import java.io.File
+import java.io.FileNotFoundException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import com.nascent.syncbridge.engine.Computer as EngineComputer
-import com.nascent.syncbridge.engine.Problem as EngineProblem
 
 private const val TAG = "SyncBridge"
 
@@ -53,18 +71,37 @@ private const val UNSEEN = 1000L
 /** How long a file waits for the computer to answer, when the app has only just opened. */
 private const val A_MOMENT = 8_000L
 
+/** A file that takes longer than this to say its name goes on the list without one. */
+private const val SLOW = 1_000L
+
 /** How long something that was copied is kept, and how many of them at most. */
 private const val CLIP_LASTS = 3 * 60 * 60 * 1000L
 private const val MOST_CLIPS = 50
 
 const val SETTINGS = "settings"
 const val BY_ITSELF = "connects_by_itself"
+private const val COPIED_UP_TO = "copied_up_to"
 private const val SYNCS_CLIPBOARD = "syncs_clipboard"
 private const val TAKES_WITHOUT_ASKING = "takes_without_asking"
 private const val SHOWS_ALERTS = "shows_alerts"
+private const val LAST_ALERT = "last_alert"
+
+/** Whose choices the settings above are, by its fingerprint, and those of the computers that were here before. */
+private const val CHOICES_OF = "choices_of"
+private const val KNOWN_COMPUTERS = "known_computers"
+private const val LAST_ALERT_APP = "last_alert_app"
 
 /** After this long without the computer, say that it's away. The engine keeps trying anyway. */
 private const val GIVE_UP = 12_000L
+
+/** Where files from the computer go, inside the phone's shared storage. */
+private val SAVED_IN = "${Environment.DIRECTORY_DOWNLOADS}/SyncBridge"
+
+/** Something on this phone went wrong, and [words] says what, in the phone's language. */
+private class Trouble(@param:StringRes val words: Int) : Exception()
+
+/** Text on its way to the computer, when it was copied, if that's known, and whether it was marked as private. */
+private class OnItsWay(val text: String, val copiedAt: Long?, val isPrivate: Boolean)
 
 /**
  * The real thing: joins the screens to the engine, which is written in Rust and shared with the
@@ -75,9 +112,13 @@ private const val GIVE_UP = 12_000L
 class EngineBridge(private val context: Context) : Bridge {
   override var nearby by mutableStateOf(emptyList<Computer>())
     private set
-  override var number by mutableStateOf<String?>(null)
+  override var number by mutableStateOf<Comparing?>(null)
     private set
   override var problem by mutableStateOf<Problem?>(null)
+    private set
+  override var problemWith by mutableStateOf<String?>(null)
+    private set
+  override var leftBy by mutableStateOf<String?>(null)
     private set
   override var computer by mutableStateOf<Computer?>(null)
     private set
@@ -102,8 +143,22 @@ class EngineBridge(private val context: Context) : Bridge {
   private var wantsAlerts by mutableStateOf(false)
 
   /** Whether the phone lets SyncBridge read notifications. [AlertListener] says when that changes. */
-  var canReadAlerts by mutableStateOf(false)
+  override var canReadAlerts: Boolean
+    get() = readsAlerts
+    set(can) {
+      readsAlerts = can
+      tellAboutAlerts()
+    }
+  private var readsAlerts by mutableStateOf(false)
+  private val alerts = AlertsTalk(
+    tell = { isOn -> ask { it.setAlertsOn(isOn) } },
+    answer = { yes -> ask { it.answerAlerts(yes) } },
+  )
+  override val alertsAsked get() = alerts.isAsked
   override val showsAlerts get() = wantsAlerts && canReadAlerts
+  override val alertsNeedAccess get() = wantsAlerts && !canReadAlerts
+  override var lastAlert by mutableStateOf<LastAlert?>(null)
+    private set
 
   /** How fast the last file went, in bytes a second. */
   private var speed by mutableStateOf<Long?>(null)
@@ -154,12 +209,22 @@ class EngineBridge(private val context: Context) : Bridge {
   override var clipProblem by mutableStateOf<String?>(null)
     private set
 
-  /** True once it's known whether this phone has a computer. */
-  var isReady by mutableStateOf(false)
+  override var remote by mutableStateOf(Remote.Off)
     private set
 
+  private var question by mutableStateOf(RemoteQuestion())
+  override val canAskRemote get() = question.canAsk
+  private var untilCanAsk: Job? = null
+  override var isReady by mutableStateOf(false)
+    private set
+  override var cannotStart by mutableStateOf(false)
+    private set
+
+  /** Whether only a new run of the app can help: Android tries to load a library once in each run. */
+  private var needsNewRun = false
+
   /** Whether a screen of the app is showing. Without one, the engine is asked less often. */
-  var isWatched = true
+  var isWatched = false
 
   private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val work = Dispatchers.IO.limitedParallelism(1)
@@ -167,23 +232,41 @@ class EngineBridge(private val context: Context) : Bridge {
   private var engine: Engine? = null
 
   /** The engine, once it's running and `computer` is known. Null if it didn't start. */
-  private val running = CompletableDeferred<Engine?>()
+  private var running = CompletableDeferred<Engine?>()
   private val isHere = MutableStateFlow(false)
 
   /** Files that are still waiting to be offered to the computer. */
   private val offering = mutableMapOf<Long, Job>()
+
+  /**
+   * The ones of those that aren't on the list yet, because their name isn't known, and when they
+   * were picked. They can be stopped all the same.
+   */
+  private var unlisted by mutableStateOf(emptyMap<Long, Long>())
   private var isLooking = false
+
+  /** Whether a pairing was started here, and isn't over. Otherwise a number means that a computer asks. */
+  private var isPairing = false
+
+  /**
+   * Goes up each time the computer is forgotten here. What the engine reported before that, but is
+   * only read afterwards, is about a computer that's gone.
+   */
+  private var age = 0
   private var givingUp: Job? = null
 
   /** What each file on the list came from, or goes into. */
   private val files = mutableMapOf<Long, Uri>()
 
   /** Texts on their way to the computer, by the number the engine gave them. */
-  private val sending = mutableMapOf<Long, String>()
+  private val sending = mutableMapOf<Long, OnItsWay>()
   private var nextClip = 1L
 
   /** For files that failed before the engine gave them a number. */
   private var ownIds = -1L
+
+  /** Clears away what an earlier run left half-saved. A new file waits for this before it's saved. */
+  private val tidying: Job
 
   /** Lets the computer's "where are you?" reach this phone. Android drops such messages otherwise. */
   private val multicast =
@@ -194,9 +277,17 @@ class EngineBridge(private val context: Context) : Bridge {
     syncsClipboard = settings.getBoolean(SYNCS_CLIPBOARD, true)
     takesWithoutAsking = settings.getBoolean(TAKES_WITHOUT_ASKING, false)
     wantsAlerts = settings.getBoolean(SHOWS_ALERTS, false)
+    if (settings.contains(LAST_ALERT)) lastAlert = LastAlert(settings.getLong(LAST_ALERT, 0), settings.getString(LAST_ALERT_APP, null).orEmpty())
     // Until the listener says so itself. The phone keeps the apps it allows in one list.
-    canReadAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+    readsAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
       ?.contains(context.packageName + "/") == true
+    // What an earlier run of the app left behind can't be answered or finished any more.
+    Notices.forgetLeftovers(context)
+    tidying = main.launch(Dispatchers.IO) { forgetHalfSaved() }
+    start()
+  }
+
+  private fun start() {
     main.launch {
       val started = withContext(work) {
         runCatching {
@@ -207,6 +298,8 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       val engine = started.getOrElse {
         Log.e(TAG, "The engine didn't start", it)
+        needsNewRun = it is LinkageError
+        cannotStart = true
         reach = Reach.Away
         isReady = true
         running.complete(null)
@@ -214,9 +307,12 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       this@EngineBridge.engine = engine
       val paired = withContext(work) { engine.computer() }
+      // Without a name on them, the choices are from before they had one, and so they're this computer's.
+      if (settings.contains(CHOICES_OF)) chooseFor(paired?.id) else if (paired != null) settings.edit().putString(CHOICES_OF, paired.id).apply()
       belongTo(paired?.let(::computerOf))
       isReady = true
       running.complete(engine)
+      tellAboutAlerts()
       if (isLooking) ask { it.look() }
       watchNetwork()
       main.launch { forgetOldClips() }
@@ -225,17 +321,34 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
+  /**
+   * After the engine didn't start. When its library didn't load, trying again in this run can't
+   * help, so the app closes and opens anew. Otherwise it's only started once more.
+   */
+  override fun startAgain() {
+    if (!cannotStart) return
+    if (needsNewRun) {
+      context.startActivity(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java)))
+      Runtime.getRuntime().exit(0)
+    }
+    cannotStart = false
+    isReady = false
+    running = CompletableDeferred()
+    start()
+  }
+
   private suspend fun listen(engine: Engine) {
     while (true) {
+      val before = age
       val (events, found) = withContext(work) {
         engine.events() to if (isLooking) engine.nearby() else emptyList()
       }
-      events.forEach(::handle)
+      if (age == before) events.forEach(::handle)
       val now = found.map(::computerOf)
       if (now != nearby) nearby = now
       delay(
         when {
-          transfers.any { it.status is Status.Moving } -> BUSY
+          transfers.any { it.status is Status.Moving } || remote == Remote.Asking || remote == Remote.On -> BUSY
           isWatched -> QUIET
           else -> UNSEEN
         },
@@ -245,19 +358,39 @@ class EngineBridge(private val context: Context) : Bridge {
 
   private fun handle(event: EngineEvent) {
     when (event) {
-      is EngineEvent.Number -> number = event.number
+      is EngineEvent.Number -> {
+        forgetProblem()
+        number = Comparing(event.number, event.name)
+      }
+      // It can also come after a no, or after leaving the screen: then it had worked just before,
+      // the computer counts on it, and so it counts here.
       is EngineEvent.Paired -> {
         number = null
-        problem = null
-        // A new computer has to earn this again.
-        takeWithoutAsking(false)
+        isPairing = false
+        forgetProblem()
+        // The engine counts files from 0 again for each pairing. What's on the list belongs to
+        // the computer before, and would be mistaken for this one's.
+        forgetTransfers()
+        // What this phone copied before it knew this computer isn't for it, unless someone taps.
+        copiedUpTo = System.currentTimeMillis()
+        // Neither is anything that was shared with the one before, or allowed for it. A computer that
+        // was here before gets back what was chosen for it. Any other starts anew, with alerts on and files asked about.
+        remember(null)
+        forgetQuestions()
+        chooseFor(event.computer.id)
+        clips = emptyList()
+        details = null
         belongTo(computerOf(event.computer))
       }
       is EngineEvent.PairingFailed -> {
         Log.w(TAG, "Pairing failed: ${event.reason}")
+        number?.let { problemWith = it.name }
         number = null
-        // With a computer already, the app isn't on a screen that could say so.
-        if (computer == null) problem = when (event.why) {
+        // A computer asked, and the app left the screen meanwhile. That's no news to anyone here.
+        val endedHere = !isPairing && !isLooking
+        isPairing = false
+        // With a computer already, that one stays, and a sheet says what went wrong.
+        if (!endedHere) problem = when (event.why) {
           EngineProblem.DECLINED -> Problem.Declined
           EngineProblem.NO_ANSWER -> Problem.NoAnswer
           EngineProblem.BAD_CODE -> Problem.BadCode
@@ -265,6 +398,7 @@ class EngineBridge(private val context: Context) : Bridge {
           EngineProblem.OTHER -> Problem.Other
         }
       }
+      EngineEvent.Forgotten -> wasLeft()
       EngineEvent.Here -> {
         givingUp?.cancel()
         reach = Reach.Here
@@ -274,6 +408,9 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       EngineEvent.Away -> waitForComputer()
       is EngineEvent.Stopped -> {
+        // Trying again starts a new connection, and nothing that was open on this one counts there.
+        alerts.over()
+        forgetQuestions()
         Log.w(TAG, "The connection stopped: ${event.reason}")
         givingUp?.cancel()
         reach = Reach.Away
@@ -282,7 +419,7 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       is EngineEvent.Offered -> {
         transfers = listOf(
-          Transfer(event.id, event.name, event.size.toLong(), Direction.ToPhone, Status.Offered, files = event.files?.toInt()),
+          Transfer(event.id, event.name, event.size.toLong(), Direction.ToPhone, Status.Offered, files = event.files?.toInt(), way = wayNow()),
         ) + transfers
         // The yes was given once, for everything from this computer.
         if (takesWithoutAsking) answerOffer(event.id, true)
@@ -297,20 +434,66 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       is EngineEvent.Saved -> {
         measure(event.id)
-        // Other apps can see it from now on.
-        files.remove(event.id)?.let { saved ->
-          val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-          main.launch(work) { runCatching { context.contentResolver.update(saved, done, null, null) } }
-        }
         // A folder was written by the engine itself, so Android has to be told to look at it.
         if (transfers.any { it.id == event.id && it.files != null }) {
           MediaScannerConnection.scanFile(context, arrayOf(received().path), null, null)
         }
-        set(event.id, Status.Finished)
+        val saved = files.remove(event.id)
+        if (saved == null) {
+          // A folder: the engine knows where it is, and there's no single address for it.
+          set(event.id, Status.Finished)
+        } else {
+          // Other apps can see it from now on. Only then is it really here: a file that stays
+          // hidden is no use to anyone, so it's thrown away and the list says it failed.
+          main.launch {
+            val isShown = withContext(Dispatchers.IO) {
+              val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+              runCatching { context.contentResolver.update(saved, done, null, null) > 0 }.getOrDefault(false)
+                .also { shown -> if (!shown) runCatching { context.contentResolver.delete(saved, null, null) } }
+            }
+            if (isShown) {
+              // Its address stays with it, so that it can be opened from the list.
+              transfers = transfers.map { if (it.id == event.id) it.copy(status = Status.Finished, saved = saved) else it }
+            } else {
+              set(event.id, Status.Stopped(context.getString(R.string.problem_not_saved)))
+            }
+          }
+        }
       }
-      is EngineEvent.Details -> details = event
+      // What comes after the screen has gone is about a remote that nobody is waiting for.
+      EngineEvent.RemoteOpened -> if (remote != Remote.Off) remote = Remote.On
+      is EngineEvent.RemoteRefused -> if (remote != Remote.Off) remote = when (event.why) {
+        // Someone who left the screen and came back is still waiting for the same answer.
+        RemoteProblem.NOT_ALLOWED -> question.whyNot
+        RemoteProblem.TOO_OLD -> Remote.TooOld
+        RemoteProblem.AWAY -> Remote.NoAnswer
+      }
+      is EngineEvent.RemoteAnswered -> {
+        question = question.answered(event.answer, event.wait)
+        waitToAsk(event.wait.toLong())
+        // Nothing opens while the screen is gone. It does when it's back.
+        if (remote != Remote.Off) when (event.answer) {
+          // It may have opened already, when it was allowed there in another way.
+          RemoteAnswer.YES -> if (remote != Remote.On && remote != Remote.Asking) openRemote()
+          RemoteAnswer.NO -> remote = Remote.SaidNo
+          RemoteAnswer.NO_ANSWER -> remote = Remote.Unanswered
+          RemoteAnswer.TOO_OLD -> remote = Remote.TooOld
+          RemoteAnswer.AWAY -> remote = Remote.NoAnswer
+        }
+      }
+      // While it's being opened anew, this is still about the one before.
+      is EngineEvent.RemoteClosed -> if (remote == Remote.On) remote = if (event.byComputer) Remote.Ended else Remote.Lost
+      is EngineEvent.Details -> {
+        val before = details?.allowsRemote
+        details = event
+        // It was allowed on the computer while the tab here says that it isn't. Then nobody has to ask.
+        if (triesAgain(remote, before, event.allowsRemote)) openRemote()
+      }
+      EngineEvent.AlertsAsked -> alerts.asked(showsAlerts)
+      EngineEvent.AlertsAskOver -> alerts.over()
       is EngineEvent.Clip -> {
         remember(event.text, isFromComputer = true)
+        copiedUpTo = System.currentTimeMillis()
         // With sync on it's ready to paste right away. Writing the clipboard is allowed in the
         // background, only reading it isn't.
         if (syncsClipboard) {
@@ -320,7 +503,10 @@ class EngineBridge(private val context: Context) : Bridge {
           }
         }
       }
-      is EngineEvent.ClipSent -> sending.remove(event.id)?.let { remember(it, isFromComputer = false) }
+      is EngineEvent.ClipSent -> sending.remove(event.id)?.let {
+        remember(it.text, isFromComputer = false, it.isPrivate)
+        if (it.copiedAt != null) copiedUpTo = maxOf(copiedUpTo, it.copiedAt)
+      }
       is EngineEvent.ClipFailed -> {
         sending.remove(event.id)
         clipProblem = event.reason
@@ -333,24 +519,82 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
+  /**
+   * The computer disconnected this phone. That does what the button here does, and says so: on the
+   * screen for connecting, and with the app closed in a notification.
+   */
+  private fun wasLeft() {
+    val gone = computer ?: return
+    val engine = engine ?: return
+    forgetComputer()
+    leftBy = gone.name
+    if (!isWatched) Notices(context).left(gone.name)
+    val before = age
+    main.launch {
+      val late = withContext(work) {
+        // A computer may have been paired in the meantime, also the same one once more. The engine
+        // only knows once its events are read, and that pairing must stay.
+        val events = engine.events()
+        if (events.any { it is EngineEvent.Paired }) return@withContext events
+        if (engine.computer()?.id == gone.id) {
+          runCatching { engine.disconnect() }.onFailure { Log.w(TAG, "The engine couldn't forget the computer", it) }
+          // It forgot this with the computer.
+          runCatching { engine.setAlertsOn(false) }
+        }
+        emptyList()
+      }
+      if (age == before) late.forEach(::handle)
+    }
+  }
+
   override fun setLooking(on: Boolean) {
     if (on == isLooking) return
     isLooking = on
-    if (!on) nearby = emptyList()
+    holdMulticast()
+    if (!on) {
+      nearby = emptyList()
+      // A computer that was asking is turned away with it.
+      if (!isPairing) number = null
+    }
     ask { if (on) it.look() else it.stopLooking() }
   }
 
-  override fun connect(to: Computer) = pair(Problem.Unreachable) { it.connect(to.id) }
+  override fun connect(to: Computer) = pair(Problem.Unreachable, to.name) { it.connect(to.id) }
 
-  override fun useCode(code: String) = pair(Problem.BadCode) { it.useCode(code) }
+  /**
+   * Every code comes through here, from the scanner and from a link that someone said yes to.
+   * Nothing leaves the network, so one that points anywhere but a local address is turned down
+   * before the engine sees it.
+   */
+  override fun useCode(code: String) {
+    if (localHostOf(code) == null) refuseCode() else pair(Problem.BadCode, null) { it.useCode(code) }
+  }
+
+  /** Turns a code down without using it. That's said like anything else that goes wrong with connecting. */
+  fun refuseCode() {
+    Log.w(TAG, "A code was refused: it doesn't point at this network")
+    main.launch {
+      // Not in the middle of connecting another way, which this must not disturb.
+      running.await()
+      if (number == null && !isPairing) {
+        forgetProblem()
+        problem = Problem.Outside
+      }
+    }
+  }
 
   override fun forgetProblem() {
     problem = null
+    problemWith = null
+    if (leftBy != null) Notices.forgetLeft(context)
+    leftBy = null
   }
 
-  /** Starts pairing. [otherwise] is what's wrong when it can't even start. */
-  private fun pair(otherwise: Problem, start: (Engine) -> Unit) {
-    problem = null
+  /** Starts pairing with the computer called [name], if that's known. [otherwise] is what's wrong when it can't even start. */
+  private fun pair(otherwise: Problem, name: String?, start: (Engine) -> Unit) {
+    forgetProblem()
+    problemWith = name
+    isPairing = true
     main.launch {
       // A code that opened the app arrives before the engine runs.
       val engine = running.await()
@@ -358,17 +602,20 @@ class EngineBridge(private val context: Context) : Bridge {
       started.onFailure {
         Log.w(TAG, "Pairing didn't start", it)
         number = null
-        if (computer == null) problem = otherwise
+        isPairing = false
+        problem = otherwise
       }
     }
   }
 
-  override fun answerNumber(matches: Boolean) {
-    if (!matches) number = null
-    ask {
-      it.answerNumber(matches)
-      if (!matches) it.stopPairing()
+  override fun answerNumber(number: String, matches: Boolean) {
+    // By now another one can be there, and this answer isn't for that.
+    if (!matches && this.number?.number == number) {
+      this.number = null
+      isPairing = false
     }
+    this.number = this.number?.answered(number, matches)
+    ask { it.answerNumber(number, matches) }
   }
 
   override fun setConnectsByItself(always: Boolean) {
@@ -384,40 +631,180 @@ class EngineBridge(private val context: Context) : Bridge {
   override fun showAlerts(on: Boolean) {
     wantsAlerts = on
     settings.edit().putBoolean(SHOWS_ALERTS, on).apply()
+    if (!on) alerts.switchedOff()
+    tellAboutAlerts()
+  }
+
+  /** Says how alerts stand, when that has changed. Before the engine runs there's nobody to tell, and it's told as soon as it does. */
+  private fun tellAboutAlerts() {
+    if (engine != null) alerts.stand(showsAlerts)
+  }
+
+  /** The yes only goes once the phone allows it too. See [AlertsTalk]. */
+  override fun answerAlerts(yes: Boolean) {
+    // They're on from the start, so a no has to switch them off. Otherwise they'd go to the computer
+    // after all, as soon as the phone allows it.
+    if (alerts.tapped(yes)) showAlerts(yes)
+  }
+
+  /**
+   * From now on the choices are those for the computer with this [fingerprint], and the ones until
+   * now are kept for theirs. Without a computer nothing is allowed. It's always the fingerprint that
+   * pairing proved: the engine keeps it, and only connects to that.
+   */
+  private fun chooseFor(fingerprint: String?) {
+    val listener = AlertChoices(context)
+    val before = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard)
+    val owner = settings.getString(CHOICES_OF, null)
+    val known = Known.from(settings.getString(KNOWN_COMPUTERS, null)).let { if (owner == null) it else it.with(owner, before) }
+    val now = if (fingerprint != null && fingerprint == owner) before else known.choicesFor(fingerprint, before)
+    connectsByItself = now.byItself
+    takesWithoutAsking = now.takesWithoutAsking
+    wantsAlerts = now.showsAlerts
+    syncsClipboard = now.syncsClipboard
+    listener.onlyLocked = now.onlyLocked
+    listener.quiet = now.quiet
+    settings.edit().apply {
+      if (now.byItself == null) remove(BY_ITSELF) else putBoolean(BY_ITSELF, now.byItself)
+      putBoolean(TAKES_WITHOUT_ASKING, now.takesWithoutAsking)
+      putBoolean(SHOWS_ALERTS, now.showsAlerts)
+      putBoolean(SYNCS_CLIPBOARD, now.syncsClipboard)
+      putString(CHOICES_OF, fingerprint)
+      putString(KNOWN_COMPUTERS, known.toText())
+    }.apply()
+    // The engine forgets how alerts stand with every computer, so it's told anew, whatever it is.
+    if (engine != null) alerts.startOver(showsAlerts)
   }
 
   /**
    * Passes a notification from this phone to the computer. While the computer is away it's
-   * dropped: hours later it would be no use there.
+   * dropped: hours later it would be no use there. It's also dropped while another computer is
+   * being paired: that one can be there a moment before this hears of it, and was allowed nothing.
+   * Says whether it was passed on.
    */
-  fun sendAlert(key: String, app: String, title: String, text: String) {
-    if (computer == null || reach != Reach.Here) return
-    main.launch {
-      val engine = running.await() ?: return@launch
-      withContext(work) { runCatching { engine.sendAlert(key, app, title, text) } }
+  fun sendAlert(key: String, app: String, title: String, text: String): Boolean {
+    if (computer == null || reach != Reach.Here || isPairing) return false
+    ask { it.sendAlert(key, app, title, text) }
+    remember(LastAlert(System.currentTimeMillis(), app))
+    return true
+  }
+
+  /** Only when, and which app. What a notification said is kept nowhere. */
+  private fun remember(alert: LastAlert?) {
+    lastAlert = alert
+    settings.edit().apply {
+      if (alert == null) remove(LAST_ALERT).remove(LAST_ALERT_APP) else putLong(LAST_ALERT, alert.time).putString(LAST_ALERT_APP, alert.app)
+    }.apply()
+  }
+
+  /** Takes a notification away on the computer, because it's gone from this phone. */
+  fun sendAlertGone(key: String) = ask { it.sendAlertGone(key) }
+
+  override fun openRemote() {
+    remote = Remote.Asking
+    ask { it.openRemote() }
+  }
+
+  /** For this many [seconds] the computer would say no by itself, so nothing is asked. */
+  private fun waitToAsk(seconds: Long) {
+    untilCanAsk?.cancel()
+    if (seconds > 0) untilCanAsk = main.launch {
+      delay(seconds * 1000)
+      question = question.waited()
     }
   }
 
+  /** What was asked about the remote, and the wait after a no, were about a connection that's gone. The engine doesn't answer that any more. */
+  private fun forgetQuestions() {
+    untilCanAsk?.cancel()
+    question = RemoteQuestion()
+    remote = afterChange(remote)
+  }
+
+  override fun askRemote() {
+    if (!canAskRemote) return
+    question = question.copy(isOpen = true)
+    remote = Remote.Asked
+    ask { it.askRemote() }
+  }
+
+  override fun closeRemote() {
+    remote = Remote.Off
+    ask { it.closeRemote() }
+  }
+
+  override fun movePointer(dx: Float, dy: Float) {
+    if (remote == Remote.On) ask { it.remoteMove(dx, dy) }
+  }
+
+  override fun scroll(dx: Float, dy: Float) {
+    if (remote == Remote.On) ask { it.remoteScroll(dx, dy) }
+  }
+
+  override fun press(what: Press, isDown: Boolean) {
+    if (remote == Remote.On) ask {
+      when (what) {
+        Press.Click -> it.remoteButton(RemoteButton.LEFT, isDown)
+        Press.RightClick -> it.remoteButton(RemoteButton.RIGHT, isDown)
+        Press.Next -> it.remoteKey(RemoteKey.NEXT, isDown)
+        Press.Back -> it.remoteKey(RemoteKey.BACK, isDown)
+      }
+    }
+  }
+
+  override val takesText get() = details?.takesText == true
+
+  /** What was typed is in no log and kept nowhere, also when it didn't go. */
+  override suspend fun type(text: String) = typing { it.remoteText(text) }
+
+  override suspend fun erase(times: Int) = times <= UShort.MAX_VALUE.toInt() && typing { it.remoteTyping(TypingKey.BACKSPACE, times.toUShort()) }
+
+  /** On the engine's own thread, so it keeps its place between the clicks. */
+  private suspend fun typing(what: (Engine) -> Boolean) = remote == Remote.On && withContext(work) {
+    val engine = engine
+    engine != null && runCatching { what(engine) }.getOrDefault(false)
+  }
+
+  override fun stillDown() {
+    if (remote == Remote.On) ask { it.remoteStillDown() }
+  }
+
   override fun disconnect() {
-    takeWithoutAsking(false)
+    forgetComputer()
+    ask { it.disconnect() }
+    // It forgot this with the computer.
+    ask { it.setAlertsOn(false) }
+  }
+
+  /** Forgets the computer and everything that was about it, except in the engine. */
+  private fun forgetComputer() {
+    age++
+    remember(null)
+    forgetQuestions()
+    chooseFor(null)
     belongTo(null)
-    problem = null
-    connectsByItself = null
-    settings.edit().remove(BY_ITSELF).apply()
-    transfers.filter { it.direction == Direction.ToPhone }.forEach { forget(it.id) }
-    transfers = emptyList()
-    files.clear()
-    offering.values.forEach { it.cancel() }
-    offering.clear()
-    sending.clear()
-    movingSince.clear()
+    number = null
+    isPairing = false
+    forgetProblem()
+    forgetTransfers()
     speed = null
     details = null
     hereSince = null
     lastHere = null
     clips = emptyList()
     clipProblem = null
-    ask { it.disconnect() }
+  }
+
+  /** Empties the list of files, and throws away what had only half arrived. */
+  private fun forgetTransfers() {
+    transfers.filter { it.direction == Direction.ToPhone }.forEach { forget(it.id) }
+    transfers = emptyList()
+    files.clear()
+    offering.values.forEach { it.cancel() }
+    offering.clear()
+    unlisted = emptyMap()
+    sending.clear()
+    movingSince.clear()
   }
 
   override fun tryAgain() {
@@ -425,41 +812,125 @@ class EngineBridge(private val context: Context) : Bridge {
     ask { it.wake() }
   }
 
-  override fun send(files: List<Uri>) {
-    for (uri in files) {
-      // Its own number, until the engine gives it one.
-      val waiting = ownIds--
-      offering[waiting] = main.launch {
+  override fun send(files: List<Uri>, isPicked: Boolean) {
+    for (uri in files) offer(uri, null, if (isPicked) Way.Picked else null)
+  }
+
+  /**
+   * How a file that's offered now comes to be answered. With the app closed the question waits in a
+   * notification, unless notifications are off, or it may come up by itself over other apps.
+   */
+  private fun wayNow(): Way? = when {
+    takesWithoutAsking -> null
+    isWatched || Settings.canDrawOverlays(context) -> Way.Answered
+    context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() -> Way.AnsweredLater
+    else -> Way.Answered
+  }
+
+  /** How many files that were sent since then aren't on the list yet. */
+  fun unlistedSince(time: Long) = unlisted.values.count { it >= time }
+
+  /**
+   * Stops everything that was sent since then and hasn't arrived, also what isn't on the list yet
+   * because the phone is still being asked what it's called.
+   */
+  fun stopSendingSince(time: Long) {
+    for (id in unlisted.filterValues { it >= time }.keys) {
+      unlisted -= id
+      offering.remove(id)?.cancel()
+    }
+    transfers.filter { it.direction == Direction.ToComputer && it.time >= time && it.status != Status.Finished }.forEach { cancel(it.id) }
+  }
+
+  /** Offers one file to the computer. [before] is the try that failed, when this is another one. */
+  private fun offer(uri: Uri, before: Transfer?, way: Way? = before?.way) {
+    // Its own number, until the engine gives it one.
+    val waiting = ownIds--
+    val pickedAt = System.currentTimeMillis()
+    unlisted += waiting to pickedAt
+    fun list(name: String, size: Long) {
+      this@EngineBridge.files[waiting] = uri
+      unlisted -= waiting
+      transfers = listOf(Transfer(waiting, name, size, Direction.ToComputer, Status.Waiting, pickedAt, way = way)) + transfers
+    }
+    val job = main.launch(start = CoroutineStart.LAZY) {
+      try {
         val engine = running.await()
         // Without a computer there's nowhere to send it, and nothing is kept for later.
         if (engine == null || computer == null) return@launch
-        val (name, listed) = withContext(work) { runCatching { about(uri) }.getOrDefault("File" to null) }
-        this@EngineBridge.files[waiting] = uri
-        transfers = listOf(Transfer(waiting, name, listed ?: 0, Direction.ToComputer, Status.Waiting)) + transfers
-        // Shared from another app, SyncBridge may have only just opened. Give the computer a
-        // moment to answer, instead of failing right away.
-        if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
-        val offered = withContext(work) {
-          runCatching {
-            val file = context.contentResolver.openFileDescriptor(uri, "r") ?: error("That file can't be opened")
-            val size = listed ?: file.statSize
-            // The engine closes it when it's done.
-            engine.send(file.detachFd(), name, size.toULong()) to size
-          }
-        }
+        // On a second try the name is known, so it's back on the list at once.
+        if (before != null) list(before.name, before.size)
+        // Asking about a file and opening it can take long, when it lives in the cloud. That
+        // happens beside the engine's own thread, so the engine goes on hearing and answering.
+        // If it can't be asked about any more, it keeps the name it had.
+        val asking = main.async(Dispatchers.IO) { runCatching { about(uri) }.getOrDefault((before?.name ?: "File") to null) }
+        val quick = withTimeoutOrNull(SLOW) { asking.await() }
+        // It isn't shown before its name is known, unless that takes so long that nothing seems to happen.
+        if (waiting in unlisted) list(quick?.first ?: context.getString(R.string.file_unnamed), quick?.second ?: 0)
+        val (name, listed) = quick ?: asking.await()
+        transfers = transfers.map { if (it.id == waiting) it.copy(name = name, size = listed ?: it.size) else it }
+        send(engine, waiting, uri, name, listed)
+      } finally {
+        unlisted -= waiting
         offering.remove(waiting)
-        offered.onSuccess { (id, size) ->
-          this@EngineBridge.files.remove(waiting)
-          this@EngineBridge.files[id] = uri
-          transfers = transfers.map { if (it.id == waiting) it.copy(id = id, size = size) else it }
-        }.onFailure {
-          set(waiting, Status.Stopped(it.message ?: "It couldn't be sent"))
-        }
       }
+    }
+    offering[waiting] = job
+    job.start()
+  }
+
+  /** Opens a file that's on the list as [waiting], and hands it to the engine, which numbers it anew. */
+  private suspend fun send(engine: Engine, waiting: Long, uri: Uri, name: String, listed: Long?) {
+    // Shared from another app, SyncBridge may have only just opened. Give the computer a
+    // moment to answer, instead of failing right away.
+    if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
+    var file: ParcelFileDescriptor? = null
+    var given: Long? = null
+    val offered = try {
+      runCatching {
+        val size = withContext(Dispatchers.IO) {
+          file = try {
+            context.contentResolver.openFileDescriptor(uri, "r")
+          } catch (_: SecurityException) {
+            // What another app shared was only lent for as long as its share sheet was open.
+            throw Trouble(R.string.problem_share_again)
+          } catch (_: FileNotFoundException) {
+            throw Trouble(R.string.problem_cannot_open)
+          }
+          // What the open file says counts more than what was listed. Something that isn't a plain
+          // file says -1, and nothing can be offered without knowing how much it is.
+          listOfNotNull(file?.statSize, listed).firstOrNull { it >= 0 }
+        }
+        val open = file ?: throw Trouble(R.string.problem_cannot_open)
+        if (size == null) throw Trouble(R.string.problem_cannot_open)
+        // From here on it's the engine's, which closes it when it's done.
+        withContext(work) { engine.send(open.detachFd(), name, size.toULong()).also { given = it } } to size
+      }.onFailure { if (it is CancellationException) throw it }
+    } catch (stopped: CancellationException) {
+      // Stopped at the very moment the engine got it. Then the engine has to hear it too.
+      given?.let { id -> ask { it.cancel(id) } }
+      throw stopped
+    } finally {
+      // If the engine never got it, also when this was stopped meanwhile. Otherwise this does nothing.
+      runCatching { file?.close() }
+    }
+    offered.onSuccess { (id, size) ->
+      this@EngineBridge.files.remove(waiting)
+      this@EngineBridge.files[id] = uri
+      transfers = transfers.map { if (it.id == waiting) it.copy(id = id, size = size) else it }
+    }.onFailure {
+      Log.w(TAG, "A file couldn't be offered: ${it.javaClass.simpleName}")
+      set(waiting, Status.Stopped(reasonFor(it, R.string.problem_not_sent)))
     }
   }
 
-  override fun sendClip(text: String) {
+  /** Remembered between runs, or the app would send old text again each time it opens. */
+  override var copiedUpTo: Long
+    // In the future only if the clock was set back. Then it says nothing.
+    get() = settings.getLong(COPIED_UP_TO, 0).takeIf { it <= System.currentTimeMillis() } ?: 0
+    private set(value) = settings.edit().putLong(COPIED_UP_TO, value).apply()
+
+  override fun sendClip(text: String, copiedAt: Long?, isPrivate: Boolean) {
     clipProblem = null
     main.launch {
       val engine = running.await()
@@ -467,8 +938,8 @@ class EngineBridge(private val context: Context) : Bridge {
       // Like a file: shared from another app, SyncBridge may have only just opened.
       if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
       withContext(work) { runCatching { engine.sendClip(text) } }
-        .onSuccess { sending[it] = text }
-        .onFailure { clipProblem = it.message ?: "It couldn't be sent" }
+        .onSuccess { sending[it] = OnItsWay(text, copiedAt, isPrivate) }
+        .onFailure { clipProblem = reasonFor(it, R.string.problem_not_sent) }
     }
   }
 
@@ -490,15 +961,15 @@ class EngineBridge(private val context: Context) : Bridge {
   }
 
   /** Puts a text at the top of the history. The same text from the same device only moves up. */
-  private fun remember(text: String, isFromComputer: Boolean) {
+  private fun remember(text: String, isFromComputer: Boolean, isPrivate: Boolean = false) {
     val others = clips.filterNot { it.text == text && it.isFromComputer == isFromComputer }
-    clips = (listOf(Clip(nextClip++, text, isFromComputer)) + others).take(MOST_CLIPS)
+    clips = (listOf(Clip(nextClip++, text, isFromComputer, isPrivate = isPrivate)) + others).take(MOST_CLIPS)
   }
 
-  /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */
   /**
    * Tells the computer what its sidebar shows about this phone: which Android it runs and how
-   * full the battery is. The phone already tells no more about itself than that.
+   * full the battery is. The engine adds whether alerts are on, as [tellAboutAlerts] last said. The
+   * phone tells no more about itself than that.
    */
   private fun tellAboutThisPhone() {
     if (computer == null || reach != Reach.Here) return
@@ -521,6 +992,7 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
+  /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */
   private suspend fun forgetOldClips() {
     while (true) {
       delay(60_000)
@@ -531,8 +1003,9 @@ class EngineBridge(private val context: Context) : Bridge {
 
   override fun resend(id: Long) {
     val uri = files.remove(id) ?: return
+    val before = transfers.firstOrNull { it.id == id }
     transfers = transfers.filter { it.id != id }
-    send(listOf(uri))
+    offer(uri, before)
   }
 
   override fun answerOffer(id: Long, accept: Boolean) {
@@ -542,40 +1015,121 @@ class EngineBridge(private val context: Context) : Bridge {
       ask { it.decline(id) }
       return
     }
+    val engine = engine ?: return
     set(id, Status.Waiting)
-    if (offer.files != null) {
-      // A folder has many files, so the engine gets a place to put them instead of one open file.
-      main.launch {
-        val started = withContext(work) {
-          runCatching { engine!!.acceptFolder(id, received().apply { mkdirs() }.path) }
-        }
-        started.onFailure {
-          set(id, Status.Stopped(it.message ?: "It couldn't be saved"))
-          ask { engine -> engine.decline(id) }
-        }
-      }
-      return
-    }
     main.launch {
-      val opened = withContext(work) {
-        runCatching {
-          // Hidden from other apps until it's complete.
-          val about = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, offer.name)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/SyncBridge")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-          }
-          val place = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, about) ?: error("No room for it")
-          val file = context.contentResolver.openFileDescriptor(place, "w") ?: error("It can't be saved")
-          engine!!.accept(id, file.detachFd())
-          place
+      val started = runCatching {
+        // Before the computer is told yes: a file that can't fit is turned down, not half taken.
+        val room = withContext(Dispatchers.IO) { freeSpace() }
+        if (room != null && offer.size > room) throw Trouble(R.string.problem_no_room)
+        if (offer.files != null) {
+          // A folder has many files, so the engine gets a place to put them instead of one open file.
+          val place = withContext(Dispatchers.IO) { received().apply { mkdirs() }.path }
+          if (isWaiting(id)) withContext(work) { engine.acceptFolder(id, place) }
+        } else {
+          take(engine, offer)
         }
       }
-      opened.onSuccess { files[id] = it }.onFailure {
-        set(id, Status.Stopped(it.message ?: "It couldn't be saved"))
+      started.onFailure {
+        Log.w(TAG, "An offer couldn't be taken: ${it.javaClass.simpleName}")
+        // Stopped or broken off meanwhile: then the list and the engine already know.
+        if (!isWaiting(id)) return@onFailure
+        set(id, Status.Stopped(reasonFor(it, R.string.problem_not_saved)))
         ask { engine -> engine.decline(id) }
       }
     }
+  }
+
+  /** Whether a file that was said yes to is still on the list, and not stopped since. */
+  private fun isWaiting(id: Long) = transfers.any { it.id == id && it.status == Status.Waiting }
+
+  /**
+   * Makes the file that an offer is saved into, and hands it to the engine. Until it's complete
+   * it's hidden from other apps. Whatever goes wrong on the way, nothing is left behind: not the
+   * open file, and not the hidden entry in Download.
+   */
+  private suspend fun take(engine: Engine, offer: Transfer) {
+    // An earlier run's leftovers are cleared first, so that clearing can never catch this one.
+    tidying.join()
+    var place: Uri? = null
+    var file: ParcelFileDescriptor? = null
+    try {
+      withContext(Dispatchers.IO) {
+        val about = ContentValues().apply {
+          put(MediaStore.MediaColumns.DISPLAY_NAME, offer.name)
+          put(MediaStore.MediaColumns.RELATIVE_PATH, SAVED_IN)
+          put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        place = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, about)
+        file = place?.let { context.contentResolver.openFileDescriptor(it, "w") }
+      }
+      val made = place ?: throw Trouble(R.string.problem_no_room)
+      val open = file ?: throw Trouble(R.string.problem_not_saved)
+      // Stopped while it was being made. Then nobody is waiting for it any more.
+      if (!isWaiting(offer.id)) throw Trouble(R.string.problem_not_saved)
+      files[offer.id] = made
+      // From here on the open file is the engine's, which closes it when it's done.
+      withContext(work) { engine.accept(offer.id, open.detachFd()) }
+      place = null
+    } finally {
+      // If the engine never got it. After it did, closing does nothing.
+      runCatching { file?.close() }
+      place?.let { halfMade ->
+        files.remove(offer.id)
+        main.launch(Dispatchers.IO) { runCatching { context.contentResolver.delete(halfMade, null, null) } }
+      }
+    }
+  }
+
+  /** How much fits into the phone's shared storage, in bytes. Null if the phone won't say. */
+  private fun freeSpace(): Long? =
+    runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull()
+
+  /**
+   * Deletes the hidden, unfinished files that an earlier run of the app left in Download/SyncBridge:
+   * it was closed, or the phone went off, while a file was arriving. Only entries that Android
+   * says this app made, that are still marked unfinished, and that are in that folder.
+   */
+  private fun forgetHalfSaved() {
+    runCatching {
+      val resolver = context.contentResolver
+      val columns = arrayOf(
+        MediaStore.MediaColumns._ID,
+        MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+        MediaStore.MediaColumns.IS_PENDING,
+        MediaStore.MediaColumns.RELATIVE_PATH,
+      )
+      val which = Bundle().apply {
+        putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_ONLY)
+        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?")
+        putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(context.packageName))
+      }
+      val stale = mutableListOf<Long>()
+      resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, columns, which, null)?.use { rows ->
+        while (rows.moveToNext()) {
+          // Asked for above, and checked again here, one by one: nothing else may be deleted.
+          val isOurs = rows.getString(1) == context.packageName
+          val isPending = rows.getInt(2) == 1
+          val isHere = rows.getString(3)?.trimEnd('/') == SAVED_IN
+          if (isOurs && isPending && isHere) stale += rows.getLong(0)
+        }
+      }
+      for (id in stale) {
+        runCatching { resolver.delete(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id), null, null) }
+      }
+      if (stale.isNotEmpty()) Log.i(TAG, "Cleared ${stale.size} unfinished files from an earlier run")
+    }.onFailure { Log.w(TAG, "Couldn't look for unfinished files: ${it.javaClass.simpleName}") }
+  }
+
+  /**
+   * Why something didn't work, in words for the screen. The engine has its own. For what went
+   * wrong on this phone there are the phone's sentences, never Android's own text, which is
+   * written for programmers and can name files and apps.
+   */
+  private fun reasonFor(error: Throwable, @StringRes otherwise: Int): String = when (error) {
+    is EngineException.Failed -> error.reason
+    is Trouble -> context.getString(error.words)
+    else -> context.getString(otherwise)
   }
 
   override fun cancel(id: Long) {
@@ -613,12 +1167,13 @@ class EngineBridge(private val context: Context) : Bridge {
     computer = now
     nameSendingAfter(now)
     givingUp?.cancel()
-    if (now == null) {
-      if (multicast.isHeld) multicast.release()
-    } else {
-      multicast.acquire()
-      waitForComputer()
-    }
+    holdMulticast()
+    if (now != null) waitForComputer()
+  }
+
+  /** A paired computer asks where this phone is, and while the phone looks, any computer may. */
+  private fun holdMulticast() {
+    if (computer != null || isLooking) multicast.acquire() else if (multicast.isHeld) multicast.release()
   }
 
   /**
@@ -649,8 +1204,10 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
-  /** The computer is gone for now. Remembers when it was last here. */
+  /** The computer is gone for now. Remembers when it was last here, and forgets what it said about the remote. */
   private fun left() {
+    question = question.left()
+    if (details?.allowsRemote != null) details = details?.copy(allowsRemote = null)
     if (hereSince != null) lastHere = System.currentTimeMillis()
     hereSince = null
   }
@@ -658,7 +1215,7 @@ class EngineBridge(private val context: Context) : Bridge {
   /** Throws away what arrived of a file that didn't make it. */
   private fun forget(id: Long) {
     val partial = files.remove(id) ?: return
-    main.launch(work) { runCatching { context.contentResolver.delete(partial, null, null) } }
+    main.launch(Dispatchers.IO) { runCatching { context.contentResolver.delete(partial, null, null) } }
   }
 
   private fun set(id: Long, status: Status) {

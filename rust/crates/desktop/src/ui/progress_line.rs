@@ -1,11 +1,9 @@
 use gpui::{Div, div, prelude::*, px, relative};
 
-use crate::theme;
+use crate::theme::Theme;
 
 /// A thin line that fills up from the left while something moves. `progress` goes from 0 to 1.
-pub fn progress_line(progress: f32) -> Div {
-    let theme = theme::light();
-
+pub fn progress_line(theme: &Theme, progress: f32) -> Div {
     div()
         .w_full()
         .h(px(4.))

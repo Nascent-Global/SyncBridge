@@ -8,7 +8,9 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 
-use syncbridge_core::net::{Device, Fingerprint, Identity, Link, LinkEvent, Save, Side};
+use syncbridge_core::net::{
+    AskEvent, Details, Device, Fingerprint, Identity, Link, LinkEvent, Save, Side,
+};
 
 const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -44,18 +46,27 @@ impl Pretend {
             name: "This computer".into(),
             model: String::new(),
         };
-        Ok(Self {
-            link: Link::start(identity()?, Side::Phone, &computer)?,
-            sent: 0,
-        })
+        let link = Link::start(identity()?, Side::Phone, &computer)?;
+        // So that it can be asked for them.
+        link.set_alerts_on(false);
+        Ok(Self { link, sent: 0 })
     }
 
     /// Says yes to everything.
     pub fn check(&mut self) {
         for event in self.link.events() {
-            if let LinkEvent::Offered { id, .. } = event {
-                self.link
-                    .accept(id, Save::In(folder().join("on the phone")));
+            match event {
+                LinkEvent::Offered { id, .. } => {
+                    let folder = folder().join("on the phone");
+                    self.link.accept(id, Save::In(folder));
+                }
+                LinkEvent::AlertsAsk(AskEvent::Asked) => {
+                    self.link.set_alerts_on(true);
+                    self.link.answer_alerts(true);
+                }
+                // What's switched on goes along with this.
+                LinkEvent::Here { .. } => self.link.send_details(Details::default()),
+                _ => {}
             }
         }
     }

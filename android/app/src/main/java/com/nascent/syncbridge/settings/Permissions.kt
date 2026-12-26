@@ -65,6 +65,7 @@ class Permissions internal constructor(private val activity: Activity, private v
       readsAlerts = bridge.canReadAlerts,
     )
   internal val lines get() = permissions(phone)
+  internal val afterPairing get() = afterPairing(phone)
   internal val missing get() = missing(phone)
 
   /** Whether Android won't ask about this any more, so that the way through its settings has to be said. */

@@ -10,7 +10,15 @@ data class Computer(val id: String, val name: String, val isMac: Boolean)
 
 /** A number to compare while connecting, and what the computer that shows it calls itself. */
 @Immutable
-data class Comparing(val number: String, val name: String)
+data class Comparing(
+  val number: String,
+  val name: String,
+  /** Someone here said that it matches. Now the computer's person has to say it too. */
+  val saidYes: Boolean = false,
+) {
+  /** After an answer about [number]. Null once that was a no. An answer about another number changes nothing. */
+  fun answered(number: String, matches: Boolean) = if (number != this.number) this else if (matches) copy(saidYes = true) else null
+}
 
 enum class Reach { Here, Reconnecting, Away }
 
@@ -182,7 +190,8 @@ interface Bridge : Wire {
 
   /**
    * Whether files from this computer are taken without a question. It belongs to the computer
-   * it was turned on for: after disconnecting, or with another computer, it's off again.
+   * it was turned on for, like every choice about one: another computer starts without it, and it's
+   * back when this one is paired again.
    */
   val takesWithoutAsking: Boolean
 
@@ -192,7 +201,7 @@ interface Bridge : Wire {
    */
   val showsAlerts: Boolean
 
-  /** They're switched on here, but the phone doesn't let SyncBridge read notifications. */
+  /** They're switched on here, as they are from the start, but the phone doesn't let SyncBridge read notifications. */
   val alertsNeedAccess: Boolean get() = false
 
   /** Whether the phone lets SyncBridge read notifications, switched on here or not. */
@@ -250,6 +259,15 @@ interface Bridge : Wire {
   /** The screen is gone. The computer lets go of everything that was held down. */
   fun closeRemote()
 
+  /** Whether the computer can type what this phone sends it. An older one can't, and doesn't say. */
+  val takesText: Boolean get() = false
+
+  /** Types this on the computer. A new line is Enter. All of it goes, or none, and then this is false. */
+  suspend fun type(text: String): Boolean = false
+
+  /** Presses Backspace there, this many times. The same goes for what it says. */
+  suspend fun erase(times: Int): Boolean = false
+
   /** Tries to start the engine once more, after [cannotStart]. */
   fun startAgain() = Unit
 
@@ -261,7 +279,10 @@ interface Bridge : Wire {
   /** Pairs with the computer whose QR code said this. */
   fun useCode(code: String)
 
-  /** Says whether the computer shows the same number. [number] is the one that was on the screen. */
+  /**
+   * Says whether the computer shows the same number. [number] is the one that was on the screen. After
+   * a yes it stays, as [Comparing.saidYes], until the computer's person answered too.
+   */
   fun answerNumber(number: String, matches: Boolean)
 
   /** [problem], or that the computer disconnected, has been read. */
@@ -299,7 +320,7 @@ interface Bridge : Wire {
   fun showAlerts(on: Boolean)
 
   /**
-   * Answers [alertsAsked]. A yes switches alerts on. The computer only hears it once the phone lets
+   * Answers [alertsAsked]. A yes switches alerts on, and a no switches them off. The computer only hears it once the phone lets
    * SyncBridge read notifications too, so after a yes without that, the page for it has to be opened.
    */
   fun answerAlerts(yes: Boolean) = Unit

@@ -74,8 +74,8 @@ class QuestionsTest {
   @Test
   fun `another computer hears that alerts are off, and gets no old answer`() {
     alerts.stand(areOn = true)
-    alerts.startOver()
-    alerts.startOver()
+    alerts.startOver(areOn = false)
+    alerts.startOver(areOn = false)
     assertEquals("Said anew each time", listOf("on", "off", "off"), heard)
     for (yes in listOf(true, false)) {
       // Each round begins with alerts off, and said so.
@@ -83,10 +83,19 @@ class QuestionsTest {
       heard.clear()
       alerts.asked(areOn = false)
       if (yes) alerts.tapped(yes = true)
-      alerts.startOver()
+      alerts.startOver(areOn = false)
       alerts.stand(areOn = true)
       assertEquals(listOf("off", "on"), heard)
     }
+  }
+
+  @Test
+  fun `a computer that had alerts before hears that they're on, and that isn't an answer`() {
+    alerts.stand(areOn = true)
+    alerts.asked(areOn = false)
+    heard.clear()
+    alerts.startOver(areOn = true)
+    assertEquals(listOf("on"), heard)
   }
 
   @Test

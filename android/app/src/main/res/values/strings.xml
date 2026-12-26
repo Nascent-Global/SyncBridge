@@ -74,6 +74,9 @@
 
     <string name="same_number">Does %1$s show %2$s?</string>
     <string name="same_number_detail">A match means nobody is in between.</string>
+    <!-- After "Yes, they match" here, until the computer's person says it too. The first is also for the remote -->
+    <string name="waiting_for">Waiting for %1$s</string>
+    <string name="waiting_for_detail">Tap “Yes, they match” there too</string>
     <string name="they_match">Yes, they match</string>
     <string name="no">No</string>
 
@@ -332,12 +335,16 @@
     <string name="remote_ask_soon">You can ask again in a moment.</string>
     <string name="remote_too_old">Update SyncBridge on %1$s to use the remote</string>
     <string name="remote_ended">The remote was stopped on %1$s</string>
-    <string name="remote_waiting">Waiting for %1$s</string>
     <string name="looking_for">Looking for %1$s</string>
     <string name="pad_hint">Move one finger to move the pointer</string>
     <string name="pad_hint_scroll">Two fingers to scroll</string>
     <string name="pad_click">Click</string>
     <string name="pad_right_click">Right click</string>
+    <string name="pad_keyboard">Keyboard</string>
+    <!-- Only read aloud: whether the keyboard is open, and the line that shows what's typed -->
+    <string name="pad_keyboard_open">Open</string>
+    <string name="pad_keyboard_closed">Closed</string>
+    <string name="pad_typed">What you type goes to %1$s</string>
     <string name="slides_next">Next</string>
     <string name="slides_volume">The volume keys work too</string>
     <string name="slides_back">Back</string>

@@ -75,6 +75,17 @@ class NeedsTest {
   }
 
   @Test
+  fun `after pairing comes what the answer and alerts need`() {
+    fun listed(phone: Phone) = afterPairing(phone).map { it.need }
+    val new = none.copy(connectsByItself = true)
+    assertEquals(listOf(Need.ByItself, Need.Notices, Need.Battery, Need.ReadAlerts), listed(new))
+    assertEquals(Permission(Need.ReadAlerts, Allowance.NotYet, R.string.go_on), afterPairing(new).last())
+    assertEquals("Only while it's open", listOf(Need.ReadAlerts), listed(none))
+    assertEquals("Alerts were switched off for it before", listOf(Need.ByItself, Need.Notices, Need.Battery), listed(new.copy(wantsAlerts = false)))
+    assertEquals("Allowed for another computer before", Allowance.Allowed, afterPairing(all).last().answer)
+  }
+
+  @Test
   fun `the card names what matters most first`() {
     val worst = none.copy(connectsByItself = true, isRestricted = true)
     assertEquals(listOf(Need.Network, Need.Background, Need.Notices, Need.Battery, Need.ReadAlerts), missingOn(worst))

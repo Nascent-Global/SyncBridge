@@ -73,15 +73,15 @@ fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) 
 }
 
 /**
- * The same page once, right after "Connect by itself?" was answered with yes. It has only what that
- * answer needs, and "Done" from the first moment.
+ * The same page once, right after pairing, when "Connect by itself?" was answered. It has only what
+ * that answer and alerts need, and "Done" from the first moment.
  */
 @Composable
 fun AfterPairing(permissions: Permissions, name: String, onDone: () -> Unit) {
   Column(Modifier.fillMaxSize().background(LocalLook.current.front).statusBarsPadding().navigationBarsPadding()) {
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
       Text(stringResource(R.string.permissions), Modifier.padding(top = 24.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-      Groups(permissions, name, permissions.lines.filter { it.need.purpose == Purpose.Closed })
+      Groups(permissions, name, permissions.afterPairing)
       Label(stringResource(R.string.perm_later), Modifier.padding(top = 16.dp, bottom = 16.dp))
     }
     PillButton(stringResource(R.string.done), Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth(), onClick = onDone)

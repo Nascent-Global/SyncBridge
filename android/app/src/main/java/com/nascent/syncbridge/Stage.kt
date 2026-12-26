@@ -85,11 +85,26 @@ import kotlinx.coroutines.delay
 /** Whether the app may use the local network. Android asks from version 17 on. */
 enum class Access { Allowed, NotAsked, Refused }
 
-private enum class Scene {
+internal enum class Scene {
   MayLook, CannotLook, Looking, Found, Choose, NothingHere, Failed, Left, SameNumber, ByItself;
 
   val hasRings get() = this in setOf(MayLook, CannotLook, Looking, Found, Choose, ByItself)
   val canScan get() = this in setOf(Looking, Found, Choose, NothingHere, Failed, Left)
+}
+
+/** What to show now. [hasCandidate] is whether there's one computer to offer, and [waitedLong] whether it's time to help. */
+internal fun scene(bridge: Bridge, access: Access, hasCandidate: Boolean, waitedLong: Boolean) = when {
+  bridge.computer != null -> Scene.ByItself
+  access == Access.NotAsked -> Scene.MayLook
+  access == Access.Refused -> Scene.CannotLook
+  // Also when a computer asks that isn't listed here. After a yes it stays, until the computer answered too.
+  bridge.number != null -> Scene.SameNumber
+  bridge.leftBy != null -> Scene.Left
+  bridge.problem != null -> Scene.Failed
+  bridge.nearby.size > 1 -> Scene.Choose
+  hasCandidate -> Scene.Found
+  waitedLong -> Scene.NothingHere
+  else -> Scene.Looking
 }
 
 /** Where the computer is, as shares of the screen, and how wide it is. */
@@ -146,19 +161,7 @@ fun Stage(
     }
   }
 
-  val scene = when {
-    computer != null -> Scene.ByItself
-    access == Access.NotAsked -> Scene.MayLook
-    access == Access.Refused -> Scene.CannotLook
-    // Also when a computer asks that isn't listed here.
-    bridge.number != null -> Scene.SameNumber
-    bridge.leftBy != null -> Scene.Left
-    bridge.problem != null -> Scene.Failed
-    nearby.size > 1 -> Scene.Choose
-    candidate != null -> Scene.Found
-    waitedLong -> Scene.NothingHere
-    else -> Scene.Looking
-  }
+  val scene = scene(bridge, access, candidate != null, waitedLong)
 
   // "Asking it to connect" ends when the number was turned down, or when nothing came of it.
   LaunchedEffect(asked, bridge.number) {

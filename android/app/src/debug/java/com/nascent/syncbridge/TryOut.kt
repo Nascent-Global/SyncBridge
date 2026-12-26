@@ -39,6 +39,7 @@ import com.nascent.syncbridge.link.Remote
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
 import com.nascent.syncbridge.link.Way
+import java.text.BreakIterator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -86,6 +87,7 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           Chip("Offer a folder") { now.offer("Pretend trip", files = 12); isOpen = false }
           Chip("Copy on the computer") { now.copyThere("Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"); isOpen = false }
           Chip("Copy a link there") { now.copyThere("https://example.com/pretend/${System.currentTimeMillis() % 100_000}"); isOpen = false }
+          Chip("Alerts allowed") { now.showAlerts(true); isOpen = false }
           Chip("Alerts not allowed") { now.showsAlerts = false; now.alertsNeedAccess = true; isOpen = false }
           Chip("Ask for alerts") { now.askForAlerts(); isOpen = false }
           Chip("Alerts question over") { now.alertsAsked = false; isOpen = false }
@@ -98,6 +100,8 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           Chip("Say yes to the remote") { now.answerRemote(null); isOpen = false }
           Chip("Say no to the remote") { now.answerRemote(Remote.SaidNo); isOpen = false }
           Chip("Don't answer the remote") { now.answerRemote(Remote.Unanswered); isOpen = false }
+          Chip("It can type, or not") { now.takesText = !now.takesText; isOpen = false }
+          Chip("Typing fails, or not") { now.typingFails = !now.typingFails; isOpen = false }
           Chip("Remote too old") { now.remote = Remote.TooOld; isOpen = false }
           Chip("Stop the remote there") { now.allowsRemote = false; now.remote = Remote.Ended; isOpen = false }
           Chip("Can't start") { now.cannotStart = true; isOpen = false }
@@ -105,6 +109,8 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
         }
       }
       Chip(if (isOpen) "Hide" else "Try") { isOpen = !isOpen }
+      // What would stand on the computer.
+      pretend?.typed?.takeIf { it.isNotEmpty() }?.let { Chip(it) { pretend?.typed = "" } }
     }
   }
 }
@@ -203,6 +209,26 @@ private class Pretend(
 
   override fun stillDown() = Unit
 
+  override var takesText by mutableStateOf(true)
+  var typingFails by mutableStateOf(false)
+  var typed by mutableStateOf("")
+
+  override suspend fun type(text: String): Boolean {
+    if (typingFails || remote != Remote.On) return false
+    typed += text
+    return true
+  }
+
+  override suspend fun erase(times: Int): Boolean {
+    if (typingFails || remote != Remote.On) return false
+    repeat(times) {
+      val letters = BreakIterator.getCharacterInstance().apply { setText(typed) }
+      letters.last()
+      typed = typed.take(letters.previous().coerceAtLeast(0))
+    }
+    return true
+  }
+
   override fun setLooking(on: Boolean) = Unit
 
   override fun useCode(code: String) = Unit
@@ -227,6 +253,7 @@ private class Pretend(
   }
 
   fun fail() {
+    number = null
     problem = Problem.entries[(problem?.ordinal ?: -1).plus(1) % Problem.entries.size]
   }
 
@@ -239,13 +266,26 @@ private class Pretend(
     }
   }
 
+  /** What was chosen for each pretend computer. It's back when the same one is paired again. */
+  private val known = mutableMapOf<String, Triple<Boolean?, Boolean, Boolean>>()
+
   override fun answerNumber(number: String, matches: Boolean) {
     if (this.number?.number != number) return
-    if (matches) {
+    this.number = this.number?.answered(number, matches)
+    // The person at the pretend computer takes a moment.
+    if (matches) scope.launch {
+      delay(4_000)
+      if (this@Pretend.number?.saidYes != true || this@Pretend.number?.number != number) return@launch
       reach = Reach.Here
       computer = asked
+      val (byItself, takes, alerts) = known[asked?.id] ?: Triple(null, false, true)
+      connectsByItself = byItself
+      takesWithoutAsking = takes
+      // Like a phone that doesn't let the app read notifications yet. "Allow" opens the real page, and "Alerts allowed" stands in for it.
+      showsAlerts = false
+      alertsNeedAccess = alerts
+      this@Pretend.number = null
     }
-    this.number = null
   }
 
   override fun setConnectsByItself(always: Boolean) {
@@ -254,8 +294,13 @@ private class Pretend(
 
   override fun disconnect() {
     sending?.cancel()
+    computer?.let { known[it.id] = Triple(connectsByItself, takesWithoutAsking, showsAlerts || alertsNeedAccess) }
     computer = null
     connectsByItself = null
+    takesWithoutAsking = false
+    showsAlerts = false
+    alertsNeedAccess = false
+    alertsAsked = false
     transfers = emptyList()
   }
 
@@ -313,7 +358,7 @@ private class Pretend(
 
   override fun answerAlerts(yes: Boolean) {
     alertsAsked = false
-    if (yes) showAlerts(true)
+    showAlerts(yes)
   }
 
   fun copyThere(text: String) {

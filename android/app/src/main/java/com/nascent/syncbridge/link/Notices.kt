@@ -27,6 +27,8 @@ data class Standing(
   val tellsWhatWasSaved: Boolean = false,
   /** The computer would like this phone's alerts, and the app isn't on screen to ask. */
   val asksAboutAlerts: Boolean = false,
+  /** Whether the phone lets the app read notifications. Without that, a yes opens Android's page. */
+  val canReadAlerts: Boolean = false,
 )
 
 /**
@@ -135,7 +137,8 @@ class Notices(private val context: Context) {
     val notice = Notification.Builder(context, OFFERS)
       .setSmallIcon(R.drawable.ic_notice)
       .setContentTitle(context.getString(R.string.alerts_asked, name))
-      .setContentText(context.getString(R.string.alerts_teach, name))
+      // "Allow" may open Android's page, and then this says so before it does.
+      .setContentText(context.getString(if (now.canReadAlerts) R.string.alerts_teach else R.string.perm_read_why, name))
       .setStyle(Notification.BigTextStyle())
       .setContentIntent(OfferActivity.tap(context))
       .setCategory(Notification.CATEGORY_MESSAGE)

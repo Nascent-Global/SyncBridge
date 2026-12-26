@@ -3,9 +3,12 @@ package com.nascent.syncbridge.remote
 import android.view.InputDevice
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -71,6 +75,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -168,13 +173,18 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
     isLong = true
   }
   if (mode == Mode.Slides && isOn && isInUse) InTheHand(hand)
+  // The phone's keyboard is only up while what it types can go somewhere.
+  var wantsToType by remember { mutableStateOf(false) }
+  val isTyping = wantsToType && isInUse && isOn && mode == Mode.Trackpad && bridge.takesText
+  LaunchedEffect(isTyping) { if (!isTyping) wantsToType = false }
   val showing = remember(bridge) { mutableListOf(Shown.Nothing) }
   // While it fades out it stays as it is.
   if (isInUse) showing[0] = shown(showing[0], bridge.remote, reach, isLong)
 
-  Column(Modifier.fillMaxSize()) {
+  Column(Modifier.fillMaxSize().then(if (isTyping) Modifier.aboveKeyboard() else Modifier)) {
     ComputerChip(bridge, reach, onSettings)
-    Row(
+    // While typing there's little room, and it belongs to the pad.
+    AnimatedVisibility(!isTyping, enter = expandVertically(Motion.grow) + fadeIn(Motion.fade), exit = shrinkVertically(Motion.grow) + fadeOut(Motion.fade)) { Row(
       Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth().background(look.soft, CircleShape).padding(4.dp).selectableGroup(),
     ) {
       for (choice in Mode.entries) {
@@ -191,7 +201,7 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
           Text(stringResource(choice.title), color = if (isPicked) look.onFill else look.text, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
         }
       }
-    }
+    } }
     AnimatedContent(
       showing[0],
       Modifier.weight(1f),
@@ -201,7 +211,7 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
       when {
         now == Shown.Nothing -> Box(Modifier.fillMaxSize())
         now != Shown.Controls -> Words(now, bridge)
-        mode == Mode.Trackpad -> Trackpad(pad, hand)
+        mode == Mode.Trackpad -> Trackpad(pad, hand, bridge, isTyping) { wantsToType = it }
         else -> Slides(since, { since = System.currentTimeMillis() }, hand)
       }
     }
@@ -245,7 +255,7 @@ private fun Words(shown: Shown, bridge: Bridge) {
   ) {
     when (shown) {
       Shown.Nothing, Shown.Controls -> Unit
-      Shown.Waiting -> Heading(stringResource(if (bridge.reach == Reach.Here) R.string.remote_waiting else R.string.looking_for, name))
+      Shown.Waiting -> Heading(stringResource(if (bridge.reach == Reach.Here) R.string.waiting_for else R.string.looking_for, name))
       Shown.Away -> AwayNote(bridge)
       Shown.NoAnswer -> AwayNote(bridge, onAgain = bridge::openRemote)
       Shown.NotAllowed -> Ask(R.string.remote_not_allowed, R.string.remote_ask, name, bridge)
@@ -271,9 +281,12 @@ private fun Ask(why: Int, button: Int, name: String, bridge: Bridge) {
   PillButton(stringResource(button, name), Modifier.padding(top = 16.dp), isOn = bridge.canAskRemote, onClick = bridge::askRemote)
 }
 
-/** A surface that shows where your finger is, and two buttons under it. */
+/**
+ * A surface that shows where your finger is, and two buttons under it. If the computer can type, a
+ * third one brings up the phone's keyboard. While that's up, the line that's typed stands beside it.
+ */
 @Composable
-private fun Trackpad(pad: Pad, hand: Hand) {
+private fun Trackpad(pad: Pad, hand: Hand, bridge: Bridge, isTyping: Boolean, onType: (Boolean) -> Unit) {
   val look = LocalLook.current
   val view = LocalView.current
   // Where the fingers are. Only read while drawing, so a movement draws and does nothing else.
@@ -348,13 +361,41 @@ private fun Trackpad(pad: Pad, hand: Hand) {
         )
       }
     }
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 76.dp), Arrangement.spacedBy(10.dp)) {
+    val tall = if (isTyping) 56.dp else 76.dp
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = tall), Arrangement.spacedBy(10.dp)) {
       for ((label, what) in listOf(R.string.pad_click to Press.Click, R.string.pad_right_click to Press.RightClick)) {
-        Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 76.dp).hold(what, hand), Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = tall).hold(what, hand), Alignment.Center) {
           Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
         }
       }
     }
+    if (bridge.takesText) {
+      Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        if (isTyping) {
+          TypedLine(bridge, hand, stringResource(R.string.pad_typed, bridge.computer?.name.orEmpty()), onClose = { onType(false) }, Modifier.weight(1f))
+        }
+        KeyboardButton(isTyping, if (isTyping) Modifier.width(76.dp) else Modifier.weight(1f)) { onType(!isTyping) }
+      }
+    }
+  }
+}
+
+/** Brings up the phone's keyboard, or puts it away. While it's up there's only room for the icon, in violet because it's on. */
+@Composable
+private fun KeyboardButton(isOpen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+  val look = LocalLook.current
+  val name = stringResource(R.string.pad_keyboard)
+  val state = stringResource(if (isOpen) R.string.pad_keyboard_open else R.string.pad_keyboard_closed)
+  Row(
+    modifier.press(RoundedCornerShape(24.dp), look.soft, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp).semantics {
+      if (isOpen) contentDescription = name
+      stateDescription = state
+    },
+    Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+    Alignment.CenterVertically,
+  ) {
+    Icon(Icons.Keyboard, null, Modifier.size(24.dp), if (isOpen) look.accent else look.text)
+    if (!isOpen) Text(name, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
   }
 }
 

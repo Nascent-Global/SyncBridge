@@ -45,8 +45,13 @@ internal const val STILL_DOWN = 500L
 class Hand(private val wire: Wire) {
   private val held = linkedSetOf<Press>()
 
+  /** Hears of every click, because the computer may be typing somewhere else after one. */
+  var onPress: () -> Unit = {}
+
   fun press(what: Press) {
-    if (held.add(what)) wire.press(what, true)
+    if (!held.add(what)) return
+    wire.press(what, true)
+    onPress()
   }
 
   fun release(what: Press) {

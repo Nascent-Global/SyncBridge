@@ -41,6 +41,7 @@ import com.nascent.syncbridge.engine.RemoteAnswer
 import com.nascent.syncbridge.engine.RemoteButton
 import com.nascent.syncbridge.engine.RemoteKey
 import com.nascent.syncbridge.engine.RemoteProblem
+import com.nascent.syncbridge.engine.TypingKey
 import java.io.File
 import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
@@ -84,6 +85,10 @@ private const val SYNCS_CLIPBOARD = "syncs_clipboard"
 private const val TAKES_WITHOUT_ASKING = "takes_without_asking"
 private const val SHOWS_ALERTS = "shows_alerts"
 private const val LAST_ALERT = "last_alert"
+
+/** Whose choices the settings above are, by its fingerprint, and those of the computers that were here before. */
+private const val CHOICES_OF = "choices_of"
+private const val KNOWN_COMPUTERS = "known_computers"
 private const val LAST_ALERT_APP = "last_alert_app"
 
 /** After this long without the computer, say that it's away. The engine keeps trying anyway. */
@@ -302,6 +307,8 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       this@EngineBridge.engine = engine
       val paired = withContext(work) { engine.computer() }
+      // Without a name on them, the choices are from before they had one, and so they're this computer's.
+      if (settings.contains(CHOICES_OF)) chooseFor(paired?.id) else if (paired != null) settings.edit().putString(CHOICES_OF, paired.id).apply()
       belongTo(paired?.let(::computerOf))
       isReady = true
       running.complete(engine)
@@ -361,20 +368,16 @@ class EngineBridge(private val context: Context) : Bridge {
         number = null
         isPairing = false
         forgetProblem()
-        // A new computer has to earn this again.
-        takeWithoutAsking(false)
         // The engine counts files from 0 again for each pairing. What's on the list belongs to
         // the computer before, and would be mistaken for this one's.
         forgetTransfers()
         // What this phone copied before it knew this computer isn't for it, unless someone taps.
         copiedUpTo = System.currentTimeMillis()
-        // Neither is anything that was shared with the one before, or allowed for it: showing this
-        // phone's notifications there, and connecting by itself. A new computer is asked about anew.
-        forgetAlerts()
-        connectsByItself = null
+        // Neither is anything that was shared with the one before, or allowed for it. A computer that
+        // was here before gets back what was chosen for it. Any other starts anew, with alerts on and files asked about.
         remember(null)
         forgetQuestions()
-        settings.edit().remove(BY_ITSELF).apply()
+        chooseFor(event.computer.id)
         clips = emptyList()
         details = null
         belongTo(computerOf(event.computer))
@@ -611,6 +614,7 @@ class EngineBridge(private val context: Context) : Bridge {
       this.number = null
       isPairing = false
     }
+    this.number = this.number?.answered(number, matches)
     ask { it.answerNumber(number, matches) }
   }
 
@@ -638,14 +642,38 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /** The yes only goes once the phone allows it too. See [AlertsTalk]. */
   override fun answerAlerts(yes: Boolean) {
-    if (alerts.tapped(yes) && yes) showAlerts(true)
+    // They're on from the start, so a no has to switch them off. Otherwise they'd go to the computer
+    // after all, as soon as the phone allows it.
+    if (alerts.tapped(yes)) showAlerts(yes)
   }
 
-  /** Alerts were for the computer before. The engine forgets what it heard with it, so it's told anew. */
-  private fun forgetAlerts() {
-    alerts.over()
-    showAlerts(false)
-    alerts.startOver()
+  /**
+   * From now on the choices are those for the computer with this [fingerprint], and the ones until
+   * now are kept for theirs. Without a computer nothing is allowed. It's always the fingerprint that
+   * pairing proved: the engine keeps it, and only connects to that.
+   */
+  private fun chooseFor(fingerprint: String?) {
+    val listener = AlertChoices(context)
+    val before = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard)
+    val owner = settings.getString(CHOICES_OF, null)
+    val known = Known.from(settings.getString(KNOWN_COMPUTERS, null)).let { if (owner == null) it else it.with(owner, before) }
+    val now = if (fingerprint != null && fingerprint == owner) before else known.choicesFor(fingerprint, before)
+    connectsByItself = now.byItself
+    takesWithoutAsking = now.takesWithoutAsking
+    wantsAlerts = now.showsAlerts
+    syncsClipboard = now.syncsClipboard
+    listener.onlyLocked = now.onlyLocked
+    listener.quiet = now.quiet
+    settings.edit().apply {
+      if (now.byItself == null) remove(BY_ITSELF) else putBoolean(BY_ITSELF, now.byItself)
+      putBoolean(TAKES_WITHOUT_ASKING, now.takesWithoutAsking)
+      putBoolean(SHOWS_ALERTS, now.showsAlerts)
+      putBoolean(SYNCS_CLIPBOARD, now.syncsClipboard)
+      putString(CHOICES_OF, fingerprint)
+      putString(KNOWN_COMPUTERS, known.toText())
+    }.apply()
+    // The engine forgets how alerts stand with every computer, so it's told anew, whatever it is.
+    if (engine != null) alerts.startOver(showsAlerts)
   }
 
   /**
@@ -724,6 +752,19 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
+  override val takesText get() = details?.takesText == true
+
+  /** What was typed is in no log and kept nowhere, also when it didn't go. */
+  override suspend fun type(text: String) = typing { it.remoteText(text) }
+
+  override suspend fun erase(times: Int) = times <= UShort.MAX_VALUE.toInt() && typing { it.remoteTyping(TypingKey.BACKSPACE, times.toUShort()) }
+
+  /** On the engine's own thread, so it keeps its place between the clicks. */
+  private suspend fun typing(what: (Engine) -> Boolean) = remote == Remote.On && withContext(work) {
+    val engine = engine
+    engine != null && runCatching { what(engine) }.getOrDefault(false)
+  }
+
   override fun stillDown() {
     if (remote == Remote.On) ask { it.remoteStillDown() }
   }
@@ -740,14 +781,11 @@ class EngineBridge(private val context: Context) : Bridge {
     age++
     remember(null)
     forgetQuestions()
-    takeWithoutAsking(false)
-    forgetAlerts()
+    chooseFor(null)
     belongTo(null)
     number = null
     isPairing = false
     forgetProblem()
-    connectsByItself = null
-    settings.edit().remove(BY_ITSELF).apply()
     forgetTransfers()
     speed = null
     details = null

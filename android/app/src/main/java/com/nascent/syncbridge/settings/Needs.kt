@@ -101,6 +101,14 @@ private fun button(need: Need, phone: Phone) = when (need) {
   Need.Background, Need.Over -> R.string.open_settings
 }
 
+/**
+ * What the page after pairing lists: what staying connected needs, if that was chosen, and what
+ * alerts need, because they're on from the start.
+ */
+internal fun afterPairing(phone: Phone) = permissions(phone).filter {
+  it.need.purpose == Purpose.Closed && phone.connectsByItself || it.need.purpose == Purpose.Alerts && phone.wantsAlerts
+}
+
 /** How many are allowed, of how many. What the app can't know isn't in either number. */
 internal fun count(lines: List<Permission>): Pair<Int, Int> {
   val known = lines.filter { it.answer !is Allowance.Opened }

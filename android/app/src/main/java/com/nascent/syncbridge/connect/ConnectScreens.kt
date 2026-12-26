@@ -1,5 +1,13 @@
 package com.nascent.syncbridge.connect
 
+import androidx.annotation.StringRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
@@ -67,6 +76,7 @@ import com.nascent.syncbridge.ui.Heading
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Laptop
+import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.OFF
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Sheet
@@ -262,9 +272,19 @@ private fun Question(content: @Composable ColumnScope.() -> Unit) {
   Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { Sheet(content = content) }
 }
 
+/** What's said under the number: a question, or what this phone waits for once it was answered with yes. */
+internal data class UnderNumber(@param:StringRes val heading: Int, @param:StringRes val detail: Int, val canSayYes: Boolean)
+
+internal fun underNumber(shown: Comparing) =
+  if (shown.saidYes) UnderNumber(R.string.waiting_for, R.string.waiting_for_detail, canSayYes = false)
+  else UnderNumber(R.string.same_number, R.string.same_number_detail, canSayYes = true)
+
 /**
  * The number that the computer shows too, if it's really the one that's asking. [shown] has the
  * name that this computer gave itself, never the one of a computer that happens to be nearby.
+ *
+ * A yes shows at once that it was taken and what it waits for. The number stays, because it still
+ * has to be compared on the computer, and "No" stays as the way out.
  */
 @Composable
 fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
@@ -272,8 +292,8 @@ fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
   InPlainSight()
   // It can come up by itself, under a finger that was on its way to something else. Nobody has
   // compared anything that soon, so such a yes doesn't count.
-  var isSeen by remember(shown) { mutableStateOf(false) }
-  LaunchedEffect(shown) {
+  var isSeen by remember(shown.number) { mutableStateOf(false) }
+  LaunchedEffect(shown.number) {
     delay(TIME_TO_SEE)
     isSeen = true
   }
@@ -293,9 +313,30 @@ fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
     softWrap = false,
     autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 66.sp, stepSize = 1.sp),
   )
-  Heading(stringResource(R.string.same_number, readable(shown.name), number), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
-  Detail(stringResource(R.string.same_number_detail), Modifier.padding(top = 6.dp, bottom = 44.dp))
-  PillButton(stringResource(R.string.they_match), Modifier.fillMaxWidth()) { if (isSeen) onAnswer(true) }
+  val says = underNumber(shown)
+  // The new words fade in. They're in the same place, so a screen reader hears them as a change.
+  val seen = remember { Animatable(1f) }
+  var before by remember { mutableStateOf(says) }
+  LaunchedEffect(says) {
+    if (before == says) return@LaunchedEffect
+    before = says
+    seen.snapTo(0f)
+    seen.animateTo(1f, Motion.fade)
+  }
+  Column(
+    Modifier.graphicsLayer { alpha = seen.value }.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Heading(stringResource(says.heading, readable(shown.name), number), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
+    Detail(stringResource(says.detail), Modifier.padding(top = 6.dp))
+  }
+  Box(Modifier.heightIn(min = 44.dp), Alignment.Center) { if (!says.canSayYes) Waiting() }
+  PillButton(
+    stringResource(R.string.they_match),
+    Modifier.fillMaxWidth(),
+    icon = if (says.canSayYes) null else Icons.Check,
+    isOn = says.canSayYes,
+  ) { if (isSeen) onAnswer(true) }
   val look = LocalLook.current
   PillButton(
     stringResource(R.string.no),
@@ -303,6 +344,26 @@ fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
     look.circle,
     look.text,
   ) { onAnswer(false) }
+}
+
+/** Three dots that light up one after the other while someone else has to act. When nothing should move, they fade in and stay. */
+@Composable
+private fun Waiting() {
+  val ink = LocalLook.current.accent
+  val seen = remember { Animatable(0f) }
+  LaunchedEffect(Unit) { seen.animateTo(1f, Motion.fade) }
+  val time = if (Motion.isStill) {
+    null
+  } else {
+    rememberInfiniteTransition(label = "waiting").animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "time")
+  }
+  Canvas(Modifier.clearAndSetSemantics {}.size(40.dp, 8.dp)) {
+    for (i in 0..2) {
+      // Each is brightest a third of the way after the one before it.
+      val away = time?.let { ((it.value - i / 3f + 1f) % 1f).let { along -> minOf(along, 1f - along) * 2f } } ?: 0f
+      drawCircle(ink, 4.dp.toPx(), Offset(size.width / 2 + (i - 1) * 16.dp.toPx(), size.height / 2), (1f - .7f * away) * seen.value)
+    }
+  }
 }
 
 @Composable

@@ -104,8 +104,8 @@ class MainActivity : ComponentActivity() {
   var onVolume: ((isUp: Boolean) -> Unit)? = null
 
   /**
-   * After pairing, and after a yes to "Connect by itself?", the page with what that needs is shown
-   * once. It's remembered until "Done", also if the app is closed in between.
+   * After pairing, and after the answer to "Connect by itself?", the page with what that and alerts
+   * need is shown once. It's remembered until "Done", also if the app is closed in between.
    */
   private var isPermissionsDue by mutableStateOf(false)
 
@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
           val part = when {
             !bridge.isReady -> Part.Starting
             bridge.cannotStart -> Part.CannotStart
-            bridge.computer != null && bridge.connectsByItself == true && isPermissionsDue -> Part.Allowing
+            bridge.computer != null && bridge.connectsByItself != null && isPermissionsDue -> Part.Allowing
             bridge.computer != null && bridge.connectsByItself != null -> Part.Home
             else -> Part.Connecting
           }
@@ -191,7 +191,8 @@ class MainActivity : ComponentActivity() {
                 onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
                 onOpenSettings = ::openAppPage,
                 onByItself = { always ->
-                  permissionsDue(always)
+                  // Alerts are on from the start, and need something of their own.
+                  permissionsDue(always || bridge.showsAlerts || bridge.alertsNeedAccess)
                   bridge.setConnectsByItself(always)
                 },
                 onDark = setDark,

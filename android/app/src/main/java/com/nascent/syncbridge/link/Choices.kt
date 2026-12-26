@@ -1,0 +1,75 @@
+package com.nascent.syncbridge.link
+
+/**
+ * How many computers' choices are kept. A phone belongs to one at a time, so this is for going back
+ * and forth between a few, like one at home and one at work. More would only be a list of computers
+ * that nobody uses any more.
+ */
+internal const val MOST_KNOWN = 5
+
+/** Everything someone chose about one computer. Only the choices: nothing that was sent, said or saved. */
+internal data class Choices(
+  /** Whether this phone connects to it by itself. Null until that was asked. */
+  val byItself: Boolean?,
+  val takesWithoutAsking: Boolean,
+  val showsAlerts: Boolean,
+  val onlyLocked: Boolean,
+  /** The apps whose alerts it doesn't get, by package name. */
+  val quiet: Set<String>,
+  val syncsClipboard: Boolean,
+) {
+  /**
+   * What a computer starts with that was never here before. Alerts are on, but nothing leaves until
+   * the phone lets the app read them, and only while it's locked. Everything else that would allow
+   * something is off. What was forbidden stays so: apps that were told to keep quiet do, and a
+   * clipboard that wasn't synced isn't.
+   */
+  fun forAnother() = copy(byItself = null, takesWithoutAsking = false, showsAlerts = true, onlyLocked = true)
+
+  /** Without a computer nothing is on. */
+  fun forNobody() = forAnother().copy(showsAlerts = false)
+}
+
+/** The choices for each computer, by the fingerprint that pairing proved, the last one first. */
+internal class Known(val all: List<Pair<String, Choices>> = emptyList()) {
+  /** Also remembers [choices] for the computer with this [fingerprint], in the place of what it had. */
+  fun with(fingerprint: String, choices: Choices) =
+    Known((listOf(fingerprint to choices) + all.filter { it.first != fingerprint }).take(MOST_KNOWN))
+
+  /**
+   * What counts for the computer with this [fingerprint]: its own choices, or a clean start, and
+   * nothing without a computer. The fingerprint is all that's looked at. Any computer can carry any name.
+   */
+  fun choicesFor(fingerprint: String?, before: Choices) =
+    if (fingerprint == null) before.forNobody() else all.firstOrNull { it.first == fingerprint }?.second ?: before.forAnother()
+
+  /** One line for each: the fingerprint, a letter for each yes, and the quiet apps. */
+  fun toText() = all.joinToString("\n") { (fingerprint, its) ->
+    val letters = buildString {
+      append(when (its.byItself) { true -> 'b'; false -> 'o'; null -> '-' })
+      if (its.takesWithoutAsking) append('t')
+      if (its.showsAlerts) append('a')
+      if (its.onlyLocked) append('l')
+      if (its.syncsClipboard) append('s')
+    }
+    "$fingerprint $letters ${its.quiet.sorted().joinToString(",")}"
+  }
+
+  companion object {
+    /** A line that isn't one of these is left out, so nothing is ever allowed by a broken one. */
+    fun from(text: String?) = Known(
+      text.orEmpty().lines().mapNotNull { line ->
+        val (fingerprint, letters, quiet) = line.split(' ').takeIf { it.size == 3 } ?: return@mapNotNull null
+        if (fingerprint.isEmpty() || !letters.matches(Regex("[bo-]t?a?l?s?"))) return@mapNotNull null
+        fingerprint to Choices(
+          byItself = when (letters[0]) { 'b' -> true; 'o' -> false; else -> null },
+          takesWithoutAsking = 't' in letters,
+          showsAlerts = 'a' in letters,
+          onlyLocked = 'l' in letters,
+          quiet = quiet.split(',').filter { it.isNotEmpty() }.toSet(),
+          syncsClipboard = 's' in letters,
+        )
+      }.distinctBy { it.first }.take(MOST_KNOWN),
+    )
+  }
+}

@@ -52,6 +52,7 @@ import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
+import com.nascent.syncbridge.ui.Label
 import com.nascent.syncbridge.ui.Laptop
 import com.nascent.syncbridge.ui.Line
 import com.nascent.syncbridge.ui.Motion
@@ -66,7 +67,7 @@ internal enum class Alerts {
   /** It teaches: what alerts do, and the switch. */
   Off,
 
-  /** Switched on here, but the phone doesn't let SyncBridge read notifications. The same, with the way to allow it. */
+  /** On, as from the start, but the phone doesn't let SyncBridge read notifications yet. It says why that's needed, with the way there. */
   NotAllowed,
 
   /** The proof that it works, and what can be chosen. Only now: a switch that can't be used is noise. */
@@ -91,7 +92,7 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onApps: (
   val name = bridge.computer?.name ?: bridge.computer.inWords()
   val state = alerts(bridge.showsAlerts, bridge.alertsNeedAccess)
 
-  // Back from Android's page with a yes, the switch turns on by itself. That's felt too.
+  // Back from Android's page with a yes, alerts go from then on. That's felt too.
   var before by remember { mutableStateOf(state) }
   LaunchedEffect(state) {
     if (before == Alerts.NotAllowed && state == Alerts.On) Touch.Connected.play(view)
@@ -120,23 +121,24 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onApps: (
       SwitchLine(
         stringResource(R.string.alerts_show, name),
         if (state == Alerts.On) proof(bridge.lastAlert) else null,
-        state == Alerts.On,
+        state != Alerts.Off,
         hasLine = state != Alerts.NotAllowed,
-      ) { on ->
-        bridge.showAlerts(on)
-        // The phone has to allow it too, on a page of its own settings.
-        if (on && !bridge.showsAlerts) context.openAlertAccess()
-      }
+        // If the phone doesn't allow it yet, what's under the switch says so. No page opens before that was read.
+        onChange = bridge::showAlerts,
+      )
       when (state) {
         Alerts.Off -> Unit
-        Alerts.NotAllowed -> FlowRow(
-          Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 12.dp),
-          Arrangement.SpaceBetween,
-          Arrangement.spacedBy(8.dp),
-          Alignment.CenterVertically,
-        ) {
-          Text(stringResource(R.string.alerts_not_allowed), Modifier.padding(end = 12.dp), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
-          PillButton(stringResource(R.string.allow), height = 48.dp) { context.openAlertAccess() }
+        Alerts.NotAllowed -> {
+          Label(stringResource(R.string.perm_read_why, name))
+          FlowRow(
+            Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+            Arrangement.SpaceBetween,
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+          ) {
+            Text(stringResource(R.string.alerts_not_allowed), Modifier.padding(end = 12.dp), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+            PillButton(stringResource(R.string.allow), height = 48.dp) { context.openAlertAccess() }
+          }
         }
         Alerts.On -> {
           SwitchLine(stringResource(R.string.alerts_locked), stringResource(R.string.alerts_locked_detail), onlyLocked) {

@@ -61,11 +61,11 @@ internal class AlertsTalk(private val tell: (Boolean) -> Unit, private val answe
     owesYes = false
   }
 
-  /** Another computer, or none: it inherits nothing, and hears for itself that alerts are off. */
-  fun startOver() {
+  /** Another computer, or none. It hears for itself how alerts stand, and gets no answer to what another one asked. */
+  fun startOver(areOn: Boolean) {
     over()
     told = null
-    stand(areOn = false)
+    stand(areOn)
   }
 }
 

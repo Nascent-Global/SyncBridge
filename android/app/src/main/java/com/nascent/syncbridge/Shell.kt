@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -214,7 +215,10 @@ fun Shell(
           open,
         )
         Tab.Clipboard -> ClipboardScreen(bridge, reach, open)
-        Tab.Alerts -> if (isApps) AppsScreen { inApps = false } else AlertsScreen(bridge, reach, open) { inApps = true }
+        // The choices on both are the computer's, and another one has its own.
+        Tab.Alerts -> key(bridge.computer?.id) {
+          if (isApps) AppsScreen { inApps = false } else AlertsScreen(bridge, reach, open) { inApps = true }
+        }
         // It's still there for a moment while it fades out, but it's not in use any more.
         Tab.Remote -> AlwaysDark { RemoteScreen(bridge, reach, isInUse = tab == Tab.Remote && !inSettings, open) }
       }

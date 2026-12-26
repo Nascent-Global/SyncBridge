@@ -74,7 +74,7 @@ class LinkService : Service() {
       // With sync on it's on the clipboard already, so there's nothing to ask.
       val clip = if (app.isWatched || bridge.syncsClipboard) null else bridge.clip
       val saved = files.filter { it.direction == Direction.ToPhone && it.status == Status.Finished }
-      return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking, !app.isWatched && bridge.alertsAsked)
+      return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking, !app.isWatched && bridge.alertsAsked, bridge.canReadAlerts)
     }
 
     try {

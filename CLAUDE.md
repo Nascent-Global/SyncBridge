@@ -41,6 +41,25 @@ These were said in so many words. They outrank your own taste.
 - **One vocabulary.** The same thing looks and is worded the same on the phone and on the computer. Reuse `ui/` in each app before drawing something new.
 - **Notes follow the code.** When behaviour changes, the matching lines in `docs/` and the `BUILD.md` change in the same piece of work, and `docs/status.md` only says "tried" when someone tried it.
 
+## One word for each thing
+
+Both apps use these, exactly. If a screen needs a word that isn't here, look at how the other app says it first.
+
+| Thing | Words |
+|---|---|
+| The feature that shows the phone's notifications on the computer | **Alerts** (tab, sidebar row, screen title). The things themselves are "notifications" |
+| A file is offered | **Take it** and **No thanks** |
+| Comparing the pairing number | "Does (name) show (number)?" with **Yes, they match** and **No** |
+| A file waiting its turn | **Up next** |
+| A file reached the other device | **It arrived** |
+| A file was saved here | **Saved in Downloads/SyncBridge** on the computer, **Saved in Download/SyncBridge** on the phone |
+| The other device isn't reachable | **(name) is away**, and where there's room: "Nothing is kept for later" |
+| Still trying to reach it | **Looking for (name)** |
+| Forgetting the other device | "Disconnect (name)?" with **Disconnect** and **Stay connected** |
+| Emptying a list | The word **Clear** |
+| Showing where a file went | **Show** |
+| Sending again | **Try again** |
+
 ## Building and trying
 
 - Rust: `cd rust && cargo check`, `cargo test -p <crate>`. The link and engine tests use the real ports, so run the core and mobile tests one after the other, with SyncBridge and the emulator closed.

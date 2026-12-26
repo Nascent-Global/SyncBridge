@@ -48,6 +48,7 @@ import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.AlertChoices
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.SwitchLine
@@ -69,6 +70,7 @@ private fun plain(words: String) = Normalizer.normalize(words, Normalizer.Form.N
 /** Which apps may ring on the computer, on a page of its own: a field to search them, and one switch for each. */
 @Composable
 fun AppsScreen(onBack: () -> Unit) {
+  InPlainSight()
   val look = LocalLook.current
   val context = LocalContext.current
   val choices = remember { AlertChoices(context) }

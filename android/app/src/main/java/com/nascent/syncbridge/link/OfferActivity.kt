@@ -61,8 +61,6 @@ class OfferActivity : ComponentActivity() {
       if (bridge.alertsAsked) answerAlerts(bridge, yes = true, isApart = true)
       return finish()
     }
-    // What a yes to alerts gives away is more than one file, so nothing may lie over this and take the tap.
-    window.setHideOverlayWindows(true)
     show { SyncbridgeTheme(chosenIsDark()) { OfferSheet(bridge, onClose = ::finish) } }
   }
 

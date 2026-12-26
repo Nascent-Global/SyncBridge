@@ -45,6 +45,7 @@ import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
 import com.nascent.syncbridge.ui.Laptop
@@ -72,6 +73,7 @@ fun SettingsPage(
   val look = LocalLook.current
   val context = LocalContext.current
   val name = bridge.computer?.name.orEmpty()
+  InPlainSight()
   val taking = remember { BringIntoViewRequester() }
   LaunchedEffect(Unit) { if (atTaking) taking.bringIntoView() }
   Column(Modifier.fillMaxSize().statusBarsPadding()) {

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Label
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
@@ -89,6 +90,7 @@ fun AfterPairing(permissions: Permissions, name: String, onDone: () -> Unit) {
 
 @Composable
 private fun Groups(permissions: Permissions, name: String, lines: List<Permission>) {
+  InPlainSight()
   val view = LocalView.current
   // Felt when one has just been allowed, not when it already was.
   val allowed = lines.filter { it.answer == Allowance.Allowed }.map { it.need }.toSet()

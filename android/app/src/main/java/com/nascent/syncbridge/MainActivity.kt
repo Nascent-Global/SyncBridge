@@ -46,6 +46,7 @@ import com.nascent.syncbridge.link.localHostOf
 import com.nascent.syncbridge.settings.AfterPairing
 import com.nascent.syncbridge.settings.openAppPage
 import com.nascent.syncbridge.settings.rememberPermissions
+import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.show
 import com.nascent.syncbridge.ui.theme.LocalLook
@@ -249,10 +250,10 @@ class MainActivity : ComponentActivity() {
     // Whoever made the link may also try to get a tap onto "Connect" that was meant for something
     // else: with a second link just before it, or by covering or hiding this screen. So a yes only
     // counts once this very question has been in plain sight for a moment.
+    if (heldCode != null) InPlainSight()
     val isInFront = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(heldCode, isOpening, isInFront) {
       readyFor = null
-      window.setHideOverlayWindows(heldCode != null)
       if (heldCode == null || !isInFront) return@LaunchedEffect
       // Android may not say when the opening is over. Then this waits as long as one can take.
       delay(if (isOpening) LONGEST_OPENING else TIME_TO_READ)
@@ -280,12 +281,23 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  /** The computer would like this phone's alerts. Asked over whatever the app is showing, one question at a time. */
+  /**
+   * The computer would like this phone's alerts. Asked over whatever the app is showing, one
+   * question at a time. Like for a link, a yes only counts once it has been in plain sight for a moment.
+   */
   @Composable
   private fun AlertsAsked(bridge: Bridge) {
     val isAsked = bridge.alertsAsked && bridge.computer != null && bridge.problem == null && heldCode == null
     // Beside it, or back, means no, like for a link.
     BackHandler(isAsked) { answerAlerts(bridge, yes = false) }
+    var isInSight by remember { mutableStateOf(false) }
+    val isInFront = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(isAsked, isOpening, isInFront) {
+      isInSight = false
+      if (!isAsked || !isInFront) return@LaunchedEffect
+      delay(if (isOpening) LONGEST_OPENING else TIME_TO_READ)
+      isInSight = true
+    }
     AnimatedContent(
       isAsked,
       transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
@@ -295,7 +307,7 @@ class MainActivity : ComponentActivity() {
         if (asks) {
           Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { answerAlerts(bridge, yes = false) })
           Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
-            AlertsQuestion(bridge, colour = LocalLook.current.raised) { answerAlerts(bridge, it) }
+            AlertsQuestion(bridge, colour = LocalLook.current.raised) { yes -> if (!yes || isInSight) answerAlerts(bridge, yes) }
           }
         }
       }

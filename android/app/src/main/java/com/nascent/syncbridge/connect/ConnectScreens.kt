@@ -65,6 +65,7 @@ import com.nascent.syncbridge.ui.Detail
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Heading
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Laptop
 import com.nascent.syncbridge.ui.OFF
 import com.nascent.syncbridge.ui.PillButton
@@ -268,6 +269,7 @@ private fun Question(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
   val number = "${shown.number.take(3)} ${shown.number.drop(3)}"
+  InPlainSight()
   // It can come up by itself, under a finger that was on its way to something else. Nobody has
   // compared anything that soon, so such a yes doesn't count.
   var isSeen by remember(shown) { mutableStateOf(false) }

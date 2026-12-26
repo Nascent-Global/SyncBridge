@@ -928,10 +928,10 @@ class EngineBridge(private val context: Context) : Bridge {
     clips = (listOf(Clip(nextClip++, text, isFromComputer, isPrivate = isPrivate)) + others).take(MOST_CLIPS)
   }
 
-  /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */
   /**
    * Tells the computer what its sidebar shows about this phone: which Android it runs and how
-   * full the battery is. The phone already tells no more about itself than that.
+   * full the battery is. The engine adds whether alerts are on, as [tellAboutAlerts] last said. The
+   * phone tells no more about itself than that.
    */
   private fun tellAboutThisPhone() {
     if (computer == null || reach != Reach.Here) return
@@ -954,6 +954,7 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
+  /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */
   private suspend fun forgetOldClips() {
     while (true) {
       delay(60_000)

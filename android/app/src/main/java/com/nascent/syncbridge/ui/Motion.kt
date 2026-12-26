@@ -17,6 +17,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
@@ -95,7 +97,10 @@ private class Pace(private val settings: ContentResolver) : MotionDurationScale 
 /** What every screen of the app is shown with, instead of `setContent`. */
 @OptIn(ExperimentalComposeUiApi::class)
 fun ComponentActivity.show(content: @Composable () -> Unit) =
-  setContent(window.decorView.createLifecycleAwareWindowRecomposer(Pace(contentResolver), lifecycle), content)
+  setContent(window.decorView.createLifecycleAwareWindowRecomposer(Pace(contentResolver), lifecycle)) {
+    val sight = remember { PlainSight(window::setHideOverlayWindows) }
+    CompositionLocalProvider(LocalPlainSight provides sight, content = content)
+  }
 
 /** What you feel. These follow the phone's own vibration settings, and need no permission. */
 enum class Touch(private val feedback: Int) {

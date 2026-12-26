@@ -49,6 +49,7 @@ import com.nascent.syncbridge.settings.openAlertAccess
 import com.nascent.syncbridge.ui.ComputerChip
 import com.nascent.syncbridge.ui.Handset
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
 import com.nascent.syncbridge.ui.Laptop
@@ -97,6 +98,7 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onApps: (
     before = state
   }
 
+  InPlainSight()
   Column(Modifier.fillMaxSize()) {
     ComputerChip(bridge, reach, onSettings)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 16.dp)) {

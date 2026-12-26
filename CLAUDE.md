@@ -1,0 +1,57 @@
+# Working on SyncBridge
+
+Everyone who works in this repository reads this first: the lead, every subagent, every new session. It holds what must not drift. The details live in the files it points to, so read those instead of guessing.
+
+## What it is
+
+Your Android phone and your Mac or Linux computer feel like one device. One phone with one computer, on the same Wi-Fi, with no account and no server. `design/GOAL.md` is the whole goal in 16 lines, and it is the judge of every idea: what it leaves out (internet transfers, screen mirroring, calls and SMS, iPhone, Windows) stays out.
+
+## Where things are
+
+| Read | For |
+|---|---|
+| `design/GOAL.md` | The goal, the promises, the stages |
+| `docs/status.md` | What is done, what was tried, the known gaps and risks |
+| `docs/features.md` | How every feature behaves today, with its switches and limits |
+| `docs/architecture.md`, `docs/protocol.md` | The pieces, the threads, what goes over the network |
+| `design/android/BUILD.md`, `design/desktop/BUILD.md` | Why each app is built the way it is, and its look, motion and words |
+| `PRODUCT.md` | Who it is for and how it should feel, once written |
+
+Code: `rust/crates/core` (the shared engine, no interface code), `rust/crates/desktop` (GPUI 0.3.0, macOS and Linux), `rust/crates/mobile` (the UniFFI bridge), `rust/crates/cli` (a test terminal app), `android/` (Kotlin, Jetpack Compose, minimum SDK 31).
+
+## Rules that come from the owner
+
+These were said in so many words. They outrank your own taste.
+
+1. **No made-up data in the app.** A screen with nothing real to show gets a personal, interactive empty screen. Mockups under `design/` may use made-up content.
+2. **A picture before the look changes.** A change to how a phone or desktop screen looks or is laid out is drawn first (the scripts in `design/android/` and `design/desktop/` write HTML pages of screens) and waits for the owner's yes. Fixing something that is broken doesn't need a picture.
+3. **Nothing that looks machine-made.** Phosphor icons, regular weight, for every small icon in both apps. No status pill with a glowing dot, no small capital labels above sections, no rows of identical cards, no gradient text, no glass for decoration, no coloured stripe down one side of a card.
+4. **SyncBridge's own motifs carry the look:** the slanted edge where things pass between the devices, papers, the slot, the lit laptop, violet for "live, or yours to press". The slanted edge is not decoration for every screen.
+5. **The owner installs tools and adds libraries.** Don't run installers and don't add a dependency to a build file. If a change needs one, stop and say which, with the exact line and command.
+6. **Commit finished, tested pieces as you go** on the work branch, one piece per commit, a short lowercase first line and a plain body. Never push, merge or open a pull request unasked. Never commit to `main`.
+7. **Networking is taught, not dumped.** New work in `core/src/net` is written into the project and then explained to the owner one idea at a time. Keep such changes small and say what each one is for.
+8. **Plain words everywhere:** in the app, in comments, in notes. Short, and about the person's things ("Take it", "Send up to your Mac"). An error says what happened and what to do next. Use the computer's real name where it fits.
+
+## Rules of the craft
+
+- **Nothing arrives without a yes, nothing leaves the network, nothing is queued for later.** A change that bends one of the promises in `design/GOAL.md` is not a fix.
+- **Every state has a screen:** looking, connected, reconnecting, away, offered, moving, failed, empty. A feature isn't done until each one was looked at.
+- **Every gesture also has a button.** Touch targets at least 48 dp, text contrast at least 4.5:1, text at twice the size still fits, "Remove animations" turns movement into short fades, and a screen reader can read every state.
+- **Motion says what changed and nothing else.** Springs that can turn around halfway, 150 to 250 ms for ordinary changes, nothing moving at rest.
+- **One vocabulary.** The same thing looks and is worded the same on the phone and on the computer. Reuse `ui/` in each app before drawing something new.
+- **Notes follow the code.** When behaviour changes, the matching lines in `docs/` and the `BUILD.md` change in the same piece of work, and `docs/status.md` only says "tried" when someone tried it.
+
+## Building and trying
+
+- Rust: `cd rust && cargo check`, `cargo test -p <crate>`. The link and engine tests use the real ports, so run the core and mobile tests one after the other, with SyncBridge and the emulator closed.
+- Desktop: `cargo run -p` the desktop crate. In debug builds a pretend phone can be connected, so screens can be seen without a phone.
+- Android: `cd android && ./gradlew :app:assembleDebug --offline`. The debug app has a pretend computer behind "Try". `rust/crates/mobile/build-android.sh` rebuilds the engine for the phone.
+- A real phone or the emulator: pair by code link over adb, with a small program on `syncbridge-core` playing the computer. With two devices attached, set `ANDROID_SERIAL` on every `adb` call. On the owner's real phone, look at its state first, because pairing with a stand-in replaces their pairing, and tidy up afterwards.
+
+## When several agents work at once
+
+- **One writer per set of files.** Your task names the files you may change. Anything else you want changed goes in your report, not in the code.
+- **One agent builds at a time.** Only the agent whose task says so runs `cargo` or `gradlew`; they lock and they use the real ports.
+- **Say what you saw, not what you expect.** Every finding names a file and line and quotes what is there. Mark each claim as read in the code, run, or guessed. "Not checked" is a fine answer.
+- **Stay inside the task.** No tidying next door, no new abstractions, no files nobody asked for.
+- **Report in plain prose,** worst first, and end with what you didn't get to.

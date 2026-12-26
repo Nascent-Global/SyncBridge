@@ -49,12 +49,14 @@
 //!
 //! Either side ends it by ending the stream. An older computer refuses this one too.
 //!
-//! REMOTE ASK, from the phone, when its person would like to use the remote:
-//! 1. Phone:    nothing more
-//! 2. Computer: YES or NO, when the person there has answered. That can take a while. The phone
-//!    takes the question back by resetting the stream
+//! REMOTE ASK and ALERTS ASK, when one device's person would like the other's to allow something.
+//! The phone asks for the remote, and the computer for the phone's notifications:
+//! 1. Asker: nothing more
+//! 2. Other: YES or NO, when the person there has answered, which can take a while. After a NO,
+//!    how many seconds it lasts (2 bytes)
 //!
-//! An older computer refuses this one as well.
+//! The asker takes the question back by resetting the stream. See `question.rs`. An older version
+//! refuses the ones it doesn't know.
 //!
 //! PICKED, from the computer, always the first stream on a connection:
 //! 1. Computer: nothing more. It means "let's use this connection from now on"
@@ -105,6 +107,7 @@ pub(super) enum About {
     AlertGone = 8,
     Remote = 9,
     RemoteAsk = 10,
+    AlertsAsk = 11,
 }
 
 pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result<()> {
@@ -125,6 +128,7 @@ pub(super) async fn read_about(stream: &mut RecvStream) -> Result<About> {
         About::AlertGone,
         About::Remote,
         About::RemoteAsk,
+        About::AlertsAsk,
     ];
     all.into_iter()
         .find(|known| *known as u8 == about[0])
@@ -322,11 +326,16 @@ pub(super) async fn write_answer(stream: &mut SendStream, yes: bool) -> Result<(
 }
 
 pub(super) async fn read_answer(stream: &mut RecvStream) -> Result<bool> {
-    let mut answer = [0];
-    stream.read_exact(&mut answer).await?;
-    match answer[0] {
-        YES => Ok(true),
-        NO => Ok(false),
-        _ => Err(Error::BadMessage),
+    let mut byte = [0];
+    stream.read_exact(&mut byte).await?;
+    answer(byte[0]).ok_or(Error::BadMessage)
+}
+
+/// Yes or no, or `None` when it's neither.
+pub(super) fn answer(byte: u8) -> Option<bool> {
+    match byte {
+        YES => Some(true),
+        NO => Some(false),
+        _ => None,
     }
 }

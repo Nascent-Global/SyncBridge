@@ -34,6 +34,11 @@ pub struct Details {
     pub uptime: Option<u64>,
     /// Of SyncBridge on the computer.
     pub version: Option<String>,
+    /// From a phone: whether its notifications are shown on the computer. The link fills this in
+    /// and the next one too, from `Link::set_alerts_on` and `Link::allow_remote`.
+    pub alerts_on: Option<bool>,
+    /// From a computer: whether the phone may control it right now.
+    pub allows_remote: Option<bool>,
 }
 
 impl Details {
@@ -73,6 +78,13 @@ impl Details {
         if let Some(uptime) = self.uptime {
             line("uptime", uptime.to_string());
         }
+        let yes_or_no = |is_so| if is_so { "yes" } else { "no" }.to_owned();
+        if let Some(is_on) = self.alerts_on {
+            line("alerts", yes_or_no(is_on));
+        }
+        if let Some(is_allowed) = self.allows_remote {
+            line("remote", yes_or_no(is_allowed));
+        }
         text
     }
 
@@ -96,6 +108,8 @@ impl Details {
                     });
                 }
                 "uptime" => details.uptime = value.parse().ok(),
+                "alerts" => details.alerts_on = yes(value),
+                "remote" => details.allows_remote = yes(value),
                 _ => {}
             }
         }
@@ -108,6 +122,14 @@ fn tidy(name: &str) -> Option<String> {
     let words: Vec<&str> = name.split_whitespace().collect();
     let name: String = words.join(" ").chars().take(MAX_NAME).collect();
     (!name.is_empty()).then_some(name)
+}
+
+fn yes(value: &str) -> Option<bool> {
+    match value {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
 }
 
 /// Two numbers with a space between them, where the second isn't zero.
@@ -130,13 +152,18 @@ impl Connection {
     }
 }
 
-/// Reads what a stream about a computer carries, and says thanks.
-pub(super) async fn receive(to: SendStream, mut from: RecvStream) -> Result<Details> {
+/// Reads what a stream about a device carries, and says thanks. `tell` comes before the thanks, so
+/// that whoever listens here hears the newest one last.
+pub(super) async fn receive(
+    to: SendStream,
+    mut from: RecvStream,
+    tell: impl FnOnce(Details),
+) -> Result<()> {
     let mut to = Outgoing::new(to);
-    let text = protocol::read_details(&mut from).await?;
+    tell(Details::read(&protocol::read_details(&mut from).await?));
     protocol::write_answer(&mut to, true).await?;
     to.finish().await;
-    Ok(Details::read(&text))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -154,6 +181,8 @@ mod tests {
             battery: Some((84, true)),
             uptime: Some(273_600),
             version: Some("0.1.0".into()),
+            alerts_on: Some(false),
+            allows_remote: Some(true),
         }
     }
 
@@ -178,7 +207,7 @@ mod tests {
     #[test]
     fn skips_what_makes_no_sense() {
         let text = "colour teal\nos\nos  \nmemory 5 0\nmemory 9 4\ndisk lots 4\nbattery 140 charging\n\
-                    battery 40\nuptime soon\nchip  Apple \t M3 \n";
+                    battery 40\nuptime soon\nalerts maybe\nremote\nchip  Apple \t M3 \n";
         let details = Details::read(text);
         assert_eq!(
             details,
@@ -209,12 +238,14 @@ mod tests {
                 protocol::read_about(&mut from).await?,
                 protocol::About::Details
             );
-            receive(to, from).await
+            let mut heard = None;
+            receive(to, from, |details| heard = Some(details)).await?;
+            Ok::<_, Error>(heard)
         };
         let details = all();
         let (sent, received) = tokio::join!(to_b.send_details(&details), receiving);
         sent.unwrap();
-        assert_eq!(received.unwrap(), all());
+        assert_eq!(received.unwrap(), Some(all()));
 
         // Nothing to say doesn't even leave.
         let nothing = to_b.send_details(&Details::default()).await;

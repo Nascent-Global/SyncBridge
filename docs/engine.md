@@ -80,6 +80,8 @@ There is no function for sending a folder from the phone.
 | `send_alert_gone(key)` | Takes a notification away on the computer. `key` is what it was sent with. Nothing follows. While the computer is away it is dropped |
 | `open_remote()` | Asks to be the computer's trackpad and slide remote. Call it when that screen opens. `RemoteOpened` or `RemoteRefused` follows |
 | `ask_remote()` | Asks the person at the computer to allow the remote. `RemoteAnswered` follows, after 2 minutes at the latest. Calling it again before that does nothing |
+| `set_alerts_on(is_on)` | Whether this phone's notifications are shown on the computer: the switch is on and Android allows it. Call it at start, when it changes, and after pairing or disconnecting. The computer hears it right away |
+| `answer_alerts(is_on)` | Replies to `AlertsAsked`. Say yes once it works, after `set_alerts_on(true)` |
 | `close_remote()` | Call it when that screen goes away. The computer lets go of everything that is held down |
 | `remote_move(dx, dy)`, `remote_scroll(dx, dy)` | The pointer, or the fingers, moved this far, in points. Positive is right and down. Does nothing unless the remote is open, like the next two. Movements are added up, so call it for every touch |
 | `remote_button(button, is_down)` | `RemoteButton` is `Left` or `Right`. A click is a call with true and one with false |
@@ -113,10 +115,12 @@ There is no function for sending a folder from the phone.
 | `Clip` | `text` | The computer copied this text |
 | `ClipSent` | `id` | The computer has the text that was sent |
 | `ClipFailed` | `id`, `reason` | It does not have it |
-| `Details` | `os`, `model`, `chip`, `memory_used`, `memory_all`, `disk_free`, `disk_all`, `battery`, `is_charging`, `uptime`, `version` | What the computer said about itself. Each field is missing when the computer could not find it out |
+| `Details` | `os`, `model`, `chip`, `memory_used`, `memory_all`, `disk_free`, `disk_all`, `battery`, `is_charging`, `uptime`, `version`, `allows_remote` | What the computer said about itself. Each field is missing when the computer could not find it out |
 | `RemoteOpened` | | The computer said yes. What the person does from now on arrives |
 | `RemoteRefused` | `why` | A `RemoteProblem`: `NotAllowed` (the person at the computer has not allowed it, or stopped it), `TooOld` (SyncBridge there has to be updated) or `Away` |
-| `RemoteAnswered` | `answer` | What became of `ask_remote`, a `RemoteAnswer`: `Yes` (now call `open_remote`), `No`, `NoAnswer`, `TooOld` or `Away` |
+| `RemoteAnswered` | `answer`, `wait` | What became of `ask_remote`, a `RemoteAnswer`: `Yes` (now call `open_remote`), `No`, `NoAnswer`, `TooOld` or `Away`. `wait` is how many seconds asking again gets the same no |
+| `AlertsAsked` | | The computer's person would like this phone's notifications there. Ask, and call `answer_alerts` |
+| `AlertsAskOver` | | Nobody waits for that answer any more. Take the question away |
 | `RemoteClosed` | `by_computer` | It was open and is not any more. True when it was ended at the computer, false when it was closed here or the connection was lost |
 | `Stopped` | `reason` | The engine gave up on the connection. `wake` starts again |
 
@@ -165,4 +169,4 @@ For the tools this needs and the exact steps, see the [README at the top of the 
 
 ## Tests
 
-`rust/crates/mobile/src/tests.rs` has thirteen tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `ids_are_never_used_again` checks that a new link never repeats an id. `a_computer_finds_the_phone_and_asks` and `the_phone_asks_while_a_computer_asks_too` cover being found, and need a network that carries multicast. `disconnecting_reaches_the_other_side` and `a_notification_can_be_taken_away` cover those two. `a_no_after_a_yes_hangs_up`, `a_yes_only_counts_for_the_number_that_was_seen`, `pairing_that_just_worked_counts`, `stopping_in_the_middle_leaves_nothing_half_done` and `looking_can_stop_and_start_often` cover pairings that are interrupted. `the_phone_controls_the_computer` covers the remote. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.
+`rust/crates/mobile/src/tests.rs` has fifteen tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `ids_are_never_used_again` checks that a new link never repeats an id. `a_computer_finds_the_phone_and_asks` and `the_phone_asks_while_a_computer_asks_too` cover being found, and need a network that carries multicast. `disconnecting_reaches_the_other_side` and `a_notification_can_be_taken_away` cover those two. `a_no_after_a_yes_hangs_up`, `a_yes_only_counts_for_the_number_that_was_seen`, `pairing_that_just_worked_counts`, `stopping_in_the_middle_leaves_nothing_half_done` and `looking_can_stop_and_start_often` cover pairings that are interrupted. `the_phone_controls_the_computer` covers the remote, and `the_computer_asks_for_the_phones_notifications` covers asking the other way round and what each side knows about the other. `a_question_never_outlives_its_computer` checks that the app is told to take a question away. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.

@@ -3,7 +3,8 @@
 use std::fmt;
 
 use syncbridge_core::net::{
-    self, Device, Error, Event, Found, LinkEvent, Paired, RemoteEvent, RemoteRefusal, Session,
+    self, AskEvent, Device, Error, Event, Found, LinkEvent, Paired, RemoteEvent, RemoteRefusal,
+    Session,
 };
 
 use crate::{By, Engine, Shown, State};
@@ -101,6 +102,9 @@ pub enum EngineEvent {
         uptime: Option<u64>,
         /// Of SyncBridge on the computer.
         version: Option<String>,
+        /// Whether the computer lets this phone be its remote right now. It says so again as soon
+        /// as that changes. `None` from an older one.
+        allows_remote: Option<bool>,
     },
     /// The computer has the text that was sent with `Engine::send_clip`.
     ClipSent { id: i64 },
@@ -116,7 +120,17 @@ pub enum EngineEvent {
     /// and false when it was closed here or the connection was lost.
     RemoteClosed { by_computer: bool },
     /// What became of `Engine::ask_remote`.
-    RemoteAnswered { answer: RemoteAnswer },
+    RemoteAnswered {
+        answer: RemoteAnswer,
+        /// In seconds: asking again before that gets the same no, and nobody there is asked. 0
+        /// when it can work right away.
+        wait: u32,
+    },
+    /// The computer's person would like this phone's notifications there. Ask the one who's here,
+    /// and reply with `Engine::answer_alerts`. There's only one question at a time.
+    AlertsAsked,
+    /// Nobody waits for that answer any more, so take the question away.
+    AlertsAskOver,
     /// The engine gave up connecting. `Engine::wake` starts again.
     Stopped { reason: String },
 }
@@ -140,7 +154,7 @@ pub enum Problem {
 pub enum RemoteAnswer {
     /// It's allowed. Call `Engine::open_remote`.
     Yes,
-    /// They said no. Asking again within 30 seconds gets the same answer, and they aren't asked.
+    /// They said no.
     No,
     /// Nobody answered in time. It's fine to ask again.
     NoAnswer,
@@ -328,7 +342,9 @@ impl Engine {
     fn keep(&self, state: &mut State, computer: Device) -> std::io::Result<Computer> {
         self.paired()?.replace(Some(computer.clone()))?;
         state.link = None;
+        state.end_question();
         state.is_forgotten = false;
+        state.alerts_on = None;
         state.computer = Some(computer);
         self.start_link(state)?;
         Ok(state.computer.as_ref().map(Computer::of).expect("just set"))
@@ -380,6 +396,18 @@ impl Engine {
                 LinkEvent::Clip { text } => EngineEvent::Clip { text },
                 // Only a phone sends these, and the computer isn't one.
                 LinkEvent::Alert { .. } | LinkEvent::AlertGone { .. } => continue,
+                LinkEvent::AlertsAsk(event) => match event {
+                    AskEvent::Asked => {
+                        state.alerts_asked = true;
+                        EngineEvent::AlertsAsked
+                    }
+                    AskEvent::AskOver => {
+                        state.alerts_asked = false;
+                        EngineEvent::AlertsAskOver
+                    }
+                    // Only a computer asks about this.
+                    AskEvent::Answered { .. } => continue,
+                },
                 LinkEvent::Remote(event) => match event {
                     RemoteEvent::Opened => EngineEvent::RemoteOpened,
                     RemoteEvent::Refused { why } => EngineEvent::RemoteRefused {
@@ -392,8 +420,9 @@ impl Engine {
                     RemoteEvent::Closed { by_computer } => {
                         EngineEvent::RemoteClosed { by_computer }
                     }
-                    RemoteEvent::Answered { answer } => EngineEvent::RemoteAnswered {
+                    RemoteEvent::Answered { answer, wait } => EngineEvent::RemoteAnswered {
                         answer: answer.into(),
+                        wait: wait.as_secs().try_into().unwrap_or(u32::MAX),
                     },
                     // Only a computer can be controlled, or asked about it.
                     RemoteEvent::Started { .. }
@@ -413,6 +442,7 @@ impl Engine {
                     is_charging: details.battery.is_some_and(|(_, is_charging)| is_charging),
                     uptime: details.uptime,
                     version: details.version,
+                    allows_remote: details.allows_remote,
                 },
                 LinkEvent::ClipSent { id } => EngineEvent::ClipSent { id: id as i64 },
                 LinkEvent::ClipFailed { id, error } => EngineEvent::ClipFailed {

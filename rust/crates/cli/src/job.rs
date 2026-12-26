@@ -292,6 +292,7 @@ impl Job {
             }
             // It's never allowed here, so there's nothing to do.
             LinkEvent::Remote(event) => self.log.push(format!("Remote: {event:?}")),
+            LinkEvent::AlertsAsk(event) => self.log.push(format!("Notifications: {event:?}")),
             LinkEvent::Details { details } => {
                 self.log.push(format!("About the computer: {details:?}"))
             }

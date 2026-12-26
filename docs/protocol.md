@@ -228,7 +228,7 @@ A QUIC connection being open proves little: when one side calls, the other can s
 
 This has 5 seconds to finish. Only then does the link count the connection.
 
-Because both devices call, there can be two connections for a moment. The computer decides which one is used, so the two can never disagree: **a call from the phone wins over the computer's own call**, whichever came first. The phone decides nothing. It uses whichever connection the computer picked last. The spare connection is closed by the computer once no file is using it. It is checked 2 seconds after it became spare, and again every 2 seconds while a file is still on it (`SPARE_LASTS`).
+Because both devices call, there can be two connections for a moment. The computer decides which one is used, so the two can never disagree: **a call from the phone wins over the computer's own call**, whichever came first. The phone decides nothing. It uses whichever connection the computer picked last. The spare connection is closed by the computer once no file, remote or open question is using it. It is checked 2 seconds after it became spare, and again every 2 seconds while something is still on it (`SPARE_LASTS`).
 
 ### Here and away
 
@@ -266,7 +266,7 @@ Nothing is queued. `send` fails right away with `Error::Away`. `send_clip` fails
 
 ## Streams on the link
 
-Source: `net/protocol.rs`, `net/send.rs`, `net/receive.rs`, `net/clip.rs`, `net/details.rs`, `net/alert.rs`, `net/remote.rs`.
+Source: `net/protocol.rs`, `net/send.rs`, `net/receive.rs`, `net/clip.rs`, `net/details.rs`, `net/alert.rs`, `net/remote.rs`, `net/question.rs`.
 
 Everything on the link gets its own bidirectional QUIC stream, so nothing can hold up anything else. Either side can open one. The first byte says what the stream is about.
 
@@ -282,6 +282,7 @@ Everything on the link gets its own bidirectional QUIC stream, so nothing can ho
 | 8 | ALERT GONE | The phone | No |
 | 9 | REMOTE | The phone. Refused unless the person at the computer allowed it | With 10 |
 | 10 | REMOTE ASK | The phone | This is the question |
+| 11 | ALERTS ASK | The computer | This is a question too |
 
 Any other first byte is refused (`Error::BadMessage`).
 
@@ -367,8 +368,13 @@ Each line is a key, a space and a value. A line that is not understood is skippe
 | `disk <free> <all>` | Disk space in bytes |
 | `battery <0 to 100> charging` or `battery <0 to 100> not` | The battery |
 | `uptime <seconds>` | Time since the device started |
+| `alerts yes` or `alerts no` | From the phone: whether its notifications are shown on the computer |
+| `remote yes` or `remote no` | From the computer: whether the phone may control it right now |
 
-Names are put on one line and cut to 60 characters (`MAX_NAME`). A `memory` or `disk` line is skipped if the second number is zero or smaller than the first. Details with nothing in them are not sent. Nobody waits for the answer: if a DETAILS stream does not arrive, the next one will do.
+Names are put on one line and cut to 60 characters (`MAX_NAME`). A `memory` or `disk` line is skipped if the second number is zero or smaller than the first. Details with nothing in them are not sent.
+
+The interface sends details when the other device arrives and every minute after that. The link fills in `alerts` and `remote` itself, from `Link::set_alerts_on` and `Link::allow_remote`, and when one of them changes it sends the last details again right away. One set of details is on its way at a time, and then only the newest goes, so what arrives last is true.
+ Nobody waits for the answer: if a DETAILS stream does not arrive, the next one will do.
 
 ### ALERT
 
@@ -432,19 +438,28 @@ How it stays small: movements in a row are added up on both sides, and at most 2
 
 There is one remote at a time. A new one takes the place of the one before. An older computer does not know the byte and refuses the stream, which the phone reports as `TooOld`.
 
-### REMOTE ASK
+### REMOTE ASK and ALERTS ASK
 
-The phone's person would like to use the remote, and asks the person at the computer.
+Some things can only be allowed on the other device. One device asks, and the other brings up the question for its person. Source: `net/question.rs`.
 
-1. Phone: nothing more than the byte.
-2. Computer: YES or NO, when the person there has answered.
+| Byte | Asked by | Decided on | About |
+|---|---|---|---|
+| 10 | The phone | The computer | May the phone be its remote? |
+| 11 | The computer | The phone | Will the phone show its notifications there? |
 
-- The phone waits 2 minutes (`ANSWER_PATIENCE`) and then resets the stream. The computer takes the question away when that happens, when the connection is lost, or after 2 and a half minutes (`QUESTION_LASTS`).
-- There is one question at a time. Asking again while one is open is the same question, and the newest stream gets the answer.
-- If the remote is allowed already, the answer is YES at once and nobody is asked. After a NO, the answer stays NO for 30 seconds (`NO_LASTS`), without a question. More than 6 questions in a minute are answered with NO as well.
-- A YES here allows nothing by itself. The computer's interface calls `Link::allow_remote(true)` and then `Link::answer_remote(true)`, because the system may have to allow it first. The phone then opens a REMOTE stream.
+1. Asker: nothing more than the byte.
+2. Other: YES or NO, when the person there has answered. After a NO, how many seconds it lasts (2 bytes).
 
-An older computer does not know the byte and refuses the stream, which the phone reports as `TooOld`.
+The rules are the same for both:
+
+- The asker waits 2 minutes (`ANSWER_PATIENCE`) and then resets the stream. The other device takes the question away when that happens, when the connection is lost, when either side disconnects the two, or after 2 and a half minutes (`QUESTION_LASTS`).
+- There is one question at a time about each thing. Asking again while it is open is the same question, and the newest stream gets the answer.
+- If it is allowed already, the answer is YES at once and nobody is asked. After a NO, the answer stays NO for 30 seconds (`NO_LASTS`). More than 6 questions in a minute are answered with NO as well. The seconds after the NO say when asking can work again, and an asker never takes more than 5 minutes for true (`LONGEST_NO`). If the seconds are missing or cut off, or the answer is neither YES nor NO, it counts as a NO of 30 seconds.
+- A YES allows nothing by itself. The interface does that first (`Link::allow_remote(true)`, or Android's own page and `Link::set_alerts_on(true)`) and then answers (`Link::answer_remote`, `Link::answer_alerts`).
+
+Each question has a byte of its own instead of one byte for all and a second one that says which. The first version with the remote sends 10 and nothing after it, so a second byte could not be told from one that is late.
+
+With older versions: one that does not know the byte refuses the stream, which the asker reports as `TooOld`. The first version with the remote answers 10 with a NO and no seconds, which counts as 30. When it asks, it reads the NO and lets go of the seconds.
 
 ### PICKED and PING
 
@@ -468,7 +483,8 @@ Both are one byte from the opener and a YES back. PICKED is only valid as the fi
 | `ClipSent { id }`, `ClipFailed { id, error }` | How sending a clip went |
 | `Alert { alert }` | A notification showed up on the phone |
 | `AlertGone { key }` | The notification with this key isn't on the phone any more |
-| `Remote(event)` | About the remote. On the computer `Asked`, `AskOver`, `Started { remote }` and `Ended`, on the phone `Answered { answer }`, `Opened`, `Refused { why }` and `Closed { by_computer }` |
+| `Remote(event)` | About the remote. On the computer `Asked`, `AskOver`, `Started { remote }` and `Ended`, on the phone `Answered { answer, wait }`, `Opened`, `Refused { why }` and `Closed { by_computer }` |
+| `AlertsAsk(event)` | About the question for the phone's notifications. On the phone `Asked` and `AskOver`, on the computer `Answered { answer, wait }` |
 | `Details { details }` | The other device said this about itself |
 | `Stopped(error)` | The link itself cannot work and has given up, for example because its port could not be opened. Start a new one to try again |
 

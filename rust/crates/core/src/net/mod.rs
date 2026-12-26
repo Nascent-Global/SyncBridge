@@ -18,6 +18,7 @@ mod number;
 mod paired;
 mod pairing;
 mod protocol;
+mod question;
 mod receive;
 mod remote;
 mod send;
@@ -35,9 +36,8 @@ pub use node::{Connection, Node, local_address};
 pub use paired::{Device, Me, Paired};
 pub use pairing::Code;
 pub use protocol::MAX_CLIP;
-pub use remote::{
-    Remote, RemoteAnswer, RemoteButton, RemoteEvent, RemoteInput, RemoteKey, RemoteRefusal,
-};
+pub use question::{Answer, Answer as RemoteAnswer, AskEvent};
+pub use remote::{Remote, RemoteButton, RemoteEvent, RemoteInput, RemoteKey, RemoteRefusal};
 pub use send::{FileToSend, FolderToSend};
 pub use session::{CODE_LASTS, Event, Session};
 

@@ -48,6 +48,10 @@ struct State {
     /// The number that's on the screen, if any.
     number: Option<Shown>,
     link: Option<Link>,
+    /// Whether this phone's notifications are shown on the computer, once the app has said.
+    alerts_on: Option<bool>,
+    /// The app has heard `AlertsAsked`, and neither answered nor heard that it's over.
+    alerts_asked: bool,
     computer: Option<Device>,
     /// The computer disconnected this phone, and the app hasn't forgotten it yet.
     is_forgotten: bool,
@@ -74,6 +78,14 @@ impl State {
     /// Forgets the number, if it's one of these. True if it was.
     fn take_number_if(&mut self, is_one: impl Fn(By) -> bool) -> bool {
         self.number.take_if(|shown| is_one(shown.by)).is_some()
+    }
+
+    /// Call this when a link is dropped here. It can't say any more that its question is over, and
+    /// the app may still be showing it.
+    fn end_question(&mut self) {
+        if std::mem::take(&mut self.alerts_asked) {
+            self.unread.push(EngineEvent::AlertsAskOver);
+        }
     }
 }
 
@@ -230,7 +242,9 @@ impl Engine {
         if let Some(link) = state.link.take() {
             link.disconnect();
         }
+        state.end_question();
         state.computer = None;
+        state.alerts_on = None;
         state.is_forgotten = false;
         self.update_findable(&mut state);
         Ok(())
@@ -294,6 +308,27 @@ impl Engine {
         }
     }
 
+    /// Whether this phone's notifications are shown on the computer: the switch is on, and Android
+    /// allows it. Call this when the app starts and whenever it changes. The computer hears it
+    /// right away. After pairing or disconnecting, say it anew: it was meant for the computer before.
+    pub fn set_alerts_on(&self, is_on: bool) {
+        let mut state = self.lock();
+        state.alerts_on = Some(is_on);
+        if let Some(link) = &state.link {
+            link.set_alerts_on(is_on);
+        }
+    }
+
+    /// Replies to `EngineEvent::AlertsAsked`. Say yes when it really works: after Android allowed
+    /// it, and after `set_alerts_on(true)`. Nothing happens if there's no question any more.
+    pub fn answer_alerts(&self, is_on: bool) {
+        let mut state = self.lock();
+        state.alerts_asked = false;
+        if let Some(link) = &state.link {
+            link.answer_alerts(is_on);
+        }
+    }
+
     /// Asks to be the computer's trackpad and slide remote. Call it when the remote screen opens,
     /// and `close_remote` when it goes away. `RemoteOpened` or `RemoteRefused` follows. If it was
     /// open already, it starts over.
@@ -316,6 +351,7 @@ impl Engine {
             Some(link) => link.ask_remote(),
             None => state.unread.push(EngineEvent::RemoteAnswered {
                 answer: RemoteAnswer::Away,
+                wait: 0,
             }),
         }
     }
@@ -513,7 +549,11 @@ impl Engine {
     /// Stays connected to the computer from now on, if there is one.
     fn start_link(&self, state: &mut State) -> io::Result<()> {
         if let Some(computer) = &state.computer {
-            state.link = Some(Link::start(self.identity()?, Side::Phone, computer)?);
+            let link = Link::start(self.identity()?, Side::Phone, computer)?;
+            if let Some(is_on) = state.alerts_on {
+                link.set_alerts_on(is_on);
+            }
+            state.link = Some(link);
         }
         Ok(())
     }

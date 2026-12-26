@@ -903,8 +903,11 @@ fn the_phone_controls_the_computer() {
     engine.open_remote();
     assert_eq!(engine.events(), refused(RemoteProblem::Away));
     engine.ask_remote();
-    let answer = RemoteAnswer::Away;
-    assert_eq!(engine.events(), [EngineEvent::RemoteAnswered { answer }]);
+    let (answer, wait) = (RemoteAnswer::Away, 0);
+    assert_eq!(
+        engine.events(),
+        [EngineEvent::RemoteAnswered { answer, wait }]
+    );
     drop(engine);
 
     pair_on_disk(&at_phone, &computer);
@@ -930,7 +933,7 @@ fn the_phone_controls_the_computer() {
     link.allow_remote(true);
     link.answer_remote(true);
     let answer = RemoteAnswer::Yes;
-    assert_eq!(next_event(), EngineEvent::RemoteAnswered { answer });
+    assert_eq!(next_event(), EngineEvent::RemoteAnswered { answer, wait });
     engine.open_remote();
     assert_eq!(next_event(), EngineEvent::RemoteOpened);
     let remote = wait_for(|| {
@@ -981,6 +984,147 @@ fn the_phone_controls_the_computer() {
         next_event(),
         EngineEvent::RemoteClosed { by_computer: false }
     );
+}
+
+/// The computer asks for the phone's notifications, and each knows how things stand on the other.
+#[test]
+fn the_computer_asks_for_the_phones_notifications() {
+    use syncbridge_core::net::{Answer, AskEvent};
+
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-alerts-ask");
+    let at_phone = folder.0.join("phone");
+    let computer = TestComputer::new(&folder, "Test Mac");
+    drop(phone(&at_phone));
+    pair_on_disk(&at_phone, &computer);
+    let engine = phone(&at_phone);
+    engine.set_alerts_on(false);
+    let link = computer.link();
+    wait_for(|| engine.events().contains(&EngineEvent::Here).then_some(()));
+    let phone_says = || {
+        wait_for(|| {
+            link.events().find_map(|event| match event {
+                LinkEvent::Details { details } => Some(details.alerts_on),
+                _ => None,
+            })
+        })
+    };
+    engine.send_details(Some("Android 16".into()), Some(82), false);
+    assert_eq!(phone_says(), Some(false));
+
+    link.ask_alerts();
+    wait_for(|| {
+        engine
+            .events()
+            .contains(&EngineEvent::AlertsAsked)
+            .then_some(())
+    });
+    engine.set_alerts_on(true);
+    engine.answer_alerts(true);
+    let mut events = Vec::new();
+    wait_for(|| {
+        events.extend(link.events());
+        (events.len() == 2).then_some(())
+    });
+    let is_yes = |event: &LinkEvent| {
+        let answer = Answer::Yes;
+        let wait = Duration::ZERO;
+        matches!(event, LinkEvent::AlertsAsk(heard) if *heard == AskEvent::Answered { answer, wait })
+    };
+    let is_on = |event: &LinkEvent| matches!(event, LinkEvent::Details { details } if details.alerts_on == Some(true));
+    assert!(
+        events.iter().any(is_yes) && events.iter().any(is_on),
+        "{events:?}"
+    );
+
+    // The phone's Remote screen knows whether it's allowed before anyone taps.
+    let computer_says = || {
+        wait_for(|| {
+            engine.events().into_iter().find_map(|event| match event {
+                EngineEvent::Details { allows_remote, .. } => Some(allows_remote),
+                _ => None,
+            })
+        })
+    };
+    link.send_details(Details {
+        os: Some("macOS 27.3".into()),
+        ..Details::default()
+    });
+    assert_eq!(computer_says(), Some(false));
+    link.allow_remote(true);
+    assert_eq!(computer_says(), Some(true));
+
+    // A new link hears it from the engine, without the app saying it again.
+    drop(link);
+    wait_for(|| engine.events().contains(&EngineEvent::Away).then_some(()));
+    engine.lock().link = None;
+    engine.wake().unwrap();
+    let link = computer.link();
+    wait_for(|| engine.events().contains(&EngineEvent::Here).then_some(()));
+    link.ask_alerts();
+    wait_for(|| link.events().find(is_yes));
+    // But it isn't carried over to the next computer.
+    engine.disconnect().unwrap();
+    assert_eq!(engine.lock().alerts_on, None);
+}
+
+/// The app shows a question, and then its computer is replaced, forgotten, or forgets the phone.
+#[test]
+fn a_question_never_outlives_its_computer() {
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-ask-over");
+    let (computer, other) = (
+        TestComputer::new(&folder, "Test Mac"),
+        TestComputer::new(&folder, "Other"),
+    );
+    let showing = other.show_code();
+    for way in [
+        "paired anew",
+        "disconnected here",
+        "disconnected there",
+        "answered",
+    ] {
+        let at_phone = folder.0.join(way);
+        drop(phone(&at_phone));
+        pair_on_disk(&at_phone, &computer);
+        let engine = phone(&at_phone);
+        let link = computer.link();
+        wait_for(|| engine.events().contains(&EngineEvent::Here).then_some(()));
+        link.ask_alerts();
+        wait_for(|| {
+            engine
+                .events()
+                .contains(&EngineEvent::AlertsAsked)
+                .then_some(())
+        });
+
+        let mut events = Vec::new();
+        let mut until = |last: fn(&EngineEvent) -> bool| {
+            wait_for(|| {
+                events.extend(engine.events());
+                events.iter().any(last).then_some(())
+            });
+        };
+        match way {
+            "paired anew" => {
+                engine.use_code(showing.1.clone()).unwrap();
+                until(|event| matches!(event, EngineEvent::Paired { .. }));
+            }
+            "disconnected here" => engine.disconnect().unwrap(),
+            "disconnected there" => {
+                link.disconnect();
+                until(|event| *event == EngineEvent::Forgotten);
+            }
+            _ => {
+                engine.answer_alerts(false);
+                engine.disconnect().unwrap();
+            }
+        }
+        events.extend(engine.events());
+        let is_over = |event: &&EngineEvent| **event == EngineEvent::AlertsAskOver;
+        let times = events.iter().filter(is_over).count();
+        assert_eq!(times, usize::from(way != "answered"), "{way}: {events:?}");
+    }
 }
 
 /// The app has its own words for the usual ways pairing goes wrong.

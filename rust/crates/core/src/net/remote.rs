@@ -18,12 +18,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use quinn::{RecvStream, SendStream};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::link::LinkEvent;
-use super::number::Visits;
 use super::protocol::{self, About, Outgoing};
+use super::question::Answer;
 use super::{Connection, Error, Result};
 
 /// How long the computer may take to say yes or no.
@@ -118,21 +118,8 @@ pub enum RemoteEvent {
     /// On the computer: nobody waits for that answer any more, so take the question away.
     AskOver,
     /// On the phone: what became of `Link::ask_remote`.
-    Answered { answer: RemoteAnswer },
-}
-
-/// What the phone hears after it asked to use the remote.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RemoteAnswer {
-    /// It's allowed, so open it.
-    Yes,
-    No,
-    /// Nobody answered in time. It's fine to ask again.
-    NoAnswer,
-    /// The computer has an older version, which doesn't know the question.
-    TooOld,
-    /// The computer isn't connected, or the connection was lost meanwhile.
-    Away,
+    /// Asking again only works after `wait`.
+    Answered { answer: Answer, wait: Duration },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,7 +324,7 @@ impl Running {
     }
 }
 
-/// A phone that waits for a yes or no: to control this computer, or to be allowed that.
+/// A phone that wants to control this computer, waiting for a yes or no.
 pub(super) struct Ask {
     to: Outgoing,
     from: RecvStream,
@@ -352,27 +339,6 @@ impl Ask {
     pub async fn refuse(mut self) {
         let _ = protocol::write_answer(&mut self.to, false).await;
         self.to.finish().await;
-    }
-
-    /// Says yes to the question, without starting anything.
-    pub async fn allow(mut self) {
-        let _ = protocol::write_answer(&mut self.to, true).await;
-        self.to.finish().await;
-    }
-
-    /// Waits for the person at the computer, and passes on what they say. It's also done when the
-    /// phone gives up, or `answer` is dropped, and then the phone doesn't hear a yes or no.
-    pub async fn wait(mut self, answer: oneshot::Receiver<bool>) {
-        let answer = tokio::select! {
-            answer = answer => answer.ok(),
-            _ = self.from.received_reset() => None,
-            () = sleep(QUESTION_LASTS) => None,
-        };
-        match answer {
-            Some(true) => self.allow().await,
-            Some(false) => self.refuse().await,
-            None => {}
-        }
     }
 
     /// Says yes. The future does the work, and is done when the remote is over.
@@ -611,70 +577,6 @@ async fn ask(connection: &Connection) -> Result<Option<(Outgoing, RecvStream)>> 
     Ok(is_yes.then_some((to, from)))
 }
 
-// ---- Asking if it's allowed
-
-/// How long the phone waits for the person at the computer.
-pub(super) const ANSWER_PATIENCE: Duration = Duration::from_secs(2 * 60);
-/// The computer takes the question away after this long, whatever the phone does.
-const QUESTION_LASTS: Duration = Duration::from_secs(150);
-/// After a no, asking again is answered with that same no for this long.
-const NO_LASTS: Duration = Duration::from_secs(30);
-/// Questions that a phone can bring up in how much time, when it takes them back itself.
-const MAX_QUESTIONS: usize = 6;
-const QUESTIONS_PER: Duration = Duration::from_secs(60);
-
-/// The phone's side: asks, and waits for as long as a person needs.
-pub(super) async fn ask_permission(connection: &Connection, patience: Duration) -> RemoteAnswer {
-    let ask = async {
-        let (to, mut from) = connection.0.open_bi().await?;
-        // Giving up resets the stream, which takes the question away on the computer.
-        let mut to = Outgoing::new(to);
-        protocol::write_about(&mut to, About::RemoteAsk).await?;
-        let is_yes = protocol::read_answer(&mut from).await?;
-        to.finish().await;
-        Ok(is_yes)
-    };
-    match timeout(patience, ask).await {
-        Ok(Ok(true)) => RemoteAnswer::Yes,
-        Ok(Ok(false)) => RemoteAnswer::No,
-        // An older version lets go of a stream it doesn't know, without a word.
-        Ok(Err(Error::BadMessage)) => RemoteAnswer::TooOld,
-        Ok(Err(Error::Cancelled)) | Err(_) => RemoteAnswer::NoAnswer,
-        Ok(Err(_)) => RemoteAnswer::Away,
-    }
-}
-
-/// When the person at the computer may be asked, so that a phone can't keep asking.
-pub(super) struct Quiet {
-    refused: Option<Instant>,
-    asked: Visits,
-}
-
-impl Default for Quiet {
-    fn default() -> Self {
-        Self {
-            refused: None,
-            asked: Visits::new(MAX_QUESTIONS, QUESTIONS_PER),
-        }
-    }
-}
-
-impl Quiet {
-    /// If it's true, that counts as asking.
-    pub fn may_ask(&mut self, now: Instant) -> bool {
-        let is_fresh = |refused| now.saturating_duration_since(refused) < NO_LASTS;
-        let may_ask = !self.refused.is_some_and(is_fresh) && self.asked.pause().is_none();
-        if may_ask {
-            self.asked.count();
-        }
-        may_ask
-    }
-
-    pub fn refused(&mut self) {
-        self.refused = Some(Instant::now());
-    }
-}
-
 // ---- Frames: what it is (1 byte), then two numbers (2 bytes each)
 
 /// Turns inputs into frames. A movement hardly ever ends on a whole step, so what's left over goes
@@ -757,7 +659,6 @@ fn read_frame([kind, a, b, c, d]: [u8; FRAME]) -> Option<RemoteInput> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::node::tests::pair;
     use super::*;
 
     const LEFT_DOWN: RemoteInput = RemoteInput::Button {
@@ -847,35 +748,6 @@ mod tests {
             lock(&shared.state).0.inputs.push_back(LEFT_DOWN);
             assert_eq!(remote.next(), None);
         }
-    }
-
-    #[tokio::test]
-    async fn a_question_that_nobody_answers_goes_away() {
-        let (_a, _b, to_b, to_a) = pair().await;
-        let computer = async {
-            let (to, mut from) = to_a.0.accept_bi().await.unwrap();
-            let about = protocol::read_about(&mut from).await.unwrap();
-            assert_eq!(about, About::RemoteAsk);
-            let (_answer, answered) = oneshot::channel();
-            // It hears that the phone gave up, long before its own time is over.
-            Ask::new(to, from).wait(answered).await;
-        };
-        let both = async { tokio::join!(ask_permission(&to_b, SEND_EVERY * 40), computer) };
-        let (answer, ()) = timeout(PATIENCE, both).await.unwrap();
-        assert_eq!(answer, RemoteAnswer::NoAnswer);
-    }
-
-    #[test]
-    fn asking_again_and_again_is_limited() {
-        let (mut quiet, now) = (Quiet::default(), Instant::now());
-        assert!(quiet.may_ask(now));
-        quiet.refused();
-        assert!(!quiet.may_ask(now + Duration::from_secs(29)));
-        assert!(quiet.may_ask(now + Duration::from_secs(31)));
-        // Without a no, because the phone took them all back.
-        let mut quiet = Quiet::default();
-        let asked = (0..100).filter(|_| quiet.may_ask(now)).count();
-        assert_eq!(asked, MAX_QUESTIONS);
     }
 
     #[test]

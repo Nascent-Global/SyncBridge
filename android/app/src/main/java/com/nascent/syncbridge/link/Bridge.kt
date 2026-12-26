@@ -8,6 +8,10 @@ import androidx.compose.runtime.Stable
 @Immutable
 data class Computer(val id: String, val name: String, val isMac: Boolean)
 
+/** A number to compare while connecting, and what the computer that shows it calls itself. */
+@Immutable
+data class Comparing(val number: String, val name: String)
+
 enum class Reach { Here, Reconnecting, Away }
 
 /** Why connecting with a computer didn't work. */
@@ -78,11 +82,20 @@ interface Bridge {
   /** Computers that can be connected with, nearest first. */
   val nearby: List<Computer>
 
-  /** The number to compare with the computer's, while connecting. */
-  val number: String?
+  /**
+   * The number to compare with the computer's, while connecting. It can come by itself while this
+   * phone looks: then a computer found it, and asks.
+   */
+  val number: Comparing?
 
   /** Why the last try to connect didn't work, until it's been read. */
   val problem: Problem?
+
+  /** What the computer calls itself that [problem] is about, if that was known. */
+  val problemWith: String?
+
+  /** The name of the computer that disconnected this phone, until that has been read. */
+  val leftBy: String?
 
   /** The one computer this phone belongs to. */
   val computer: Computer?
@@ -139,7 +152,7 @@ interface Bridge {
   /** Tries to start the engine once more, after [cannotStart]. */
   fun startAgain() = Unit
 
-  /** Looks for computers nearby, or stops. */
+  /** Looks for computers nearby, or stops. While it looks, computers can find this phone too. */
   fun setLooking(on: Boolean)
 
   fun connect(to: Computer)
@@ -147,10 +160,10 @@ interface Bridge {
   /** Pairs with the computer whose QR code said this. */
   fun useCode(code: String)
 
-  /** Says whether both numbers are the same. */
-  fun answerNumber(matches: Boolean)
+  /** Says whether the computer shows the same number. [number] is the one that was on the screen. */
+  fun answerNumber(number: String, matches: Boolean)
 
-  /** The problem has been read. */
+  /** [problem], or that the computer disconnected, has been read. */
   fun forgetProblem()
 
   fun setConnectsByItself(always: Boolean)
@@ -196,6 +209,8 @@ object NoBridge : Bridge {
   override val nearby = emptyList<Computer>()
   override val number = null
   override val problem = null
+  override val problemWith = null
+  override val leftBy = null
   override val computer = null
   override val reach = Reach.Away
   override val connectsByItself = null
@@ -212,7 +227,7 @@ object NoBridge : Bridge {
   override fun setLooking(on: Boolean) = Unit
   override fun connect(to: Computer) = Unit
   override fun useCode(code: String) = Unit
-  override fun answerNumber(matches: Boolean) = Unit
+  override fun answerNumber(number: String, matches: Boolean) = Unit
   override fun forgetProblem() = Unit
   override fun setConnectsByItself(always: Boolean) = Unit
   override fun disconnect() = Unit

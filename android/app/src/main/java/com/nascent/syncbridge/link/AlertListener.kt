@@ -4,6 +4,8 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -22,8 +24,20 @@ class AlertListener : NotificationListenerService() {
   private val bridge get() = (application as SyncBridgeApp).bridge
   private val choices by lazy { AlertChoices(this) }
 
-  /** What was last passed on for each notification, so that the same thing isn't shown twice. */
-  private val said = mutableMapOf<String, String>()
+  /** What was passed on, so that the same thing isn't shown twice, and what's gone goes there too. */
+  private val passed by lazy {
+    val main = Handler(Looper.getMainLooper())
+    PassedAlerts(
+      later = { wait, then ->
+        val task = Runnable(then)
+        main.postDelayed(task, wait)
+        val stop = { main.removeCallbacks(task) }
+        stop
+      },
+      // Switched off while it was waiting: then it's not for the computer any more.
+      onGone = { key -> if (bridge.showsAlerts) bridge.sendAlertGone(key) },
+    )
+  }
 
   override fun onListenerConnected() {
     bridge.canReadAlerts = true
@@ -31,10 +45,19 @@ class AlertListener : NotificationListenerService() {
 
   override fun onListenerDisconnected() {
     bridge.canReadAlerts = false
+    passed.forget()
+  }
+
+  override fun onDestroy() {
+    passed.forget()
+    super.onDestroy()
   }
 
   override fun onNotificationPosted(posted: StatusBarNotification) {
+    // Also for one that isn't passed on this time: it's on the phone, so it isn't gone.
+    passed.isHere(posted.key)
     if (!bridge.showsAlerts) return
+    passed.belongTo(bridge.computer?.id)
     val notification = posted.notification
     // Not our own, not the ones that just sit there (music, a download, a call in progress),
     // not the header of a group, and not what the app itself marked as secret.
@@ -50,17 +73,14 @@ class AlertListener : NotificationListenerService() {
       ?.toString().orEmpty().trim()
     if (title.isEmpty() && text.isEmpty()) return
 
-    // Apps post the same notification again when nothing a person can see has changed.
-    val now = "$title\n$text"
-    if (said[posted.key] == now) return
-    if (said.size >= MOST_REMEMBERED) said.clear()
-    said[posted.key] = now
-
-    bridge.sendAlert(posted.key, appName(posted), title, text)
+    val words = "$title\n$text"
+    if (!passed.isNew(posted.key, words)) return
+    passed.say(posted.key, words, isPassedOn = bridge.sendAlert(posted.key, appName(posted), title, text))
   }
 
   override fun onNotificationRemoved(removed: StatusBarNotification) {
-    said.remove(removed.key)
+    passed.belongTo(bridge.computer?.id)
+    if (bridge.showsAlerts) passed.remove(removed.key) else passed.drop(removed.key)
   }
 
   /** Whether someone is using the phone: its screen is on and it isn't locked. */
@@ -94,5 +114,3 @@ class AlertListener : NotificationListenerService() {
 private const val SUBSTITUTE_APP_NAME = "android.substName"
 private const val SUBSTITUTE_PERMISSION = "android.permission.SUBSTITUTE_NOTIFICATION_APP_NAME"
 private const val APP_INFO = "android.appInfo"
-
-private const val MOST_REMEMBERED = 200

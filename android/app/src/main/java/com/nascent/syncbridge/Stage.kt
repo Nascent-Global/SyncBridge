@@ -60,6 +60,7 @@ import com.nascent.syncbridge.connect.CannotLook
 import com.nascent.syncbridge.connect.Choose
 import com.nascent.syncbridge.connect.Failed
 import com.nascent.syncbridge.connect.Found
+import com.nascent.syncbridge.connect.Left
 import com.nascent.syncbridge.connect.Looking
 import com.nascent.syncbridge.connect.MayLook
 import com.nascent.syncbridge.connect.NothingHere
@@ -85,15 +86,15 @@ import kotlinx.coroutines.delay
 enum class Access { Allowed, NotAsked, Refused }
 
 private enum class Scene {
-  MayLook, CannotLook, Looking, Found, Choose, NothingHere, Failed, SameNumber, ByItself;
+  MayLook, CannotLook, Looking, Found, Choose, NothingHere, Failed, Left, SameNumber, ByItself;
 
   val hasRings get() = this in setOf(MayLook, CannotLook, Looking, Found, Choose, ByItself)
-  val canScan get() = this in setOf(Looking, Found, Choose, NothingHere, Failed)
+  val canScan get() = this in setOf(Looking, Found, Choose, NothingHere, Failed, Left)
 }
 
 /** Where the computer is, as shares of the screen, and how wide it is. */
 private fun Scene.place() = when (this) {
-  Scene.NothingHere, Scene.Failed -> Triple(.5f, .215f, 180)
+  Scene.NothingHere, Scene.Failed, Scene.Left -> Triple(.5f, .215f, 180)
   Scene.Choose -> Triple(.5f, .185f, 104)
   Scene.SameNumber -> Triple(.5f, .247f, 220)
   Scene.ByItself -> Triple(.41f, .275f, 232)
@@ -147,7 +148,9 @@ fun Stage(
     computer != null -> Scene.ByItself
     access == Access.NotAsked -> Scene.MayLook
     access == Access.Refused -> Scene.CannotLook
+    // Also when a computer asks that isn't listed here.
     bridge.number != null -> Scene.SameNumber
+    bridge.leftBy != null -> Scene.Left
     bridge.problem != null -> Scene.Failed
     nearby.size > 1 -> Scene.Choose
     candidate != null -> Scene.Found
@@ -167,7 +170,8 @@ fun Stage(
       Touch.Failed.play(view)
     }
   }
-  LaunchedEffect(computer == null) { if (computer != null) isScanning = false }
+  // Neither a computer nor a number may stay hidden behind the camera.
+  LaunchedEffect(computer == null, bridge.number == null) { if (computer != null || bridge.number != null) isScanning = false }
   LaunchedEffect(bridge) {
     // You feel it when something changes, not when it was already so.
     var isFirst = true
@@ -184,7 +188,7 @@ fun Stage(
       isScanning = false
     } else {
       asked = null
-      bridge.answerNumber(false)
+      bridge.number?.let { bridge.answerNumber(it.number, false) }
     }
   }
   LaunchedEffect(isScanning, look.isDark) { onDark(isScanning || look.isDark) }
@@ -259,7 +263,6 @@ fun Stage(
       label = "words",
     ) { now ->
       // While it fades out, what it was about may be gone already.
-      val about = computer ?: candidate
       Box(Modifier.fillMaxSize()) {
         AppName(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp))
         when (now) {
@@ -276,17 +279,27 @@ fun Stage(
           Scene.Failed -> {
             var problem by remember { mutableStateOf(bridge.problem) }
             bridge.problem?.let { problem = it }
-            problem?.let { Failed(it, about, bridge::forgetProblem) }
+            var name by remember { mutableStateOf(bridge.problemWith) }
+            if (bridge.problem != null) name = bridge.problemWith
+            problem?.let { Failed(it, name, bridge::forgetProblem) }
+          }
+          Scene.Left -> {
+            var name by remember { mutableStateOf("") }
+            bridge.leftBy?.let { name = it }
+            Left(name, bridge::forgetProblem)
           }
           Scene.SameNumber -> {
-            var number by remember { mutableStateOf("") }
-            bridge.number?.let { number = it }
-            SameNumber(number, about) { matches ->
-              if (!matches) asked = null
-              bridge.answerNumber(matches)
+            var last by remember { mutableStateOf(bridge.number) }
+            bridge.number?.let { last = it }
+            last?.let { shown ->
+              SameNumber(shown) { matches ->
+                if (!matches) asked = null
+                // For the number that these buttons were drawn with, whatever has come since.
+                bridge.answerNumber(shown.number, matches)
+              }
             }
           }
-          Scene.ByItself -> ByItself(about, bridge::setConnectsByItself)
+          Scene.ByItself -> ByItself(computer, bridge::setConnectsByItself)
         }
       }
     }

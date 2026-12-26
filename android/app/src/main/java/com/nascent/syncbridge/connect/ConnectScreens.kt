@@ -28,6 +28,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -50,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.files.readable
+import com.nascent.syncbridge.link.Comparing
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Problem
 import com.nascent.syncbridge.ui.AppName
@@ -63,9 +70,9 @@ import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Sheet
 import com.nascent.syncbridge.ui.SheetQuestion
 import com.nascent.syncbridge.ui.SoftButton
-import com.nascent.syncbridge.ui.atStart
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
+import kotlinx.coroutines.delay
 
 /**
  * The part of a screen under the computer. It starts [from] this share of the height, and scrolls
@@ -87,6 +94,9 @@ fun Under(from: Float, bottom: Dp = 24.dp, content: @Composable ColumnScope.() -
     )
   }
 }
+
+/** How long a number has to be there before a yes counts. */
+private const val TIME_TO_SEE = 600L
 
 /** Room for the round scan button. */
 val SCAN_ROOM = 160.dp
@@ -175,9 +185,9 @@ fun NothingHere() = Under(.32f, SCAN_ROOM) {
   Detail(stringResource(R.string.or_scan), Modifier.padding(top = 40.dp))
 }
 
-/** Connecting didn't work: what happened, and what to do next. */
+/** Connecting didn't work: what happened, and what to do next. [name] is the computer it was tried with, if that's known. */
 @Composable
-fun Failed(problem: Problem, computer: Computer?, onAgain: () -> Unit) = Under(.32f, SCAN_ROOM) {
+fun Failed(problem: Problem, name: String?, onAgain: () -> Unit) = Under(.32f, SCAN_ROOM) {
   val (heading, detail) = when (problem) {
     Problem.Declined -> R.string.failed_declined to R.string.failed_declined_detail
     Problem.NoAnswer -> R.string.failed_no_answer to R.string.failed_no_answer_detail
@@ -186,8 +196,16 @@ fun Failed(problem: Problem, computer: Computer?, onAgain: () -> Unit) = Under(.
     Problem.Unreachable -> R.string.failed_unreachable to R.string.failed_unreachable_detail
     Problem.Other -> R.string.failed_other to R.string.failed_other_detail
   }
-  Heading(stringResource(heading, computer.atStart()), Modifier.widthIn(max = 300.dp))
-  Detail(stringResource(detail, computer.inWords()), Modifier.padding(top = 8.dp, bottom = 24.dp).widthIn(max = 320.dp))
+  Heading(stringResource(heading, name?.let(::readable) ?: stringResource(R.string.your_computer).replaceFirstChar { it.uppercase() }), Modifier.widthIn(max = 300.dp))
+  Detail(stringResource(detail, name?.let(::readable) ?: stringResource(R.string.your_computer)), Modifier.padding(top = 8.dp, bottom = 24.dp).widthIn(max = 320.dp))
+  PillButton(stringResource(R.string.look_again), Modifier.widthIn(min = 142.dp), onClick = onAgain)
+}
+
+/** The computer called [name] disconnected this phone. Said once, where connecting starts again. */
+@Composable
+fun Left(name: String, onAgain: () -> Unit) = Under(.32f, SCAN_ROOM) {
+  Heading(stringResource(R.string.left, readable(name)), Modifier.widthIn(max = 300.dp))
+  Detail(stringResource(R.string.left_detail), Modifier.padding(top = 8.dp, bottom = 24.dp).widthIn(max = 320.dp))
   PillButton(stringResource(R.string.look_again), Modifier.widthIn(min = 142.dp), onClick = onAgain)
 }
 
@@ -221,13 +239,25 @@ private fun Question(content: @Composable ColumnScope.() -> Unit) {
   Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { Sheet(content = content) }
 }
 
+/**
+ * The number that the computer shows too, if it's really the one that's asking. [shown] has the
+ * name that this computer gave itself, never the one of a computer that happens to be nearby.
+ */
 @Composable
-fun SameNumber(number: String, computer: Computer?, onAnswer: (Boolean) -> Unit) = Under(.385f) {
+fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
+  val number = "${shown.number.take(3)} ${shown.number.drop(3)}"
+  // It can come up by itself, under a finger that was on its way to something else. Nobody has
+  // compared anything that soon, so such a yes doesn't count.
+  var isSeen by remember(shown) { mutableStateOf(false) }
+  LaunchedEffect(shown) {
+    delay(TIME_TO_SEE)
+    isSeen = true
+  }
   // As large as fits. It's never cut off and never on two lines: every digit counts.
   BasicText(
-    "${number.take(3)} ${number.drop(3)}",
+    number,
     // Read one digit at a time, so it can be compared by ear.
-    Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = number.toList().joinToString(" ") },
+    Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = shown.number.toList().joinToString(" ") },
     style = MaterialTheme.typography.headlineLarge.copy(
       color = LocalLook.current.text,
       lineHeight = 1.18.em,
@@ -239,9 +269,9 @@ fun SameNumber(number: String, computer: Computer?, onAnswer: (Boolean) -> Unit)
     softWrap = false,
     autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 66.sp, stepSize = 1.sp),
   )
-  Heading(stringResource(R.string.same_number, computer.inWords()), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
+  Heading(stringResource(R.string.same_number, readable(shown.name), number), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
   Detail(stringResource(R.string.same_number_detail), Modifier.padding(top = 6.dp, bottom = 44.dp))
-  PillButton(stringResource(R.string.they_match), Modifier.fillMaxWidth()) { onAnswer(true) }
+  PillButton(stringResource(R.string.they_match), Modifier.fillMaxWidth()) { if (isSeen) onAnswer(true) }
   val look = LocalLook.current
   PillButton(
     stringResource(R.string.no),

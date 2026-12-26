@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.nascent.syncbridge.connect.CannotStart
 import com.nascent.syncbridge.connect.LinkQuestion
 import com.nascent.syncbridge.link.SETTINGS
@@ -109,7 +110,11 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(back) { window.setBackgroundDrawable(back.toArgb().toDrawable()) }
         TryOut((application as SyncBridgeApp).bridge) { bridge ->
           val mayLook = access == Access.Allowed && bridge.isReady && !bridge.cannotStart && bridge.computer == null
-          LaunchedEffect(bridge, mayLook) { bridge.setLooking(mayLook) }
+          // Only while this screen can be seen: a phone that looks tells its name to whoever asks.
+          LifecycleStartEffect(bridge, mayLook) {
+            bridge.setLooking(mayLook)
+            onStopOrDispose { bridge.setLooking(false) }
+          }
           // Staying connected by itself comes with a notification, and with one for each file.
           LaunchedEffect(bridge.connectsByItself == true) { if (bridge.connectsByItself == true) askToNotifyOnce() }
           // Until there's a computer, and the question about connecting by itself is answered,

@@ -159,6 +159,8 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - The computer's pairing code is a link, `syncbridge://...`, and the app opens for it. So the phone's own camera app can scan the QR code too
 - Any web page or app can open such a link, so `MainActivity` only holds it and asks: "Connect to a computer?", with the address it points at and, if there is one, the computer it would take the place of. Only "Connect" uses it. The other answer, going back or tapping beside the question drops it. The question (`LinkQuestion` in `connect/ConnectScreens.kt`) is a sheet over whatever the app shows, with "Stay connected" as the big answer, or "No thanks" without a computer. A rebuilt screen keeps a link that's still waiting and never asks again about one that was answered, and neither does opening the app from the list of recent apps
 - Nothing leaves the network: every code, from a link or from the scanner, passes `localHostOf` in `link/LocalAddress.kt` before the engine sees it (`EngineBridge.useCode`). It lets through a number address on a local network (10, 172.16 to 172.31, 192.168, 169.254, and fe80 and fc00 to fdff) and nothing else. A name is never looked up. A code that's turned down has a sentence of its own: "That code points outside your network, so SyncBridge won't use it."
+- A computer can find the phone too, while the app looks, and ask to pair. The number then comes up by itself, over whatever the app shows for connecting, with the name that computer gave itself: "Does (name) show (number)?". The same screen serves a pairing that the phone started. A yes in its first 0.6 seconds doesn't count, because it can come up under a finger that was on its way to something else
+- The phone tells its name to whoever asks while it looks. So it only looks while the main screen can be seen (`MainActivity`), and a computer that was asking is turned away when the app leaves the screen. The multicast lock is held while looking or paired, and let go otherwise
 - Pairing with another computer switches the alerts off and asks about connecting by itself again, like "Take files without asking": a yes for one computer isn't a yes for another
 - Pairing with another computer empties the list of files, as disconnecting does. The engine counts files from 0 again for each pairing, so the old rows would be mistaken for new ones
 - Its test pairs, connects and moves a file each way on one computer. It uses the real ports, so close SyncBridge first
@@ -167,6 +169,11 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - The engine says why with a kind (`Problem` in `events.rs`), and the app has its own words for each: the computer said no, it took too long, the code is spent, or it can't be reached
 - It gets a screen of its own, `Failed` in `connect/ConnectScreens.kt`, with "Look again" and the scan button. Starting a new try clears it
 - A code that opened the app waits for the engine to start. Before, it was dropped
+
+## When the computer disconnects
+- `EngineEvent.Forgotten` does what the button here does, and then says so once on the connect screen: "(name) disconnected. Scan its code to connect again." With the app closed, the service stops, and one quiet notification says the same (`EngineBridge.wasLeft`)
+- A computer that was paired in that very moment stays: the engine's events are read once more before it's told to forget
+- The other way round, nobody confirms that the computer heard it. So the question only says "(name) is told if it's here now"
 
 ## When the engine can't start
 - `Bridge.cannotStart` is true when the engine's library didn't load or the engine didn't start. The app then shows "SyncBridge couldn't start" instead of looking for ever
@@ -226,7 +233,8 @@ Kotlin can't call Rust by itself, so `rust/crates/mobile` stands in between:
 - The app's name comes from the notification itself: what Android wrote into it about the app, which also works for apps without an icon on the home screen. A stand-in name is only believed from apps that Android lets use one. If neither says, the name is left empty, never a package name. Android's own placeholder for hidden sensitive content is still passed on: nothing on the notification marks it.
 - What leaves goes only to the paired computer, over the link, as an ALERT stream (`core/src/net/alert.rs`): a key, the app's name, the title and the text. While the computer is away it's dropped, not kept for later.
 - The Alerts tab is the only place for this. Settings had a second switch for a while, and the tab's own did nothing; that was confusing, and the tab's is now the real one. "Only while this phone is locked" and the switch for each app are followed by `AlertListener`, which reads them through `link/AlertChoices.kt`.
-- Not built: taking a notification away on the computer when it's read on the phone, and answering from the computer.
+- A notification that's gone from the phone is taken away on the computer too, after 2 seconds without being posted again, because many apps take one away and post it anew for every update. `link/PassedAlerts.kt` decides, without Android, so a test can drive it. It says nothing about one that never reached this computer, nor when the listener stopped or the alerts were switched off.
+- Not built: answering from the computer.
 - Tried on a real phone and a Mac on 2026-12-25, with notifications posted over adb. Not tried: one app switched off, and the phone locked.
 - To post one over adb, quote the whole command for the phone's shell, or the title and text are cut at the first space: `adb shell 'cmd notification post -S bigtext -t "A title" tag1 "Some text"'`.
 

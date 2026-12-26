@@ -55,7 +55,8 @@ The screens only know `Bridge`. It has everything they can show and everything t
 | Function | What it asks for |
 |---|---|
 | `setLooking` | Start or stop looking for computers |
-| `connect`, `useCode`, `answerNumber`, `forgetProblem` | Pairing |
+| `connect`, `useCode`, `answerNumber`, `forgetProblem` | Pairing. `number` is a `Comparing`: the number, and the computer that shows it. An answer names the number it's about |
+| `problemWith`, `leftBy` | Which computer a failure is about, and which one disconnected this phone |
 | `isReady`, `cannotStart`, `startAgain` | Whether it's known yet if there is a computer, and what to do when the engine could not start |
 | `alertsNeedAccess` | Alerts are switched on here, and Android doesn't allow them yet |
 | `setConnectsByItself`, `disconnect`, `tryAgain` | The connection |

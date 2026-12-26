@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Clip
+import com.nascent.syncbridge.link.Comparing
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Direction
 import com.nascent.syncbridge.link.Fact
@@ -59,7 +60,7 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
       if (isOpen) {
         val now = pretend
         if (now == null) {
-          for (count in listOf(1, 3)) Chip("$count nearby") {
+          for (count in listOf(0, 1, 3)) Chip("$count nearby") {
             isOpen = false
             pretend = Pretend(scope, count) { uri ->
               context.contentResolver.query(uri, null, null, null, null)?.use { row ->
@@ -71,6 +72,8 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
             }
           }
         } else {
+          Chip("A computer asks") { now.askThere(); isOpen = false }
+          Chip("Disconnect there") { now.disconnectThere(); isOpen = false }
           Chip("Fail to connect") { now.fail(); isOpen = false }
           Chip("Offer a file") { now.offer("Pretend film.mov"); isOpen = false }
           Chip("Offer a long name") { now.offer("Pretend agreement for the house by the river, signed by both and sent once more.pdf"); isOpen = false }
@@ -109,8 +112,10 @@ private class Pretend(
   override var nearby by mutableStateOf(
     listOf(Computer("1", "Pretend Mac", true), Computer("2", "Pretend Linux", false), Computer("3", "Another Mac", true)).take(count),
   )
-  override var number by mutableStateOf<String?>(null)
+  override var number by mutableStateOf<Comparing?>(null)
   override var problem by mutableStateOf<Problem?>(null)
+  override val problemWith get() = asked?.name
+  override var leftBy by mutableStateOf<String?>(null)
   override var computer by mutableStateOf<Computer?>(null)
   override var reach by mutableStateOf(Reach.Here)
   override var connectsByItself by mutableStateOf<Boolean?>(null)
@@ -145,6 +150,21 @@ private class Pretend(
 
   override fun forgetProblem() {
     problem = null
+    leftBy = null
+  }
+
+  /** Another computer than the ones nearby finds this phone. */
+  fun askThere() {
+    if (computer != null) return
+    forgetProblem()
+    asked = Computer("9", "Pretend desk computer", false)
+    number = Comparing("730164", "Pretend desk computer")
+  }
+
+  fun disconnectThere() {
+    val name = computer?.name ?: return
+    disconnect()
+    leftBy = name
   }
 
   fun fail() {
@@ -152,20 +172,21 @@ private class Pretend(
   }
 
   override fun connect(to: Computer) {
-    problem = null
+    forgetProblem()
     asked = to
     scope.launch {
       delay(500)
-      number = "482915"
+      number = Comparing("482915", to.name)
     }
   }
 
-  override fun answerNumber(matches: Boolean) {
+  override fun answerNumber(number: String, matches: Boolean) {
+    if (this.number?.number != number) return
     if (matches) {
       reach = Reach.Here
       computer = asked
     }
-    number = null
+    this.number = null
   }
 
   override fun setConnectsByItself(always: Boolean) {

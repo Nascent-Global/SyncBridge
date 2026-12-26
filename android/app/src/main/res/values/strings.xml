@@ -30,7 +30,7 @@
     <string name="check_wifi">Both are on the same Wi‑Fi, not a guest network</string>
     <string name="or_scan">Or scan the code on its screen</string>
 
-    <!-- Connecting didn't work. %1$s is "Your Mac" in the headings and "your Mac" in the details -->
+    <!-- Connecting didn't work. %1$s is the computer's name, or "your computer" if that isn't known -->
     <string name="failed_declined">%1$s said no</string>
     <string name="failed_declined_detail">Someone answered No there, or the numbers were different. Nothing was connected.</string>
     <string name="failed_no_answer">%1$s took too long</string>
@@ -43,6 +43,10 @@
     <string name="failed_other">That didn’t work</string>
     <string name="failed_other_detail">Nothing was connected. Try once more, or scan the code on %1$s.</string>
     <string name="look_again">Look again</string>
+
+    <!-- The computer disconnected this phone. %1$s is its name. Also in a notification -->
+    <string name="left">%1$s disconnected</string>
+    <string name="left_detail">Scan its code to connect again.</string>
 
     <!-- A link from outside the app asks to connect. %1$s is the name of the computer it would replace -->
     <string name="link_question">Connect to a computer?</string>
@@ -62,7 +66,7 @@
     <string name="cannot_look_detail">Nothing can connect without access to nearby devices. You can turn it on in Android’s settings.</string>
     <string name="open_settings">Open settings</string>
 
-    <string name="same_number">Does %1$s show the same number?</string>
+    <string name="same_number">Does %1$s show %2$s?</string>
     <string name="same_number_detail">A match means nobody is in between.</string>
     <string name="they_match">Yes, they match</string>
     <string name="no">No</string>
@@ -289,6 +293,6 @@
     <string name="setting_about_detail">Version %1$s, free and open source</string>
     <string name="disconnect">Disconnect</string>
     <string name="disconnect_question">Disconnect %1$s?</string>
-    <string name="disconnect_detail">This phone forgets %1$s. Disconnect there too, so that it forgets this phone. Files you’ve received stay where they are.</string>
+    <string name="disconnect_detail">%1$s is told if it’s here now. If it’s away, disconnect there too. Files you’ve received stay where they are.</string>
     <string name="stay">Stay connected</string>
 </resources>

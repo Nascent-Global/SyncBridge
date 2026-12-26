@@ -156,6 +156,18 @@ class Notices(private val context: Context) {
     runCatching { manager.notify(SAVED, SAVED_ID, notice) }
   }
 
+  /** Says once, and quietly, that the computer called [name] disconnected this phone. */
+  fun left(name: String) {
+    val notice = Notification.Builder(context, LINK)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(context.getString(R.string.left, name))
+      .setContentText(context.getString(R.string.left_detail))
+      .setContentIntent(openApp())
+      .setAutoCancel(true)
+      .build()
+    runCatching { manager.notify(LEFT_ID, notice) }
+  }
+
   fun forgetOffers() {
     offers(Standing(null, Reach.Away, null, emptyList()))
     manager.cancel(CLIP_ID)
@@ -174,6 +186,9 @@ class Notices(private val context: Context) {
     const val LINK_ID = 1
     const val CLIP_ID = 2
 
+    /** Says that the computer disconnected. It stays when the app starts anew, because it's still true. */
+    private const val LEFT_ID = 3
+
     /** The one notification about saved files, under [SAVED]. */
     private const val SAVED_ID = 0
     private const val LINK = "link"
@@ -186,6 +201,9 @@ class Notices(private val context: Context) {
     private const val OLD_CLIPS = "clips"
     private const val OFFER = "offer"
     private const val SAVED = "saved"
+
+    /** It was read in the app, or there's a computer again. */
+    fun forgetLeft(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(LEFT_ID)
 
     /**
      * Tidies up after an earlier run of the app, when this one starts: takes away its questions

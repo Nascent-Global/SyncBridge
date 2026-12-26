@@ -100,9 +100,13 @@ private class OnItsWay(val text: String, val copiedAt: Long?)
 class EngineBridge(private val context: Context) : Bridge {
   override var nearby by mutableStateOf(emptyList<Computer>())
     private set
-  override var number by mutableStateOf<String?>(null)
+  override var number by mutableStateOf<Comparing?>(null)
     private set
   override var problem by mutableStateOf<Problem?>(null)
+    private set
+  override var problemWith by mutableStateOf<String?>(null)
+    private set
+  override var leftBy by mutableStateOf<String?>(null)
     private set
   override var computer by mutableStateOf<Computer?>(null)
     private set
@@ -189,7 +193,7 @@ class EngineBridge(private val context: Context) : Bridge {
   private var needsNewRun = false
 
   /** Whether a screen of the app is showing. Without one, the engine is asked less often. */
-  var isWatched = true
+  var isWatched = false
 
   private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private val work = Dispatchers.IO.limitedParallelism(1)
@@ -209,6 +213,15 @@ class EngineBridge(private val context: Context) : Bridge {
    */
   private var unlisted by mutableStateOf(emptyMap<Long, Long>())
   private var isLooking = false
+
+  /** Whether a pairing was started here, and isn't over. Otherwise a number means that a computer asks. */
+  private var isPairing = false
+
+  /**
+   * Goes up each time the computer is forgotten here. What the engine reported before that, but is
+   * only read afterwards, is about a computer that's gone.
+   */
+  private var age = 0
   private var givingUp: Job? = null
 
   /** What each file on the list came from, or goes into. */
@@ -291,10 +304,11 @@ class EngineBridge(private val context: Context) : Bridge {
 
   private suspend fun listen(engine: Engine) {
     while (true) {
+      val before = age
       val (events, found) = withContext(work) {
         engine.events() to if (isLooking) engine.nearby() else emptyList()
       }
-      events.forEach(::handle)
+      if (age == before) events.forEach(::handle)
       val now = found.map(::computerOf)
       if (now != nearby) nearby = now
       delay(
@@ -309,10 +323,16 @@ class EngineBridge(private val context: Context) : Bridge {
 
   private fun handle(event: EngineEvent) {
     when (event) {
-      is EngineEvent.Number -> number = event.number
+      is EngineEvent.Number -> {
+        forgetProblem()
+        number = Comparing(event.number, event.name)
+      }
+      // It can also come after a no, or after leaving the screen: then it had worked just before,
+      // the computer counts on it, and so it counts here.
       is EngineEvent.Paired -> {
         number = null
-        problem = null
+        isPairing = false
+        forgetProblem()
         // A new computer has to earn this again.
         takeWithoutAsking(false)
         // The engine counts files from 0 again for each pairing. What's on the list belongs to
@@ -331,9 +351,13 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       is EngineEvent.PairingFailed -> {
         Log.w(TAG, "Pairing failed: ${event.reason}")
+        number?.let { problemWith = it.name }
         number = null
+        // A computer asked, and the app left the screen meanwhile. That's no news to anyone here.
+        val endedHere = !isPairing && !isLooking
+        isPairing = false
         // With a computer already, the app isn't on a screen that could say so.
-        if (computer == null) problem = when (event.why) {
+        if (computer == null && !endedHere) problem = when (event.why) {
           EngineProblem.DECLINED -> Problem.Declined
           EngineProblem.NO_ANSWER -> Problem.NoAnswer
           EngineProblem.BAD_CODE -> Problem.BadCode
@@ -341,6 +365,7 @@ class EngineBridge(private val context: Context) : Bridge {
           EngineProblem.OTHER -> Problem.Other
         }
       }
+      EngineEvent.Forgotten -> wasLeft()
       EngineEvent.Here -> {
         givingUp?.cancel()
         reach = Reach.Here
@@ -428,14 +453,45 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
+  /**
+   * The computer disconnected this phone. That does what the button here does, and says so: on the
+   * screen for connecting, and with the app closed in a notification.
+   */
+  private fun wasLeft() {
+    val gone = computer ?: return
+    val engine = engine ?: return
+    forgetComputer()
+    leftBy = gone.name
+    if (!isWatched) Notices(context).left(gone.name)
+    val before = age
+    main.launch {
+      val late = withContext(work) {
+        // A computer may have been paired in the meantime, also the same one once more. The engine
+        // only knows once its events are read, and that pairing must stay.
+        val events = engine.events()
+        if (events.any { it is EngineEvent.Paired }) return@withContext events
+        if (engine.computer()?.id == gone.id) {
+          runCatching { engine.disconnect() }.onFailure { Log.w(TAG, "The engine couldn't forget the computer", it) }
+        }
+        emptyList()
+      }
+      if (age == before) late.forEach(::handle)
+    }
+  }
+
   override fun setLooking(on: Boolean) {
     if (on == isLooking) return
     isLooking = on
-    if (!on) nearby = emptyList()
+    holdMulticast()
+    if (!on) {
+      nearby = emptyList()
+      // A computer that was asking is turned away with it.
+      if (!isPairing) number = null
+    }
     ask { if (on) it.look() else it.stopLooking() }
   }
 
-  override fun connect(to: Computer) = pair(Problem.Unreachable) { it.connect(to.id) }
+  override fun connect(to: Computer) = pair(Problem.Unreachable, to.name) { it.connect(to.id) }
 
   /**
    * Every code comes through here, from the scanner and from a link that someone said yes to.
@@ -443,7 +499,7 @@ class EngineBridge(private val context: Context) : Bridge {
    * before the engine sees it.
    */
   override fun useCode(code: String) {
-    if (localHostOf(code) == null) refuseCode() else pair(Problem.BadCode) { it.useCode(code) }
+    if (localHostOf(code) == null) refuseCode() else pair(Problem.BadCode, null) { it.useCode(code) }
   }
 
   /** Turns a code down without using it. The screen for what went wrong says so. */
@@ -453,17 +509,25 @@ class EngineBridge(private val context: Context) : Bridge {
       // Only once it's known whether there's a computer. With one, no screen could say so. And
       // not in the middle of connecting another way, which this must not disturb.
       running.await()
-      if (computer == null && number == null) problem = Problem.Outside
+      if (computer == null && number == null) {
+        forgetProblem()
+        problem = Problem.Outside
+      }
     }
   }
 
   override fun forgetProblem() {
     problem = null
+    problemWith = null
+    if (leftBy != null) Notices.forgetLeft(context)
+    leftBy = null
   }
 
-  /** Starts pairing. [otherwise] is what's wrong when it can't even start. */
-  private fun pair(otherwise: Problem, start: (Engine) -> Unit) {
-    problem = null
+  /** Starts pairing with the computer called [name], if that's known. [otherwise] is what's wrong when it can't even start. */
+  private fun pair(otherwise: Problem, name: String?, start: (Engine) -> Unit) {
+    forgetProblem()
+    problemWith = name
+    isPairing = true
     main.launch {
       // A code that opened the app arrives before the engine runs.
       val engine = running.await()
@@ -471,17 +535,19 @@ class EngineBridge(private val context: Context) : Bridge {
       started.onFailure {
         Log.w(TAG, "Pairing didn't start", it)
         number = null
+        isPairing = false
         if (computer == null) problem = otherwise
       }
     }
   }
 
-  override fun answerNumber(matches: Boolean) {
-    if (!matches) number = null
-    ask {
-      it.answerNumber(matches)
-      if (!matches) it.stopPairing()
+  override fun answerNumber(number: String, matches: Boolean) {
+    // By now another one can be there, and this answer isn't for that.
+    if (!matches && this.number?.number == number) {
+      this.number = null
+      isPairing = false
     }
+    ask { it.answerNumber(number, matches) }
   }
 
   override fun setConnectsByItself(always: Boolean) {
@@ -501,21 +567,31 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /**
    * Passes a notification from this phone to the computer. While the computer is away it's
-   * dropped: hours later it would be no use there.
+   * dropped: hours later it would be no use there. Says whether it was passed on.
    */
-  fun sendAlert(key: String, app: String, title: String, text: String) {
-    if (computer == null || reach != Reach.Here) return
-    main.launch {
-      val engine = running.await() ?: return@launch
-      withContext(work) { runCatching { engine.sendAlert(key, app, title, text) } }
-    }
+  fun sendAlert(key: String, app: String, title: String, text: String): Boolean {
+    if (computer == null || reach != Reach.Here) return false
+    ask { it.sendAlert(key, app, title, text) }
+    return true
   }
 
+  /** Takes a notification away on the computer, because it's gone from this phone. */
+  fun sendAlertGone(key: String) = ask { it.sendAlertGone(key) }
+
   override fun disconnect() {
+    forgetComputer()
+    ask { it.disconnect() }
+  }
+
+  /** Forgets the computer and everything that was about it, except in the engine. */
+  private fun forgetComputer() {
+    age++
     takeWithoutAsking(false)
     showAlerts(false)
     belongTo(null)
-    problem = null
+    number = null
+    isPairing = false
+    forgetProblem()
     connectsByItself = null
     settings.edit().remove(BY_ITSELF).apply()
     forgetTransfers()
@@ -525,7 +601,6 @@ class EngineBridge(private val context: Context) : Bridge {
     lastHere = null
     clips = emptyList()
     clipProblem = null
-    ask { it.disconnect() }
   }
 
   /** Empties the list of files, and throws away what had only half arrived. */
@@ -888,12 +963,13 @@ class EngineBridge(private val context: Context) : Bridge {
     computer = now
     nameSendingAfter(now)
     givingUp?.cancel()
-    if (now == null) {
-      if (multicast.isHeld) multicast.release()
-    } else {
-      multicast.acquire()
-      waitForComputer()
-    }
+    holdMulticast()
+    if (now != null) waitForComputer()
+  }
+
+  /** A paired computer asks where this phone is, and while the phone looks, any computer may. */
+  private fun holdMulticast() {
+    if (computer != null || isLooking) multicast.acquire() else if (multicast.isHeld) multicast.release()
   }
 
   /**

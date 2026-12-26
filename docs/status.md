@@ -30,7 +30,7 @@ Where the code is:
 | 1. Connected | Built on both apps. Still open: trying it on real phones with battery savers, on the phone's hotspot and on Linux, and the items under "Known gaps" |
 | 2. Shared | Clipboard text is built on both apps. The phone's notifications are built on both apps, with a switch for each app, and reach a Mac from a real phone. The computer can ask the phone to show them: the phone's side was tried on an emulator, the desktop's "Ask (phone)" is built, not tried. Pictures on the clipboard and dismissing notifications are not built |
 | 3. In control | The remote is built on both apps and in the engine. Tried from a phone on an emulator to a stand-in computer. The desktop has a Remote screen with a row in the sidebar: built, not tried. Still open: a real Mac moving its pointer, and Linux |
-| 4. Public | Not started. There is no licence file at the top of the repository |
+| 4. Public | Not started, apart from the licence: MIT, in `LICENSE` at the top of the repository |
 
 The goal also makes promises: one phone with one computer, pair once, works while closed, nothing arrives without your yes, no account, no server, nothing leaves the network. [privacy-and-security.md](privacy-and-security.md) says how the code stands against them.
 
@@ -139,7 +139,7 @@ From the notes:
 
 ## To decide before stage 4
 
-From `design/android/BUILD.md`: the licence, and whether `com.nascent.syncbridge` is the final application ID, since it cannot change after publishing.
+From `design/android/BUILD.md`: whether `com.nascent.syncbridge` is the final application ID, since it cannot change after publishing. The licence is decided: MIT.
 
 ## Automated tests
 

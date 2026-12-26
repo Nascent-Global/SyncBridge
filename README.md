@@ -159,4 +159,6 @@ For the Android app, open the `android` folder in Android Studio. Run `rust/crat
 | `design` | [What it's for](design/GOAL.md), the mockups, and the build notes for the [desktop](design/desktop/BUILD.md) and the [phone](design/android/BUILD.md) |
 | `branding` | The logo |
 
+SyncBridge is free and open source, under the [MIT license](LICENSE).
+
 Some artwork is from [Phosphor Icons](https://phosphoricons.com) (MIT).

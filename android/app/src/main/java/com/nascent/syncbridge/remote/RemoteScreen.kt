@@ -40,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -92,10 +91,7 @@ import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.press
-import com.nascent.syncbridge.ui.theme.DarkLook
 import com.nascent.syncbridge.ui.theme.LocalLook
-import com.nascent.syncbridge.ui.theme.Violet
-import com.nascent.syncbridge.ui.theme.VioletDeep
 import kotlinx.coroutines.delay
 
 private enum class Mode(val title: Int) { Trackpad(R.string.trackpad), Slides(R.string.slides) }
@@ -128,13 +124,15 @@ internal fun shown(before: Shown, remote: Remote, reach: Reach, isLong: Boolean)
 private const val SOON = 1_000L
 
 /**
- * The phone as a trackpad, or as a clicker for slides. Always dark, so it doesn't light up a room.
+ * The phone as a trackpad, or as a clicker for slides. The app shows it in the dark look always, so
+ * that it doesn't light up a room.
  *
  * The remote is open for exactly as long as this [isInUse] and in front: not while it fades out, not
  * in the background, and not once the screen is off or locked.
  */
 @Composable
 fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () -> Unit) {
+  val look = LocalLook.current
   var mode by rememberSaveable { mutableStateOf(Mode.Trackpad) }
   // Since when this has been open. It goes on while someone looks at the trackpad in between.
   var since by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
@@ -175,9 +173,9 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
   if (isInUse) showing[0] = shown(showing[0], bridge.remote, reach, isLong)
 
   Column(Modifier.fillMaxSize()) {
-    ComputerChip(bridge, reach, onSettings, Color.White)
+    ComputerChip(bridge, reach, onSettings)
     Row(
-      Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth().background(Color.White.copy(alpha = .1f), CircleShape).padding(4.dp).selectableGroup(),
+      Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth().background(look.soft, CircleShape).padding(4.dp).selectableGroup(),
     ) {
       for (choice in Mode.entries) {
         val isPicked = choice == mode
@@ -185,12 +183,12 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
           Modifier
             .weight(1f)
             .clip(CircleShape)
-            .background(if (isPicked) VioletDeep else Color.Transparent)
+            .background(if (isPicked) look.fill else Color.Transparent)
             .selectable(isPicked, role = Role.Tab) { mode = choice }
             .heightIn(min = 48.dp),
           Alignment.Center,
         ) {
-          Text(stringResource(choice.title), color = Color.White, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+          Text(stringResource(choice.title), color = if (isPicked) look.onFill else look.text, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
         }
       }
     }
@@ -230,14 +228,15 @@ private fun InTheHand(hand: Hand) {
 
 /** Why there's nothing to control right now, and what to do about it, in the place of the controls. */
 @Composable
-private fun Words(shown: Shown, bridge: Bridge) = CompositionLocalProvider(LocalLook provides DarkLook) {
+private fun Words(shown: Shown, bridge: Bridge) {
+  val look = LocalLook.current
   val name = bridge.computer?.name.orEmpty()
   Column(
     Modifier
       .fillMaxSize()
       .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
       .clip(RoundedCornerShape(28.dp))
-      .background(Color.White.copy(alpha = .06f))
+      .background(look.faint)
       .verticalScroll(rememberScrollState())
       .padding(20.dp)
       .semantics { liveRegion = LiveRegionMode.Polite },
@@ -275,6 +274,7 @@ private fun Ask(why: Int, button: Int, name: String, bridge: Bridge) {
 /** A surface that shows where your finger is, and two buttons under it. */
 @Composable
 private fun Trackpad(pad: Pad, hand: Hand) {
+  val look = LocalLook.current
   val view = LocalView.current
   // Where the fingers are. Only read while drawing, so a movement draws and does nothing else.
   val finger = remember { mutableStateOf<Offset?>(null) }
@@ -295,7 +295,7 @@ private fun Trackpad(pad: Pad, hand: Hand) {
         // Or a swipe that begins at the side would leave the screen instead.
         .systemGestureExclusion()
         .clip(RoundedCornerShape(28.dp))
-        .background(Color.White.copy(alpha = .06f))
+        .background(look.faint)
         .pointerInput(pad) {
           try {
             awaitPointerEventScope {
@@ -324,7 +324,7 @@ private fun Trackpad(pad: Pad, hand: Hand) {
         while (y < size.height) {
           var x = step
           while (x < size.width) {
-            drawCircle(Color.White.copy(alpha = .16f), 1.5.dp.toPx(), Offset(x, y))
+            drawCircle(look.text.copy(alpha = .16f), 1.5.dp.toPx(), Offset(x, y))
             x += step
           }
           y += step
@@ -333,8 +333,8 @@ private fun Trackpad(pad: Pad, hand: Hand) {
       Canvas(Modifier.fillMaxSize()) {
         finger.value?.let { at ->
           for ((radius, strength) in listOf(104 to .25f, 72 to .5f, 42 to .95f)) {
-            drawCircle(Violet.copy(alpha = .07f), radius.dp.toPx(), at)
-            drawCircle(Violet.copy(alpha = strength), radius.dp.toPx(), at, style = Stroke(2.dp.toPx()))
+            drawCircle(look.accent.copy(alpha = .07f), radius.dp.toPx(), at)
+            drawCircle(look.accent.copy(alpha = strength), radius.dp.toPx(), at, style = Stroke(2.dp.toPx()))
           }
         }
       }
@@ -342,7 +342,7 @@ private fun Trackpad(pad: Pad, hand: Hand) {
         Text(
           stringResource(if (hasMoved) R.string.pad_hint_scroll else R.string.pad_hint),
           Modifier.padding(start = 16.dp, end = 16.dp, bottom = 22.dp),
-          color = Color.White.copy(alpha = .6f),
+          color = look.quiet,
           style = MaterialTheme.typography.bodySmall,
           textAlign = TextAlign.Center,
         )
@@ -351,7 +351,7 @@ private fun Trackpad(pad: Pad, hand: Hand) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 76.dp), Arrangement.spacedBy(10.dp)) {
       for ((label, what) in listOf(R.string.pad_click to Press.Click, R.string.pad_right_click to Press.RightClick)) {
         Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 76.dp).hold(what, hand), Alignment.Center) {
-          Text(stringResource(label), color = Color.White, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+          Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
         }
       }
     }
@@ -364,12 +364,13 @@ private fun Trackpad(pad: Pad, hand: Hand) {
  */
 @Composable
 private fun Modifier.hold(what: Press, hand: Hand): Modifier {
+  val look = LocalLook.current
   val source = remember { MutableInteractionSource() }
   val isPressed by source.collectIsPressedAsState()
   val size by animateFloatAsState(if (isPressed && !Motion.isStill) .96f else 1f, Motion.fade, label = "hold")
   return graphicsLayer { scaleX = size; scaleY = size }
     .clip(RoundedCornerShape(24.dp))
-    .background(Color.White.copy(alpha = .1f))
+    .background(look.soft)
     .indication(source, ripple())
     .semantics(mergeDescendants = true) {
       role = Role.Button
@@ -401,6 +402,7 @@ private fun Modifier.hold(what: Press, hand: Hand): Modifier {
 /** One big button for the next slide, a smaller one to go back, and how long you've been talking. */
 @Composable
 private fun Slides(since: Long, onStartOver: () -> Unit, hand: Hand) {
+  val look = LocalLook.current
   val view = LocalView.current
   var seconds by remember { mutableIntStateOf(((System.currentTimeMillis() - since) / 1000).toInt()) }
   LaunchedEffect(since) {
@@ -423,28 +425,27 @@ private fun Slides(since: Long, onStartOver: () -> Unit, hand: Hand) {
         .clickable(onClick = onStartOver)
         .padding(horizontal = 18.dp, vertical = 6.dp)
         .semantics { contentDescription = timeLabel },
-      color = Color.White,
       fontSize = 44.sp,
       fontWeight = FontWeight.Light,
       style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
     )
     Box(
-      Modifier.weight(2f).fillMaxWidth().press(RoundedCornerShape(32.dp), VioletDeep) { turn(Press.Next) },
+      Modifier.weight(2f).fillMaxWidth().press(RoundedCornerShape(32.dp), look.fill) { turn(Press.Next) },
       Alignment.Center,
     ) {
       Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Caret, null, Modifier.size(64.dp), Color.White)
-        Text(stringResource(R.string.slides_next), color = Color.White, style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.slides_volume), Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
+        Icon(Icons.Caret, null, Modifier.size(64.dp), look.onFill)
+        Text(stringResource(R.string.slides_next), color = look.onFill, style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.slides_volume), Modifier.padding(top = 4.dp), color = look.onFill.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
       }
     }
     Box(
-      Modifier.weight(1f).fillMaxWidth().press(RoundedCornerShape(32.dp), Color.White.copy(alpha = .1f)) { turn(Press.Back) },
+      Modifier.weight(1f).fillMaxWidth().press(RoundedCornerShape(32.dp), look.soft) { turn(Press.Back) },
       Alignment.Center,
     ) {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Caret, null, Modifier.size(26.dp).graphicsLayer { rotationZ = 180f }, Color.White)
-        Text(stringResource(R.string.slides_back), color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Icon(Icons.Caret, null, Modifier.size(26.dp).graphicsLayer { rotationZ = 180f }, look.text)
+        Text(stringResource(R.string.slides_back), style = MaterialTheme.typography.labelLarge)
       }
     }
   }

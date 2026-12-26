@@ -165,10 +165,10 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
           .semantics { contentDescription = sync }
           .padding(4.dp)
           .background(if (isOn) look.accent else Color.Transparent, CircleShape)
-          .border(1.5.dp, if (isOn) Color.Transparent else look.text.copy(alpha = .55f), CircleShape),
+          .border(1.5.dp, if (isOn) Color.Transparent else look.off, CircleShape),
         Alignment.Center,
       ) {
-        Icon(Icons.Sync, null, Modifier.size(20.dp), if (isOn) look.front else look.text.copy(alpha = .7f))
+        Icon(Icons.Sync, null, Modifier.size(20.dp), if (isOn) look.front else look.quiet)
       }
       RoundButton(Icons.Trash, stringResource(R.string.clip_clear), 48.dp, Color.Transparent, look.text, iconSize = 21.dp, isOn = clips.isNotEmpty()) {
         bridge.clearClips()
@@ -180,7 +180,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       if (waiting != null) {
         item(key = "waiting") {
           Card(null, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
-            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.softText, iconSize = 21.dp, isOn = canSend) {
+            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
               bridge.sendClip(waiting.text, waiting.copiedAt, waiting.isPrivate)
             }
           }
@@ -198,14 +198,14 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
                 Modifier.clip(CircleShape).clickable(role = Role.Button) { problem = if (context.browse(address)) null else noApp }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
                 Alignment.Center,
               ) {
-                Text(stringResource(R.string.open), color = look.softText, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.open), color = look.accent, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
               }
             }
-            RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 48.dp, Color.Transparent, look.softText, iconSize = 21.dp) {
+            RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 48.dp, Color.Transparent, look.accent, iconSize = 21.dp) {
               clipboard.setPrimaryClip(ClipData.newPlainText(appName, clip.text))
             }
           } else {
-            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.softText, iconSize = 21.dp, isOn = canSend) {
+            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
               bridge.sendClip(clip.text, isPrivate = clip.isPrivate)
             }
           }
@@ -237,7 +237,7 @@ private fun Card(computer: String?, time: String, text: String, problem: String?
   val words = @Composable {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
       Icon(if (computer != null) Drawings.Laptop else Drawings.Phone, from, Modifier.size(18.dp), look.accent)
-      Text(time, color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
+      Text(time, color = look.quiet, style = MaterialTheme.typography.bodySmall)
     }
     Text(text, Modifier.padding(top = 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
     if (problem != null) Small(problem, Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
@@ -266,7 +266,7 @@ private fun Context.browse(address: String) =
 
 @Composable
 private fun Small(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Start) {
-  Text(text, modifier, color = LocalLook.current.text.copy(alpha = .74f), style = MaterialTheme.typography.bodySmall, textAlign = align)
+  Text(text, modifier, color = LocalLook.current.quiet, style = MaterialTheme.typography.bodySmall, textAlign = align)
 }
 
 /** "Just now", or how long ago in the phone's own words. */

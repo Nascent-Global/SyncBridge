@@ -2,6 +2,7 @@ package com.nascent.syncbridge.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -38,7 +39,10 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -46,16 +50,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
-import androidx.compose.ui.res.stringResource
 import com.nascent.syncbridge.ui.theme.LocalLook
-import com.nascent.syncbridge.ui.theme.Violet
-import com.nascent.syncbridge.ui.theme.VioletDeep
 
 /**
  * How much of a control that can't be used right now is left to see. It fades, but its icon keeps
  * at least 3:1 on everything it lies on.
  */
-const val OFF = .6f
+const val OFF = .7f
 
 /** Whether the phone's text is at least this many times its usual size. Then things that were beside each other go below each other. */
 @Composable
@@ -77,31 +78,54 @@ fun Modifier.press(shape: androidx.compose.ui.graphics.Shape, colour: Color, isO
 fun PillButton(
   text: String,
   modifier: Modifier = Modifier,
-  colour: Color = VioletDeep,
-  textColour: Color = Color.White,
-  height: Dp = 54.dp,
+  colour: Color = LocalLook.current.fill,
+  textColour: Color = LocalLook.current.onFill,
+  height: Dp = 56.dp,
   style: TextStyle = MaterialTheme.typography.labelLarge,
   /** The room on both sides of the words. */
   side: Dp = 24.dp,
+  /** Stands before the words. */
+  icon: ImageVector? = null,
   isOn: Boolean = true,
   onClick: () -> Unit,
 ) {
-  Box(
+  Row(
     modifier
       .press(CircleShape, colour, isOn, onClick)
       .heightIn(min = height)
-      .padding(horizontal = side, vertical = 8.dp),
-    contentAlignment = Alignment.Center,
+      // With an icon, a little less room on its side puts the middle where the eye sees it.
+      .padding(start = if (icon == null) side else side - 4.dp, end = side, top = 8.dp, bottom = 8.dp),
+    Arrangement.spacedBy(if (icon == null) 0.dp else 10.dp, Alignment.CenterHorizontally),
+    Alignment.CenterVertically,
   ) {
+    if (icon != null) Icon(icon, null, Modifier.size(20.dp), textColour)
     Text(text, color = textColour, style = style, textAlign = TextAlign.Center)
+  }
+}
+
+/** A button that's only an outline, with an icon and its word, in the one colour [ink]. [label] is what a screen reader says instead. */
+@Composable
+fun OutlineButton(text: String, icon: ImageVector, ink: Color, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+  Row(
+    modifier
+      .press(CircleShape, Color.Transparent, onClick = onClick)
+      .border(1.5.dp, ink, CircleShape)
+      .heightIn(min = 48.dp)
+      .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)
+      .clearAndSetSemantics { contentDescription = label },
+    Arrangement.spacedBy(8.dp),
+    Alignment.CenterVertically,
+  ) {
+    Icon(icon, null, Modifier.size(20.dp), ink)
+    Text(text, color = ink, style = MaterialTheme.typography.labelLarge)
   }
 }
 
 /** The quieter one, for what isn't the main answer. */
 @Composable
-fun SoftButton(text: String, modifier: Modifier = Modifier, height: Dp = 54.dp, onClick: () -> Unit) {
+fun SoftButton(text: String, modifier: Modifier = Modifier, height: Dp = 56.dp, onClick: () -> Unit) {
   val look = LocalLook.current
-  PillButton(text, modifier, look.soft, look.softText, height, onClick = onClick)
+  PillButton(text, modifier, look.soft, look.text, height, onClick = onClick)
 }
 
 @Composable
@@ -122,22 +146,22 @@ fun RoundButton(
 }
 
 @Composable
-fun Heading(text: String, modifier: Modifier = Modifier, colour: Color = LocalLook.current.text) {
+fun Heading(text: String, modifier: Modifier = Modifier) {
   Text(
     text,
     modifier.semantics { heading() },
-    color = colour,
+    color = LocalLook.current.text,
     style = MaterialTheme.typography.headlineSmall,
     textAlign = TextAlign.Center,
   )
 }
 
 @Composable
-fun Detail(text: String, modifier: Modifier = Modifier, colour: Color = LocalLook.current.text) {
+fun Detail(text: String, modifier: Modifier = Modifier) {
   Text(
     text,
     modifier,
-    color = colour.copy(alpha = .74f),
+    color = LocalLook.current.quiet,
     style = MaterialTheme.typography.bodyLarge,
     textAlign = TextAlign.Center,
   )
@@ -145,15 +169,15 @@ fun Detail(text: String, modifier: Modifier = Modifier, colour: Color = LocalLoo
 
 /** The name of the app with its logo, at the top of the connecting screens. */
 @Composable
-fun AppName(modifier: Modifier = Modifier, colour: Color = LocalLook.current.text) {
-  val lower = if (colour == Color.White || LocalLook.current.isDark) Violet else VioletDeep
+fun AppName(modifier: Modifier = Modifier) {
+  val look = LocalLook.current
   Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     Spacer(
       Modifier.size(26.dp).drawBehind {
-        scale(size.width / 100f, Offset.Zero) { mark(colour, lower) }
+        scale(size.width / 100f, Offset.Zero) { mark(look.text, look.accent) }
       },
     )
-    Text(stringResource(R.string.app_name), color = colour, style = MaterialTheme.typography.labelLarge)
+    Text(stringResource(R.string.app_name), color = look.text, style = MaterialTheme.typography.labelLarge)
   }
 }
 
@@ -167,7 +191,7 @@ fun Sheet(modifier: Modifier = Modifier, colour: Color = LocalLook.current.front
       .navigationBarsPadding()
       .then(modifier)
       .fillMaxWidth()
-      .clip(RoundedCornerShape(38.dp))
+      .clip(RoundedCornerShape(24.dp))
       .background(colour)
       .verticalScroll(rememberScrollState())
       .padding(26.dp, 32.dp, 26.dp, 24.dp),
@@ -191,6 +215,7 @@ fun SheetQuestion(
 ) = Sheet(colour = LocalLook.current.raised) {
   Heading(title)
   detail()
+  // The second one is as faint as it can be: on the sheet in the dark, red words on more than that are hard to read.
   PillButton(leave, Modifier.padding(top = 24.dp).fillMaxWidth()) { onAnswer(false) }
-  PillButton(change, Modifier.padding(top = 10.dp).fillMaxWidth(), LocalLook.current.soft, changeColour) { onAnswer(true) }
+  PillButton(change, Modifier.padding(top = 10.dp).fillMaxWidth(), LocalLook.current.faint, changeColour) { onAnswer(true) }
 }

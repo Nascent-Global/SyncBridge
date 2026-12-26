@@ -52,7 +52,6 @@ import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.ThemeChoice
-import com.nascent.syncbridge.ui.theme.VioletDeep
 
 /** Everything about the computer this phone belongs to. Reached from the settings icon on any screen. */
 @Composable
@@ -81,7 +80,7 @@ fun SettingsPage(
         )
         Column {
           Text(name, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall)
-          Text(reach.inWords(), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodyLarge)
+          Text(reach.inWords(), color = look.quiet, style = MaterialTheme.typography.bodyLarge)
         }
       }
       Hairline()
@@ -106,7 +105,7 @@ fun SettingsPage(
         onChange = bridge::takeWithoutAsking,
       )
       Line(stringResource(R.string.keep_running), stringResource(R.string.keep_running_detail), height = 70.dp, onClick = onKeepRunning) {
-        Icon(Icons.Caret, null, Modifier.size(18.dp), look.text.copy(alpha = .6f))
+        Icon(Icons.Caret, null, Modifier.size(18.dp), look.quiet)
       }
       Line(stringResource(R.string.setting_received), stringResource(R.string.setting_received_detail), height = 70.dp)
       val phone = remember {
@@ -131,7 +130,7 @@ private fun <T> Choice(choices: List<Pair<T, Int>>, picked: T?, onPick: (T) -> U
       Box(
         room
           .clip(RoundedCornerShape(24.dp))
-          .background(if (isOn) VioletDeep else Color.Transparent)
+          .background(if (isOn) look.fill else Color.Transparent)
           .selectable(isOn, role = Role.RadioButton) { onPick(choice) }
           .heightIn(min = 48.dp)
           .padding(10.dp, 8.dp),
@@ -139,7 +138,7 @@ private fun <T> Choice(choices: List<Pair<T, Int>>, picked: T?, onPick: (T) -> U
       ) {
         Text(
           stringResource(label),
-          color = if (isOn) Color.White else look.softText,
+          color = if (isOn) look.onFill else look.text,
           fontWeight = FontWeight.Medium,
           style = MaterialTheme.typography.bodyLarge,
           textAlign = TextAlign.Center,

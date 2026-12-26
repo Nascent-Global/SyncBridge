@@ -63,6 +63,7 @@ While clipboard sync is on, text from the phone is also placed on the computer's
 |---|---|---|
 | Identity: certificate and private key | `engine/identity` in the app's private files. Left out of cloud backups and device transfers | Until the app's data is cleared |
 | The paired computer: fingerprint, last address, name, model | `engine/paired`, in the same folder | Until "Disconnect" |
+| When the last notification went to the computer, and from which app | `SharedPreferences`, so the Alerts tab can say that it works. Cleared on disconnect | Until the next one, or disconnecting |
 | Switches | `SharedPreferences`. Left out of cloud backups and device transfers, so a restored phone is asked again | Until changed. "Connect by itself" and "Take files without asking" are reset on disconnect |
 | Received files | `Download/SyncBridge` in shared storage | Until the person deletes them |
 | Copied text, from both devices | Memory only, at most 50. Never written to storage | Three hours each, or until the app closes |

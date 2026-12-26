@@ -9,45 +9,18 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
-  primary = Violet,
-  onPrimary = Ink,
-  primaryContainer = VioletDark,
-  onPrimaryContainer = VioletPale,
-  secondary = SlateLight,
-  onSecondary = Ink,
-  secondaryContainer = GraphiteRaised,
-  onSecondaryContainer = Paper,
-  tertiary = VioletPale,
-  onTertiary = Ink,
-  background = Ink,
-  onBackground = Paper,
-  surface = Graphite,
-  onSurface = Paper,
-  surfaceVariant = GraphiteRaised,
-  onSurfaceVariant = SlateLight
-                                             )
-
-private val LightColorScheme = lightColorScheme(
-  primary = VioletDeep,
-  onPrimary = Color.White,
-  primaryContainer = VioletPale,
-  onPrimaryContainer = VioletDark,
-  secondary = SlateDark,
-  onSecondary = Color.White,
-  secondaryContainer = Mist,
-  onSecondaryContainer = Ink,
-  tertiary = VioletDark,
-  onTertiary = Color.White,
-  background = Paper,
-  onBackground = Ink,
-  surface = Color.White,
-  onSurface = Ink,
-  surfaceVariant = Mist,
-  onSurfaceVariant = SlateDark
-                                               )
+/** What Android's own parts take their colours from, like the marks around selected text. */
+private fun Look.scheme() = (if (isDark) darkColorScheme() else lightColorScheme()).copy(
+  primary = accent,
+  onPrimary = if (isDark) front else onFill,
+  background = front,
+  onBackground = text,
+  surface = front,
+  onSurface = text,
+  onSurfaceVariant = quiet,
+  error = danger,
+)
 
 /** Where the chosen look is remembered, among the other settings. */
 const val THEME_SETTING = "theme"
@@ -68,16 +41,15 @@ enum class ThemeChoice { System, Light, Dark }
 
 /** Wallpaper colours stay off, so SyncBridge always looks like itself. */
 @Composable
-fun SyncbridgeTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
-  content: @Composable () -> Unit
-                   ) {
-  val look = if (darkTheme) DarkLook else LightLook
+fun SyncbridgeTheme(isDark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) =
+  Showing(if (isDark) DarkLook else LightLook, content)
+
+/** The screens that are dark whatever was chosen: scanning, and the remote, so that it doesn't light up a room. */
+@Composable
+fun AlwaysDark(content: @Composable () -> Unit) = Showing(DarkLook, content)
+
+@Composable
+private fun Showing(look: Look, content: @Composable () -> Unit) =
   CompositionLocalProvider(LocalLook provides look, LocalContentColor provides look.text) {
-    MaterialTheme(
-      colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-      typography = Typography,
-      content = content
-                 )
+    MaterialTheme(look.scheme(), typography = Typography, content = content)
   }
-}

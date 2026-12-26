@@ -83,6 +83,8 @@ private const val COPIED_UP_TO = "copied_up_to"
 private const val SYNCS_CLIPBOARD = "syncs_clipboard"
 private const val TAKES_WITHOUT_ASKING = "takes_without_asking"
 private const val SHOWS_ALERTS = "shows_alerts"
+private const val LAST_ALERT = "last_alert"
+private const val LAST_ALERT_APP = "last_alert_app"
 
 /** After this long without the computer, say that it's away. The engine keeps trying anyway. */
 private const val GIVE_UP = 12_000L
@@ -139,6 +141,8 @@ class EngineBridge(private val context: Context) : Bridge {
   var canReadAlerts by mutableStateOf(false)
   override val showsAlerts get() = wantsAlerts && canReadAlerts
   override val alertsNeedAccess get() = wantsAlerts && !canReadAlerts
+  override var lastAlert by mutableStateOf<LastAlert?>(null)
+    private set
 
   /** How fast the last file went, in bytes a second. */
   private var speed by mutableStateOf<Long?>(null)
@@ -260,6 +264,7 @@ class EngineBridge(private val context: Context) : Bridge {
     syncsClipboard = settings.getBoolean(SYNCS_CLIPBOARD, true)
     takesWithoutAsking = settings.getBoolean(TAKES_WITHOUT_ASKING, false)
     wantsAlerts = settings.getBoolean(SHOWS_ALERTS, false)
+    if (settings.contains(LAST_ALERT)) lastAlert = LastAlert(settings.getLong(LAST_ALERT, 0), settings.getString(LAST_ALERT_APP, null).orEmpty())
     // Until the listener says so itself. The phone keeps the apps it allows in one list.
     canReadAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
       ?.contains(context.packageName + "/") == true
@@ -359,6 +364,7 @@ class EngineBridge(private val context: Context) : Bridge {
         showAlerts(false)
         connectsByItself = null
         isAsked = false
+        remember(null)
         questions.forget()
         waitToAsk()
         settings.edit().remove(BY_ITSELF).apply()
@@ -611,7 +617,16 @@ class EngineBridge(private val context: Context) : Bridge {
   fun sendAlert(key: String, app: String, title: String, text: String): Boolean {
     if (computer == null || reach != Reach.Here) return false
     ask { it.sendAlert(key, app, title, text) }
+    remember(LastAlert(System.currentTimeMillis(), app))
     return true
+  }
+
+  /** Only when, and which app. What a notification said is kept nowhere. */
+  private fun remember(alert: LastAlert?) {
+    lastAlert = alert
+    settings.edit().apply {
+      if (alert == null) remove(LAST_ALERT).remove(LAST_ALERT_APP) else putLong(LAST_ALERT, alert.time).putString(LAST_ALERT_APP, alert.app)
+    }.apply()
   }
 
   /** Takes a notification away on the computer, because it's gone from this phone. */
@@ -676,6 +691,7 @@ class EngineBridge(private val context: Context) : Bridge {
   private fun forgetComputer() {
     age++
     isAsked = false
+    remember(null)
     questions.forget()
     waitToAsk()
     takeWithoutAsking(false)

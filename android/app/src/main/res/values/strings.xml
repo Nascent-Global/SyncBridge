@@ -160,8 +160,10 @@
     <string name="remote">Remote</string>
     <string name="settings">Settings</string>
     <string name="file_saved">Saved in Download/SyncBridge</string>
-    <string name="files_none_detail">What moves between this phone and %1$s is listed here</string>
-    <string name="choose_files">Choose files</string>
+    <!-- Only read aloud: the slot, and the drawing on an empty Files -->
+    <string name="files_slot">Files from %1$s come out here</string>
+    <string name="files_none">Nothing here yet</string>
+    <string name="send_files">Send files</string>
     <string name="file_unnamed">A file</string>
     <!-- Opening what the computer sent, and why it didn't work -->
     <string name="open">Open</string>
@@ -199,7 +201,7 @@
         <item quantity="one">%d minute</item>
         <item quantity="other">%d minutes</item>
     </plurals>
-    <string name="home_no_facts">%1$s hasn’t said more about itself yet.</string>
+    <string name="home_no_facts">%1$s hasn’t said more about itself yet</string>
     <string name="home_last_known">When it was last here</string>
     <!-- Only read aloud. %1$s is the computer's name, %2$s how things stand, or a file -->
     <string name="aloud_reach">%1$s, %2$s</string>
@@ -272,14 +274,24 @@
     <!-- Alerts -->
     <string name="alerts_question">Who gets to ring on %1$s?</string>
     <string name="alerts_show">Show this phone’s alerts on %1$s</string>
-    <string name="alerts_off">Off. Turning it on opens Android’s page, where you allow it</string>
-    <string name="alerts_need_access">Not yet: this phone doesn’t let SyncBridge read notifications. Tap to allow it</string>
-    <string name="alerts_no_page">This phone has no page for it. Look for “notification access” in its settings</string>
-    <string name="alerts_on">On. What arrives here shows there too</string>
-    <string name="alerts_on_locked">On, while this phone is locked</string>
+    <string name="alerts_teach">Your phone’s alerts show on %1$s, so you don’t have to pick it up</string>
+    <string name="alerts_not_allowed">Not allowed on this phone yet</string>
+    <!-- The proof that it works, like "The last one went at 14:02, from Messages". %1$s is one of the two in the middle, %2$s an app -->
+    <string name="alerts_none_yet">Nothing has gone yet</string>
+    <string name="alerts_at">at %1$s</string>
+    <string name="alerts_on_day">on %1$s at %2$s</string>
+    <string name="alerts_last">The last one went %1$s</string>
+    <string name="alerts_last_from">The last one went %1$s, from %2$s</string>
     <string name="alerts_locked">Only while this phone is locked</string>
     <string name="alerts_locked_detail">No doubles when you’re using it</string>
-    <string name="alerts_apps">Apps on this phone</string>
+    <string name="alerts_apps">Apps</string>
+    <string name="alerts_none_off">All are on</string>
+    <plurals name="alerts_off_count">
+        <item quantity="one">%d is off</item>
+        <item quantity="other">%d are off</item>
+    </plurals>
+    <string name="alerts_search">Search apps</string>
+    <string name="alerts_no_app">No app called %1$s</string>
 
     <!-- The remote: trackpad and slides. %1$s is the computer's name -->
     <string name="remote_not_allowed">%1$s hasn’t said yes to this yet</string>
@@ -311,6 +323,8 @@
     <string name="setting_about">About SyncBridge</string>
     <string name="setting_about_detail">Version %1$s, free and open source</string>
     <string name="disconnect">Disconnect</string>
+    <!-- Only read aloud -->
+    <string name="disconnect_label">Disconnect %1$s</string>
     <string name="disconnect_question">Disconnect %1$s?</string>
     <string name="disconnect_detail">%1$s is told if it’s here now. If it’s away, disconnect there too. Files you’ve received stay where they are.</string>
     <string name="stay">Stay connected</string>

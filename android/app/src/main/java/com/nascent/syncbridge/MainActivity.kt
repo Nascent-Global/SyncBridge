@@ -43,7 +43,6 @@ import com.nascent.syncbridge.link.localHostOf
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.show
 import com.nascent.syncbridge.ui.theme.LocalLook
-import com.nascent.syncbridge.ui.theme.Night
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 import com.nascent.syncbridge.ui.theme.THEME_SETTING
 import com.nascent.syncbridge.ui.theme.ThemeChoice
@@ -237,7 +236,7 @@ class MainActivity : ComponentActivity() {
       Box(Modifier.fillMaxSize()) {
         val host = code?.let(::localHostOf)
         if (code != null && host != null) {
-          Box(Modifier.fillMaxSize().background(Night.copy(alpha = .45f)).clickable(null, null) { heldCode = null })
+          Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { heldCode = null })
           Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
             LinkQuestion(host, bridge.computer?.name) { yes ->
               // Answered once. A slow second tap finds nothing left to answer.
@@ -266,7 +265,7 @@ class MainActivity : ComponentActivity() {
           // Kept, so that the words stay while it fades out.
           val name = remember { bridge.problemWith }
           val paired = remember { bridge.computer?.name.orEmpty() }
-          Box(Modifier.fillMaxSize().background(Night.copy(alpha = .45f)).clickable(null, null) { bridge.forgetProblem() })
+          Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { bridge.forgetProblem() })
           Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
             StillPaired(problem, name, paired, bridge.reach, bridge::forgetProblem)
           }

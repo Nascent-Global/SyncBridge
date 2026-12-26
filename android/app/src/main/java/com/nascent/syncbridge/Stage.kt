@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -70,6 +69,7 @@ import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.AppName
+import com.nascent.syncbridge.ui.Handset
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
@@ -78,8 +78,8 @@ import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.mix
+import com.nascent.syncbridge.ui.theme.DarkLook
 import com.nascent.syncbridge.ui.theme.LocalLook
-import com.nascent.syncbridge.ui.theme.VioletDeep
 import kotlinx.coroutines.delay
 
 /** Whether the app may use the local network. Android asks from version 17 on. */
@@ -213,7 +213,7 @@ fun Stage(
 
     val isHere = computer != null && bridge.reach == Reach.Here
     val found = glide(if (computer != null || scene == Scene.Found || scene == Scene.SameNumber) 1f else 0f, Motion.fade)
-    val near = glide(if (computer != null && bridge.reach != Reach.Here) 0f else 1f, Motion.fade)
+    val near = glide(if (computer != null && bridge.reach != Reach.Here) 0f else 1f, Motion.light)
     val lit = glide(if (isHere) 1f else 0f, Motion.connect)
     val dots = glide(if (scene == Scene.SameNumber) 1f else 0f, Motion.fade)
     val glow = glide(if (scene == Scene.SameNumber) 1f else 0f, Motion.pop)
@@ -248,12 +248,13 @@ fun Stage(
       { dots.value },
     )
     if (together.isSeen()) {
-      Box(
-        Modifier.size(76.dp, 156.dp).graphicsLayer {
+      Handset(
+        156.dp,
+        Modifier.graphicsLayer {
           translationX = laptopX.value + laptopWidth.value * .37f + Motion.aside(40.dp.toPx() * (1 - together.value))
           translationY = laptopY.value - size.height * .48f
           alpha = together.value.coerceIn(0f, 1f)
-        }.background(look.body, RoundedCornerShape(15.dp)).padding(5.dp).background(VioletDeep, RoundedCornerShape(10.dp)),
+        },
       )
     }
 
@@ -361,9 +362,10 @@ private fun ScanButton(
         translationY = Motion.aside(40.dp.toPx() * (1 - shown()))
       }
       .drawBehind {
-        val strength = if (look.isDark) .14f else mix(.55f, .1f, open().coerceIn(0f, 1f))
-        drawCircle(Color.White, alpha = strength)
-        drawCircle(lerp(VioletDeep, Color(0xFF4F4870), open().coerceIn(0f, 1f)), 42.dp.toPx())
+        // Open, it lies on the scanning screen, which is always dark.
+        val share = open().coerceIn(0f, 1f)
+        drawCircle(lerp(look.halo, DarkLook.halo, share))
+        drawCircle(lerp(look.fill, DarkLook.raised, share), 42.dp.toPx())
       },
     Alignment.Center,
   ) {
@@ -372,7 +374,7 @@ private fun ScanButton(
       stringResource(if (isScanning) R.string.close else R.string.scan),
       84.dp,
       Color.Transparent,
-      Color.White,
+      look.onFill,
       onClick = onClick,
     )
   }
@@ -402,7 +404,7 @@ private fun Rings(centre: () -> Offset, share: () -> Float, end: () -> Float) {
       val along = (time.value + i / 4f) % 1f
       val radius = mix(96f, 130f + along * 230f, if (isStill) 1f else strength)
       val alpha = minOf(1f, along * 6) * (1 - along) * .75f * strength
-      drawCircle(look.ring, radius.dp.toPx(), centre(), alpha, pen)
+      drawCircle(look.accent, radius.dp.toPx(), centre(), alpha, pen)
     }
     val from = end()
     val fade = Brush.verticalGradient(listOf(look.back.copy(alpha = 0f), look.back), from, from + 34.dp.toPx())

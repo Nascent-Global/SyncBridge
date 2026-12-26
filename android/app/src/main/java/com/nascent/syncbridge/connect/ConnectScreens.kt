@@ -143,7 +143,7 @@ fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) =
   Heading(stringResource(R.string.which_one))
   Detail(pluralStringResource(R.plurals.computers_here, nearby.size, nearby.size), Modifier.padding(top = 6.dp, bottom = 18.dp))
   for ((i, computer) in nearby.withIndex()) {
-    if (i > 0) Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.text.copy(alpha = .12f)))
+    if (i > 0) Box(Modifier.fillMaxWidth().height(1.5.dp).background(look.line))
     Row(
       Modifier
         .fillMaxWidth()
@@ -166,7 +166,7 @@ fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) =
             },
           ),
           Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-          color = look.text.copy(alpha = .7f),
+          color = look.quiet,
           style = MaterialTheme.typography.bodySmall,
         )
       }
@@ -315,7 +315,7 @@ fun ByItself(computer: Computer?, onAnswer: (Boolean) -> Unit) = Question {
   Text(
     stringResource(R.string.change_later),
     Modifier.padding(top = 16.dp),
-    color = LocalLook.current.text.copy(alpha = .7f),
+    color = LocalLook.current.quiet,
     style = MaterialTheme.typography.bodySmall,
     textAlign = TextAlign.Center,
   )
@@ -332,7 +332,7 @@ fun LinkQuestion(address: String, paired: String?, onAnswer: (Boolean) -> Unit) 
   stringResource(if (paired == null) R.string.no_thanks else R.string.stay),
   stringResource(R.string.connect),
   onAnswer,
-  changeColour = LocalLook.current.softText,
+  changeColour = LocalLook.current.text,
 ) {
   val look = LocalLook.current
   Row(
@@ -343,7 +343,7 @@ fun LinkQuestion(address: String, paired: String?, onAnswer: (Boolean) -> Unit) 
     Icon(Drawings.Laptop, null, Modifier.size(32.dp), look.accent)
     Column(Modifier.weight(1f)) {
       Text(address, style = MaterialTheme.typography.labelLarge)
-      Text(stringResource(R.string.link_address), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
+      Text(stringResource(R.string.link_address), color = look.quiet, style = MaterialTheme.typography.bodySmall)
     }
   }
   if (paired != null) Detail(stringResource(R.string.link_replaces, paired), Modifier.padding(top = 16.dp))

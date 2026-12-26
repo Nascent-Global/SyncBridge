@@ -104,7 +104,7 @@ fun SendSheet(
               text != null -> stringResource(R.string.sheet_sending_text)
               else -> pluralStringResource(R.plurals.sheet_sending, count, count)
             },
-            color = look.text.copy(alpha = .7f),
+            color = look.quiet,
             style = MaterialTheme.typography.bodySmall,
           )
         }
@@ -121,7 +121,7 @@ fun SendSheet(
             else -> textProblem ?: (failed.first().status as Status.Stopped).reason
           },
           Modifier.fillMaxWidth().padding(top = 4.dp),
-          color = look.text.copy(alpha = .7f),
+          color = look.quiet,
           style = MaterialTheme.typography.bodyLarge,
         )
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), Arrangement.spacedBy(10.dp)) {
@@ -145,7 +145,7 @@ fun SendSheet(
         Text(
           pluralStringResource(R.plurals.sheet_more, files.size - 4, files.size - 4),
           Modifier.fillMaxWidth().padding(top = 6.dp),
-          color = look.text.copy(alpha = .7f),
+          color = look.quiet,
           style = MaterialTheme.typography.bodySmall,
         )
       }
@@ -180,7 +180,7 @@ private fun Going(file: Transfer, bridge: EngineBridge) {
           Status.Finished -> stringResource(R.string.file_sent)
           Status.Waiting, Status.Offered -> stringResource(R.string.file_next)
         },
-        color = if (status is Status.Stopped) look.danger else look.text.copy(alpha = .7f),
+        color = if (status is Status.Stopped) look.danger else look.quiet,
         style = MaterialTheme.typography.bodySmall,
       )
       if (status is Status.Moving) {

@@ -1,5 +1,6 @@
 package com.nascent.syncbridge
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.alerts.AlertsScreen
+import com.nascent.syncbridge.alerts.AppsScreen
 import com.nascent.syncbridge.alerts.PhoneApps
 import com.nascent.syncbridge.clipboard.ClipboardScreen
 import com.nascent.syncbridge.clipboard.SendWhatWasCopied
@@ -73,8 +73,9 @@ import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.SheetQuestion
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.theme.AlwaysDark
+import com.nascent.syncbridge.ui.theme.DarkLook
 import com.nascent.syncbridge.ui.theme.LocalLook
-import com.nascent.syncbridge.ui.theme.Night
 import com.nascent.syncbridge.ui.theme.ThemeChoice
 import kotlinx.coroutines.delay
 
@@ -91,6 +92,9 @@ enum class Tab(@param:StringRes val title: Int, icon: Lazy<ImageVector>) {
 
 /** Shorter interruptions than this aren't worth mentioning. */
 private const val BLINK = 2000L
+
+/** How long a question has to be there before an answer counts. */
+private const val TIME_TO_SEE = 600L
 
 /**
  * The app once there's a computer: one screen per tab, and a bar at the bottom that is always
@@ -111,6 +115,8 @@ fun Shell(
   var inSettings by rememberSaveable { mutableStateOf(false) }
   var isLeaving by rememberSaveable { mutableStateOf(false) }
   var inKeepRunning by rememberSaveable { mutableStateOf(false) }
+  // The apps whose alerts may ring, which is a page of its own inside of Alerts.
+  var inApps by rememberSaveable { mutableStateOf(false) }
 
   val reach by produceState(bridge.reach, bridge.reach) {
     // After "Try again" it wasn't here before, and what the tap did has to show at once.
@@ -149,24 +155,30 @@ fun Shell(
       isLeaving -> isLeaving = false
       inKeepRunning -> inKeepRunning = false
       inSettings -> inSettings = false
+      inApps -> inApps = false
       else -> tab = Tab.Home
     }
   }
   // The clock and battery at the top turn white where the screen behind them is dark.
   // Leaving Settings also leaves the page inside it.
   LaunchedEffect(inSettings) { if (!inSettings) inKeepRunning = false }
+  // The page with the apps goes when its tab does, and when there's nothing left to choose.
+  val hasApps = tab == Tab.Alerts && bridge.showsAlerts
+  LaunchedEffect(hasApps) { if (!hasApps) inApps = false }
   val isDarkOnTop = !inSettings && (tab == Tab.Remote || tab == Tab.Home && reach != Reach.Away)
   LaunchedEffect(isDarkOnTop, look.isDark) { onDark(isDarkOnTop || look.isDark) }
 
   val isNight = tab == Tab.Remote && !inSettings
-  Column(Modifier.fillMaxSize().background(if (isNight) Night else look.front)) {
+  Column(Modifier.fillMaxSize().background(if (isNight) DarkLook.front else look.front)) {
     val open = { inSettings = true }
+    val isInApps = inApps && hasApps
     AnimatedContent(
-      if (inSettings) null else tab,
+      // No tab is Settings. The second one says whether it's the page inside of Alerts.
+      (if (inSettings) null else tab) to (isInApps && !inSettings),
       Modifier.weight(1f),
       transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
       label = "tab",
-    ) { now ->
+    ) { (now, isApps) ->
       when (now) {
         null -> if (inKeepRunning) {
           KeepRunningPage(bridge, onOpenAppSettings) { inKeepRunning = false }
@@ -176,13 +188,13 @@ fun Shell(
         Tab.Home -> HomeTab(bridge, reach, open) { isLeaving = true }
         Tab.Files -> FilesList(bridge, reach, open)
         Tab.Clipboard -> ClipboardScreen(bridge, reach, open)
-        Tab.Alerts -> AlertsScreen(bridge, reach, open)
+        Tab.Alerts -> if (isApps) AppsScreen { inApps = false } else AlertsScreen(bridge, reach, open) { inApps = true }
         // It's still there for a moment while it fades out, but it's not in use any more.
-        Tab.Remote -> RemoteScreen(bridge, reach, isInUse = tab == Tab.Remote && !inSettings, open)
+        Tab.Remote -> AlwaysDark { RemoteScreen(bridge, reach, isInUse = tab == Tab.Remote && !inSettings, open) }
       }
     }
-    if (!inSettings) {
-      Bar(tab, isNight) { tab = it }
+    if (!inSettings && !isInApps) {
+      if (isNight) AlwaysDark { Bar(tab) { tab = it } } else Bar(tab) { tab = it }
     }
   }
   // On top of the rest: what's covered isn't read aloud.
@@ -195,7 +207,7 @@ fun Shell(
   ) { asks ->
     Box(Modifier.fillMaxSize()) {
       if (asks) {
-        Box(Modifier.fillMaxSize().background(Night.copy(alpha = .45f)).clickable(null, null) { isLeaving = false })
+        Box(Modifier.fillMaxSize().background(look.shade).clickable(null, null) { isLeaving = false })
         Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
           DisconnectQuestion(bridge) { yes ->
             isLeaving = false
@@ -230,11 +242,13 @@ private fun Aloud(bridge: Bridge, reach: Reach, offer: Transfer?) {
 @Composable
 private fun DisconnectQuestion(bridge: Bridge, onAnswer: (Boolean) -> Unit) {
   val name = bridge.computer?.name ?: bridge.computer.inWords()
+  // An answer that comes sooner was a tap meant for something else.
+  val askedAt = remember { SystemClock.uptimeMillis() }
   SheetQuestion(
     stringResource(R.string.disconnect_question, name),
     stringResource(R.string.stay),
     stringResource(R.string.disconnect),
-    onAnswer,
+    { yes -> if (SystemClock.uptimeMillis() - askedAt >= TIME_TO_SEE) onAnswer(yes) },
   ) {
     Detail(stringResource(R.string.disconnect_detail, name), Modifier.padding(top = 12.dp))
   }
@@ -242,14 +256,11 @@ private fun DisconnectQuestion(bridge: Bridge, onAnswer: (Boolean) -> Unit) {
 
 /** The bar at the bottom. Nothing turns into it, and it never moves. */
 @Composable
-private fun Bar(current: Tab, isNight: Boolean, onPick: (Tab) -> Unit) {
+private fun Bar(current: Tab, onPick: (Tab) -> Unit) {
   val look = LocalLook.current
-  val ink = if (isNight) Color.White else look.text
-  val picked = if (isNight) Color.White else look.accent
-  Column(Modifier.fillMaxWidth().background(if (isNight) Night else look.front)) {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = .12f)))
+  Box(Modifier.fillMaxWidth().background(look.front)) {
     val words = wordsThatFit()
-    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp).heightIn(min = 68.dp)) {
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp).heightIn(min = 64.dp)) {
       for (tab in Tab.entries) {
         val isOn = tab == current
         Column(
@@ -257,19 +268,19 @@ private fun Bar(current: Tab, isNight: Boolean, onPick: (Tab) -> Unit) {
             .weight(1f)
             .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { onPick(tab) }
             .semantics { selected = isOn }
-            .padding(top = 10.dp, bottom = 8.dp),
+            .padding(vertical = 6.dp),
           Arrangement.spacedBy(4.dp),
           Alignment.CenterHorizontally,
         ) {
           Box(
-            Modifier.size(60.dp, 32.dp).clip(CircleShape).background(if (isOn) picked.copy(alpha = if (isNight) .18f else .14f) else Color.Transparent),
+            Modifier.size(56.dp, 32.dp).background(if (isOn) look.accent.copy(alpha = .14f) else Color.Transparent, CircleShape),
             Alignment.Center,
           ) {
-            Icon(tab.icon, null, Modifier.size(23.dp), if (isOn) picked else ink.copy(alpha = .72f))
+            Icon(tab.icon, null, Modifier.size(24.dp), if (isOn) look.accent else look.text.copy(alpha = .72f))
           }
           Text(
             stringResource(tab.title),
-            color = if (isOn) picked else ink.copy(alpha = .72f),
+            color = if (isOn) look.accent else look.text.copy(alpha = .72f),
             fontWeight = if (isOn) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
             softWrap = false,
@@ -288,7 +299,7 @@ private fun Bar(current: Tab, isNight: Boolean, onPick: (Tab) -> Unit) {
  */
 @Composable
 private fun wordsThatFit(): TextStyle {
-  val style = MaterialTheme.typography.bodySmall
+  val style = MaterialTheme.typography.labelSmall
   val measurer = rememberTextMeasurer()
   val titles = Tab.entries.map { stringResource(it.title) }
   val density = LocalDensity.current

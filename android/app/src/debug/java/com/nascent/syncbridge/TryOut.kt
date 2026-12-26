@@ -31,6 +31,7 @@ import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Direction
 import com.nascent.syncbridge.link.Fact
 import com.nascent.syncbridge.link.FactKind
+import com.nascent.syncbridge.link.LastAlert
 import com.nascent.syncbridge.link.Press
 import com.nascent.syncbridge.link.Problem
 import com.nascent.syncbridge.link.Reach
@@ -83,6 +84,8 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           Chip("Offer a folder") { now.offer("Pretend trip", files = 12); isOpen = false }
           Chip("Copy on the computer") { now.copyThere("Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"); isOpen = false }
           Chip("Copy a link there") { now.copyThere("https://example.com/pretend/${System.currentTimeMillis() % 100_000}"); isOpen = false }
+          Chip("Alerts not allowed") { now.showsAlerts = false; now.alertsNeedAccess = true; isOpen = false }
+          Chip("An alert goes") { now.lastAlert = LastAlert(System.currentTimeMillis(), "Pretend app"); isOpen = false }
           Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
           Chip("Away") { now.leave(); isOpen = false }
           Chip("Here") { now.reach = Reach.Here; isOpen = false }
@@ -134,6 +137,8 @@ private class Pretend(
   override var syncsClipboard by mutableStateOf(true)
   override var takesWithoutAsking by mutableStateOf(false)
   override var showsAlerts by mutableStateOf(false)
+  override var alertsNeedAccess by mutableStateOf(false)
+  override var lastAlert by mutableStateOf<LastAlert?>(null)
 
   /** Made up, to see the whole list. The real bridge only has what the computer really said. */
   override val facts = listOf(
@@ -289,8 +294,10 @@ private class Pretend(
     takesWithoutAsking = on
   }
 
+  /** The pretend phone allows it. What the real one says isn't asked. */
   override fun showAlerts(on: Boolean) {
     showsAlerts = on
+    alertsNeedAccess = false
   }
 
   fun copyThere(text: String) {

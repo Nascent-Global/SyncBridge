@@ -5,7 +5,6 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -13,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -32,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -55,10 +52,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Fact
@@ -70,9 +67,9 @@ import com.nascent.syncbridge.ui.LAPTOP_WIDTH
 import com.nascent.syncbridge.ui.Label
 import com.nascent.syncbridge.ui.Laptop
 import com.nascent.syncbridge.ui.Motion
+import com.nascent.syncbridge.ui.OutlineButton
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
-import com.nascent.syncbridge.ui.atStart
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.DarkLook
@@ -115,7 +112,10 @@ fun HomeTab(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onDisconnect: 
         transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) using SizeTransform(clip = false) { _, _ -> Motion.grow } },
         label = "page",
       ) { away ->
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 20.dp)) { Facts(bridge, isOld = away) }
+        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 20.dp)) {
+          if (away) TryAgain(bridge)
+          Facts(bridge, isOld = away)
+        }
       }
     }
     Header(bridge, reach, onSettings, onDisconnect)
@@ -137,8 +137,8 @@ private fun Header(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onDisco
   val isAway = reach == Reach.Away
   val name = bridge.computer?.name.orEmpty()
   val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  val ground by animateColorAsState(if (isAway) look.grey else VioletDeep, spring(stiffness = 320f), label = "ground")
-  val ink = if (isAway) look.greyText else Color.White
+  val ground by animateColorAsState(if (isAway) look.grey else look.fill, Motion.tint, label = "ground")
+  val ink = if (isAway) look.greyText else look.onFill
   // Counts the minutes, so "for 5 min" stays true while the screen is open.
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
   LaunchedEffect(Unit) {
@@ -151,7 +151,7 @@ private fun Header(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onDisco
   Box(Modifier.fillMaxWidth().drawBehind { ground(ground, look.soft) }.animateContentSize(Motion.grow)) {
     val drawing = @Composable {
       val lit by animateFloatAsState(if (reach == Reach.Here) 1f else 0f, Motion.connect, label = "lit")
-      val near by animateFloatAsState(if (isAway) 0f else 1f, Motion.fade, label = "near")
+      val near by animateFloatAsState(if (isAway) 0f else 1f, Motion.light, label = "near")
       // On violet, the computer is drawn in the colours it has in the dark.
       CompositionLocalProvider(LocalLook provides if (isAway) LightLook else DarkLook) {
         Laptop(Modifier.padding(top = 6.dp).size(124.dp, (124f * LAPTOP_HEIGHT / LAPTOP_WIDTH).dp), lit = { lit }, near = { near })
@@ -164,43 +164,39 @@ private fun Header(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onDisco
         color = ink,
         maxLines = 5,
         overflow = TextOverflow.Ellipsis,
-        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp),
+        style = MaterialTheme.typography.headlineSmall,
       )
       Box(Modifier.padding(top = 6.dp, bottom = 8.dp).widthIn(max = 150.dp).fillMaxWidth().height(2.dp).background(ink.copy(alpha = .35f)))
-      Text(reach.inWords(), color = ink, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+      Text(
+        if (reach == Reach.Reconnecting) stringResource(R.string.looking_for, name) else reach.inWords(),
+        color = ink,
+        fontWeight = FontWeight.Medium,
+        style = MaterialTheme.typography.bodyLarge,
+      )
       val since = if (isAway) bridge.lastHere else bridge.hereSince
       if (since != null && reach != Reach.Reconnecting) {
         Text(howLong(now - since, isAway), color = ink.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
       }
-      // "Disconnect" is always there, as a button. When the two don't fit beside each other, the
-      // second goes below. Each takes 48 dp to touch, of which the pill fills 36.
-      FlowRow(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
-        val touch = Modifier.minimumInteractiveComponentSize()
-        if (isAway) {
-          PillButton(stringResource(R.string.try_again), touch, Night, height = 36.dp, style = MaterialTheme.typography.bodySmall, onClick = bridge::tryAgain)
-        }
-        PillButton(
-          stringResource(R.string.disconnect),
-          touch,
-          ink.copy(alpha = .14f),
-          ink,
-          height = 36.dp,
-          style = MaterialTheme.typography.bodySmall,
-          onClick = onDisconnect,
-        )
-      }
     }
-    val room = Modifier.fillMaxWidth().padding(start = 28.dp, end = 20.dp, top = top + 30.dp, bottom = 62.dp)
-    if (isTextLarge(1.3f)) {
-      Column(room, Arrangement.spacedBy(12.dp)) {
+    val room = Modifier.fillMaxWidth().padding(start = 28.dp, end = 20.dp, top = top + 30.dp, bottom = 56.dp)
+    Column(room, Arrangement.spacedBy(16.dp)) {
+      if (isTextLarge(1.3f)) {
         drawing()
         Column { words() }
+      } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+          drawing()
+          Column(Modifier.weight(1f).padding(end = 34.dp)) { words() }
+        }
       }
-    } else {
-      Row(room, Arrangement.spacedBy(18.dp)) {
-        drawing()
-        Column(Modifier.weight(1f).padding(end = 34.dp)) { words() }
-      }
+      // Always there, with a line to itself, and far from anything else that can be touched. It asks first.
+      OutlineButton(
+        stringResource(R.string.disconnect),
+        Icons.Close,
+        ink,
+        stringResource(R.string.disconnect_label, name),
+        onClick = onDisconnect,
+      )
     }
     RoundButton(
       Icons.Settings,
@@ -209,6 +205,7 @@ private fun Header(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onDisco
       Color.Transparent,
       ink,
       Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = top + 4.dp),
+      iconSize = 24.dp,
       onClick = onSettings,
     )
   }
@@ -229,12 +226,25 @@ private fun DrawScope.ground(colour: Color, stripe: Color) {
   drawPath(slab(STRIPE.toPx(), 2 * STRIPE.toPx()), stripe)
 }
 
+/** The one thing that can be done while the computer is away, where the thumb is. */
+@Composable
+private fun TryAgain(bridge: Bridge) {
+  PillButton(stringResource(R.string.try_again), Modifier.fillMaxWidth(), onClick = bridge::tryAgain)
+  Text(
+    stringResource(R.string.nothing_kept),
+    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp),
+    color = LocalLook.current.quiet,
+    style = MaterialTheme.typography.bodySmall,
+    textAlign = TextAlign.Center,
+  )
+}
+
 /** What the computer says about itself, or said when it was last here if that [isOld], and the app's colours. */
 @Composable
 private fun Facts(bridge: Bridge, isOld: Boolean) {
   val look = LocalLook.current
   if (bridge.facts.isEmpty() && !isOld) {
-    Text(stringResource(R.string.home_no_facts, bridge.computer.atStart()), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodyLarge)
+    Text(stringResource(R.string.home_no_facts, bridge.computer?.name.orEmpty()), color = look.quiet, style = MaterialTheme.typography.bodyLarge)
   }
   if (bridge.facts.isNotEmpty() && isOld) Label(stringResource(R.string.home_last_known), Modifier.padding(bottom = 8.dp))
   for (fact in bridge.facts) About(fact, isOld)
@@ -248,12 +258,12 @@ private fun Facts(bridge: Bridge, isOld: Boolean) {
 
 /**
  * One thing about the computer: its name, and what it is beside it, or below it when the text is
- * large. A few have a thin bar. Violet is for what's live, so an old one has none.
+ * large. A few have a thin bar. The names aren't violet: they can't be pressed, and they aren't live.
  */
 @Composable
 private fun About(fact: Fact, isOld: Boolean) {
   val look = LocalLook.current
-  val ink = if (isOld) look.text.copy(alpha = .7f) else look.text
+  val ink = if (isOld) look.quiet else look.text
   val name = @Composable { room: Modifier ->
     Text(
       stringResource(
@@ -272,7 +282,7 @@ private fun About(fact: Fact, isOld: Boolean) {
         },
       ),
       room,
-      color = if (isOld) ink else look.accent,
+      color = look.quiet,
       fontWeight = FontWeight.Medium,
       style = MaterialTheme.typography.bodyLarge,
     )

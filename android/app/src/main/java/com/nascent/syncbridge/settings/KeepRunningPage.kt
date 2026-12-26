@@ -78,7 +78,7 @@ fun KeepRunningPage(bridge: Bridge, onOpenAppSettings: () -> Unit, onBack: () ->
       Text(
         stringResource(R.string.keep_running_why, bridge.computer.inWords()),
         Modifier.padding(top = 8.dp, bottom = 14.dp),
-        color = look.text.copy(alpha = .7f),
+        color = look.quiet,
         style = MaterialTheme.typography.bodyLarge,
       )
       val runs = bridge.connectsByItself == true

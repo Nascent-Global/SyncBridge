@@ -58,6 +58,10 @@ data class Clip(
   val isPrivate: Boolean = false,
 )
 
+/** The last notification that went to the computer: when, and from which app, if that's known. */
+@Immutable
+data class LastAlert(val time: Long, val app: String)
+
 /** How things stand with using this phone as the computer's trackpad and slide remote. */
 enum class Remote {
   /** Its screen isn't showing. */
@@ -176,6 +180,9 @@ interface Bridge : Wire {
 
   /** They're switched on here, but the phone doesn't let SyncBridge read notifications. */
   val alertsNeedAccess: Boolean get() = false
+
+  /** Shows that alerts really arrive. Null until the first one went. */
+  val lastAlert: LastAlert? get() = null
 
   /** Since when the computer has been connected, or null while it isn't. */
   val hereSince: Long?

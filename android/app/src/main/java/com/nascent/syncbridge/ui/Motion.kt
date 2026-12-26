@@ -9,14 +9,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -33,11 +36,15 @@ object Motion {
   /** Whether "Remove animations" is on. */
   val isStill get() = !ValueAnimator.areAnimatorsEnabled()
 
-  /** Something appears, disappears or changes its colour. It isn't a movement, so it always runs. */
-  val fade = spring<Float>(dampingRatio = 1f, stiffness = 320f)
+  /** Something appears or disappears. It isn't a movement, so it always runs. Takes about 0.15 seconds. */
+  val fade = spring<Float>(dampingRatio = 1f, stiffness = 1600f)
+
+  /** A colour changes with the state, like Home's header or the laptop's light. Takes about 0.25 seconds. */
+  val tint = spring<Color>(dampingRatio = 1f, stiffness = 700f)
+  val light = spring<Float>(dampingRatio = 1f, stiffness = 700f)
 
   /** The rings close in and the computer lights up. Takes about 0.9 seconds. */
-  val connect: FiniteAnimationSpec<Float> get() = if (isStill) fade else spring(dampingRatio = 1f, stiffness = 45f)
+  val connect: FiniteAnimationSpec<Float> get() = if (isStill) light else spring(dampingRatio = 1f, stiffness = 45f)
 
   /** The computer goes from one place to another. Takes about 0.4 seconds. */
   val travel: FiniteAnimationSpec<Float> get() = moving(damping = .88f, stiffness = 170f)
@@ -45,14 +52,29 @@ object Motion {
   /** Something small arrives. */
   val pop: FiniteAnimationSpec<Float> get() = moving(damping = .65f, stiffness = 110f)
 
+  /** A switch's knob. */
+  val knob: FiniteAnimationSpec<Float> get() = moving(damping = .9f, stiffness = 1400f)
+
+  /** The bubble grows out of the slot. */
+  val bubble: FiniteAnimationSpec<Float> get() = moving(damping = .9f, stiffness = 700f)
+
+  /** A paper that was flicked. It starts as fast as it was flicked. */
+  val leave: FiniteAnimationSpec<Float> get() = moving(damping = 1f, stiffness = 320f)
+
   /** Something makes room for what's in it. */
   val grow: FiniteAnimationSpec<IntSize> get() = moving(damping = 1f, stiffness = 320f)
 
   /** Something comes up from below and leaves the same way. The fade that goes with it is separate. */
   val rise: EnterTransition get() = if (isStill) EnterTransition.None else slideInVertically(slide) { it / 3 }
-  val sink: ExitTransition get() = if (isStill) ExitTransition.None else slideOutVertically(slide) { it / 3 }
+  val sink: ExitTransition get() = if (isStill) ExitTransition.None else slideOutVertically(down) { it / 3 }
 
-  private val slide = spring<IntOffset>(dampingRatio = 1f, stiffness = 320f)
+  /** A row joins a list: it slides in a little, while it fades in. */
+  val join: FiniteAnimationSpec<Float> get() = if (isStill) fade else tween(250, easing = EaseOut)
+
+  private val slide = spring<IntOffset>(dampingRatio = .9f, stiffness = 700f)
+
+  /** Faster than it came. */
+  private val down = spring<IntOffset>(dampingRatio = 1f, stiffness = 1200f)
 
   /** How far something is moved aside while it fades in: not at all when nothing should move. */
   fun aside(by: Float) = if (isStill) 0f else by

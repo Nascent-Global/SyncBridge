@@ -83,14 +83,14 @@ private fun OfferSheet(bridge: Bridge, onClose: () -> Unit) {
         }
         Column(Modifier.weight(1f)) {
           Text(bridge.computer?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-          Text(stringResource(R.string.offer_wants), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
+          Text(stringResource(R.string.offer_wants), color = look.quiet, style = MaterialTheme.typography.bodySmall)
         }
       }
       Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Icon(drawingFor(offer), null, Modifier.size(36.dp), look.accent)
         Column(Modifier.weight(1f)) {
           Text(readable(offer.name), maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelLarge)
-          Text(sizeFrom(offer, bridge.computer), color = look.text.copy(alpha = .7f), style = MaterialTheme.typography.bodySmall)
+          Text(sizeFrom(offer, bridge.computer), color = look.quiet, style = MaterialTheme.typography.bodySmall)
         }
       }
       OfferAnswers(look.soft, 60.dp, Modifier.padding(top = 16.dp)) { bridge.answerOffer(offer.id, it) }

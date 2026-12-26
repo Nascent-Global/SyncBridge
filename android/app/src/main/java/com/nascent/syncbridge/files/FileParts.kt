@@ -106,7 +106,7 @@ fun Paper(drawing: ImageVector, modifier: Modifier, back: Color, tint: Color) {
 fun OfferAnswers(quiet: Color, height: Dp, modifier: Modifier = Modifier, onAnswer: (Boolean) -> Unit) {
   val look = LocalLook.current
   val no = @Composable { room: Modifier ->
-    PillButton(stringResource(R.string.no_thanks), room, quiet, look.softText, height, side = 8.dp) { onAnswer(false) }
+    PillButton(stringResource(R.string.no_thanks), room, quiet, look.text, height, side = 8.dp) { onAnswer(false) }
   }
   val yes = @Composable { room: Modifier ->
     PillButton(stringResource(R.string.take_it), room, height = height, side = 8.dp) { onAnswer(true) }

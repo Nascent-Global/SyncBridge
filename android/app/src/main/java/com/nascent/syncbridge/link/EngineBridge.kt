@@ -312,6 +312,7 @@ class EngineBridge(private val context: Context) : Bridge {
       belongTo(paired?.let(::computerOf))
       isReady = true
       running.complete(engine)
+      ask { it.setCan(openLinks = false, takePictures = false, closeAlerts = false, ring = false) }
       tellAboutAlerts()
       if (isLooking) ask { it.look() }
       watchNetwork()
@@ -491,6 +492,9 @@ class EngineBridge(private val context: Context) : Bridge {
       }
       EngineEvent.AlertsAsked -> alerts.asked(showsAlerts)
       EngineEvent.AlertsAskOver -> alerts.over()
+      // The engine only says these once `setCan` promised them, and it promises nothing yet.
+      is EngineEvent.Picture, is EngineEvent.AddressAsked, is EngineEvent.AddressAskOver, is EngineEvent.AddressAnswered,
+      is EngineEvent.AlertClosed, EngineEvent.RingStart, EngineEvent.RingStop -> Unit
       is EngineEvent.Clip -> {
         remember(event.text, isFromComputer = true)
         copiedUpTo = System.currentTimeMillis()
@@ -818,11 +822,12 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /**
    * How a file that's offered now comes to be answered. With the app closed the question waits in a
-   * notification, unless notifications are off, or it may come up by itself over other apps.
+   * notification, unless notifications are off. Over the home screen it may open by itself instead,
+   * but then there's nothing left to tell about that: see `Hints`.
    */
   private fun wayNow(): Way? = when {
     takesWithoutAsking -> null
-    isWatched || Settings.canDrawOverlays(context) -> Way.Answered
+    isWatched -> Way.Answered
     context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() -> Way.AnsweredLater
     else -> Way.Answered
   }

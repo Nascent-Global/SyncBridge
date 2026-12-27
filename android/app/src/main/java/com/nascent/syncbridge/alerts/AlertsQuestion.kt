@@ -1,7 +1,6 @@
 package com.nascent.syncbridge.alerts
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,9 +34,6 @@ import com.nascent.syncbridge.ui.Sheet
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
 
-/** How long the question has to be there before an answer counts. A tap that comes sooner was meant for something else. */
-private const val TIME_TO_SEE = 600L
-
 /**
  * The computer would like this phone's alerts. It's the sheet that a file's question uses. When the
  * phone doesn't allow it yet, it says what comes after "Allow", because that opens Android's page.
@@ -46,7 +42,6 @@ private const val TIME_TO_SEE = 600L
 fun AlertsQuestion(bridge: Bridge, modifier: Modifier = Modifier, colour: Color = LocalLook.current.front, onAnswer: (Boolean) -> Unit) {
   val look = LocalLook.current
   val name = bridge.computer?.name ?: bridge.computer.inWords()
-  val askedAt = remember { SystemClock.uptimeMillis() }
   // Kept, so that the words stay while the sheet leaves.
   val why = remember { if (bridge.canReadAlerts) R.string.alerts_teach else R.string.perm_read_why }
   Sheet(modifier, colour) {
@@ -67,9 +62,7 @@ fun AlertsQuestion(bridge: Bridge, modifier: Modifier = Modifier, colour: Color 
         Text(stringResource(why, name), Modifier.padding(top = 4.dp), color = look.quiet, style = MaterialTheme.typography.bodySmall)
       }
     }
-    OfferAnswers(look.soft, 60.dp, Modifier.padding(top = 16.dp), R.string.allow) {
-      if (SystemClock.uptimeMillis() - askedAt >= TIME_TO_SEE) onAnswer(it)
-    }
+    OfferAnswers("alerts", look.soft, 60.dp, Modifier.padding(top = 16.dp), R.string.allow, onAnswer)
   }
 }
 

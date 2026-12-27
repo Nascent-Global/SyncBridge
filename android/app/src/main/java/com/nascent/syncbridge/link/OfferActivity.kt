@@ -47,9 +47,9 @@ import com.nascent.syncbridge.ui.theme.chosenIsDark
 
 /**
  * The computer wants to send something, or would like this phone's alerts, and the app isn't on
- * screen. This asks in a small sheet over whatever is open, with two buttons that are easy to hit.
- * It opens when the notification about it is tapped, and by itself if Android lets the app show
- * something over others.
+ * screen. This asks in a small sheet, with two buttons that are easy to hit.
+ * It opens when the notification about it is tapped, and by itself while the home screen is showing,
+ * if Android allows both things that takes: see `opensByItself`.
  */
 class OfferActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,7 +114,7 @@ fun OfferSheet(bridge: Bridge, onClose: () -> Unit) {
           Text(sizeFrom(offer, bridge.computer), color = look.quiet, style = MaterialTheme.typography.bodySmall)
         }
       }
-      OfferAnswers(look.soft, 60.dp, Modifier.padding(top = 16.dp)) { bridge.answerOffer(offer.id, it) }
+      OfferAnswers(offer.id, look.soft, 60.dp, Modifier.padding(top = 16.dp)) { bridge.answerOffer(offer.id, it) }
     }
   }
 }

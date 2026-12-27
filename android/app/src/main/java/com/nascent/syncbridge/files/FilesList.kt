@@ -98,7 +98,7 @@ fun FilesList(
   reach: Reach,
   /** Leads to "Take files without asking". */
   onTaking: () -> Unit,
-  /** Leads to where Android lets a file's question come up over other apps. */
+  /** Leads to what a file's question needs to open by itself. */
   onAskOver: () -> Unit,
   onSettings: () -> Unit,
 ) {
@@ -294,7 +294,7 @@ private fun Bubble(file: Transfer, bridge: Bridge, hasTail: Boolean) {
         }
       }
       if (isOffered) {
-        OfferAnswers(look.front, 48.dp, Modifier.padding(top = 12.dp)) { bridge.answerOffer(file.id, it) }
+        OfferAnswers(file.id, look.front, 48.dp, Modifier.padding(top = 12.dp)) { bridge.answerOffer(file.id, it) }
       } else {
         HowFar(file, look.front, Modifier.padding(top = 8.dp, bottom = 4.dp))
       }

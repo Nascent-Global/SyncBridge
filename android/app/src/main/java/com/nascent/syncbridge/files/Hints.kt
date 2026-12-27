@@ -1,13 +1,13 @@
 package com.nascent.syncbridge.files
 
 import android.content.Context
-import android.provider.Settings
 import androidx.core.content.edit
 import com.nascent.syncbridge.link.Direction
 import com.nascent.syncbridge.link.SETTINGS
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
 import com.nascent.syncbridge.link.Way
+import com.nascent.syncbridge.link.mayAskByItself
 
 private const val SEEN = "hints_seen"
 
@@ -53,7 +53,7 @@ class Hints(private val context: Context) {
   /** The one that's due now. From here on it counts as shown. */
   fun next(files: List<Transfer>, takesAll: Boolean): HintAt? {
     val before = seen
-    val due = hint(files, before, takesAll, Settings.canDrawOverlays(context)) ?: return null
+    val due = hint(files, before, takesAll, context.mayAskByItself()) ?: return null
     kept.edit { putStringSet(SEEN, (before + due.hint).map { it.name }.toSet()) }
     return due
   }

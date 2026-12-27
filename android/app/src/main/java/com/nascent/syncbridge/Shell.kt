@@ -66,7 +66,6 @@ import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
 import com.nascent.syncbridge.remote.RemoteScreen
-import com.nascent.syncbridge.settings.Need
 import com.nascent.syncbridge.settings.Permissions
 import com.nascent.syncbridge.settings.PermissionsPage
 import com.nascent.syncbridge.settings.SettingsPage
@@ -211,7 +210,11 @@ fun Shell(
             atTaking = true
             inSettings = true
           },
-          onAskOver = { permissions.allow(Need.Over) },
+          // It takes two things, and both have their line there.
+          onAskOver = {
+            inPermissions = true
+            inSettings = true
+          },
           open,
         )
         Tab.Clipboard -> ClipboardScreen(bridge, reach, open)

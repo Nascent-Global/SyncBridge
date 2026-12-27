@@ -23,8 +23,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- To ask, once, not to be put to sleep with the phone. Only when the user asks for it. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Lets the question about a file pop up by itself. Only if the user turns it on. -->
+    <!-- Lets a question open by itself over the home screen. Only if the user turns it on. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- To tell when the home screen is showing, for the same. Only if the user turns it on, on Android's own page. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Keeps the phone awake while a file is moving, and only then. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Keeps other apps' windows from covering the question about a pairing link. -->
@@ -35,6 +39,11 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- And which one is the home screen, so that a question opens by itself only over that. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
     </queries>
 

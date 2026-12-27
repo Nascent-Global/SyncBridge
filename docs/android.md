@@ -124,7 +124,7 @@ The connection does not live in the service. It lives in the bridge. The service
 
 - keeps one quiet notification up to date ("Connected", "Away. Connects by itself when it's back", or which file is moving). It is only touched when it would say something else, and short gaps don't count (`steady`). Swiped away, it stays away until the app was open again;
 - posts a notification for each file the computer offers while the app is not on screen, with "No thanks" and "Take it" (`link/Answer.kt` receives the tap);
-- opens the offer sheet by itself if "A file's question over other apps" was allowed, once for each offer. Tapped away, the question is in the notification again;
+- opens the offer sheet by itself, once for each offer, when the home screen is in front and both "Questions over your home screen" and "Usage access" are allowed on the Permissions page. Over another app, with the screen off or locked, or when it can't tell, the question is a notification. Tapped away, the question is in the notification again. A yes on the sheet doesn't count in its first second in sight, so a tap that was already on its way to the home screen can't take a file;
 - posts the computer's question about alerts while the app is not on screen, "Show this phone's alerts on (name)?", with "No thanks" and "Allow". "Allow" needs the phone unlocked, and opens Android's page for notification access if that is still missing. A tap on the notification opens the same question in the offer sheet, which also opens by itself for it, once, if that was allowed;
 - posts a quiet notification with "Copy here" for text from the computer, when sync is off and the app is not on screen (`link/CopyHere.kt` receives the tap);
 - says what was saved, when files are taken without asking and the app is not on screen, in one quiet notification that counts the files for as long as it is there;
@@ -172,7 +172,8 @@ Source: `android/app/src/main/AndroidManifest.xml`.
 | `RECEIVE_BOOT_COMPLETED` | Starting with the phone | Granted at install |
 | `POST_NOTIFICATIONS` | The question about a file, and the other notifications | Only after a tap: "Continue" on its line of the Permissions page, which comes once after "Yes, every time", or "Allow" on Home's card. Without it, files still arrive and wait in the app |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | To ask not to be put to sleep with the phone | Only when the person taps "Allow" on the line "Not stopped to save battery", on the Permissions page or on Home's card |
-| `SYSTEM_ALERT_WINDOW` | Lets the question about a file, or about alerts, come up by itself | Only when the person opens Android's page for it: from the line "A file's question over other apps" on the Permissions page, or from the hint under a file that waited in a notification |
+| `SYSTEM_ALERT_WINDOW` | Lets the question about a file, or about alerts, come up by itself over the home screen | Only when the person opens Android's page for it: from the line "Questions over your home screen" on the Permissions page, or from the hint under a file that waited in a notification |
+| `PACKAGE_USAGE_STATS` | Tells whether the home screen is showing when a question arrives: the launcher was resumed last and not paused or stopped since. Nothing else is read, and nothing is kept | Only when the person opens Android's page for it, from the line "Usage access" on the Permissions page |
 | `WAKE_LOCK` | Keeps the phone awake while a file is moving, and only then | Granted at install |
 | `HIDE_OVERLAY_WINDOWS` | Keeps other apps' windows from lying over a control that allows something: the pairing number, a pairing link's question, a file's or the alerts question, the Alerts tab, Settings and Permissions | Granted at install |
 
@@ -199,7 +200,8 @@ It is reached from "Permissions" in Settings, which says how many are allowed, l
 | | Start by itself | "Open" opens the phone maker's page | The maker is known to have such a page (`autostartPages`) |
 | For alerts | Reading notifications | "Continue" opens Android's page for notification access | Always |
 | For scanning a code | Camera | "Continue" asks. Refused twice: "Open settings" | The phone has a camera |
-| Nice to have | A file's question over other apps | "Open settings" | Always |
+| Nice to have | Questions over your home screen | "Open settings" | Always |
+| Nice to have | Usage access | "Open settings" | Always |
 
 - **What each line says is decided in `Needs.kt`,** without Android, so a test can go through it. `Permissions.kt` looks at the phone, again each time the app comes to the front. The page, its count in Settings, the page after pairing and Home's card all read the same one.
 - **Refused twice, Android does not ask again,** and does not say so. The app works it out from whether an explanation is due before and after the question (`asked` in `Needs.kt`), keeps it as `refused_for_good`, and the button then says "Open settings". If Android said no within 0.4 seconds without having shown anything, the settings page opens at once.

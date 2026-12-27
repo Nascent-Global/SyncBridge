@@ -274,8 +274,12 @@
     <string name="perm_read_why">To show this phone’s alerts on %1$s, Android has to let SyncBridge read them. You switch SyncBridge on in the list that opens.</string>
     <string name="perm_camera">Camera</string>
     <string name="perm_camera_why">The camera reads the code on your computer’s screen. Nothing is recorded.</string>
-    <string name="perm_over">A file’s question over other apps</string>
-    <string name="perm_over_why">A file’s question can come up with big buttons over what you’re doing, instead of waiting in a notification.</string>
+    <!-- These two belong together: the first lets a question open, the second tells when -->
+    <string name="perm_over">Questions over your home screen</string>
+    <string name="perm_over_why">A question from %1$s can open by itself on your home screen, with big buttons, instead of waiting in a notification. It needs the next line too.</string>
+    <!-- "Usage access" is Android's own name for it -->
+    <string name="perm_usage">Usage access</string>
+    <string name="perm_usage_why">So SyncBridge knows when your home screen is showing, and can ask there instead of in a notification. It looks at nothing else.</string>
     <!-- Home, while something isn't allowed yet -->
     <string name="missing_notices">Files from %1$s can’t ask while SyncBridge is closed</string>
 

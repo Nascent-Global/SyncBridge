@@ -8,7 +8,6 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
-import android.provider.Settings
 import android.util.Log
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.ContextCompat
@@ -17,9 +16,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val AN_HOUR = 60 * 60 * 1000L
+
+/** How long the sheet may take to come up, before it counts as kept away. */
+private const val OPENING = 1_500L
 
 /**
  * Keeps the app, and with it the connection to the computer, alive while no screen is showing.
@@ -34,11 +38,8 @@ class LinkService : Service() {
   private lateinit var notices: Notices
   private lateinit var awake: PowerManager.WakeLock
 
-  /** The offers that the pop-up was already opened for. */
-  private var asked = emptySet<Long>()
-
-  /** Whether the question about alerts was already there, so that it only comes up once. */
-  private var wasAskedAboutAlerts = false
+  /** The questions that were already there, so that the sheet opens by itself only once for each. */
+  private var asked = emptySet<Any>()
 
   /** What the notification says about the computer. Short gaps aren't in it. */
   private var shown: Reach? = null
@@ -77,6 +78,15 @@ class LinkService : Service() {
       return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking, !app.isWatched && bridge.alertsAsked, bridge.canReadAlerts)
     }
 
+    /**
+     * Every question that waits for an answer, also one that's being asked on the screen: closing
+     * the sheet must not open it a second time. Any other question with a sheet belongs in here too.
+     */
+    fun questions(): Set<Any> = buildSet {
+      for (file in bridge.transfers) if (file.status == Status.Offered) add(file.id)
+      if (bridge.alertsAsked) add("alerts")
+    }
+
     try {
       startForeground(Notices.LINK_ID, notices.link(standing()), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
     } catch (error: RuntimeException) {
@@ -88,29 +98,35 @@ class LinkService : Service() {
     scope.launch {
       snapshotFlow {
         val isBusy = bridge.transfers.any { it.status is Status.Moving || it.status == Status.Waiting }
-        Seen(standing(), isBusy, app.isWatched, bridge.alertsAsked)
+        Seen(standing(), isBusy, app.isWatched, questions())
       }
-        .collect { (now, isBusy, isWatched, isAskedAboutAlerts) ->
+        .collect { (now, isBusy, isWatched, questions) ->
+          // Let go after an hour whatever happens, so a mistake here can never drain the battery.
+          if (isBusy) awake.acquire(AN_HOUR) else if (awake.isHeld) awake.release()
           shown = now.reach
           val comesBack = isPutAway && isWatched
           if (comesBack) isPutAway = false
           if (!isPutAway) notices.update(now, evenIfSame = comesBack)
-          notices.offers(now)
-          notices.alerts(now)
-          // If it was allowed, the question also comes up by itself, over whatever is open.
-          val unasked = now.offers.map { it.id }.filter { it !in asked }
-          val asksAnew = unasked.isNotEmpty() || now.asksAboutAlerts && !wasAskedAboutAlerts
-          wasAskedAboutAlerts = isAskedAboutAlerts
-          if (asksAnew && Settings.canDrawOverlays(this@LinkService)) OfferActivity.show(this@LinkService)
-          // Everything that's offered, not only what this would ask about now: while the question
-          // is open the app counts as on screen, and closing it must not open it a second time.
-          asked = bridge.transfers.filter { it.status == Status.Offered }.map { it.id }.toSet()
           notices.clip(now)
           notices.saved(now)
-          // Let go after an hour whatever happens, so a mistake here can never drain the battery.
-          if (isBusy) awake.acquire(AN_HOUR) else if (awake.isHeld) awake.release()
+          val isNew = !isWatched && (questions - asked).isNotEmpty()
+          asked = questions
+          // Over the home screen the sheet opens instead of the notification. Once it's up, the app
+          // counts as on screen, and this runs again. If it doesn't come up, nobody would know of
+          // the question, so then it's the notification after all.
+          if (isNew && isTimeToAsk() && opensSheet { app.isWatched }) return@collect
+          notices.offers(now)
+          notices.alerts(now)
         }
     }
+  }
+
+  /** Opens the sheet with the questions. Whether it's really there: Android doesn't say when it keeps it away. */
+  private suspend fun opensSheet(isThere: () -> Boolean): Boolean {
+    // Someone may have opened the app while this was looking.
+    if (isThere()) return true
+    OfferActivity.show(this)
+    return withTimeoutOrNull(OPENING) { snapshotFlow(isThere).first { it } } != null
   }
 
   /** Android starts it again if it had to stop it. */
@@ -130,8 +146,8 @@ class LinkService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 }
 
-/** What the service follows. Whether there's a question about alerts is in it apart from [now], which only has it while nobody is looking. */
-private data class Seen(val now: Standing, val isBusy: Boolean, val isWatched: Boolean, val isAskedAboutAlerts: Boolean)
+/** What the service follows. All open [questions] are in it apart from [now], which only has them while nobody is looking. */
+private data class Seen(val now: Standing, val isBusy: Boolean, val isWatched: Boolean, val questions: Set<Any>)
 
 /**
  * What the notification says about the computer, when it said [before]. At the edge of the Wi-Fi the

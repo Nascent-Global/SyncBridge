@@ -12,11 +12,13 @@ class NeedsTest {
   private val all = Phone(
     android = 37, reachesNetwork = true, connectsByItself = true, isRestricted = false, notifies = true, staysAwake = true,
     hasAutostart = false, autostartOpened = null, wantsAlerts = true, readsAlerts = true, hasCamera = true, sees = true, asksOver = true,
+    seesWhatIsInFront = true,
   )
 
   /** The same phone, before anyone allowed anything. */
   private val none = all.copy(
     reachesNetwork = false, connectsByItself = false, notifies = false, staysAwake = false, readsAlerts = false, sees = false, asksOver = false,
+    seesWhatIsInFront = false,
   )
 
   private fun line(phone: Phone, need: Need) = permissions(phone).firstOrNull { it.need == need }
@@ -32,6 +34,7 @@ class NeedsTest {
     val buttons = mapOf(
       Need.Network to R.string.go_on, Need.ByItself to R.string.allow, Need.Notices to R.string.go_on, Need.Battery to R.string.allow,
       Need.ReadAlerts to R.string.go_on, Need.Camera to R.string.go_on, Need.Over to R.string.open_settings,
+      Need.Usage to R.string.open_settings,
     )
     assertEquals(buttons.map { (need, button) -> Permission(need, Allowance.NotYet, button) }, permissions(none))
   }
@@ -69,9 +72,9 @@ class NeedsTest {
 
   @Test
   fun `settings counts what is allowed`() {
-    assertEquals(0 to 7, count(permissions(none)))
-    assertEquals(3 to 7, count(permissions(none.copy(reachesNetwork = true, connectsByItself = true, sees = true))))
-    assertEquals(7 to 7, count(permissions(all)))
+    assertEquals(0 to 8, count(permissions(none)))
+    assertEquals(3 to 8, count(permissions(none.copy(reachesNetwork = true, connectsByItself = true, sees = true))))
+    assertEquals(8 to 8, count(permissions(all)))
   }
 
   @Test
@@ -97,8 +100,8 @@ class NeedsTest {
     assertTrue(missingOn(all).isEmpty())
     // Nobody asked for the connection to stay, or for alerts.
     assertEquals(listOf(Need.Network), missingOn(none.copy(wantsAlerts = false)))
-    // The camera is asked for when it's used, and the question over other apps is only offered.
-    assertTrue(missingOn(all.copy(sees = false, asksOver = false)).isEmpty())
+    // The camera is asked for when it's used, and what lets a question open by itself is only offered.
+    assertTrue(missingOn(all.copy(sees = false, asksOver = false, seesWhatIsInFront = false)).isEmpty())
   }
 
   @Test

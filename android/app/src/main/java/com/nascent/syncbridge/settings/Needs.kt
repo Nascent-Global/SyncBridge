@@ -29,6 +29,7 @@ enum class Need(val purpose: Purpose, @param:StringRes val title: Int, @param:St
   ReadAlerts(Purpose.Alerts, R.string.perm_read, R.string.perm_read_why),
   Camera(Purpose.Code, R.string.perm_camera, R.string.perm_camera_why),
   Over(Purpose.Extra, R.string.perm_over, R.string.perm_over_why),
+  Usage(Purpose.Extra, R.string.perm_usage, R.string.perm_usage_why),
 }
 
 /** How one of them stands. */
@@ -60,7 +61,9 @@ data class Phone(
   val readsAlerts: Boolean,
   val hasCamera: Boolean,
   val sees: Boolean,
+  /** Whether the app may open something while it's closed, and whether it may see that the home screen is showing. */
   val asksOver: Boolean,
+  val seesWhatIsInFront: Boolean,
   /** What Android doesn't ask about any more, because it was refused twice. Only its settings help then. */
   val refused: Set<Need> = emptySet(),
 )
@@ -79,6 +82,7 @@ internal fun permissions(phone: Phone): List<Permission> = Need.entries.mapNotNu
     Need.ReadAlerts -> yesOrNo(phone.readsAlerts)
     Need.Camera -> if (phone.hasCamera) yesOrNo(phone.sees) else null
     Need.Over -> yesOrNo(phone.asksOver)
+    Need.Usage -> yesOrNo(phone.seesWhatIsInFront)
   }
   answer?.let { Permission(need, it, if (it == Allowance.Allowed) null else button(need, phone)) }
 }
@@ -98,7 +102,7 @@ private fun button(need: Need, phone: Phone) = when (need) {
   Need.ByItself, Need.Battery -> R.string.allow
   Need.Autostart -> R.string.open
   Need.ReadAlerts -> R.string.go_on
-  Need.Background, Need.Over -> R.string.open_settings
+  Need.Background, Need.Over, Need.Usage -> R.string.open_settings
 }
 
 /**
@@ -117,8 +121,8 @@ internal fun count(lines: List<Permission>): Pair<Int, Int> {
 
 /**
  * What's in the way of something that's switched on, the most important first. Home's card names
- * the first one. The camera and the question over other apps are never here: they're asked for when
- * they're used, and offered, and nothing that's switched on waits for them.
+ * the first one. The camera is never here, because it's asked for when it's used. Neither are the two
+ * that let a question open by itself: they're offered, and nothing that's switched on waits for them.
  */
 internal fun missing(phone: Phone): List<Permission> {
   val needed = buildList {

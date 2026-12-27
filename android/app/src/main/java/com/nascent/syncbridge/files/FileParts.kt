@@ -32,6 +32,7 @@ import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
+import com.nascent.syncbridge.ui.rememberInSight
 import com.nascent.syncbridge.ui.theme.LocalLook
 
 /** Opens Android's file picker when it's called, and gives [onPicked] what was chosen, if anything was. */
@@ -102,16 +103,22 @@ fun Paper(drawing: ImageVector, modifier: Modifier, back: Color, tint: Color) {
   }
 }
 
-/** The two answers to a file that's offered, equally wide. With large text one goes below the other. */
+/**
+ * The two answers to a question that comes unasked, equally wide. With large text one goes below the
+ * other. [about] is which question it is. A yes only counts once that one was in sight for a moment,
+ * because a tap that was already on its way was meant for what was there before. The button looks
+ * and feels like always meanwhile, as the ones under the pairing number do. A no always counts.
+ */
 @Composable
-fun OfferAnswers(quiet: Color, height: Dp, modifier: Modifier = Modifier, yesWords: Int = R.string.take_it, onAnswer: (Boolean) -> Unit) {
+fun OfferAnswers(about: Any, quiet: Color, height: Dp, modifier: Modifier = Modifier, yesWords: Int = R.string.take_it, onAnswer: (Boolean) -> Unit) {
   InPlainSight()
+  val isInSight = rememberInSight(about)
   val look = LocalLook.current
   val no = @Composable { room: Modifier ->
     PillButton(stringResource(R.string.no_thanks), room, quiet, look.text, height, side = 8.dp) { onAnswer(false) }
   }
   val yes = @Composable { room: Modifier ->
-    PillButton(stringResource(yesWords), room, height = height, side = 8.dp) { onAnswer(true) }
+    PillButton(stringResource(yesWords), room, height = height, side = 8.dp) { if (isInSight()) onAnswer(true) }
   }
   if (isTextLarge(1.6f)) {
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

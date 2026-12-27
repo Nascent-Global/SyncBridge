@@ -29,6 +29,7 @@ import androidx.core.net.toUri
 import com.nascent.syncbridge.link.AlertListener
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.SETTINGS
+import com.nascent.syncbridge.link.maySeeWhatIsInFront
 import java.util.Locale
 
 /** When the page of the phone's maker was last opened from here. */
@@ -101,6 +102,7 @@ class Permissions internal constructor(private val activity: Activity, private v
       hasCamera = activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
       sees = has(Need.Camera),
       asksOver = Settings.canDrawOverlays(activity),
+      seesWhatIsInFront = activity.maySeeWhatIsInFront(),
       refused = Need.entries.filter { it.name in refused }.toSet(),
     )
   }
@@ -141,6 +143,11 @@ class Permissions internal constructor(private val activity: Activity, private v
       Need.Battery -> activity.askToStayAwake()
       Need.ReadAlerts -> activity.openAlertAccess()
       Need.Over -> activity.openFirst(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, activity.itself))
+      // Its own page for this app, or the list of all apps on a phone without that.
+      Need.Usage -> activity.openFirst(
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, activity.itself),
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+      )
       Need.Autostart -> {
         activity.openFirst(*autostart.map { (app, page) -> Intent().setComponent(ComponentName(app, page)) }.toTypedArray())
         kept.edit { putLong(AUTOSTART_OPENED, System.currentTimeMillis()) }

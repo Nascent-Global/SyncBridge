@@ -157,6 +157,33 @@ How it's built:
 
 To look at: all of it. First the spot over a slide show in full screen, on two screens, and whether a click under it lands. Then media keys in Music and in a browser, the volume with headphones and with a screen's speakers, a picture copied in Preview and in a browser, and the menu's line about a copied link.
 
+### Round fourteen (built, not looked at yet)
+
+The pictures are `round14.html`, made by `round14.py`, sections 1 to 4 and 6. Section 5, Windows, is someone else's. The app wasn't started, and nothing of the Linux half was compiled. Of the ways drawn side by side, these were built: names under the icons, a question above the row, the hint as a bubble, the plain menu on a right-click, no key of its own.
+
+- `small/panel.rs` is the panel. It reads the screens and calls their own methods, so there's one truth. `background::open_panel(place, cx)` opens it, for any system's tray.
+- **It's a GPUI pop-up that takes the keyboard without bringing SyncBridge to the front**, so the keyboard is back where it was when it closes. GPUI has no word for "close on a click outside". Losing the keyboard is how a click outside shows, and whether a mouse button is still down then tells a click from another app coming forward.
+- **It waits for the mouse button to be let go before it closes.** Otherwise nobody could pick files up in the Finder and drop them on it: picking them up is a click somewhere else. Let go over the panel, it stays.
+- **The icon doesn't have the menu any more.** With a menu, macOS opens it on every click. The icon tells its target that it was clicked, and the target gives the icon the menu for one click when that was a right-click.
+- **The whole panel waits half a second whenever what's asked changes**, not only the answers: a question that arrives pushes the row and the part down under the pointer, and one that leaves lets the part's switch come up to where "No thanks" was. A double click on "No thanks" would otherwise switch the remote on. It doesn't dim for that: half a second is too short to explain, and a panel that greys out looks broken. It follows Nielsen Norman Group's fifth heuristic, error prevention.
+- **Nobody is sent from the panel to the big window**: when macOS doesn't allow the remote yet, the panel goes to its Remote part.
+- **Closed by Esc or its cross, the keyboard is back in the window of SyncBridge that had it** (WCAG 2.2, 2.4.3 Focus Order). That's as far as GPUI goes.
+- **A window of its own is a window**: asking for it brings it forward and never closes it, a question brings it forward and opens it on Files, and once someone closes it, it stays closed.
+- **The hint looks for a click elsewhere 30 times a second**, because the bubble never has the keyboard and so never hears of one.
+- The switch is "Start with this Mac", with "Without a window. It waits under its icon in the menu bar" under it. On Linux: "Start with this computer", and "Without a window. It waits as an icon beside the clock", which nobody drew.
+- On Linux the tray's menu has ticks and a submenu, and the panel is a small window. The entry that the switch writes was there already, with `--in-background` and the program's path quoted by the desktop entry rules. A user service is described in `docs/desktop.md` and not installed.
+
+Not as drawn, or not drawn:
+
+- **After closing, the keyboard is in the app that was in front, not on the menu bar icon.** Nothing lets an app put the keyboard on its icon.
+- **A screen reader isn't told by itself that a question arrived.** GPUI 0.3.0 has no way to say something that isn't on a control.
+- **An empty part has no words**, and a failed file has its reason and nothing to press. Neither was drawn.
+- **"(so many) more are waiting for their answers"** for more than one. Only "1 more is waiting for its answer" was drawn.
+- **While the phone is being asked to ring, and for a phone that never rings**, the head is as round thirteen's sidebar: dimmed, and no button.
+- On Linux nothing says once that SyncBridge is still running: there's no bubble there.
+
+To look at: whether the panel really gets the keyboard while another app is in front, and loses it on a click outside; a click on the icon while it's open; files dragged from the Finder onto it; a right-click; Control with F8, then Space; a question arriving while it's open.
+
 ### Keeping motion smooth
 
 - For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.
@@ -174,13 +201,13 @@ To look at: all of it. First the spot over a slide show in full screen, on two s
 
 ## Settings screen (done)
 
-- `screens/settings/mod.rs` draws the choices in groups: this computer ("Open when the Mac starts"), with the phone ("Sync the clipboard", "Show alerts on this computer", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Alerts and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `switch_in`, which makes a switch of a row with words of its own.
+- `screens/settings/mod.rs` draws the choices in groups: this computer ("Start with this Mac"), with the phone ("Sync the clipboard", "Show alerts on this computer", "Take files without asking"), where files are saved with a "Show" button, and the version with "Disconnect". The switches belong to the Clipboard, Alerts and Files screens, which keep them; Settings holds those screens and watches them, so a switch flipped in either place shows in both. `ui/switch.rs` has `switch_in`, which makes a switch of a row with words of its own.
 - **"Take files without asking"** answers yes to what the phone offers (`transfers.rs`). It belongs to the phone it was switched on for: after disconnecting, or with another phone, it's off again. The bubble still shows the file arriving.
 - **The Dock follows the window** (Mac only), and isn't a choice. SyncBridge is in the Dock while its big window is open, and only in the menu bar once that's closed: `background::show_in_dock` switches with GPUI's `set_activation_policy`, from `open_window` and when the window closes. `main.rs` starts the app out of the Dock, with `with_windowing(Headless)`, so the icon doesn't flash when the app starts without a window. The small windows don't count. While macOS isn't showing the menu bar icon it stays in the Dock, or there'd be no way back.
 - `settings.rs` remembers choices in a text file called `settings` beside the identity, one per line, like `sync-clipboard no`. Lines it doesn't know are skipped, which is also what happens to `show-in-dock` from when that was a switch.
-- **"Open when the Mac starts"** isn't remembered anywhere. The system's own file is what counts, and the switch shows whether that file is there (`startup.rs`). On a Mac it's a LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist`. On Linux it's `~/.config/autostart/syncbridge.desktop`.
+- **"Start with this Mac"** isn't remembered anywhere. The system's own file is what counts, and the switch shows whether that file is there (`startup.rs`). On a Mac it's a LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist`. On Linux it's `~/.config/autostart/syncbridge.desktop`.
 - Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway, or nobody could reach the app.
-- The file names the program where it is right now. If the app is moved, it puts that right the next time it starts. Debug builds don't.
+- The file names the program where it is right now. If the app is moved, it puts that right the next time it starts. Debug builds don't. A path with a line break or another control character in it is refused, because in the entry it would be a line of its own.
 - Not tried yet: logging in with the LaunchAgent in place.
 
 ## The small windows (built, not looked at yet)

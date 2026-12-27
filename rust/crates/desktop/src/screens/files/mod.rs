@@ -37,12 +37,12 @@ use surroundings::Surroundings;
 #[cfg(test)]
 pub use also::Why;
 pub use also::{
-    AddressAnswered, LinkAsked, Note, NoteChanged, PictureArrived, ReachChanged, Ring, RingChanged,
-    host_of, may_it_open, opens_there, readable,
+    AddressAnswered, LinkAsked, Note, NoteChanged, PictureArrived, ReachChanged, Ring, RingButton,
+    RingChanged, host_of, may_it_open, opens_there, readable,
 };
 pub use item::{file_art, how_much, saved_in, show_file};
 pub use presence::Whereabouts;
-pub use remote::{Question, may_it_control};
+pub use remote::{Question, READABLE_AFTER, may_it_control};
 pub use send::waiting_text;
 
 /// How far the edge leans to each side of its middle.
@@ -318,7 +318,8 @@ impl FilesScreen {
         id
     }
 
-    fn choose(&mut self, cx: &mut Context<Self>) {
+    /// "Choose files": the system's picker, and what's picked is sent.
+    pub fn choose(&mut self, cx: &mut Context<Self>) {
         // The pickers of Windows and of Linux can't offer files and folders together. Asked for
         // both, they only offer folders, so there it's files, and a folder is dropped here.
         let choice = cx.prompt_for_paths(PathPromptOptions {

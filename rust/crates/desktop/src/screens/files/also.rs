@@ -61,6 +61,53 @@ pub enum Ring {
     Cannot(Why),
 }
 
+impl Ring {
+    /// What there is to say about the phone while it rings, or just couldn't. It's said with
+    /// the phone, in the sidebar and in the panel under the icon.
+    pub fn says(self) -> Option<&'static str> {
+        match self {
+            Ring::Ringing => Some("Ringing"),
+            Ring::Cannot(_) => Some("Couldn’t ring it"),
+            Ring::Rest | Ring::Starting => None,
+        }
+    }
+}
+
+/// The button that's with the phone, in the sidebar and in the panel under the icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingButton {
+    /// "Ring my phone". It can't be pressed while the phone is away, or is being asked.
+    Ring { can_press: bool },
+    /// While it rings.
+    Stop,
+}
+
+impl RingButton {
+    pub fn name(self) -> &'static str {
+        match self {
+            RingButton::Ring { .. } => "Ring my phone",
+            RingButton::Stop => "Stop ringing",
+        }
+    }
+
+    pub fn can_press(self) -> bool {
+        match self {
+            RingButton::Ring { can_press } => can_press,
+            RingButton::Stop => true,
+        }
+    }
+}
+
+/// Which button it is for how the ringing goes.
+fn ring_button(ring: Ring, can_ring: bool) -> RingButton {
+    match ring {
+        Ring::Ringing => RingButton::Stop,
+        Ring::Rest | Ring::Starting | Ring::Cannot(_) => RingButton::Ring {
+            can_press: can_ring,
+        },
+    }
+}
+
 /// Why the phone didn't ring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
@@ -444,6 +491,20 @@ impl FilesScreen {
         self.also.phone_can.ring && self.is_connected() && self.also.ring == Ring::Rest
     }
 
+    /// The button that's with the phone right now. A phone that never rings has none: see
+    /// `phone_can`.
+    pub fn ring_button(&self) -> RingButton {
+        ring_button(self.also.ring, self.can_ring())
+    }
+
+    /// That button was pressed, wherever it's drawn.
+    pub fn press_ring_button(&mut self, cx: &mut Context<Self>) {
+        match self.ring_button() {
+            RingButton::Stop => self.stop_ring(),
+            RingButton::Ring { .. } => self.ring(false, cx),
+        }
+    }
+
     /// Makes the phone ring, so that it can be found. `RingChanged` follows. `from_menu` says that
     /// there may be no window, so the bubble says how it goes.
     pub fn ring(&mut self, from_menu: bool, cx: &mut Context<Self>) {
@@ -615,6 +676,29 @@ mod tests {
 
     fn address(text: &str) -> WebAddress {
         WebAddress::new(text).unwrap()
+    }
+
+    #[test]
+    fn the_button_with_the_phone_is_one_wherever_it_is() {
+        use RingButton::{Ring as RingIt, Stop};
+        // While it rings, the button stops it, and can always be pressed.
+        assert_eq!(ring_button(Ring::Ringing, false), Stop);
+        assert_eq!((Stop.name(), Stop.can_press()), ("Stop ringing", true));
+        // Otherwise it rings it, if that does something right now.
+        for ring in [Ring::Rest, Ring::Starting, Ring::Cannot(Why::Silent)] {
+            for can_press in [true, false] {
+                let button = ring_button(ring, can_press);
+                assert_eq!(button, RingIt { can_press });
+                assert_eq!(
+                    (button.name(), button.can_press()),
+                    ("Ring my phone", can_press)
+                );
+            }
+        }
+        // What's said about the phone meanwhile.
+        assert_eq!(Ring::Ringing.says(), Some("Ringing"));
+        assert_eq!(Ring::Cannot(Why::Silent).says(), Some("Couldn’t ring it"));
+        assert_eq!((Ring::Rest.says(), Ring::Starting.says()), (None, None));
     }
 
     #[test]

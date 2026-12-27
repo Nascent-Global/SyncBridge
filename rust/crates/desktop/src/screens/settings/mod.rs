@@ -2,7 +2,7 @@
 //!
 //! Most of them belong to another screen, which also keeps them: the clipboard switch to
 //! Clipboard, the alerts switch to Alerts, taking files without asking to Files.
-//! They're gathered here so there's one place to look. "Open when the computer starts" isn't
+//! They're gathered here so there's one place to look. "Start with this computer" isn't
 //! kept anywhere: the system's own entry for it is what counts (`startup.rs`). The Dock isn't a
 //! choice: the icon is there while the window is open.
 //!
@@ -128,7 +128,7 @@ impl SettingsScreen {
         let mut lines = Lines::default();
 
         lines.add(fit(group(theme, "This computer")));
-        let sentence = "So your phone finds it without you";
+        let sentence = permissions::AT_START_MEANS;
         for (row, focus) in
             permissions::at_start(theme, &self.known, sentence, theme.pane, window, cx)
         {

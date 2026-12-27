@@ -265,17 +265,51 @@ impl NotificationsScreen {
         }
     }
 
-    /// Someone pressed the cross of this row. If the keyboard did, it goes on to the next row.
+    /// The newest notifications for the panel under the icon: each row's number, the app, the
+    /// headline, the text and when it came. None while they're switched off here.
+    pub fn latest(&self, most: usize) -> Vec<(u64, String, String, String, SystemTime)> {
+        let listed = self.arrived.all.iter().filter(|_| self.shows);
+        let rows = listed.take(most).map(|arrived| {
+            let (headline, text) = alerts::words(&arrived.alert);
+            let app = arrived.alert.app.clone();
+            (arrived.id, app, headline, text, arrived.at)
+        });
+        rows.collect()
+    }
+
+    /// Whether a row has a cross, and whether it can be pressed right now: `None` for a phone
+    /// that doesn't close what's closed here. What the cross is called comes with it.
+    pub fn cross_stands(&self) -> Option<(bool, String)> {
+        let name = closes_both(self.phone.as_deref().unwrap_or("your phone"));
+        self.phone_closes.then_some((self.is_reached, name))
+    }
+
+    /// The phone is away, as far as this screen was told.
+    pub fn is_away(&self) -> bool {
+        self.is_away
+    }
+
+    /// The cross of this row was pressed, here or in the panel under the icon. Only this tells
+    /// the phone to close it.
+    pub fn press_cross(&mut self, row: u64, cx: &mut Context<Self>) {
+        let listed = self.arrived.all.iter().find(|arrived| arrived.id == row);
+        if let Some(arrived) = listed.filter(|_| self.is_reached) {
+            cx.emit(CloseAlert(arrived.alert.key.clone()));
+        }
+    }
+
+    /// Someone pressed the cross of this row on this screen. If the keyboard did, it goes on to
+    /// the next row.
     fn close(&mut self, row: u64, window: &mut Window, cx: &mut Context<Self>) {
         let rows: Vec<u64> = self.arrived.all.iter().map(|arrived| arrived.id).collect();
-        let Some(arrived) = self.arrived.all.iter().find(|arrived| arrived.id == row) else {
+        if !rows.contains(&row) {
             return;
-        };
+        }
         let next = next_after(&rows, row).and_then(|next| self.crosses.get(&next));
         if let Some(next) = next.filter(|_| window.last_input_was_keyboard()) {
             window.focus(next, cx);
         }
-        cx.emit(CloseAlert(arrived.alert.key.clone()));
+        self.press_cross(row, cx);
     }
 
     /// What became of a cross. Only if the phone was told does the row leave, here and in the

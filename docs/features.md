@@ -325,7 +325,9 @@ What follows in this part up to "The computer has to say yes" is from round thir
 
 ## Running in the background
 
-**On the computer.** Closing the window keeps SyncBridge running, as long as there is an icon in the menu bar or the system tray to bring it back. The link stays up without a window, and files keep arriving. On a Mac the app is in the Dock while its big window is open, and only in the menu bar once that is closed. Quitting with the keyboard needs two presses within 2 seconds while the window is open. "Open when the Mac starts" (or "the computer") starts SyncBridge at login without a window. More in [desktop.md](desktop.md#running-in-the-background).
+**On the computer, under its icon.** A click on the icon in the menu bar opens a panel: the phone on top with "Ring my phone", a row of four icons with their names (Files, Clipboard, Alerts, Remote), the chosen part with what's done day to day, and "Open SyncBridge", "Settings" and "Quit". Files can be dropped onto it. A question from the phone sits above the row, and right after what's asked changes nothing in the panel takes a press for a moment, so a click that was on its way can't answer. A right-click on the icon shows the plain menu. Started with the computer, no window opens; a hint from the icon says once that it's there. On Linux a tray icon can only show a plain menu, so there the menu has ticks and a submenu, and "Open the panel" opens the panel as a small window. Built, with its tests; nobody has seen it running yet.
+
+**On the computer.** Closing the window keeps SyncBridge running, as long as there is an icon in the menu bar or the system tray to bring it back. The link stays up without a window, and files keep arriving. On a Mac the app is in the Dock while its big window is open, and only in the menu bar once that is closed. Quitting with the keyboard needs two presses within 2 seconds while the window is open. "Start with this Mac" (or "the computer") starts SyncBridge at login without a window. More in [desktop.md](desktop.md#running-in-the-background).
 
 **On the phone.** With "Connect by itself" on, a foreground service keeps the app alive with one quiet notification that says how things stand. It starts again after the phone restarts or the app is updated. When the network changes, the phone calls the computer again. With "Only while SyncBridge is open", nothing runs once the app is closed. The Permissions page in Settings lists what a phone needs so the service is not stopped. More in [android.md](android.md#the-foreground-service).
 
@@ -345,7 +347,7 @@ Ringing needs no line: `VIBRATE` is granted at install, and the switch for it is
 
 The page also comes once after "Yes, every time", with only what staying connected needs. While something that is switched on isn't allowed, Home has a card that names the most important one with its button, and "And 2 more" leads to the page. More in [android.md](android.md#the-permissions-page).
 
-**On the computer**, on a Mac. In Settings, "Permissions" says how many of four are allowed: the local network, notifications, controlling this computer (Accessibility), and the Share menu. The page comes up once by itself after the first phone was connected, with "Done". "Open when the Mac starts" is a switch of its own. More in [desktop.md](desktop.md#permissions).
+**On the computer**, on a Mac. In Settings, "Permissions" says how many of four are allowed: the local network, notifications, controlling this computer (Accessibility), and the Share menu. The page comes up once by itself after the first phone was connected, with "Done". "Start with this Mac" is a switch of its own. More in [desktop.md](desktop.md#permissions).
 
 **Tried.** The phone's page after pairing and from Settings, and Home's card, on an emulator. Not tried: a real phone, the computer's page on a real screen, "Usage access", and the Screenshots folder line with Android's picker.
 

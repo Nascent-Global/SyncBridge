@@ -577,6 +577,11 @@ impl SyncBridge {
         cx.notify();
     }
 
+    /// How each permission stands, for whoever else shows it.
+    pub fn known(&self) -> Entity<Known> {
+        self.known.clone()
+    }
+
     /// Whether "Ring my phone" is under the phone: for one that said that it rings. It stays
     /// there while the phone is away, dimmed.
     pub fn has_ring_button(&self, cx: &App) -> bool {
@@ -1070,7 +1075,7 @@ fn draw_hint(theme: &Theme, words: String, progress: f32) -> impl IntoElement + 
 
 /// After a key press, GPUI treats nothing as hovered until the pointer moves, and files dragged in
 /// from another app don't count as movement. Without this, dropping them would do nothing.
-fn wake_pointer(event: &DragMoveEvent<ExternalPaths>, window: &mut Window, cx: &mut App) {
+pub fn wake_pointer(event: &DragMoveEvent<ExternalPaths>, window: &mut Window, cx: &mut App) {
     if window.last_input_was_keyboard() {
         let moved = PlatformInput::MouseMove(event.event.clone());
         window.defer(cx, move |window, cx| {

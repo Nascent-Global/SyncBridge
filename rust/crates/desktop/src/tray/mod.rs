@@ -36,7 +36,20 @@ pub struct IconPlace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
+    /// The icon itself was clicked: the panel opens, or closes if it's open. On Linux that's
+    /// also the menu's "Open the panel".
+    Panel,
     Open,
+    Settings,
+    /// A file from the phone, by its number in the list, should be shown in its folder. Only a
+    /// plain menu has lines for these three: on a Mac they're in the panel.
+    #[cfg_attr(target_os = "macos", expect(dead_code))]
+    ShowFile(u64),
+    /// "Sync the clipboard" and "Show alerts on this computer" should be like this from now on.
+    #[cfg_attr(target_os = "macos", expect(dead_code))]
+    SyncClipboard(bool),
+    #[cfg_attr(target_os = "macos", expect(dead_code))]
+    ShowAlerts(bool),
     /// Someone wants to pick files for the phone.
     SendFiles,
     Quit,

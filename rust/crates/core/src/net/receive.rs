@@ -117,10 +117,12 @@ impl Offer {
                 let mut file = OpenOptions::new()
                     .write(true)
                     .create_new(true)
-                    .open(path)
+                    .open(&path)
                     .await?;
                 let progress = |bytes| on_progress(before + bytes);
                 download(&mut self.from, &mut file, size, progress).await?;
+                drop(file);
+                mark_as_received(&path);
                 before = after;
             }
             if before == self.size {
@@ -330,6 +332,7 @@ impl Partial {
                 return Err(error.into());
             }
             self.path = None;
+            mark_as_received(&target);
             return Ok(target);
         }
         unreachable!("a folder can't hold that many files")
@@ -397,6 +400,23 @@ impl Drop for PartialFolder {
         if !self.is_kept {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+}
+
+/// What Windows writes beside a file that came from somewhere else: the zone it came from. `3`
+/// is the widest one, "the internet", which is right for a phone: it passes on whatever it was
+/// given. With it Windows asks before a received program is run.
+const FROM_ELSEWHERE: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+/// On Windows, says beside the file that it came from another device. It's a second stream of
+/// the same file, named after a colon, which is why no name from outside keeps a colon
+/// (`windows_name`). Only some disks can hold one, and a file is no worse off without, so
+/// failing changes nothing. Other systems have nothing like it that every program reads.
+fn mark_as_received(path: &Path) {
+    if cfg!(windows) {
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let _ = std::fs::write(stream, FROM_ELSEWHERE);
     }
 }
 

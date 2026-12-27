@@ -6,6 +6,7 @@
 //! that the Files screen keeps, and tell it what to do with them.
 
 mod bubble;
+mod panel;
 mod sending;
 mod spot;
 
@@ -16,7 +17,8 @@ use crate::screens::file_art;
 use crate::theme::Theme;
 use crate::ui::{artwork, progress_line};
 
-pub use bubble::{About, Bubble};
+pub use bubble::{About, Bubble, Hint};
+pub use panel::{Asked, OpenedBy, Panel, PanelPlace};
 pub use sending::Sending;
 pub use spot::Spot;
 
@@ -127,6 +129,58 @@ fn is_wide(window: &objc2::runtime::AnyObject, width: f32) -> bool {
     (frame.size.width - f64::from(width)).abs() < 0.5
 }
 
+/// Whether a mouse button is down right now, anywhere on the screen.
+#[cfg(target_os = "macos")]
+fn mouse_is_down() -> bool {
+    // SAFETY: a class property that takes nothing and returns a number with a bit for each
+    // button that's down.
+    let down: usize = unsafe { objc2::msg_send![objc2::class!(NSEvent), pressedMouseButtons] };
+    down != 0
+}
+
+/// Nothing hangs from an icon elsewhere, so nobody asks.
+#[cfg(not(target_os = "macos"))]
+fn mouse_is_down() -> bool {
+    false
+}
+
+/// Whether the pointer is over the app's window that's this wide: the bubble or the panel, of
+/// which there's one at a time.
+#[cfg(target_os = "macos")]
+fn pointer_is_over(width: f32) -> bool {
+    use objc2_foundation::{NSPoint, NSRect};
+
+    // SAFETY: a class property that takes nothing and returns a place.
+    let at: NSPoint = unsafe { objc2::msg_send![objc2::class!(NSEvent), mouseLocation] };
+    let is_over = std::cell::Cell::new(false);
+    with_native_windows(
+        |window| is_wide(window, width),
+        |window| {
+            // SAFETY: a window's `frame` takes nothing and returns a rectangle.
+            let frame: NSRect = unsafe { objc2::msg_send![window, frame] };
+            let window = (
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height,
+            );
+            is_over.set(is_over.get() || is_inside(window, (at.x, at.y)));
+        },
+    );
+    is_over.get()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pointer_is_over(_: f32) -> bool {
+    false
+}
+
+/// Whether a place is inside a rectangle, given as its corner, its width and its height.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_inside((left, bottom, width, height): (f64, f64, f64, f64), (x, y): (f64, f64)) -> bool {
+    (left..left + width).contains(&x) && (bottom..bottom + height).contains(&y)
+}
+
 /// Puts a window in front of those of other apps without giving it the keyboard.
 #[cfg(target_os = "macos")]
 fn put_in_front(window: &objc2::runtime::AnyObject) {
@@ -150,4 +204,39 @@ pub fn raise_window_called(title: &str) {
     );
     #[cfg(not(target_os = "macos"))]
     let _ = title;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_whether_the_pointer_is_over_a_window() {
+        // A window 320 wide and 400 high, with its bottom left corner at 100, 500.
+        let window = (100., 500., 320., 400.);
+        assert!(is_inside(window, (100., 500.)));
+        assert!(is_inside(window, (260., 700.)));
+        assert!(!is_inside(window, (420., 700.)));
+        assert!(!is_inside(window, (260., 900.)));
+        assert!(!is_inside(window, (99., 700.)));
+        assert!(!is_inside(window, (260., 499.)));
+    }
+
+    /// Whether AppKit has these, and returns what's written above. Nothing is called.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn appkit_says_where_the_mouse_is() {
+        use objc2::runtime::AnyClass;
+        use objc2::sel;
+        use objc2_foundation::NSPoint;
+
+        let events = AnyClass::get(c"NSEvent").unwrap().metaclass();
+        let down = sel!(pressedMouseButtons);
+        events.verify_sel::<(), usize>(down).unwrap();
+        events
+            .verify_sel::<(), NSPoint>(sel!(mouseLocation))
+            .unwrap();
+        // Nobody holds a mouse button down during a test.
+        assert!(!mouse_is_down());
+    }
 }

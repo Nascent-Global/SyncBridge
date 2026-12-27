@@ -54,6 +54,10 @@ pub struct Settings {
     pub asked_for_control: bool,
     /// Permissions was shown over the window after the first pairing.
     pub saw_permissions: bool,
+    /// Whether it was said once that SyncBridge started with the computer, and once that it's
+    /// still running after its window was closed.
+    pub saw_start_hint: bool,
+    pub saw_close_hint: bool,
 }
 
 impl Default for Settings {
@@ -64,6 +68,8 @@ impl Default for Settings {
             phones: Vec::new(),
             asked_for_control: false,
             saw_permissions: false,
+            saw_start_hint: false,
+            saw_close_hint: false,
         }
     }
 }
@@ -143,6 +149,8 @@ impl Settings {
                 Some(("asked-for-control", "no")) => settings.asked_for_control = false,
                 Some(("saw-permissions", "yes")) => settings.saw_permissions = true,
                 Some(("saw-permissions", "no")) => settings.saw_permissions = false,
+                Some(("saw-start-hint", answer)) => settings.saw_start_hint = answer == "yes",
+                Some(("saw-close-hint", answer)) => settings.saw_close_hint = answer == "yes",
                 _ => {}
             }
         }
@@ -157,11 +165,14 @@ impl Settings {
         let answer = |on: bool| if on { "yes" } else { "no" };
         let phones: String = self.phones.iter().map(write_phone).collect();
         format!(
-            "sync-clipboard {}\nshow-alerts {}\nasked-for-control {}\nsaw-permissions {}\n{phones}",
+            "sync-clipboard {}\nshow-alerts {}\nasked-for-control {}\nsaw-permissions {}\n\
+             saw-start-hint {}\nsaw-close-hint {}\n{phones}",
             answer(self.sync_clipboard),
             answer(self.show_alerts),
             answer(self.asked_for_control),
             answer(self.saw_permissions),
+            answer(self.saw_start_hint),
+            answer(self.saw_close_hint),
         )
     }
 }
@@ -308,6 +319,8 @@ mod tests {
             phones: Vec::new(),
             asked_for_control: true,
             saw_permissions: true,
+            saw_start_hint: true,
+            saw_close_hint: false,
         };
         off.allow(phone(1), BOTH);
         off.allow(phone(2), TAKES);

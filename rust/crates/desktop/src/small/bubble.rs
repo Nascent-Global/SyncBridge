@@ -27,7 +27,7 @@ use crate::ui::{
     row_button,
 };
 
-const WIDTH: f32 = 320.;
+pub(super) const WIDTH: f32 = 320.;
 /// Room for the drawing beside the words, and for the cross or "Show" after them.
 const BESIDE: f32 = 30. + BETWEEN;
 const BETWEEN: f32 = 10.;
@@ -42,9 +42,9 @@ const MOST_LINES: usize = 3;
 /// that's what someone decides by.
 const NAME_LINES: usize = 2;
 /// The point at the top, which shows what the bubble belongs to.
-const TAIL: (f32, f32) = (18., 8.);
+pub(super) const TAIL: (f32, f32) = (18., 8.);
 const ROUND: f32 = 16.;
-const PADDING: f32 = 14.;
+pub(super) const PADDING: f32 = 14.;
 /// How close it comes to the sides of the screen.
 const FROM_EDGE: f32 = 12.;
 /// How long it stays once there's nothing left to do.
@@ -73,6 +73,12 @@ pub struct Bubble {
     asks_to_quit: bool,
     /// Waiting to close. It gives up when there's something new to say.
     closing: Option<Task<()>>,
+    /// What it says once about living under the icon, while nothing from the phone is there.
+    hint: Option<Hint>,
+    /// Looks for a click somewhere else while the hint is there.
+    clicks: Option<Task<()>>,
+    /// The panel opened in its place before its own window was there.
+    makes_room: bool,
     /// The window's own. No answer has the focus by itself, so no key says yes to a question that
     /// just showed up.
     focus: FocusHandle,
@@ -194,6 +200,9 @@ impl Bubble {
             is_hovered: false,
             asks_to_quit: false,
             closing: None,
+            hint: None,
+            clicks: None,
+            makes_room: false,
             focus: cx.focus_handle(),
         }
     }
@@ -220,21 +229,76 @@ impl Bubble {
             }
             return self.follow(cx);
         }
-        let mut screens = cx.displays().into_iter();
-        let screen = screens.find(|screen| u64::from(screen.id()) == u64::from(icon.screen));
-        let Some(screen) = screen else {
-            // Asked in the big window instead, as it is without a bubble.
-            return background::ask_in_window(cx);
-        };
-
-        follow_reduce_motion(cx);
-        let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
         self.asks = asks;
         self.note = note;
         // Drawing it makes this right, whatever it turns out to need.
         let says = news.as_ref().map_or(Says::Asking, Says::about);
         self.file = news.map(|news| news.id);
-        self.height = TAIL.1 + says.height(1, 1);
+        if !self.open_under(icon, says.height(1, 1), cx) {
+            // Asked in the big window instead, as it is without a bubble.
+            self.forget();
+            background::ask_in_window(cx);
+        }
+    }
+
+    /// Says once where SyncBridge is, from the icon. False if the bubble is busy with something
+    /// else, or can't open: then it wasn't said.
+    pub fn hint(&mut self, icon: IconPlace, hint: Hint, cx: &mut Context<Self>) -> bool {
+        if self.is_open {
+            return false;
+        }
+        self.hint = Some(hint);
+        if !self.open_under(icon, ROW + 12. + 32. + PADDING * 2. + 2., cx) {
+            self.forget();
+            return false;
+        }
+        // "Got it" or a click anywhere else takes it away.
+        self.clicks = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOK_FOR_CLICKS).await;
+                let clicked_elsewhere = super::mouse_is_down() && !super::pointer_is_over(WIDTH);
+                let goes_on = this.update(cx, |this, cx| {
+                    if clicked_elsewhere && this.hint.is_some() {
+                        this.got_it(cx);
+                    }
+                    this.hint.is_some()
+                });
+                if !matches!(goes_on, Ok(true)) {
+                    return;
+                }
+            }
+        }));
+        true
+    }
+
+    fn got_it(&mut self, cx: &mut Context<Self>) {
+        self.hint = None;
+        self.clicks = None;
+        self.follow(cx);
+    }
+
+    /// The panel opens where the bubble hangs, and has everything the bubble would say.
+    pub fn make_room(&mut self, cx: &mut Context<Self>) {
+        if !self.is_open {
+            return;
+        }
+        self.hint = None;
+        self.makes_room = self.window.is_none();
+        self.close(cx);
+    }
+
+    /// Opens the window under the icon, `height` tall without its tail. False if the icon is on
+    /// a screen that isn't there.
+    fn open_under(&mut self, icon: IconPlace, height: f32, cx: &mut Context<Self>) -> bool {
+        let mut screens = cx.displays().into_iter();
+        let screen = screens.find(|screen| u64::from(screen.id()) == u64::from(icon.screen));
+        let Some(screen) = screen else {
+            return false;
+        };
+
+        follow_reduce_motion(cx);
+        let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
+        self.height = TAIL.1 + height;
         self.tail = tail;
         self.is_open = true;
         let bounds = Bounds::new(
@@ -262,6 +326,9 @@ impl Bubble {
             bubble.update(cx, |bubble, cx| {
                 bubble.window = Some(window.window_handle());
                 follow_window(bubble, window, cx);
+                if std::mem::take(&mut bubble.makes_room) {
+                    bubble.close(cx);
+                }
                 // The file may have gone away in the meantime.
                 bubble.follow(cx);
             });
@@ -274,6 +341,7 @@ impl Bubble {
             }
         })
         .detach();
+        true
     }
 
     pub fn window(&self) -> Option<AnyWindowHandle> {
@@ -302,6 +370,8 @@ impl Bubble {
         self.is_hovered = false;
         self.asks_to_quit = false;
         self.closing = None;
+        self.hint = None;
+        self.clicks = None;
     }
 
     /// Catches up with the Files screen: which file to show, and whether it's time to go.
@@ -324,12 +394,19 @@ impl Bubble {
         self.asks = question.filter(not_about_a_file);
         self.note = files.note();
         let about_file = shown(self.file).map(Says::about);
-        match next(
+        let has_more = self.asks.is_some() || about_file.is_some() || self.note.is_some();
+        if has_more {
+            // Something from the phone matters more than where the icon is.
+            self.hint = None;
+            self.clicks = None;
+        }
+        let next = next(
             self.asks.is_some(),
             about_file,
             self.note.as_ref(),
             self.is_hovered,
-        ) {
+        );
+        match with_hint(next, self.hint.is_some()) {
             Next::Stay => self.closing = None,
             Next::CloseSoon => self.close_soon(cx),
             // Declined, stopped or read, and nothing else is coming.
@@ -493,6 +570,62 @@ impl Bubble {
         Some((card, height))
     }
 
+    /// Where SyncBridge went, said once: the app's mark, a headline, what the icon is for, and
+    /// "Got it".
+    fn hint_card(
+        &self,
+        theme: &Theme,
+        hint: Hint,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, f32) {
+        let room = WIDTH - 2. - PADDING * 2. - BESIDE;
+        let title = hint.title();
+        let lines = count_lines(title, 14., room, window) as f32;
+        let under = count_lines(UNDER_ITS_ICON, 12., room, window) as f32;
+        let words = ROW.max(LINE * lines + 16. * under);
+        // The app's own mark, white on its violet.
+        let mark = div()
+            .flex_none()
+            .size(px(30.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .bg(theme.fill)
+            .child(
+                svg()
+                    .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke="black" stroke-width="13"><path d="M78 26H44L30 40L50 60M22 74H56L70 60L50 40"/></svg>"#)
+                    .size(px(21.))
+                    .text_color(theme.on_accent),
+            );
+        let row = div()
+            .h(px(words))
+            .flex()
+            .items_center()
+            .gap(px(BETWEEN))
+            .child(mark)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(14.)).line_height(px(LINE)).child(title))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .text_color(theme.muted)
+                            .child(UNDER_ITS_ICON),
+                    ),
+            );
+        let got_it = wide(on(theme.raised, theme, button(theme, "Got it")))
+            .on_click(cx.listener(|this, _, _, cx| this.got_it(cx)));
+        let card = div()
+            .child(row)
+            .child(div().mt(px(12.)).flex().child(got_it));
+        (card, words + 12. + 32. + PADDING * 2. + 2.)
+    }
+
     /// What a choice from the icon's menu led to, and how tall that is: the drawing, a headline
     /// and a line under it. What went wrong has a cross, and a ringing phone has "Stop ringing".
     fn note_card(
@@ -561,30 +694,7 @@ impl Bubble {
 
     /// The shape of the bubble around what it says, with its point at the top.
     fn around(&self, theme: &Theme, inside: Div, height: f32) -> Div {
-        // The line around it keeps it apart from a white window behind it.
-        let card = inside
-            .h(px(height))
-            .p(px(PADDING))
-            .rounded(px(ROUND))
-            .border_1()
-            .border_color(theme.line)
-            .bg(theme.raised);
-        div()
-            .size_full()
-            .relative()
-            .pt(px(TAIL.1))
-            .child(card)
-            // After the card and a little into it, so the card's line doesn't cut it off.
-            .child(
-                svg()
-                    .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 8"><path d="M0 8L7.2 1.1Q9-.6 10.8 1.1L18 8Z"/></svg>"#)
-                    .absolute()
-                    .top(px(1.5))
-                    .left(px(self.tail - TAIL.0 / 2.))
-                    .w(px(TAIL.0))
-                    .h(px(TAIL.1))
-                    .text_color(theme.raised),
-            )
+        hangs(theme, inside, height, self.tail)
     }
 
     fn fit(&mut self, height: f32, window: &mut Window) {
@@ -621,9 +731,14 @@ impl Render for Bubble {
         }
         let files = self.files.read(cx);
         let Some(file) = self.file.and_then(|id| files.transfer(id)).cloned() else {
-            // Between something going away and the window closing, there's nothing to say.
             let Some(note) = self.note.clone() else {
-                return bubble;
+                // Between something going away and the window closing, there's nothing to say.
+                let Some(hint) = self.hint else {
+                    return bubble;
+                };
+                let (inside, height) = self.hint_card(theme, hint, window, cx);
+                self.fit(height, window);
+                return bubble.child(self.around(theme, inside, height));
             };
             let (inside, height) = self.note_card(theme, &note, window, cx);
             self.fit(height, window);
@@ -690,6 +805,69 @@ impl Render for Bubble {
     }
 }
 
+/// What hangs from the icon: a raised card with a line around it, `height` tall, and its point at
+/// the top, `tail` from the left. The panel under the icon has the same shape.
+pub(super) fn hangs(theme: &Theme, inside: Div, height: f32, tail: f32) -> Div {
+    // The line around it keeps it apart from a white window behind it.
+    let card = inside
+        .h(px(height))
+        .p(px(PADDING))
+        .rounded(px(ROUND))
+        .border_1()
+        .border_color(theme.line)
+        .bg(theme.raised);
+    div()
+        .size_full()
+        .relative()
+        .pt(px(TAIL.1))
+        .child(card)
+        // After the card and a little into it, so the card's line doesn't cut it off.
+        .child(
+            svg()
+                .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 8"><path d="M0 8L7.2 1.1Q9-.6 10.8 1.1L18 8Z"/></svg>"#)
+                .absolute()
+                .top(px(1.5))
+                .left(px(tail - TAIL.0 / 2.))
+                .w(px(TAIL.0))
+                .h(px(TAIL.1))
+                .text_color(theme.raised),
+        )
+}
+
+/// Said once from the icon, the first time SyncBridge is there without its window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hint {
+    /// It started with the computer, and no window opened.
+    Started,
+    /// Its window was closed, and it's still there.
+    StillRunning,
+}
+
+impl Hint {
+    fn title(self) -> &'static str {
+        match self {
+            Hint::Started if cfg!(target_os = "macos") => "SyncBridge started with your Mac",
+            Hint::Started => "SyncBridge started with your computer",
+            Hint::StillRunning => "SyncBridge is still running",
+        }
+    }
+}
+
+/// Where SyncBridge went, and what the icon is for.
+const UNDER_ITS_ICON: &str =
+    "Click this icon for files, the clipboard, alerts and the remote. Quit is in there too.";
+/// How often to look whether someone clicked somewhere else while the hint is there. The bubble
+/// never has the keyboard, so that's the only way it hears of it.
+const LOOK_FOR_CLICKS: Duration = Duration::from_millis(30);
+
+/// What to do about the bubble when it also has the hint, which stays until someone has seen it.
+fn with_hint(next: Next, has_hint: bool) -> Next {
+    match next {
+        Next::Close if has_hint => Next::Stay,
+        next => next,
+    }
+}
+
 /// Whether the newest file from the phone belongs in a bubble that's asked to open. `asks` says
 /// that there's a question that isn't about a file.
 fn is_news(about: About, asks: bool, is_over: bool) -> bool {
@@ -705,7 +883,7 @@ fn not_about_a_file(question: &Question) -> bool {
 /// the empty strip beside the tail, where it shows as a see-through frame. The bubble has a line
 /// of its own around it, so the system's is turned off.
 #[cfg(target_os = "macos")]
-fn plain_window() {
+pub(super) fn plain_window() {
     super::with_native_windows(
         |window| super::is_wide(window, WIDTH),
         |window| {
@@ -716,12 +894,12 @@ fn plain_window() {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn plain_window() {}
+pub(super) fn plain_window() {}
 
 /// Where the bubble goes on a screen that's `screen` wide, for an icon whose middle is at
 /// `icon`: its left edge, and where its tail points, from that edge. The bubble hangs in the
 /// middle under the icon, unless that would push it off the screen.
-fn under(icon: f32, screen: f32) -> (f32, f32) {
+pub(super) fn under(icon: f32, screen: f32) -> (f32, f32) {
     let left = (icon - WIDTH / 2.)
         .min(screen - WIDTH - FROM_EDGE)
         .max(FROM_EDGE);
@@ -731,7 +909,7 @@ fn under(icon: f32, screen: f32) -> (f32, f32) {
 }
 
 /// How many lines this takes in so much room.
-fn count_lines(text: &str, size: f32, width: f32, window: &Window) -> usize {
+pub(super) fn count_lines(text: &str, size: f32, width: f32, window: &Window) -> usize {
     let run = window.text_style().to_run(text.len());
     let text = SharedString::from(text.to_string());
     let shaped = window
@@ -903,5 +1081,25 @@ mod tests {
 
         assert!(not_about_a_file(&Question::Remote) && not_about_a_file(&Question::Link(7)));
         assert!(!not_about_a_file(&Question::File(7)));
+    }
+
+    #[test]
+    fn the_hint_stays_until_someone_has_seen_it() {
+        // Nothing else to say: without the hint the bubble closes, with it it stays.
+        assert_eq!(with_hint(Next::Close, false), Next::Close);
+        assert_eq!(with_hint(Next::Close, true), Next::Stay);
+        // It never changes what a file or a question needs.
+        for next in [Next::Stay, Next::CloseSoon] {
+            for has_hint in [true, false] {
+                assert_eq!(with_hint(next, has_hint), next);
+            }
+        }
+        assert_eq!(Hint::StillRunning.title(), "SyncBridge is still running");
+        assert!(
+            Hint::Started
+                .title()
+                .starts_with("SyncBridge started with your")
+        );
+        assert!(UNDER_ITS_ICON.contains("Quit is in there too"));
     }
 }

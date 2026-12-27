@@ -206,7 +206,7 @@ Why something can't be sent at all stays for 6 seconds on the Send side, or unti
 
 | Group | Choice | Kept by |
 |---|---|---|
-| This computer | "Open when the Mac starts", or "Open when the computer starts" on Linux | The system's own entry. See [the login item](#the-login-item) |
+| This computer | "Start with this Mac", or "Start with this computer" on Linux. Under it: "Without a window. It waits under its icon in the menu bar" | The system's own entry. See [the login item](#the-login-item) |
 | With the phone | "Sync the clipboard" | The Clipboard screen |
 | With the phone | "Show alerts on this computer" | The Alerts screen |
 | With the phone | "Take files without asking" | The Files screen |
@@ -428,7 +428,9 @@ On Windows the icon is the app's mark in one colour: nearly black on a light tas
 
 Nothing from outside takes the icon away on Windows. Any program can ask a window to close, and `taskkill` does: the icon's window answers no (`WM_CLOSE`), and only goes when the app itself says so. However its thread still ends, also when Windows logs the person off, the app hears `IconIsGone`. Then it does what it does on Linux without a panel: the big window opens if it isn't, and from then on closing that window quits SyncBridge, so it never runs where nobody can reach it. The icon doesn't come back before SyncBridge is started again.
 
-The menu also has "Send files…" while there's a phone. It opens the file picker, and what's picked goes like files from the Finder.
+The menu also has "Send files…" while there's a phone. It opens the file picker, and what's picked goes like files from the Finder. On a Mac the menu is on a right-click, with "Settings…" under "Open SyncBridge", and a click opens [the panel](#the-panel-under-the-icon).
+
+On Linux the menu is all there is to hang from the icon, so it has more (`tray/linux.rs`): how things stand with the battery, "Ring my phone", "Send files…", "Latest files" as a submenu of what came from the phone, where choosing one shows it, "Sync the clipboard" and "Show alerts on this computer" with ticks, then "Open the panel", "Open SyncBridge", "Settings" and "Quit SyncBridge". "Open the panel", and a click on the icon where the desktop passes that on, opens the panel as a small window, or brings it forward if it's open: it never closes it. A question opens it too when the big window is closed, without the keyboard and on Files. The menu is only told what changed (`TraySays` in `background.rs`).
 
 With a phone it has two more lines, which stay in their place and are dimmed when they can't be used:
 
@@ -440,6 +442,55 @@ After either, the bubble under the icon says how it goes, because there may be n
 The status line reads "(name) is here", "Looking for (name)", "(name) is away", "(name) disconnected" or "No phone yet" (`update_tray` in `background.rs`).
 
 On Linux, if the desktop has nowhere to show the icon, as on GNOME without an extension, closing the window quits the app, so that it never runs where nobody can find it (`set_can_hide`). If a panel shows up later, the icon does too, and from then on closing the window keeps the app running. When SyncBridge starts before the panel at login, the window opens.
+
+## The panel under the icon
+
+Source: `small/panel.rs`, `background::open_panel`, `tray/`.
+
+A click on the menu bar icon opens the panel, and a second click closes it. A right-click, or a click with Control, opens the plain menu (`wants_menu` in `tray/mac.rs`): the icon doesn't have the menu any more, it tells its target that it was clicked, and the target shows the menu from the icon for that one click. With the keyboard on the icon, Space opens the panel.
+
+The panel is the bubble grown: 320 wide, the same raised card with its tail at the icon. From top to bottom:
+
+| Part | What it has | What it calls |
+|---|---|---|
+| The phone | The small phone, its name or "Looking for (name)" or "(name) is away", one line about it (battery, "It connects by itself", "Nothing is kept for later", "In use", "Ringing", "Couldn't ring it"), and "Ring my phone" or "Stop ringing" for a phone that rings | `SyncBridge::about_phone`, `FilesScreen::ring` and `stop_ring` |
+| A question | On the phone's card colour, above the row: a file, the remote or a web address, with "No thanks" and the yes. If more wait, "1 more is waiting for its answer" | `FilesScreen::question` and `answer` |
+| The row of icons | Files, Clipboard, Alerts, Remote, each with its name. One stop for Tab; Left, Right, Home and End move along it and choose as they go | |
+| Files | The dashed frame, "Choose files", and the last three that moved: how far with a cross, "It arrived", or "Saved in Downloads/SyncBridge" with "Show" | `FilesScreen::add`, `remove`, `background::choose_files`, `show_file` |
+| Clipboard | The switch, and the last three texts on one line each, with copy or send again, and "Open" | `ClipboardScreen::sync`, `press`, `button_of`, `opens` |
+| Alerts | The switch, "(name) is away. Nothing new arrives", and the last three with their cross | `NotificationsScreen::show`, `press_cross`, `cross_stands` |
+| Remote | The switch, "Allowed" or "Not allowed on this Mac yet" with its button, this computer's screen with the pointer, and "Stop the remote" while it's used. On Linux only the sentence that it doesn't work there yet | `FilesScreen::let_phone_control`, `stop_remote`, `screens::remote::macos_says`, `does_button` |
+| The bottom | "Open SyncBridge", which opens the big window on the chosen part, "Settings" and "Quit" | `background::show`, `cx.quit` |
+
+Without a phone there's "No phone yet", one sentence and "Connect a phone", which opens the window on its code. "Disconnect" isn't in the panel.
+
+- **One truth.** The panel keeps no list and decides nothing. It reads the screens, which live outside any window, and every control calls what the big window's same control calls. The handlers that used to be inside the screens' own buttons are methods now, so both call the same: `ClipboardScreen::press`, `NotificationsScreen::press_cross` (the only place that tells the phone to close a notification), `FilesScreen::ring_button` and `press_ring_button` with `Ring::says` for the line about ringing, and `control_switch`, `control_title` and `macos_stands` in `screens/remote.rs` for the Remote switch and its line about macOS. The small battery and its words are `ui::drawn_battery` and `alerts::battery_says`. There's one `READABLE_AFTER`, in `screens/files/remote.rs`.
+- **It takes the keyboard**, which the bubble never does. It's a pop-up that doesn't bring SyncBridge to the front, so when it closes the keyboard is back in whatever app had it. It starts on the row of icons and never on an answer.
+- **Closed by hand, it gives the keyboard back.** GPUI can make one of SyncBridge's own windows the one with the keyboard, and nothing else: not another app's window, and not the icon in the menu bar. So the panel remembers which of SyncBridge's windows had the keyboard when it opened, and after Esc or its cross that window has it again, with the keyboard on the control where it was (`keyboard_goes_to`). If another app had it, the system gives it back. After a click somewhere else the keyboard stays where that click put it.
+- **It closes on Esc and on a click anywhere else.** A click anywhere else is how it loses the keyboard (`after_losing_keyboard`). If no mouse button is down then, another app came to the front and it closes. If one is down, it waits until it's let go: over the panel, that was files dropped on it, and it takes the keyboard back; anywhere else it closes. That's what lets files be picked up in the Finder and dropped on the panel.
+- **A click on the icon that closed it doesn't open it again.** The click takes the keyboard away first, which closes it, and for 300 milliseconds the icon's click opens nothing (`may_open`).
+- **Files dropped anywhere on it are sent**, like files dropped on the big window. While files are held over it the frame fills and says "Let go to send".
+- **A question pushes the row down, and lets it come back up when it leaves.** So whenever that changes, the whole panel takes no press of a mouse button for half a second (`has_moved` and `takes_presses`): a question came, left by an answer or because the phone took it back, made room for the next one, grew by the line that another waits, or opened the panel. Otherwise the second click of a double click on "No thanks" would flip the switch that came up under it, and "Quit" could land on a cross. The panel hears of a button going down before anything in it does, and stops it there. Nothing looks different in that half second: what's under the pointer still lights up, and nothing is dimmed. An answer from the keyboard has the same wait, and counts only for the question that's there (`may_answer`). A yes also has the Files screen's own guard. While the panel is open the bubble doesn't ask. When the panel closes with a question unanswered, the bubble asks.
+- **Nobody is sent from the panel to the big window.** When the Remote switch is flipped on, or "Allow" is answered, and macOS doesn't allow it yet, the panel goes to its Remote part, where the line about macOS and its button are (`background::permission_missing`). With the panel closed the big window opens on Remote, as before.
+- Every part is 232 high, so the row and the bottom never move when the part changes. The window grows by the question's height.
+- `background::open_panel(place, cx)` is the one way to open it, for a tray on any system. `PanelPlace::Under(IconPlace)` hangs it from an icon: the screen's number, the middle of the icon from the left and its lower edge from the top, in points. `PanelPlace::Window` makes it a small window of its own, 348 wide, with a bar that the app draws and a cross, wherever the desktop puts it. That one stays until it's closed.
+- **The window of its own is never closed by asking for it** (`when_asked_for`). "Open the panel", or a click on the icon, opens it or brings it forward, because it may be behind other windows. Only under the icon does a second click close it. A question that arrives while it's behind others brings it forward too (`Panel::question_came`). GPUI can only do that by giving it the keyboard.
+- **A question opens it on Files** (`part_on_opening`), so what was copied and the phone's notifications never come up unasked.
+- **Closed with a question in it, it stays closed** (`after_panel_closed`). Under the icon the bubble takes the question over. Where there's no bubble nothing opens by itself: the question waits in the panel and on the Files screen until someone opens one of them, or the phone asks something new. The half second starts again each time the panel opens.
+
+What isn't there: a screen reader isn't told by itself when a question arrives, and after closing the keyboard doesn't go back to the menu bar icon but to the window that had it before. A part has no words for when it's empty. On a failed file there's the reason and nothing to press: "Try again" is in the big window.
+
+### Living without a window
+
+| When | Window | Icon in the menu bar | Icon in the Dock |
+|---|---|---|---|
+| Started with the computer | None | There, with the panel behind it | Not there |
+| Opened by hand | The big window, on its code without a phone | There | There while the window is open |
+| The window is closed | None | There | Leaves with the window |
+| A question while there's no window | None: the bubble under the icon | There | Not there |
+| macOS has hidden the icon | The big window opens for a question | Hidden | Stays, so there's a way back |
+
+The bubble says once where SyncBridge went (`Hint` in `small/bubble.rs`, `say_once` in `background.rs`): "SyncBridge started with your Mac" the first time the computer started it, and "SyncBridge is still running" the first time its window is closed, each with "Click this icon for files, the clipboard, alerts and the remote. Quit is in there too." and "Got it". A click anywhere else takes it away too: the bubble never has the keyboard, so it looks 30 times a second whether a mouse button went down somewhere else. Each is remembered in the settings file once it was really shown, and never comes again. Where nothing says where the icon is, as on Linux, there's no bubble and nothing is said.
 
 ## The small windows
 
@@ -538,6 +589,8 @@ A text file named `settings` in the data folder, beside the identity. One choice
 | `allowed (fingerprint)`, then `take-without-asking` and `phone-control-off` where they apply | No such line | One line for each of the last five phones that differ from what every phone starts with: files ask first, and the remote is on. `take-without-asking` takes that phone's files without a question, `phone-control-off` means someone switched the remote off for it. Older files' `take-without-asking (fingerprint)` still counts, and a plain `yes` counts for no phone |
 | `asked-for-control yes` or `no` | `no` | Whether macOS already showed its question about that |
 | `saw-permissions yes` or `no` | `no` | Whether Permissions came up after the first pairing |
+| `saw-start-hint yes` or `no` | `no` | Whether the bubble said once that SyncBridge started with the computer |
+| `saw-close-hint yes` or `no` | `no` | Whether the bubble said once that SyncBridge is still running after its window was closed |
 
 Lines the app does not know are skipped. That is also what happens to `show-in-dock`, from when the Dock was a switch. The file is written by making a new file and renaming it over the old one.
 
@@ -551,7 +604,7 @@ The two that name a phone count for that phone only, and only when the app start
 
 The other choices are about this computer and stay with a new phone. What was copied stays listed too, for its three hours, and isn't sent to a new phone by itself. The files, the alerts and the battery of the phone before are gone.
 
-"Open when the Mac starts" is not remembered in the settings file. The system's own file is what counts, and the switch shows whether that file is there.
+"Start with this Mac" is not remembered in the settings file. The system's own file is what counts, and the switch shows whether that file is there.
 
 | System | File |
 |---|---|
@@ -559,7 +612,39 @@ The other choices are about this computer and stay with a new phone. What was co
 | Linux | An autostart entry, `syncbridge.desktop` in `$XDG_CONFIG_HOME/autostart` or `~/.config/autostart` |
 | Windows | No file: a value named `SyncBridge` under `Software\Microsoft\Windows\CurrentVersion\Run` in the registry, in the part that belongs to the person who's logged in (`windows/run_key.rs`). It holds the program in quotes, and `--in-background` |
 
-All of them start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If that program is gone when SyncBridge starts, the file gets the place where it is now (`catch_up`), and until then the switch shows off. A file that isn't there is never made, and debug builds leave it alone. The notes say logging in with the LaunchAgent in place has not been tried.
+All of them start the program with `--in-background`, which is the word for "no window", and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If that program is gone when SyncBridge starts, the file gets the place where it is now (`catch_up`), and until then the switch shows off. A file that isn't there is never made, and debug builds leave it alone. The notes say logging in with the LaunchAgent in place has not been tried.
+
+### In a terminal, and as a service
+
+Started by hand with `--in-background` in a terminal on Linux, it says where it is (`in_a_terminal` in `background.rs`):
+
+```text
+$ syncbridge-desktop --in-background
+SyncBridge is running without a window.
+Looking for Maya's phone on this network.
+Its icon is beside the clock. Quit from there, or with Ctrl+C here.
+```
+
+Without a tray: "This desktop has no place for SyncBridge's icon," and "so its window is open instead." With no desktop at all, as over a remote shell, it says "SyncBridge needs a desktop to run on, and found none." and "Start it from your desktop session.", and stops (`has_desktop` in `startup.rs`, asked in `main.rs`).
+
+The switch writes the autostart entry, which every desktop follows and which starts SyncBridge when there's a desktop to put an icon on. A program in a folder with a line break or another control character in its name is never written into an entry, on either system (`can_be_written` in `startup.rs`): there it would be a line of its own. The switch then stays off. A user service isn't installed. Whoever wants one can write it, with the program's own path, and switch it on with `systemctl --user enable --now syncbridge.service`. It has to be tied to the desktop session, or it starts too early:
+
+```ini
+# ~/.config/systemd/user/syncbridge.service
+[Unit]
+Description=SyncBridge
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/syncbridge-desktop --in-background
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target
+```
+
+Use the entry or the service, not both: the second SyncBridge can't reach the phone.
 
 ## What the computer says about itself
 
@@ -623,6 +708,7 @@ What exists for Linux:
 - `assets/linux/`: icons in eight sizes and the desktop entry, which takes files with `%F`.
 - The data folder under `XDG_DATA_HOME`.
 - Quitting when the last window closes if there is no tray.
+- The panel as a small window, the richer menu, and what a terminal is told. See [the tray](#the-tray).
 - Pictures that are copied here go to the phone, a web address goes in both directions, the cross on a row of Alerts, "Ring my phone" under the phone and in the tray's menu, and the phone's low battery. None of these needs anything of the system that GPUI doesn't already have.
 
 Not on Linux: pictures from the phone, because GPUI's clipboard only writes text there; media keys, the volume and the spot, which the phone isn't offered there; "Open (site) on my phone" in the tray's menu; and the bubble, so what follows a choice from the menu is only said by the menu's own lines.

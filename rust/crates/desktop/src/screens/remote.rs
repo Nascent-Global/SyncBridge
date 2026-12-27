@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use gpui::{App, Context, Entity, Task, Window, div, prelude::*, px, relative};
+use gpui::{
+    App, Context, Div, Entity, FocusHandle, Stateful, Task, Window, div, prelude::*, px, relative,
+};
 
 use super::permissions::{Does, Row, Says, TRUST, about_control, does_button};
 use super::{FilesScreen, Screen, Whereabouts, pane_header};
@@ -47,6 +49,20 @@ fn permission(
     Some(about_control(state, has_asked))
 }
 
+/// The same for whoever draws that line somewhere else, with the button that goes with it.
+pub fn macos_says(
+    files: &Entity<FilesScreen>,
+    known: &Entity<Known>,
+    cx: &App,
+) -> Option<(Says, Option<Does>)> {
+    let files = files.read(cx);
+    permission(
+        files.lets_phone_control(),
+        files.is_control_allowed(),
+        known.read(cx).has_asked_for_control(),
+    )
+}
+
 /// What the line says while the phone moves the pointer. With the spot on, it says so.
 fn in_use(has_spot: bool) -> &'static str {
     if has_spot {
@@ -67,7 +83,7 @@ pub fn control_line(
 ) -> Row {
     let focus = focus_of("let the phone control", window, cx);
     let phone = files.read(cx).phone_name();
-    let title = format!("Let {phone} control this computer");
+    let title = control_title(&phone);
     if !remote::WORKS_HERE {
         let row = fit(line(theme, title, Some(remote::NOT_HERE.into()))).track_focus(&focus);
         return (row.into_any_element(), focus);
@@ -76,18 +92,38 @@ pub fn control_line(
         "It can move the pointer, click, scroll, type and press the arrow keys. Only {phone}, and only \
          while it’s connected"
     );
-    let is_on = files.read(cx).lets_phone_control();
-    let row = fit(line(theme, title.clone(), Some(means.into())));
+    let row = fit(line(theme, title, Some(means.into())));
+    let row = control_switch(theme, row, files, can_flip, &focus, window, cx);
+    (row.into_any_element(), focus)
+}
+
+/// What the switch is called, wherever it is.
+pub fn control_title(phone: &str) -> String {
+    format!("Let {phone} control this computer")
+}
+
+/// The switch itself, on a row that already has its words: in the big window with what it means
+/// under them, in the panel under the icon on one line. This is the only place that flips it.
+/// `can_flip` is false while the phone is away: it then shows how it stands, and can't be pressed.
+pub fn control_switch(
+    theme: &Theme,
+    row: Div,
+    files: &Entity<FilesScreen>,
+    can_flip: bool,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let read = files.read(cx);
+    let (title, is_on) = (control_title(&read.phone_name()), read.lets_phone_control());
     if !can_flip {
-        let row = switch_out_of_reach(theme, row, title, is_on);
-        return (row.into_any_element(), focus);
+        return switch_out_of_reach(theme, row, title, is_on);
     }
     let files = files.clone();
     let set = move |on: &bool, _: &mut Window, cx: &mut App| {
         files.update(cx, |files, cx| files.let_phone_control(*on, cx));
     };
-    let row = switch_in(theme, row, title, is_on, &focus, window, set);
-    (row.into_any_element(), focus)
+    switch_in(theme, row, title, is_on, focus, window, set)
 }
 
 /// What Windows has in place of a permission, and what it keeps out of reach whatever anyone
@@ -96,14 +132,31 @@ const NOTHING_TO_ALLOW: &str = "Windows has nothing to allow for this";
 const OUT_OF_REACH: &str =
     "It can’t reach a window that runs as administrator, or the sign-in screen.";
 
-/// The icon and the words for how the system stands to it, and what's under them.
-fn standing(says: Says, is_windows: bool) -> (&'static str, &'static str, Option<&'static str>) {
+/// How macOS stands to it, as the icon and the words of that line.
+pub fn macos_stands(says: Says) -> (&'static str, &'static str) {
     match says {
-        Says::Allowed if is_windows => ("check", NOTHING_TO_ALLOW, Some(OUT_OF_REACH)),
-        Says::Allowed => ("check", "Allowed", None),
-        _ => ("close", "Not allowed on this Mac yet", Some(TRUST)),
+        Says::Allowed => ("check", "Allowed"),
+        _ => ("close", "Not allowed on this Mac yet"),
     }
 }
+
+/// The same for the system this runs on. Windows asks nobody, and says so.
+pub fn system_stands(says: Says) -> (&'static str, &'static str) {
+    let (icon, words, _) = standing(says, cfg!(windows));
+    (icon, words)
+}
+
+/// The icon and the words for how the system stands to it, and what's under them.
+fn standing(says: Says, is_windows: bool) -> (&'static str, &'static str, Option<&'static str>) {
+    if is_windows && says == Says::Allowed {
+        return ("check", NOTHING_TO_ALLOW, Some(OUT_OF_REACH));
+    }
+    let (icon, words) = macos_stands(says);
+    (icon, words, (says != Says::Allowed).then_some(TRUST))
+}
+
+/// What's missing while macOS doesn't allow it, where there's room for one short line.
+pub const TRUST_FIRST: &str = "macOS has to trust SyncBridge first.";
 
 /// How the system stands to it, under the switch, with the button that asks or opens its page.
 /// It's the same line here and in Settings.

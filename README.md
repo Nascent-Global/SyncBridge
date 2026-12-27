@@ -55,7 +55,7 @@ The phone needs Android 12 or newer.
 4. To get "SyncBridge" in the Share menu, switch it on once: System Settings, General, Login Items & Extensions, Extensions, Sharing. "Edit Extensions…" at the bottom of any Share menu leads to the same place.
 5. The first notification from your phone makes macOS ask whether SyncBridge may show notifications. Allow that too if you want them.
 
-The app stays in the menu bar when you close its window. "Open when the Mac starts" is in its Settings.
+The app stays in the menu bar when you close its window. "Start with this Mac" is in its Settings.
 
 ### On Linux
 

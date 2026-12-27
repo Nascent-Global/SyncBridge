@@ -121,7 +121,7 @@ The app writes this phone's fingerprint to Android's system log when the engine 
 | Local network access | To find the phone and talk to it. The bundle's text for the prompt is "SyncBridge looks for your phone on this network, and sends files to it." If it is refused, the Connect screen says so and offers to open the settings |
 | Notifications | macOS asks once whether SyncBridge may show notifications. They carry the phone's notifications |
 | The Share menu extension | Has to be switched on once in System Settings. The extension is sandboxed and never opens the files it is handed |
-| Login item | "Open when the Mac starts" writes a LaunchAgent into the user's `Library/LaunchAgents` |
+| Login item | "Start with this Mac" writes a LaunchAgent into the user's `Library/LaunchAgents` |
 
 The app asks for Accessibility for the remote, because macOS wants that for moving the pointer. Flipping the remote's switch doesn't make macOS ask. The line under the switch says that macOS hasn't allowed it yet, and "Continue" there asks. Media keys for the phone are posted the same way as the pointer's movements and clicks, and only in an open remote. The volume is read and set through the system's audio interface, which asks for no permission. It's used for nothing else. To notice Esc pressed twice, it asks macOS whether that one key is down, a hundred times a second and only while the phone is in control. It never reads what is typed.
 

@@ -57,9 +57,9 @@ pub fn all(in_finder: bool, has_icon: bool, has_phone: bool) -> Vec<Ability> {
             } else {
                 "Send from the icon’s menu"
             },
-            // On Windows a plain click opens the window, and the menu is behind the other button.
-            if cfg!(windows) {
-                "Right-click SyncBridge’s icon and choose “Send files…”"
+            // On a Mac and on Windows a click opens the panel, and the menu is on a right-click.
+            if is_mac || cfg!(windows) {
+                "Click SyncBridge’s icon, and drop them on the panel or press “Choose files”"
             } else {
                 "Click SyncBridge’s icon and choose “Send files…”"
             },

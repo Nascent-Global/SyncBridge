@@ -5,6 +5,27 @@ use gpui::{Div, Hsla, div, prelude::*, px};
 use super::{between, qr};
 use crate::theme::Theme;
 
+/// A small battery, filled as far as the phone's is.
+pub fn drawn_battery(color: Hsla, percent: u8) -> Div {
+    const INSIDE: f32 = 14.;
+
+    div()
+        .flex_none()
+        .w(px(INSIDE + 4.))
+        .h(px(10.))
+        .p(px(1.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(color)
+        .child(
+            div()
+                .h_full()
+                .w(px(INSIDE * f32::from(percent.min(100)) / 100.))
+                .rounded(px(1.))
+                .bg(color),
+        )
+}
+
 pub fn phone_drawing(theme: &Theme, width: f32, active: bool) -> Div {
     let (edge, screen) = colors(theme, active);
     let height = width * 2.08;

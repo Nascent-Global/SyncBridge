@@ -123,7 +123,7 @@ These hold for everyone, with no exceptions for convenience. `.claude/settings.j
 **The computer**
 - Work only inside this repository and the scratch folder you were given. Read nothing in `~/.ssh`, keychains or signing keys, and write nothing in the home folder, `~/Library` or the system.
 - No `sudo`, no installers, no downloads, no changes to system settings, login items, permissions or other apps. Stop only programs you started, by their process id.
-- **The real SyncBridge data is off limits:** `~/Library/Application Support/SyncBridge` holds the owner's identity and pairing. To run the desktop app or anything on `syncbridge-core`, start it with `HOME` set to a folder in the scratch space, so it makes an identity of its own and saves into its own Downloads. Never press Disconnect, pair, or flip "Open when the Mac starts" in an app that runs on the real home folder.
+- **The real SyncBridge data is off limits:** `~/Library/Application Support/SyncBridge` holds the owner's identity and pairing. To run the desktop app or anything on `syncbridge-core`, start it with `HOME` set to a folder in the scratch space, so it makes an identity of its own and saves into its own Downloads. Never press Disconnect, pair, or flip "Start with this Mac" in an app that runs on the real home folder.
 - Don't run `build.sh`, `install.sh` or `bundle-mac.sh` unless your task says so: they register the app with macOS.
 
 **The phone**

@@ -420,8 +420,8 @@ The two small windows do not count as "a window is open".
 | | macOS (`tray/mac.rs`) | Linux (`tray/linux.rs`) | Windows (`tray/windows.rs`) |
 |---|---|---|---|
 | Made with | AppKit's status item, through `objc2` | The `ksni` crate | `Shell_NotifyIconW`, declared by hand, with a window that's never shown, on a thread of its own |
-| Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same | The same, on a click with the right button. A plain click opens the big window. "Ring my phone" and "Stop ringing" are there as on Linux, and no line for a copied web address |
-| Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No | No. Nothing hangs under it yet |
+| Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same | The Mac's lines, on a click with the right button: "Send files…", "Ring my phone" or "Stop ringing", "Open SyncBridge", "Settings…", "Quit SyncBridge". No line for a copied web address. A plain click opens the panel |
+| Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No | Yes, for the panel that opens upwards from it (`above_place`, which asks `Shell_NotifyIconGetRect`). Not for an icon that Windows doesn't say it of, as it may for one behind the arrow beside the clock |
 | Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open | Yes, when Windows starts its taskbar again, or starts it after SyncBridge. The app is told the same way |
 
 On Windows the icon is the app's mark in one colour: nearly black on a light taskbar and white on a dark one. It follows when someone changes that. A new icon is behind the arrow beside the clock until someone drags it out, which is Windows' doing. When SyncBridge quits it takes its icon away first, or Windows would leave it there until the pointer passes over it.
@@ -589,8 +589,8 @@ A text file named `settings` in the data folder, beside the identity. One choice
 | `allowed (fingerprint)`, then `take-without-asking` and `phone-control-off` where they apply | No such line | One line for each of the last five phones that differ from what every phone starts with: files ask first, and the remote is on. `take-without-asking` takes that phone's files without a question, `phone-control-off` means someone switched the remote off for it. Older files' `take-without-asking (fingerprint)` still counts, and a plain `yes` counts for no phone |
 | `asked-for-control yes` or `no` | `no` | Whether macOS already showed its question about that |
 | `saw-permissions yes` or `no` | `no` | Whether Permissions came up after the first pairing |
-| `saw-start-hint yes` or `no` | `no` | Whether the bubble said once that SyncBridge started with the computer |
-| `saw-close-hint yes` or `no` | `no` | Whether the bubble said once that SyncBridge is still running after its window was closed |
+| `saw-start-hint yes` or `no` | `no` | Whether the bubble, or on Windows the icon, said once that SyncBridge started with the computer |
+| `saw-close-hint yes` or `no` | `no` | Whether it said once that SyncBridge is still running after its window was closed |
 
 Lines the app does not know are skipped. That is also what happens to `show-in-dock`, from when the Dock was a switch. The file is written by making a new file and renaming it over the old one.
 
@@ -725,6 +725,7 @@ None of this was built on Windows or run there. It was written on a Mac that can
 What exists for Windows:
 
 - `tray/windows.rs`, the icon beside the clock. See [The tray](#the-tray).
+- The panel, upwards from the icon. See [The panel on Windows](#the-panel-on-windows).
 - `ui/title_bar.rs`, the app's own bar on top of the big window: its mark and name at the left, the three buttons at the right, in the colour of the sidebar. Each part only says what it is (`window_control_area`), and Windows drags the window, closes it and arranges it. Under the pointer the buttons take the sidebar's own hover, also the one that closes. The small sending window has the bar that Windows draws.
 - `windows/run_key.rs`, opening with the computer. See [The login item](#the-login-item).
 - `windows/system.rs`, what the computer says about itself.
@@ -735,11 +736,24 @@ What exists for Windows:
 - Notifications are what Windows calls toasts, and opening a folder, a file or a web address goes through the shell with the item as one argument. GPUI does both (`show_system_notification`, `open_url`, `reveal_path`, `open_with_system`), so nothing is written for them here.
 - A release build opens no black window for text beside the app (`windows_subsystem` in `main.rs`).
 
+### The panel on Windows
+
+A click on the icon opens the panel upwards from it, as what Windows calls a flyout (`PanelPlace::Above` in `small/panel.rs`): against the taskbar, in line with the icon, 12 from the taskbar and from the edge of the screen, with corners of 8 and no tail. It's on the screen that the icon is on, and never off the part of it that the taskbar leaves free, wherever the taskbar is (`above`). Everything in it is the Mac's panel, and the same rules hold: it has the keyboard, Esc closes it, a click anywhere else closes it, and a click on the icon while it's open closes it too. Files can be dropped on it: while the mouse's button is down somewhere else it waits, and when the button is let go over it, it's back (`windows/flyout.rs` asks Windows for the button and the pointer).
+
+- Windows says where the icon is in pixels, and GPUI counts in points. The two are brought together by how wide the icon's screen is in each.
+- GPUI can make a window bigger, and then it grows downwards. A panel above the taskbar has to keep its bottom when a question comes, so its window is moved by Windows itself (`flyout::put`). GPUI hands out no handle for a window, so it's found the way the Mac's are: among the app's windows, it's the one that's 320 wide. If that fails, it grows downwards.
+- When Windows doesn't say where the icon is, or says something that makes no sense, the panel is a window of its own, as on Linux.
+- On Remote, the line under the switch says "Windows has nothing to allow for this".
+
+The hint that SyncBridge is there without a window (`say_once` in `background.rs`) has no bubble to come from on Windows. The icon says it itself, the way Windows lets an icon speak (`Tray::say`): as one of Windows' notifications, with the same two headlines and the same sentence, once each. Windows may hold that back while someone doesn't want to be disturbed, and doesn't tell, so it counts as said once Windows has it.
+
 What isn't there on Windows, and what the app says instead:
 
 | Thing | What happens |
 |---|---|
-| A bubble or panel under the icon | A question about a file opens the big window, as on Linux |
+| The bubble | Not built. A question from the phone opens the panel as a window of its own, as on Linux, and what a choice from the menu led to is only said by the menu's own lines |
+| The panel from the keyboard | Enter on the icon opens the menu, not the panel: that's how Windows tells it to an icon that's set up the way this one is. "Open SyncBridge" is in the menu |
+| A shadow around the panel | The panel's window is exactly as big as the panel, so there's no room to draw one |
 | "Send to", then "SyncBridge", in Explorer's right-click menu | Not built: making the shortcut needs more than is declared here. Nothing in the app mentions it |
 | "Open with", and files dropped on the program | The files arrive as arguments and are sent. As on Linux, that starts a second SyncBridge if one is running, which can't reach the phone |
 | The Share menu | Windows only lists apps that are packaged for the Store |

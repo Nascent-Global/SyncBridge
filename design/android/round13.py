@@ -1,5 +1,5 @@
 """Round thirteen of the phone, as pictures to approve before the app changes: what the owner asked
-for on 2026-12-27. Each screen is drawn as the app has it today (the code on the branch
+for on 2026-12-27, with his answers on it drawn in since. Each screen is drawn as the app has it today (the code on the branch
 windows-and-more, read on 2026-12-27), and only what's new is added to it. Light and dark set B,
 360 dp wide. Where two ways are reasonable both are drawn, and the page says what the choice is.
 Writes round13.html, and only that. Run: python3 round13.py"""
@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.dont_write_bytecode = True  # Reading round 12's parts must leave no file behind.
-from round12 import (ALLOWED, CSS, D_NEW as D, DOTS, FILL, L_NEW as L, NAME, NOT_YET, SPACE, T, V, art, away_note, back_row, bar, card, chip,
+from round12 import (ALLOWED, CSS, D_NEW as D, DOTS, FILL, L_NEW as L, NAME, SPACE, T, V, art, away_note, back_row, bar, card, chip,
                      choice, contrast, faint, glyph, group, h3, handset, here, lap, line, over, p, permission, phone, pill, rings, rnd, section,
                      sized, table, toggle, wall)
 
@@ -283,18 +283,83 @@ def ringing(look):
 
 # ---- 6 and 8. Permissions and Settings ----
 
-def permissions(look, state, extra_why='', button='Continue'):
-    """The end of the Permissions page as built, with one new group."""
-    why = 'To offer a screenshot right after you take it, Android has to let SyncBridge see this phone’s pictures. It only looks for new screenshots, and nothing is sent without your tap.'
-    if extra_why:
-        why += f'</p><p class="t-small" style="color:{V("soft")};margin-top:6px">{extra_why}'
-    lines = group('For scanning a code') + permission('Camera', 'The camera reads the code on your computer’s screen. Nothing is recorded.', ALLOWED, last=True)
-    lines += group('For screenshots') + permission('Photos and videos', why, state, None if state == ALLOWED else button, True)
-    lines += group('Nice to have') + permission('A file’s question over other apps', 'A file’s question can come up with big buttons over what you’re doing, instead of waiting in a notification.', NOT_YET, 'Open settings', True)
-    return phone(f'{SPACE}{back_row(look)}<div style="padding:0 24px 40px">{T("Permissions", "head", extra="padding-top:10px")}{lines}</div>', look, height='auto')
-
-
 UP, DOWN = 'Two fingers up move the page up, as on this phone', 'Two fingers up move the page down, as with a mouse wheel'
+
+
+NOT_CHOSEN = 'Not chosen yet'
+FOLDER_WHY = 'So SyncBridge can offer a screenshot you just took. It sees only the folder you choose, and sends nothing without your tap.'
+
+
+def folder_line(state, folder='Screenshots', note=''):
+    """The line for the Screenshots folder, in the house style of the page: its name, one sentence
+    of why, how it stands, and what can be done. Chosen, it names the folder and can be changed or
+    removed."""
+    more = f'<p class="t-small" style="color:{V("soft")};margin-top:6px">{note}</p>' if note else ''
+    soft = lambda words: pill(words, V('control'), V('text'), 48, 20)
+    if state == 'chosen':
+        stands = f'<span style="display:flex;align-items:center;gap:6px">{glyph("check", 20, V("accent"))}{T(f"Chosen: {folder}", "small", weight=500)}</span>'
+        does = f'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">{soft("Change folder")}{soft("Remove")}</div>'
+        row = f'<div style="margin-top:10px;min-height:24px">{stands}</div>{more}{does}'
+    else:
+        words, button = (NOT_CHOSEN, 'Choose folder') if state == 'none' else ('The folder isn’t there any more', 'Choose again')
+        row = f'{more}<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:10px;min-height:24px">{T(words, "small", weight=500)}{pill(button, height=48, pad=20)}</div>'
+    return f'<div style="padding:14px 0">{T("Screenshots folder", weight=500)}{T(FOLDER_WHY, "small", "soft", extra="margin-top:2px")}{row}</div>'
+
+
+def nice_to_have(look, folder, over=''):
+    """The end of the Permissions page as built ("Nice to have"), with the new line last."""
+    lines = group('Nice to have') + permission('Questions over your home screen', f'A question from {NAME} can open by itself on your home screen, with big buttons, instead of waiting in a notification. It needs the next line too.', ALLOWED)
+    lines += permission('Usage access', 'So SyncBridge knows when your home screen is showing, and can ask there instead of in a notification. It looks at nothing else.', ALLOWED) + folder
+    page = phone(f'{SPACE}{back_row(look)}<div style="padding:0 24px 40px">{T("Permissions", "head", extra="padding-top:10px")}{lines}</div>', look, height='auto')
+    return page.replace('<div class="gesture">', f'<div style="position:absolute;inset:0;background:{V("shade")};z-index:8"></div>{over}<div class="gesture">', 1) if over else page
+
+
+def crumbs():
+    """Where to go in Android's picker, as a path and not as a paragraph."""
+    step = lambda words: f'<span style="display:flex;align-items:center;gap:6px">{art("folder", 22, V("accent"))}{T(words, weight=500)}</span>'
+    then = glyph('caret', 14, V('soft'))
+    return f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px;padding:14px 16px;border-radius:16px;background:{V("control")}">{step("Pictures")}{then}{step("Screenshots")}{then}{T("Use this folder", weight=500)}</div>'
+
+
+def before_picker(look):
+    """What the app says before Android's picker opens: a sheet in the raised colour, one button."""
+    return sheet(look, T('Choose your Screenshots folder', 'head') + T('Android’s file picker opens next. In it:', color='soft', extra='margin-top:8px') + crumbs()
+                 + T('On some phones “Screenshots” is inside DCIM.', 'small', 'soft', extra='margin-top:10px') + f'<div style="display:flex;margin-top:20px">{pill("Continue", extra="flex:1")}</div>', 'raised')
+
+
+def wrong_folder(look, folder='Pictures'):
+    """The alternative for a folder that isn't called Screenshots: ask before taking it."""
+    buttons = f'<div style="display:flex;gap:8px;margin-top:20px">{pill("Use it anyway", V("control"), V("text"), 56, 8, extra="flex:1")}{pill("Choose again", pad=8, extra="flex:1")}</div>'
+    return sheet(look, T(f'“{folder}” isn’t a screenshots folder', 'head') + T(f'SyncBridge would offer every new picture in “{folder}”, not only screenshots.', color='soft', extra='margin-top:8px') + buttons, 'raised')
+
+
+def picker(look):
+    """Android's own folder picker with its own question over it, roughly. SyncBridge draws nothing here."""
+    is_light = look['text'] == L['text']
+    ink = '#00000014' if is_light else '#FFFFFF14'
+    tiles = ''.join(f'<i style="display:block;height:150px;border-radius:10px;background:{ink}"></i>' for _ in range(6))
+    words = lambda t, size=14, color='dim', extra='': f'<p style="font-size:{size}px;line-height:{size + 6}px;color:{V(color)};{extra}">{t}</p>'
+    use = f'<div style="position:absolute;left:0;right:0;bottom:44px;display:flex;justify-content:center"><span style="height:48px;padding:0 28px;border-radius:24px;background:{V("act")};color:{V("card")};font-size:14px;font-weight:500;display:flex;align-items:center;letter-spacing:.04em">USE THIS FOLDER</span></div>'
+    ask = f'''<div style="position:absolute;inset:0;background:#00000066;z-index:5"></div><div style="position:absolute;z-index:6;left:28px;right:28px;top:270px;border-radius:28px;background:{V("card")};padding:24px 24px 12px">{words("Allow SyncBridge to access files in Screenshots?", 18, "ink")}
+{words("This will let SyncBridge access current and future content stored in Screenshots.", 14, "dim", "margin-top:12px")}<div style="display:flex;justify-content:flex-end;gap:28px;margin-top:12px">{"".join(f'<span style="min-height:48px;display:flex;align-items:center;font-size:14px;font-weight:500;color:{V("act")}">{w}</span>' for w in ("Cancel", "Allow"))}</div></div>'''
+    return phone(f'''<div style="padding:44px 16px 0">{words("Screenshots", 20, "ink", "padding:8px 4px 2px")}{words("Internal storage › Pictures › Screenshots", 13, "dim", "padding:0 4px 14px")}<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">{tiles}</div></div>{use}{ask}''', look)
+
+
+def ring_setting(look, on=True):
+    """The top of Settings as built, with the new switch after "Take files without asking": both
+    are about what the computer may do to this phone."""
+    under = 'At the ringer’s volume. A silenced phone stays silent' if on else f'Off. “Ring my phone” on {NAME} does nothing here'
+    rows = T('Look', extra='margin-top:14px') + choice(('System', 'Light', 'Dark'), 'System') + line('Take files without asking', f'Only from {NAME}', toggle(False), 76)
+    rows += line(f'Let {NAME} ring this phone', under, toggle(on), 76, last=True) + group('For the remote').replace('padding:24px 0 0', 'padding:24px 0 4px') + line('Natural scrolling', UP, toggle(True), last=True)
+    return phone(f'{SPACE}{back_row(look)}<div style="padding:0 24px 24px">{rows}</div>', look, height='auto')
+
+
+def ringing_silent(look):
+    """RingScreen.kt as built, with one line more while the phone is on silent."""
+    said = T(f'{NAME} is ringing this phone', 'head') + T('On silent, so it makes no sound', weight=500, extra='margin-top:6px') + T('It stops by itself after a minute', color='soft', extra='margin-top:2px')
+    return phone(f'''{rings(((440, .14), (330, .32), (230, .6)), 270, False)}<div style="position:absolute;left:0;right:0;top:192px;display:flex;justify-content:center">{handset(156, V("body"), FILL)}</div>
+<div style="position:absolute;left:26px;right:26px;top:448px;text-align:center">{said}</div>
+<div style="position:absolute;left:24px;right:24px;bottom:56px;display:flex">{pill("Stop", height=72, role="head", weight=400, extra="flex:1")}</div>''', look, back='ground')
 
 
 def settings(look, follows=True):
@@ -430,18 +495,13 @@ def screenshot_section():
     row = lambda detail, end='', share=None: f'''<div style="display:flex;align-items:center;gap:14px;min-height:60px;margin-top:14px">{art("image", 32, V("accent"))}<div style="flex:1;min-width:0">{T(name, weight=500, extra="white-space:nowrap;overflow:hidden")}{T(detail, 'small', 'soft')}{f'<i class="thin" style="max-width:none;margin:6px 0 0"><i style="width:{share}%;background:{V("accent")}"></i></i>' if share else ''}</div>{end}</div>'''
     stop = f'<div style="display:flex;margin-top:14px">{pill("Stop", V("control"), V("text"), 48, extra="flex:1")}</div>'
     state = lambda words, inner: lambda look: over_app(look, sheet(look, who(words) + inner), 'chat')
-    partial = 'Android shows SyncBridge only the pictures you pick. New screenshots aren’t among them.'
-    return section('6. Sending a screenshot that was just taken', p('Right after a screenshot, a notification offers to send it. A tap on it, or on “Send”, is the yes. It’s only offered while the computer is there, because nothing is kept for later, and a new screenshot takes the place of the last offer.'),
+    return section('6. Sending a screenshot that was just taken', p('Redrawn after your ruling: no photos permission. The offer only comes once you’ve chosen your Screenshots folder (section 9), and only while the computer is there, because nothing is kept for later. A tap on the notification, or on “Send”, is the yes. A new screenshot takes the place of the last offer.'),
         h3('The offer'),
         wall(both_sys('The notification', 'With the screenshot as its picture, so it’s plain which one goes.', offer, 'Android, notifications: a big picture, one action. Apple, notifications: not several about one thing')),
         h3('After a tap', 'The small sheet that sending from another app uses, over whatever is open. It closes by itself once the file is there.'),
         wall(both('Going', '', state('Sending 1 file', row('0.8 of 1.2 MB', share=66) + stop), 'SendSheet.kt'),
              both('It arrived', '', state('It arrived', row('It arrived', glyph('check', 20, V('accent')))), 'SendSheet.kt'),
-             both('Away', 'If the computer went away in between.', state('It’s asleep, or on another network', lost('Nothing was sent', f'{NAME} is away. Nothing is kept for later.', 'Try again')), 'SendSheet.kt')),
-        h3('The permission', 'To notice a new screenshot while the app is closed, it has to be allowed to see the phone’s pictures: Android’s “Photos and videos” (READ_MEDIA_IMAGES, from Android 13). The line has Android’s own name for it, so it’s the same word as in Android’s question. It gets a group of its own, “For screenshots”, like “For alerts” and “For scanning a code”. Google Play only lets apps ask for all pictures when that’s what the app is for, so this has to be looked at before the Play Store.'),
-        wall(both('Not allowed yet', '“Continue” brings Android’s own question.', lambda look: permissions(look, NOT_YET), 'PermissionsPage.kt. Android, permissions: say why first, in one sentence about the person'),
-             both('Allowed', '', lambda look: permissions(look, ALLOWED), 'Ruling: a line says “Allowed” when it is'),
-             both('Only some pictures', 'Android 14 can allow chosen pictures only. That isn’t enough here, and the line says so. “Open settings” opens the app’s page in Android’s settings.', lambda look: permissions(look, NOT_YET, partial, 'Open settings'), 'Android, permissions: after a refusal be specific. Rule 10: the exact page')))
+             both('Away', 'If the computer went away in between.', state('It’s asleep, or on another network', lost('Nothing was sent', f'{NAME} is away. Nothing is kept for later.', 'Try again')), 'SendSheet.kt')))
 
 
 def alerts_section():
@@ -453,6 +513,33 @@ def settings_section():
         p('The line under the switch says which way it goes, with the thing people know it from: this phone, or a mouse wheel. “Tap the pad to click” is left out: a tap is how a trackpad works, and the “Click” button is there for anyone who’d rather press.'),
         wall(shot('On', '', settings(L), 'macOS and GNOME: “Natural scrolling”. Material 3, switch. WCAG 2.5.7: three steps need no dragging'), shot('Off', 'The second line turns with it.', settings(L, False), 'Nielsen Norman, toggle switches'),
              shot('On, dark', '', settings(D), 'The same'), shot('Off, dark', '', settings(D, False), 'The same')))
+
+
+def folder_section():
+    saf = 'Android, Storage Access Framework: the person picks a folder, and the app keeps access to it and what’s in it'
+    inside = 'Only screenshots in it are offered: pictures in a folder called Screenshots, or whose name begins with “Screenshot”.'
+    return section('9. Screenshots: choosing the folder', p('You ruled that there’s no photos permission. The person picks their Screenshots folder once, in Android’s own folder picker, and SyncBridge then notices a new picture in it. It sees that folder and nothing else.'),
+        h3('The line on the Permissions page', 'The last line under “Nice to have”, built like the others. Its state is a word, with a tick once a folder is chosen, and the folder’s name.'),
+        wall(both('Not chosen yet', 'One button. It doesn’t open the picker at once: first the app says where to look (next row).', lambda look: nice_to_have(look, folder_line('none')), 'PermissionsPage.kt. Android, permissions: one sentence of why, about the person'),
+             both('Chosen', 'The folder’s name, and two quiet buttons. “Remove” gives the folder back and switches the offers off, with no question: choosing again undoes it.', lambda look: nice_to_have(look, folder_line('chosen')), saf + '. Nielsen Norman, confirmation: only before what’s serious'),
+             both('The folder is gone', 'It was renamed or removed, or Android’s settings took the access away. It says so, and the one button chooses again.', lambda look: nice_to_have(look, folder_line('gone')), 'Rule 9: what happened and what to do. Android, permissions: after access is lost, be specific')),
+        h3('Around Android’s picker', 'The app can’t draw inside the picker, so it says where to go just before: a path of three steps, not a paragraph. Where the phone lets it, the picker opens in that folder already, and all that’s left is “Use this folder” and Android’s “Allow”. A tap beside the sheet, or Back, leaves without choosing.'),
+        wall(both('Before', 'After “Choose folder”. One sheet, one button.', lambda look: nice_to_have(look, folder_line('none'), before_picker(look)), 'Android, special permissions: explain before sending people to a system screen. Nielsen Norman, instructional overlays: short, at the place'),
+             both_sys('Android’s picker', 'Android’s own, drawn roughly: the folder, “Use this folder”, then its question, once.', picker, saf + '. The picker can be opened at a suggested folder'),
+             both('After', 'Back on the page, the line has changed and the hand feels one tick, as for any permission.', lambda look: nice_to_have(look, folder_line('chosen')), 'PermissionsPage.kt. Nielsen Norman, visibility of system status')),
+        h3('A folder that isn’t “Screenshots”', 'Someone picks the whole of Pictures, or the camera’s folder. Android itself doesn’t let Download or the whole storage be picked. <b>What I’d do: take it,</b> and offer only what is a screenshot, so a photo is never offered by mistake. The line says so. The other way is to ask again, which stops people who chose on purpose.'),
+        wall(both('Recommended: take it', 'Picking Pictures works, because Screenshots is inside it.', lambda look: nice_to_have(look, folder_line('chosen', 'Pictures', inside)), 'Nielsen Norman, error prevention: be forgiving. Android, permissions: ask for less'),
+             both('The other way: ask', 'A sheet, back from the picker.', lambda look: nice_to_have(look, folder_line('none'), wrong_folder(look)), 'Nielsen Norman, confirmation: name the outcome on the buttons')),
+        h3('The offer, and switching it off', 'The offer is the notification in section 6, and it only comes while a folder is chosen. It’s switched off where it was switched on: “Remove” on this line. Android’s own settings for SyncBridge’s notifications can silence it too.'))
+
+
+def ring_section_more():
+    return section('10. Ringing: the switch, and a phone on silent', p('For the record of how things look. Neither is in the phone’s code yet (read on 27 December), so this is where I’d put them.'),
+        h3('In Settings', '“Let (name) ring this phone”, on from the start. It sits right after “Take files without asking”: both are about what the computer may do to this phone. The line under it says what on means.'),
+        wall(both('On', '', ring_setting, 'Ruling of 27 December. Material 3, switch: the label says what on does'),
+             both('Off', 'The second line turns with it.', lambda look: ring_setting(look, False), 'Nielsen Norman, toggle switches')),
+        h3('On silent', 'Ringing respects silent, so a silenced phone shows the screen and makes no sound. One line says why, between the heading and the line that’s there today.'),
+        wall(both('The ring’s screen on silent', 'In the text colour and a heavier weight, because it explains what the person notices first: no sound.', ringing_silent, 'RingScreen.kt. Nielsen Norman, visibility of system status. WCAG 1.4.1')))
 
 
 def picked():
@@ -468,7 +555,10 @@ def picked():
             ('The size and the reason on the phone’s card, light and dark', '#565E6C', L['mine'], 4.5), ('', '#CFC9E3', D['mine'], 4.5),
             ('The size on the computer’s card, light and dark', '#565E6C', L['pc'], 4.5), ('', '#CFC9E3', D['pc'], 4.5),
             ('The address under the question, on the raised sheet, dark', '#CFC9E3', D['raised'], 4.5), ('“No thanks” on its soft button over the raised sheet, dark', '#F4F6F8', over('#FFFFFF', D['raised'], .11), 4.5),
-            ('The ringing screen’s sentence on the tinted ground, light and dark', '#565E6C', L['ground'], 4.5), ('', '#CFC9E3', D['ground'], 4.5)]
+            ('The ringing screen’s sentence on the tinted ground, light and dark', '#565E6C', L['ground'], 4.5), ('', '#CFC9E3', D['ground'], 4.5),
+            ('The path in the sheet before the picker: words on its soft ground, light and dark', '#0B0D10', L['control'], 4.5), ('', '#F4F6F8', over('#FFFFFF', D['raised'], .11), 4.5),
+            ('“Change folder” and “Remove” on their soft buttons, light and dark', '#0B0D10', L['control'], 4.5), ('', '#F4F6F8', soft_d, 4.5),
+            ('The line about silent on the ringing screen, light and dark', '#0B0D10', L['ground'], 4.5), ('', '#F4F6F8', D['ground'], 4.5)]
     return [(what, front, back, contrast(front, back), needs) for what, front, back, needs in rows]
 
 
@@ -478,9 +568,9 @@ def page():
         '<div class="scroll">' + table(('What', 'Front', 'Behind', 'Contrast', 'Needs'), [(what or 'The same, dark', sw(front), sw(back), ('' if ratio >= needs else '!') + f'{ratio:.1f}', needs) for what, front, back, ratio, needs in picked()]) + '</div>')
     lead = '''<h1>Round thirteen, the phone</h1><p class="lead">Pictures only. The app stays as it is until you say yes. Every phone is 360 dp wide, in light and in dark set B. What’s already built is drawn as it is, and only what you asked for on 27 December is added. Names, addresses and pictures are made up. The text is in this Mac’s own font, a little narrower than the phone’s.</p>
 <p class="lead">Under each picture is the code it was drawn from or the published guidance its choice follows. The icons for play, pause, the track, the volume and the sun are Phosphor’s regular ones, typed in for this page: they aren’t in the project yet and have to be added from Phosphor’s own files. Notifications and the share sheet belong to Android, so they’re drawn roughly.</p>
-<p class="lead">Sections 1, 2 and 8 were redrawn after your answers on 27 December: the media controls as tiles with a volume bar, pointing by holding a circle and turning the phone, “Natural scrolling”, and pointer speed in three steps. Still yours to decide: the bar for the computer’s screen brightness (section 1), which side the circle is on (2), and whether offering screenshots is on from the start (6: I’d leave it off until it’s allowed on the Permissions page, because it needs to see all pictures).</p>'''
+<p class="lead">Sections 1, 2 and 8 were redrawn after your answers on 27 December: the media controls as tiles with a volume bar, pointing by holding a circle and turning the phone, “Natural scrolling”, and pointer speed in three steps. Sections 6 and 9 follow your ruling that a screenshot is noticed in a folder you choose, with no photos permission, and section 10 shows the switch for ringing and the ring’s screen on silent. Still yours to decide: what happens when the folder chosen isn’t “Screenshots” (section 9: I’d take it, and only offer screenshots).</p>'''
     return f'''<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SyncBridge on the phone: round thirteen, for approval</title><style>{CSS}{MORE_CSS}</style><body>
-{lead}{remote_section()}{slides_section()}{clipboard_section()}{link_section()}{ring_section()}{screenshot_section()}{alerts_section()}{settings_section()}{last}</body></html>'''
+{lead}{remote_section()}{slides_section()}{clipboard_section()}{link_section()}{ring_section()}{screenshot_section()}{alerts_section()}{settings_section()}{folder_section()}{ring_section_more()}{last}</body></html>'''
 
 
 if __name__ == '__main__':

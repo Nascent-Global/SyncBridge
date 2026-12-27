@@ -37,7 +37,9 @@ pub struct WebAddress(String);
 
 impl WebAddress {
     /// `None` unless the text is one such address and nothing else, apart from space around it.
-    /// The scheme comes out in small letters, because that's what finds a browser.
+    /// The scheme comes out in small letters, because that's what finds a browser. So does the
+    /// host: a browser reads it that way whatever was typed, and a capital I that passes for a
+    /// small l must not be what the person is shown.
     pub fn new(text: &str) -> Option<Self> {
         let address = text.trim();
         let is_ordinary = |letter: char| {
@@ -56,7 +58,11 @@ impl WebAddress {
             Some((host, port)) => (host, Some(port)),
             None => (place, None),
         };
-        (is_host(host) && port.is_none_or(is_port)).then(|| Self(format!("{scheme}://{rest}")))
+        let after = &rest[place.len()..];
+        let host_as_read = host.to_ascii_lowercase();
+        let port_as_sent = port.map(|port| format!(":{port}")).unwrap_or_default();
+        (is_host(host) && port.is_none_or(is_port))
+            .then(|| Self(format!("{scheme}://{host_as_read}{port_as_sent}{after}")))
     }
 
     pub fn as_str(&self) -> &str {
@@ -167,7 +173,7 @@ mod tests {
         for address in [
             "https://museu.example/visit/tickets",
             "http://museu.example",
-            "https://Museu.example:8080/a?b=c#d",
+            "https://museu.example:8080/a?b=c#d",
             "https://museu.example?next=https://other.example/",
             // An @ after the host is only part of the page's name.
             "https://social.example/@maya",
@@ -177,6 +183,23 @@ mod tests {
             "http://localhost:3000",
         ] {
             assert_eq!(web_address(address).as_deref(), Some(address));
+        }
+        // The host is shown the way a browser reads it, so capitals can't pass for other letters.
+        // What comes after it stays as it was sent: there, capitals are part of the page's name.
+        for (sent, shown) in [
+            (
+                "https://paypaI.example/Login",
+                "https://paypai.example/Login",
+            ),
+            (
+                "https://Museu.Example:8080/A?B=C#D",
+                "https://museu.example:8080/A?B=C#D",
+            ),
+            ("HTTP://LOCALHOST:3000", "http://localhost:3000"),
+        ] {
+            assert_eq!(web_address(sent).as_deref(), Some(shown));
+            // Checking it twice changes nothing more, which the receiving side relies on.
+            assert_eq!(web_address(shown).as_deref(), Some(shown));
         }
         // Copying often takes a line break along, and some keyboards start with a capital.
         let tidied = WebAddress::new("  HTTPS://museu.example/A \r\n").unwrap();

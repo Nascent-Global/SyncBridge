@@ -68,7 +68,9 @@ These were decided, some of them twice. A picture or a change that goes against 
 | SyncBridge is to work on Windows too | 2026-12-27: "add windows networking and such it works on windows too" |
 | These are to be built: opening a link on the other device, media keys in the remote, pictures on the clipboard (5 MB at most), dismissing a notification on either device, sending a screenshot right after it's taken, a timer and a pointer spot for slides, "Ring my phone", and the phone's low battery shown on the computer | 2026-12-27: "lets do others" |
 | Not for now: working over the phone's hotspot or a USB cable | 2026-12-27 |
-| The phone's Settings has a switch for which way two-finger scrolling goes in the remote | 2026-12-27: "scrolling option natural and such toggle too in settings" |
+| The phone's Settings has a switch called "Natural scrolling" for which way two-finger scrolling goes in the remote, and pointer speed in three steps | 2026-12-27, on round 13 |
+| Media on the phone's Remote tab is drawn as tiles in the manner of quick settings, with volume as a slider | 2026-12-27, on round 13: "sliders for volume and such in stylized quick tile manner" |
+| In Slides, a round control is held, and while it's held turning the phone moves the computer's pointer and shows the spot | 2026-12-27, on round 13: "a pointer circle we hold then gyro control the pointer" |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 
 ## Rules of the craft

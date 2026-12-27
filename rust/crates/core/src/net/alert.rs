@@ -52,10 +52,39 @@ impl Alert {
     }
 }
 
+impl Alert {
+    /// A key as it travels: on one line and not too long. The phone remembers its keys like this,
+    /// so that it knows one again when the computer names it.
+    pub fn key_as_sent(key: &str) -> String {
+        line(key)
+    }
+}
+
+/// The key of a notification that was closed on the computer. It says which notification someone
+/// has on their phone, so `Debug` only says how long it is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AlertKey(String);
+
+impl AlertKey {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Leaves out the key, so it can't end up in a log by accident.
+impl std::fmt::Debug for AlertKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
 /// On one line, and not too long.
 fn line(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
-    words.join(" ").chars().take(MAX_LINE).collect()
+    let cut: String = words.join(" ").chars().take(MAX_LINE).collect();
+    // The cut can leave a space at the end. Without it, doing this twice gives the same again,
+    // which is what a key that's compared later needs.
+    cut.trim_end().to_owned()
 }
 
 impl Connection {
@@ -92,6 +121,37 @@ impl Connection {
         to.finish().await;
         if knows { Ok(()) } else { Err(Error::Declined) }
     }
+}
+
+impl Connection {
+    /// From the computer: says that its person closed a notification there, so that the phone
+    /// closes it too. `key` is what the phone sent it with. An older phone refuses this, and keeps
+    /// the notification.
+    pub async fn send_alert_close(&self, key: &str) -> Result<()> {
+        // The same shape as in the notification itself. Otherwise the two wouldn't match.
+        let key = line(key);
+        if key.is_empty() {
+            return Err(Error::BadMessage);
+        }
+        let (to, mut from) = self.0.open_bi().await?;
+        let mut to = Outgoing::new(to);
+        protocol::write_alert_close(&mut to, &key).await?;
+        let knows = protocol::read_answer(&mut from).await?;
+        to.finish().await;
+        if knows { Ok(()) } else { Err(Error::Declined) }
+    }
+}
+
+/// Reads which notification was closed on the computer, and says thanks. It has the shape of the
+/// news that one is gone, the other way round: the key's length is checked before it's read, and
+/// the key is tidied the same way. The thanks only means that it arrived. What the phone does
+/// with it is up to the phone.
+pub(super) async fn receive_close(
+    to: SendStream,
+    from: RecvStream,
+    tell: impl FnOnce(AlertKey),
+) -> Result<()> {
+    receive_gone(to, from, |key| tell(AlertKey(key))).await
 }
 
 /// Reads what a stream about a notification carries, and says thanks.
@@ -132,6 +192,16 @@ pub(super) async fn receive_gone(
 mod tests {
     use super::super::node::tests::pair;
     use super::*;
+
+    #[test]
+    fn a_line_stays_the_same_when_made_twice() {
+        // The cut falls right after a space.
+        let text = format!("{} tail", "x".repeat(MAX_LINE - 1));
+        let once = line(&text);
+        assert_eq!(once.chars().count(), MAX_LINE - 1);
+        assert_eq!(line(&once), once);
+        assert_eq!(line("  two   words \n"), "two words");
+    }
 
     fn message() -> Alert {
         Alert {
@@ -242,5 +312,64 @@ mod tests {
             let heard = tokio::time::timeout(quick, receive_one()).await.unwrap();
             assert!(matches!(heard, Err(Error::BadMessage)), "{heard:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_computer_names_the_one_that_was_closed() {
+        let (_a, _b, to_b, to_a) = pair().await;
+        let receive_one = async || {
+            let (to, mut from) = to_a.0.accept_bi().await?;
+            let about = protocol::read_about(&mut from).await?;
+            assert_eq!(about, protocol::About::AlertClose);
+            let mut heard = None;
+            receive_close(to, from, |key| heard = Some(key)).await?;
+            Ok::<_, Error>(heard)
+        };
+        // However odd the key is, it comes back as the phone remembers it.
+        for key in ["chat|42".into(), " a\n b ".into(), "é😀".repeat(500)] {
+            let as_remembered = Alert::key_as_sent(&key);
+            let (sent, heard) = tokio::join!(to_b.send_alert_close(&key), receive_one());
+            sent.unwrap();
+            let heard = heard.unwrap().unwrap();
+            assert_eq!(heard.as_str(), as_remembered);
+            // Which notification it was doesn't show up where someone prints an event.
+            assert_eq!(
+                format!("{heard:?}"),
+                format!("{} bytes", as_remembered.len())
+            );
+        }
+        let nothing = to_b.send_alert_close(" \n").await;
+        assert!(matches!(nothing, Err(Error::BadMessage)));
+
+        // No key, one that's too long, and one that isn't text. Each is refused before or as it's
+        // read, and the connection goes on.
+        let quick = std::time::Duration::from_secs(2);
+        for said in [
+            vec![0, 0],
+            vec![4, 1],
+            vec![0xff, 0xff],
+            vec![0, 2, 0xc3, 0x28],
+            vec![0, 2, b' ', b'\n'],
+        ] {
+            let (mut to, _from) = to_b.0.open_bi().await.unwrap();
+            protocol::write_about(&mut to, protocol::About::AlertClose)
+                .await
+                .unwrap();
+            to.write_all(&said).await.unwrap();
+            let heard = tokio::time::timeout(quick, receive_one()).await.unwrap();
+            assert!(matches!(heard, Err(Error::BadMessage)), "{said:?}");
+        }
+
+        // An older phone drops what it doesn't know, and the computer isn't bothered by that.
+        let older = async {
+            let (to, mut from) = to_a.0.accept_bi().await.unwrap();
+            let mut about = [0];
+            from.read_exact(&mut about).await.unwrap();
+            assert_eq!(about, [14]);
+            drop((to, from));
+        };
+        let (sent, ()) = tokio::join!(to_b.send_alert_close("chat|42"), older);
+        assert!(sent.is_err());
+        assert!(to_b.0.close_reason().is_none());
     }
 }

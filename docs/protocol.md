@@ -228,7 +228,7 @@ A QUIC connection being open proves little: when one side calls, the other can s
 
 This has 5 seconds to finish. Only then does the link count the connection.
 
-Because both devices call, there can be two connections for a moment. The computer decides which one is used, so the two can never disagree: **a call from the phone wins over the computer's own call**, whichever came first. The phone decides nothing. It uses whichever connection the computer picked last. The spare connection is closed by the computer once no file, remote or open question is using it. It is checked 2 seconds after it became spare, and again every 2 seconds while something is still on it (`SPARE_LASTS`).
+Because both devices call, there can be two connections for a moment. The computer decides which one is used, so the two can never disagree: **a call from the phone wins over the computer's own call**, whichever came first. The phone decides nothing. It uses whichever connection the computer picked last. The spare connection is closed by the computer once no file, remote, open question, offered address or ring is using it. It is checked 2 seconds after it became spare, and again every 2 seconds while something is still on it (`SPARE_LASTS`).
 
 ### Here and away
 
@@ -262,11 +262,11 @@ An interface calls `Link::wake` when the network changed, the device woke up, or
 
 ### While the other device is away
 
-Nothing is queued. `send` fails right away with `Error::Away`. `send_clip` fails right away with `ClipFailed`. Details and alerts are dropped without a word.
+Nothing is queued. `send` fails right away with `Error::Away`. `send_clip` and `send_picture` fail right away with `ClipFailed`. `offer_address` is answered with `Away`, `ring` is refused with `Away`, and `close_alert` returns false. Details and alerts are dropped without a word.
 
 ## Streams on the link
 
-Source: `net/protocol.rs`, `net/send.rs`, `net/receive.rs`, `net/clip.rs`, `net/details.rs`, `net/alert.rs`, `net/remote.rs`, `net/question.rs`.
+Source: `net/protocol.rs`, `net/send.rs`, `net/receive.rs`, `net/clip.rs`, `net/picture.rs`, `net/details.rs`, `net/alert.rs`, `net/remote.rs`, `net/question.rs`, `net/address.rs`, `net/ring.rs`.
 
 Everything on the link gets its own bidirectional QUIC stream, so nothing can hold up anything else. Either side can open one. The first byte says what the stream is about.
 
@@ -283,8 +283,14 @@ Everything on the link gets its own bidirectional QUIC stream, so nothing can ho
 | 9 | REMOTE | The phone. Refused unless the person at the computer allowed it | With 10 |
 | 10 | REMOTE ASK | The phone | This is the question |
 | 11 | ALERTS ASK | The computer | This is a question too |
+| 12 | ADDRESS | Whoever offers a web address | This is a question too, about the address it carries |
+| 13 | PICTURE | Whoever copied a picture | No |
+| 14 | ALERT CLOSE | The computer | No |
+| 15 | RING | The computer | No. The phone can say no when it rang too often |
 
 Any other first byte is refused (`Error::BadMessage`).
+
+Bytes 12 to 15 are newer than the rest. A version from before them refuses each, and it is never sent one: every device says in its details what it can do (see DETAILS), and a call for something the other device didn't say it can do fails at once, with nothing sent. The same holds the other way round. What a device's own interface didn't say it can do (`Link::set_can`, all off for every new link) never reaches that interface, even if the other device sends it anyway.
 
 Shared pieces:
 
@@ -351,6 +357,21 @@ On the receiving side (`Offer::accept_folder` in `net/receive.rs`):
 
 There is no question first. In the protocol a clip is only delivered. What the receiving app does with it is the app's business: see [features.md](features.md). The link gives sending a clip 5 seconds, then reports `ClipFailed`.
 
+A clip that is a picture has a byte of its own, so text stays exactly as it was for an older version.
+
+### PICTURE
+
+A copied picture: the bytes of a PNG or JPEG file, as they are. Nothing in the engine opens the file or looks inside it.
+
+1. Sender: the length (4 bytes), then the file. From 8 bytes to 5 MiB (`MAX_PICTURE`, 5,242,880 bytes).
+2. Receiver: YES when it has it. NO when it doesn't take pictures, or there were too many.
+
+- `Picture::new` refuses what is over 5 MiB (`PictureProblem::TooBig`) and what doesn't start like a PNG or a JPEG (`NotAPicture`), before anything is sent. So an app can say "too big for the clipboard, send it as a file" without a connection.
+- The receiver decides before it reads anything (`picture::Arriving`). It says NO when its interface didn't say that it takes pictures, when 2 are already on their way in (`MAX_ARRIVING`), or when 8 came in the last 10 seconds (`MAX_PICTURES`, `PICTURES_PER`). Each picture takes up to 5 MiB of memory until the interface has read it.
+- Then it checks the length before it sets memory aside, and reads the first 8 bytes and compares them with how the two kinds start (`89 50 4E 47 0D 0A 1A 0A` for PNG, `FF D8 FF` for JPEG) before it sets aside the rest. Anything else is `Error::BadMessage`.
+- Sending and receiving each get 30 seconds (`PICTURE_PATIENCE`). The result comes as `ClipSent` or `ClipFailed`, like for text. To a device that didn't say it takes pictures it is `ClipFailed` with `Error::Declined`, and nothing is sent.
+- The picture isn't kept or logged. `Debug` for a `Picture` only says its kind and its length.
+
 ### DETAILS
 
 1. Sender: a few lines of text as long text. At most 4096 bytes (`MAX_DETAILS`).
@@ -371,10 +392,19 @@ Each line is a key, a space and a value. A line that is not understood is skippe
 | `alerts yes` or `alerts no` | From the phone: whether its notifications are shown on the computer |
 | `remote yes` or `remote no` | From the computer: whether the phone may control it right now |
 | `text yes` or `text no` | From the computer: whether it can type what the phone sends in the remote. Missing from an older computer, which can't |
+| `volume <0 to 100> muted` or `volume <0 to 100> not` | From the computer: how loud it plays, and whether its sound is off. Missing from an older computer and from one that can't tell, and then the phone has no slider |
+| `links yes` | It asks its person about a web address that's offered, and opens it after a yes |
+| `pictures yes` | It takes pictures on its clipboard |
+| `media yes` | From the computer: it presses the media keys of the remote |
+| `spot yes` | From the computer: it draws the spot around its pointer |
+| `closing yes` | From the phone: it closes a notification that was closed on the computer |
+| `ring yes` | From the phone: it rings when the computer asks |
 
 Names are put on one line and cut to 60 characters (`MAX_NAME`). A `memory` or `disk` line is skipped if the second number is zero or smaller than the first. Details with nothing in them are not sent.
 
-The interface sends details when the other device arrives and every minute after that. The link fills in `alerts` and `remote` itself, from `Link::set_alerts_on` and `Link::allow_remote`, and when one of them changes it sends the last details again right away. One set of details is on its way at a time, and then only the newest goes, so what arrives last is true.
+The last six lines are what a device can do with the newer things (`Can` in `net/details.rs`). Only what it can do gets a line, and only a clear `yes` counts: without one it can't, which is what every older version says by saying nothing. A device isn't believed when it claims what only the other kind can do: `media`, `spot` and `volume` from a phone, `closing` and `ring` from a computer.
+
+The interface sends details when the other device arrives and every minute after that. The link fills in `alerts`, `remote`, `text`, `volume` and the six lines above itself, from `Link::set_alerts_on`, `Link::allow_remote`, `Link::set_takes_text`, `Link::set_volume` and `Link::set_can`, and when one of them changes it sends the last details again right away. The volume is the exception: a knob that's turned changes it all the time, so a change of volume goes out at most every 250 milliseconds (`VOLUME_EVERY`), and what waits is replaced by what's newer, so the last one always goes. One set of details is on its way at a time, and then only the newest goes, so what arrives last is true.
  Nobody waits for the answer: if a DETAILS stream does not arrive, the next one will do.
 
 ### ALERT
@@ -395,7 +425,7 @@ The key is the same for a notification and for what replaces it later, like a ch
 
 Notifications go one at a time: the next ALERT or ALERT GONE waits for the YES to the one before, or for 5 seconds. Streams can overtake each other, and a notification that arrived after the news that it's gone would stay.
 
-The line has a limit for a computer that is slow: 50 ALERTs (`MAX_ALERTS`) and 1,000 ALERT GONEs (`MAX_GONE`), and the oldest of that kind is dropped. A notification never pushes out the news that one is gone. When one is gone or replaced before it was sent, the old one leaves the line. When the computer goes away, the line is emptied.
+The line has a limit for a computer that is slow: 50 ALERTs (`MAX_ALERTS`) and 1,000 ALERT GONEs (`MAX_GONE`), and the oldest of that kind is dropped. The computer has the same line for ALERT CLOSE, with the same limit of 1,000. A notification never pushes out the news that one is gone. When one is gone or replaced before it was sent, the old one leaves the line. When the computer goes away, the line is emptied.
 
 ### ALERT GONE
 
@@ -403,6 +433,49 @@ The line has a limit for a computer that is slow: 50 ALERTs (`MAX_ALERTS`) and 1
 2. Computer: YES.
 
 The key is tidied and cut to 200 characters like in ALERT, so the two match. An empty one is refused on both ends. It can be about a notification that the computer never got. An older computer doesn't know this byte, refuses the stream, and keeps the notification. The connection goes on.
+
+### ALERT CLOSE
+
+The other way round from ALERT GONE: the computer's person closed a notification there, so the phone closes it too.
+
+1. Computer: the key that the phone gave the notification, as short text.
+2. Phone: YES. It only means that it arrived.
+
+- The key is tidied and cut to 200 characters like in ALERT, so it matches. An empty one is refused on both ends. The length is checked before the key is read.
+- `Link::close_alert` returns false, and sends nothing, while the phone is away or didn't say `closing yes`. They go one at a time, like the phone's own news.
+- The phone's link passes on at most 200 in 10 seconds (`MAX_CLOSES`, `CLOSES_PER`), and none unless its interface said that it closes them. The rest is dropped.
+- The link doesn't know which keys are the phone's. The phone's engine does (`mobile/src/keys.rs`): it only tells the app about a key that it sent since the computer arrived, and only once. It remembers at most 256 keys of at most 1,024 bytes each, forgets the oldest first, forgets one when it's gone from the phone, and forgets all of them when the computer goes away. It hands the app the key as Android gave it, not the tidied one.
+- `Debug` for the key (`AlertKey`) only says how long it is.
+
+### ADDRESS
+
+One device offers a web address, the other one's person is asked, and whoever offered hears the answer. Nothing in the engine opens anything: the interface gets the checked address and opens it after a yes.
+
+1. Asker: the length of the address (2 bytes), then the address. From 1 to 2,048 bytes (`MAX_ADDRESS`).
+2. Other: YES or NO, when the person there has answered. After a NO, how many seconds it lasts (2 bytes).
+
+The answer has the shape and the times of REMOTE ASK and ALERTS ASK below (`ANSWER_PATIENCE`, `QUESTION_LASTS`, `NO_LASTS`, 6 questions in a minute). What differs:
+
+- Only an address that passes `WebAddress::new` travels: http or https, a plain host name of at most 60 characters or four numbers, an optional port, and nothing but the ordinary letters and signs of an address. So no space, line break or control character, nothing that can't be seen or that turns text around, no letter that only looks like another, and no name in front of the host. It's checked before it leaves. When it arrives, the length is checked first, and then the address has to be exactly what the same check hands out. Anything else is refused before the hub or a person sees it. `web_address` is the same check for both apps.
+- Every offer is a new question, so each has an id (`AddressEvent::Asked { id, address }`), and `Link::answer_address` names it. A yes never counts for an address that wasn't on the screen.
+- One is open at a time in each direction, and the newest counts. On the asking side a new offer takes back the one before, which is answered with `NoAnswer`. On the other side the question before gets `AskOver` before the new one comes up.
+- After a NO, every offer gets the same NO for 30 seconds, whichever address it is about, and nobody is asked.
+- A device whose interface can't open addresses lets go of the stream without a word, like an older version, and the asker reports `TooOld`.
+- The address isn't kept or logged. `Debug` for a `WebAddress` only says how long it is.
+
+### RING
+
+Ring my phone. A ring is one stream that stays open for as long as the phone rings.
+
+1. Computer: nothing more than the byte.
+2. Phone: YES, and it rings. Or NO and how many seconds it lasts (2 bytes), when it rang 4 times in the last 5 minutes (`MAX_RINGS`, `RINGS_PER`).
+3. Nobody says anything while it rings. Ending the stream is the only message: the computer ends it to say stop, the phone ends it to say that it stopped there.
+
+- The phone ends it by itself after 60 seconds (`RING_LASTS`). That clock is on the phone, in its link, because the phone is the one that makes the noise: it has to be able to stop when the computer sleeps, has frozen or has gone wrong, and a clock on the computer would need the network to reach it. The computer waits 10 seconds longer than that before it stops asking.
+- A lost connection ends the ring too, and so does a link that ends on either side. So both always agree on whether it rings.
+- There's one ring at a time. A second RING while it rings takes the place of the first: the phone goes on ringing, and it counts as one of the four. With 60 seconds each, at least one minute in five is quiet.
+- The engine makes no sound. The phone's interface hears `RingEvent::Start` and `Stop`, and tells the link with `Link::ring_stopped` when someone picked the phone up. The computer hears `Ringing`, `Refused { why, wait }` (`Away`, `TooOld` or `TooOften`) and `Over { by_phone }`.
+- A phone that didn't say `ring yes` lets go of the stream without a word, and a computer never rings.
 
 ### REMOTE
 
@@ -422,8 +495,20 @@ A frame is always 5 bytes: what it is (1 byte), then two signed numbers (2 bytes
 | 4 | A key | `0` next, `1` back | `1` down, `0` up |
 | 5 | Text follows | How many bytes of UTF-8, from 1 to 256 | Always `0` |
 | 6 | A key that belongs to typing, pressed and let go | `0` Enter, `1` Backspace | How many times, from 1 to 256 |
+| 7 | A media key | `0` play or pause, `1` next, `2` previous, `3` louder, `4` quieter, `5` mute | `1` down, `0` up |
+| 8 | The spot around the pointer | `1` on, `0` off | Always `0` |
+| 9 | How loud the computer plays | The level, from 0 to 100 | Always `0` |
+| 10 | The computer's sound | `1` off, `0` on again | Always `0` |
 
 Distances are in sixteenths of a point. There is no frame for Cmd, Ctrl or any shortcut, and nothing is held down while typing. That limits what can be said here, and not what can be reached with it: a pointer can do whatever a mouse can, and text can go into any field, also one that runs it as a command. Anything that isn't in the table ends the stream.
+
+Media keys, the spot and the volume (`RemoteInput::Media`, `Spot`, `Volume`, `Mute`):
+
+- An older computer ends the remote at a frame it doesn't know. So the phone only sends media keys to a computer that said `media yes`, the spot to one that said `spot yes`, and a level or a mute to one that said a `volume`. Everything else is left out on the phone, and what still arrives at a computer that didn't say so is thrown away. Letting go always gets through, so a key that went down while it was taken comes up again.
+- A media key is held and let go by the rules of the two keys for slides: it counts as held for the silence of 3 seconds, the phone lets go of it when its app goes quiet, and it counts against the 100 presses a second. The spot and a mute count as presses too.
+- The spot is only on and off. It comes in order with the movements, which still add up between two changes of it and never across one. Nothing says that it's off when the remote ends: `Remote::next` returning `None` means that too.
+- A level comes from a slider that's dragged, so levels in a row are added up to the last one on both sides, like movements. They count against the 4,000 frames a second and not against the presses: a drag sends up to 200 a second. A level over 100, or anything in the second number, ends the remote.
+- The engine only carries the numbers. Reading and setting the real volume is the computer's interface's job, which says how loud it is with `Link::set_volume`.
 
 Typing (`RemoteInput::Text`, `RemoteInput::Typing`):
 
@@ -491,9 +576,13 @@ Both are one byte from the opener and a YES back. PICKED is only valid as the fi
 | `Sent { id }` | The other device has it |
 | `Failed { id, error }` | One file did not make it. The link keeps going |
 | `Clip { text }` | The other device copied this text |
-| `ClipSent { id }`, `ClipFailed { id, error }` | How sending a clip went |
+| `ClipPicture { picture }` | The other device copied this picture |
+| `Address(event)` | About a web address that's offered. Where it's asked `Asked { id, address }` and `AskOver { id }`, where it was offered `Answered { id, answer, wait }` |
+| `ClipSent { id }`, `ClipFailed { id, error }` | How sending a clip went, text or picture |
 | `Alert { alert }` | A notification showed up on the phone |
 | `AlertGone { key }` | The notification with this key isn't on the phone any more |
+| `AlertClosed { key }` | On the phone: the notification with this key was closed on the computer |
+| `Ring(event)` | About ringing the phone. On the phone `Start` and `Stop`, on the computer `Ringing`, `Refused { why, wait }` and `Over { by_phone }` |
 | `Remote(event)` | About the remote. On the computer `Asked`, `AskOver`, `Started { remote }` and `Ended`, on the phone `Answered { answer, wait }`, `Opened`, `Refused { why }` and `Closed { by_computer }` |
 | `AlertsAsk(event)` | About the question for the phone's notifications. On the phone `Asked` and `AskOver`, on the computer `Answered { answer, wait }` |
 | `Details { details }` | The other device said this about itself |

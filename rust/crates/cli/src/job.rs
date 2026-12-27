@@ -283,6 +283,15 @@ impl Job {
                 self.log.push(format!("Copied on the other device: {text}"))
             }
             LinkEvent::ClipSent { .. } => self.log.push("The copied text arrived".into()),
+            // Nothing here says that it takes pictures, opens addresses, closes notifications or
+            // rings, so none of these come. If one did, what's in it stays out of the log.
+            LinkEvent::ClipPicture { .. } => self.log.push("A copied picture arrived".into()),
+            LinkEvent::Address(_) => self.log.push("About a web address".into()),
+            LinkEvent::AlertClosed { .. } => {
+                self.log
+                    .push("A notification was closed on the computer".into());
+            }
+            LinkEvent::Ring(event) => self.log.push(format!("Ring: {event:?}")),
             LinkEvent::Alert { alert } => self.log.push(format!(
                 "On the phone, from {}: {} {}",
                 alert.app, alert.title, alert.text

@@ -58,6 +58,28 @@
 //! The asker takes the question back by resetting the stream. See `question.rs`. An older version
 //! refuses the ones it doesn't know.
 //!
+//! ADDRESS, when one device's person would like a web address to open on the other:
+//! 1. Asker: length of the address (2 bytes), then the address (see `address.rs`)
+//! 2. Other: YES or NO, when the person there has answered. After a NO, how many seconds it lasts
+//!    (2 bytes), like the two questions above
+//!
+//! PICTURE, from whoever copied a picture that the other device should be able to paste:
+//! 1. Sender:   length of the picture (4 bytes), then the picture, a PNG or a JPEG file
+//! 2. Receiver: YES if it has it, NO if it doesn't want it (see `picture.rs`)
+//!
+//! ALERT CLOSE, from the computer, when its person closed a notification there:
+//! 1. Computer: length of its key (2 bytes), then the key, the same as in ALERT
+//! 2. Phone:    YES
+//!
+//! RING, from the computer, to make the phone ring so that it can be found:
+//! 1. Computer: nothing more
+//! 2. Phone:    YES, and it rings. Or NO, and how many seconds it lasts (2 bytes)
+//! 3. Nobody says anything while it rings. Either side stops it by ending the stream, and the
+//!    phone does so by itself after a minute (see `ring.rs`)
+//!
+//! An older version knows none of these four, and refuses them. Nobody sends it one anyway: each
+//! device says in its details what it can do (see `details.rs`).
+//!
 //! PICKED, from the computer, always the first stream on a connection:
 //! 1. Computer: nothing more. It means "let's use this connection from now on"
 //! 2. Phone:    YES
@@ -108,6 +130,10 @@ pub(super) enum About {
     Remote = 9,
     RemoteAsk = 10,
     AlertsAsk = 11,
+    Address = 12,
+    Picture = 13,
+    AlertClose = 14,
+    Ring = 15,
 }
 
 pub(super) async fn write_about(stream: &mut SendStream, about: About) -> Result<()> {
@@ -129,6 +155,10 @@ pub(super) async fn read_about(stream: &mut RecvStream) -> Result<About> {
         About::Remote,
         About::RemoteAsk,
         About::AlertsAsk,
+        About::Address,
+        About::Picture,
+        About::AlertClose,
+        About::Ring,
     ];
     all.into_iter()
         .find(|known| *known as u8 == about[0])
@@ -276,6 +306,12 @@ pub(super) async fn read_alert(stream: &mut RecvStream) -> Result<String> {
 /// Which notification is gone: only its key, which is short.
 pub(super) async fn write_alert_gone(stream: &mut SendStream, key: &str) -> Result<()> {
     write_about(stream, About::AlertGone).await?;
+    write_text(stream, key).await
+}
+
+/// Which notification was closed on the computer: the same shape as the one that's gone.
+pub(super) async fn write_alert_close(stream: &mut SendStream, key: &str) -> Result<()> {
+    write_about(stream, About::AlertClose).await?;
     write_text(stream, key).await
 }
 

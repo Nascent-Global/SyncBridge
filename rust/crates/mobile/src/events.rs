@@ -3,8 +3,8 @@
 use std::fmt;
 
 use syncbridge_core::net::{
-    self, AskEvent, Device, Error, Event, Found, LinkEvent, Paired, RemoteEvent, RemoteRefusal,
-    Session,
+    self, AddressEvent, AskEvent, Device, Error, Event, Found, LinkEvent, Paired, PictureKind,
+    RemoteEvent, RemoteRefusal, RingEvent, Session,
 };
 
 use crate::{By, Engine, Shown, State};
@@ -34,6 +34,26 @@ impl Computer {
             is_mac: found.model == "Mac",
         }
     }
+}
+
+/// Text that stays out of logs: a web address, or the key of a notification. `text` is all of
+/// it, and printing the event only says how long it is.
+#[derive(uniffi::Record, Clone, PartialEq, Eq)]
+pub struct Hidden {
+    pub text: String,
+}
+
+impl fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes", self.text.len())
+    }
+}
+
+/// A picture that the computer copied: the bytes of a PNG file, or of a JPEG file.
+#[derive(uniffi::Record)]
+pub struct CopiedPicture {
+    pub is_png: bool,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
@@ -80,6 +100,37 @@ pub enum EngineEvent {
     Sent { id: i64 },
     /// The computer copied this text, and offers it for pasting here.
     Clip { text: String },
+    /// The computer copied a picture, and offers it for pasting here: a PNG or a JPEG of this
+    /// many bytes, 5 MB at most. Get it with `Engine::take_picture`. Only its first bytes were
+    /// looked at, so open it as carefully as any file from outside. Only comes after
+    /// `Engine::set_can` said that this app takes pictures.
+    Picture { is_png: bool, size: u64 },
+    /// The computer's person would like this web address opened on the phone. It was checked: see
+    /// `web_address`. Ask the person here, showing where it leads, and reply with
+    /// `Engine::answer_address` and this id. There's one such question at a time: before a newer
+    /// one comes, the one before gets `AddressAskOver`.
+    AddressAsked { id: i64, address: Hidden },
+    /// Nobody waits for that answer any more, so take the question away.
+    AddressAskOver { id: i64 },
+    /// What became of `Engine::offer_address`, which returned this id. `Yes` means that the
+    /// computer's person said yes.
+    AddressAnswered {
+        id: i64,
+        answer: RemoteAnswer,
+        /// In seconds: offering again before that gets the same no, and nobody there is asked.
+        wait: u32,
+    },
+    /// The computer's person closed this notification there, so close it here too. `key` is the
+    /// one that `Engine::send_alert` was called with, and it only comes for a notification that
+    /// went to the computer since it arrived, and once. Only after `Engine::set_can` said that
+    /// this app does this.
+    AlertClosed { key: Hidden },
+    /// The computer's person is looking for the phone: ring now, as loud as an alarm, until
+    /// `RingStop`. That always comes, a minute later at most. When someone stops it on the phone
+    /// first, call `Engine::ring_stopped`. Only after `Engine::set_can` said that this app rings.
+    RingStart,
+    /// Stop ringing: the computer said so, the minute is over, or the computer is gone.
+    RingStop,
     /// The computer said this about itself, for the Home screen. It says so again now and then,
     /// with newer numbers. Each one is `None` when the computer couldn't find it out.
     Details {
@@ -108,6 +159,21 @@ pub enum EngineEvent {
         /// Whether the computer can type what this phone sends in the remote. `None` from an older
         /// one, which can't. The keyboard is only offered when this is true.
         takes_text: Option<bool>,
+        /// Whether the computer asks its person about a web address and opens it. False from an
+        /// older one, like the next three. Only offer what's true here.
+        opens_links: bool,
+        /// Whether it takes pictures on its clipboard.
+        takes_pictures: bool,
+        /// Whether it presses the media keys of `Engine::remote_media`.
+        takes_media: bool,
+        /// Whether it draws the spot of `Engine::remote_spot`.
+        shows_spot: bool,
+        /// How loud the computer plays, from 0 to 100. `None` from an older one and from one
+        /// that can't tell, and then there's no slider: `Engine::remote_volume` and
+        /// `Engine::remote_mute` do nothing.
+        volume: Option<u8>,
+        /// Whether its sound is off. False when `volume` is missing.
+        is_muted: bool,
     },
     /// The computer has the text that was sent with `Engine::send_clip`.
     ClipSent { id: i64 },
@@ -152,7 +218,8 @@ pub enum Problem {
     Other,
 }
 
-/// What the person at the computer said about the remote.
+/// What the person at the computer said about the remote, or about a web address that was
+/// offered.
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteAnswer {
     /// It's allowed. Call `Engine::open_remote`.
@@ -201,6 +268,30 @@ pub enum RemoteButton {
 pub enum RemoteKey {
     Next,
     Back,
+}
+
+/// The keys for what's playing on the computer, and for how loud.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaKey {
+    PlayPause,
+    Next,
+    Previous,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl From<MediaKey> for net::MediaKey {
+    fn from(key: MediaKey) -> Self {
+        match key {
+            MediaKey::PlayPause => Self::PlayPause,
+            MediaKey::Next => Self::Next,
+            MediaKey::Previous => Self::Previous,
+            MediaKey::VolumeUp => Self::VolumeUp,
+            MediaKey::VolumeDown => Self::VolumeDown,
+            MediaKey::Mute => Self::Mute,
+        }
+    }
 }
 
 /// The keys of a phone's keyboard that don't make text. There's no Cmd, Ctrl or shortcut.
@@ -261,7 +352,12 @@ impl Problem {
 /// Something couldn't even be started.
 #[derive(uniffi::Error, Debug)]
 pub enum EngineError {
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
+    /// A picture of more than 5 MB doesn't fit on the clipboard. Nothing was sent: offer to send
+    /// it as a file.
+    TooBig,
 }
 
 impl EngineError {
@@ -274,8 +370,10 @@ impl EngineError {
 
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self::Failed { reason } = self;
-        write!(f, "{reason}")
+        match self {
+            Self::Failed { reason } => write!(f, "{reason}"),
+            Self::TooBig => write!(f, "That's too big for the clipboard. Send it as a file"),
+        }
     }
 }
 
@@ -382,12 +480,17 @@ impl Engine {
                         let _ =
                             saved.and_then(|mut list| list.moved(computer.fingerprint, address));
                     }
+                    state.is_here = true;
                     EngineEvent::Here
                 }
-                LinkEvent::Away => EngineEvent::Away,
+                LinkEvent::Away => {
+                    state.computer_left();
+                    EngineEvent::Away
+                }
                 LinkEvent::Forgotten => {
                     state.link = None;
                     state.is_forgotten = true;
+                    state.computer_left();
                     EngineEvent::Forgotten
                 }
                 LinkEvent::Offered {
@@ -413,6 +516,58 @@ impl Engine {
                 LinkEvent::Saved { id, .. } => EngineEvent::Saved { id: id as i64 },
                 LinkEvent::Sent { id } => EngineEvent::Sent { id: id as i64 },
                 LinkEvent::Clip { text } => EngineEvent::Clip { text },
+                LinkEvent::ClipPicture { picture } => {
+                    let event = EngineEvent::Picture {
+                        is_png: picture.kind() == PictureKind::Png,
+                        size: picture.bytes().len() as u64,
+                    };
+                    // A clipboard holds one thing, so this takes the place of the one before.
+                    state.picture = Some(picture);
+                    event
+                }
+                LinkEvent::Address(event) => match event {
+                    AddressEvent::Asked { id, address } => {
+                        state.address_asked = Some(id as i64);
+                        EngineEvent::AddressAsked {
+                            id: id as i64,
+                            address: Hidden {
+                                text: address.as_str().to_owned(),
+                            },
+                        }
+                    }
+                    AddressEvent::AskOver { id } => {
+                        let id = id as i64;
+                        state.address_asked.take_if(|asked| *asked == id);
+                        EngineEvent::AddressAskOver { id }
+                    }
+                    AddressEvent::Answered { id, answer, wait } => EngineEvent::AddressAnswered {
+                        id: id as i64,
+                        answer: answer.into(),
+                        wait: wait.as_secs().try_into().unwrap_or(u32::MAX),
+                    },
+                },
+                // Whatever the computer names is only passed on if this phone sent it, since
+                // the computer arrived. The app gets the key back as it gave it.
+                LinkEvent::AlertClosed { key } => match state.sent_keys.closed(key.as_str()) {
+                    Some(text) => EngineEvent::AlertClosed {
+                        key: Hidden { text },
+                    },
+                    None => continue,
+                },
+                LinkEvent::Ring(event) => match event {
+                    RingEvent::Start => {
+                        state.is_ringing = true;
+                        EngineEvent::RingStart
+                    }
+                    RingEvent::Stop => {
+                        state.is_ringing = false;
+                        EngineEvent::RingStop
+                    }
+                    // Only a computer asks for a ring.
+                    RingEvent::Ringing | RingEvent::Refused { .. } | RingEvent::Over { .. } => {
+                        continue;
+                    }
+                },
                 // Only a phone sends these, and the computer isn't one.
                 LinkEvent::Alert { .. } | LinkEvent::AlertGone { .. } => continue,
                 LinkEvent::AlertsAsk(event) => match event {
@@ -463,6 +618,12 @@ impl Engine {
                     version: details.version,
                     allows_remote: details.allows_remote,
                     takes_text: details.takes_text,
+                    opens_links: details.can.open_links,
+                    takes_pictures: details.can.take_pictures,
+                    takes_media: details.can.media_keys,
+                    shows_spot: details.can.spot,
+                    volume: details.volume.map(|(level, _)| level),
+                    is_muted: details.volume.is_some_and(|(_, is_muted)| is_muted),
                 },
                 LinkEvent::ClipSent { id } => EngineEvent::ClipSent { id: id as i64 },
                 LinkEvent::ClipFailed { id, error } => EngineEvent::ClipFailed {
@@ -475,6 +636,7 @@ impl Engine {
                 },
                 LinkEvent::Stopped(error) => {
                     state.link = None;
+                    state.computer_left();
                     EngineEvent::Stopped {
                         reason: reason(&error),
                     }

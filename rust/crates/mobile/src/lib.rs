@@ -9,6 +9,7 @@
 //! So the app calls these from a background thread.
 
 mod events;
+mod keys;
 
 use std::fs::File;
 use std::io;
@@ -17,14 +18,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use syncbridge_core::net::{
-    Alert, Code, Details, Device, Error, Event, FileToSend, Found, Identity, Link, Me, Paired,
-    RemoteInput, Save, Search, Session, Side,
+    self, Alert, Can, Code, Details, Device, Error, Event, FileToSend, Found, Identity, Link, Me,
+    Paired, Picture, PictureKind, PictureProblem, RemoteInput, Save, Search, Session, Side,
+    WebAddress,
 };
 
 pub use events::{
-    Computer, EngineError, EngineEvent, Problem, RemoteAnswer, RemoteButton, RemoteKey,
-    RemoteProblem, TypingKey,
+    Computer, CopiedPicture, EngineError, EngineEvent, Hidden, MediaKey, Problem, RemoteAnswer,
+    RemoteButton, RemoteKey, RemoteProblem, TypingKey,
 };
+use keys::SentKeys;
 
 uniffi::setup_scaffolding!();
 
@@ -52,6 +55,19 @@ struct State {
     alerts_on: Option<bool>,
     /// The app has heard `AlertsAsked`, and neither answered nor heard that it's over.
     alerts_asked: bool,
+    /// What the app said it can do with the newer things. It's about this app and not about a
+    /// computer, so it stays when another one is paired.
+    can: Can,
+    /// The computer is connected, as far as the app has heard.
+    is_here: bool,
+    /// The notifications that went to the computer in this connection.
+    sent_keys: SentKeys,
+    /// The newest picture that the computer copied, until the app takes it.
+    picture: Option<Picture>,
+    /// The id of `AddressAsked`, while the app has neither answered nor heard that it's over.
+    address_asked: Option<i64>,
+    /// The app has heard `RingStart`, and neither `RingStop` nor said that it stopped.
+    is_ringing: bool,
     computer: Option<Device>,
     /// The computer disconnected this phone, and the app hasn't forgotten it yet.
     is_forgotten: bool,
@@ -80,12 +96,28 @@ impl State {
         self.number.take_if(|shown| is_one(shown.by)).is_some()
     }
 
-    /// Call this when a link is dropped here. It can't say any more that its question is over, and
-    /// the app may still be showing it.
+    /// Call this when a link is dropped here. It can't say any more that its questions are over
+    /// or that the phone should stop ringing, and the app may still be doing both.
     fn end_question(&mut self) {
         if std::mem::take(&mut self.alerts_asked) {
             self.unread.push(EngineEvent::AlertsAskOver);
         }
+        if let Some(id) = self.address_asked.take() {
+            self.unread.push(EngineEvent::AddressAskOver { id });
+        }
+        if std::mem::take(&mut self.is_ringing) {
+            self.unread.push(EngineEvent::RingStop);
+        }
+        self.computer_left();
+        // It came from the computer that's gone now.
+        self.picture = None;
+    }
+
+    /// The computer isn't connected any more. What was sent to it doesn't count for the next
+    /// connection.
+    fn computer_left(&mut self) {
+        self.is_here = false;
+        self.sent_keys.clear();
     }
 }
 
@@ -289,7 +321,14 @@ impl Engine {
     /// Shows a notification from this phone on the computer. `key` is the same for a notification
     /// and what replaces it later. Nothing follows, and while the computer is away it's dropped.
     pub fn send_alert(&self, key: String, app: String, title: String, text: String) {
-        if let Some(link) = &self.lock().link {
+        let mut state = self.lock();
+        let state = &mut *state;
+        if let Some(link) = &state.link {
+            // Remembered, so that the computer can close this one and no other. Only while the
+            // computer is here: otherwise it's dropped, and was never sent.
+            if state.is_here {
+                state.sent_keys.sent(&key);
+            }
             link.send_alert(Alert {
                 key,
                 app,
@@ -303,8 +342,98 @@ impl Engine {
     /// it was sent with. Nothing follows, and while the computer is away it's dropped. An older
     /// computer keeps the notification.
     pub fn send_alert_gone(&self, key: String) {
-        if let Some(link) = &self.lock().link {
+        let mut state = self.lock();
+        state.sent_keys.gone(&key);
+        if let Some(link) = &state.link {
             link.send_alert_gone(key);
+        }
+    }
+
+    /// What this app can do with the newer things, so the computer only offers what works: ask
+    /// its person about a web address and open it, take pictures on the clipboard, close a
+    /// notification that was closed on the computer, and ring. All off until this is called. Call
+    /// it when the app starts and whenever one of them changes, for example when Android takes
+    /// back the permission to read notifications. The computer hears it right away. What's off
+    /// here never comes as an event.
+    pub fn set_can(&self, open_links: bool, take_pictures: bool, close_alerts: bool, ring: bool) {
+        let mut state = self.lock();
+        state.can = Can {
+            open_links,
+            take_pictures,
+            close_alerts,
+            ring,
+            ..Can::default()
+        };
+        if let Some(link) = &state.link {
+            link.set_can(state.can);
+        }
+    }
+
+    /// Offers a web address to the computer, to be opened there if its person says yes.
+    /// `AddressAnswered` follows with the id that this returns, after 2 minutes at the latest:
+    /// `Away` at once while the computer is away, `TooOld` when it can't do this (see
+    /// `opens_links` in the details). One offer waits at a time: a new one takes the place of the
+    /// one before, which is answered with `NoAnswer`. Fails when the text isn't a web address
+    /// that passes `web_address`, and then nothing is sent.
+    pub fn offer_address(&self, address: String) -> Result<i64> {
+        let address = WebAddress::new(&address);
+        let address = address.ok_or_else(|| EngineError::new("That isn't a web address"))?;
+        let state = self.lock();
+        let link = state
+            .link
+            .as_ref()
+            .ok_or_else(|| EngineError::new("No computer is paired"))?;
+        Ok(link.offer_address(address) as i64)
+    }
+
+    /// Replies to `AddressAsked`, with its id. Say yes when the person did, and open the address
+    /// from the event: the engine opens nothing. Nothing happens if that question is over, so a
+    /// yes never counts for an address that the person didn't see.
+    pub fn answer_address(&self, id: i64, opens: bool) {
+        let mut state = self.lock();
+        state.address_asked.take_if(|asked| *asked == id);
+        if let Some(link) = &state.link {
+            link.answer_address(id as u64, opens);
+        }
+    }
+
+    /// Sends a copied picture to the computer, for pasting there: the bytes of a PNG or JPEG
+    /// file, 5 MB at most (`max_picture_bytes`). `ClipSent` or `ClipFailed` follows, with the id
+    /// that this returns. It fails with `TooBig` before anything is sent when it's more than
+    /// that, so the app can offer to send it as a file. It also fails when it isn't a PNG or a
+    /// JPEG. Only offer this when the computer takes pictures: see `takes_pictures` in the
+    /// details.
+    pub fn send_picture(&self, bytes: Vec<u8>) -> Result<i64> {
+        let picture = Picture::new(bytes).map_err(|problem| match problem {
+            PictureProblem::TooBig => EngineError::TooBig,
+            PictureProblem::NotAPicture => EngineError::new(problem),
+        })?;
+        let state = self.lock();
+        let link = state
+            .link
+            .as_ref()
+            .ok_or_else(|| EngineError::new("No computer is paired"))?;
+        Ok(link.send_picture(picture) as i64)
+    }
+
+    /// The picture that the computer copied, after `EngineEvent::Picture`. It's the newest one,
+    /// and it's handed over once: a clipboard holds one thing. `None` if there's none, or it was
+    /// taken already.
+    pub fn take_picture(&self) -> Option<CopiedPicture> {
+        let picture = self.lock().picture.take()?;
+        Some(CopiedPicture {
+            is_png: picture.kind() == PictureKind::Png,
+            bytes: picture.into_bytes(),
+        })
+    }
+
+    /// The phone stopped ringing here, because someone picked it up. Call it after `RingStart`,
+    /// when the person stops the ring on the phone. The computer hears it. No `RingStop` follows.
+    pub fn ring_stopped(&self) {
+        let mut state = self.lock();
+        state.is_ringing = false;
+        if let Some(link) = &state.link {
+            link.ring_stopped();
         }
     }
 
@@ -394,6 +523,37 @@ impl Engine {
     pub fn remote_key(&self, key: RemoteKey, is_down: bool) {
         let key = key.into();
         self.remote_input(RemoteInput::Key { key, is_down });
+    }
+
+    /// A media key went down or up on the computer: play or pause, next, previous, louder, quieter
+    /// or mute. A press is both, like `remote_key`, and a key that's held is let go by the same
+    /// rules. Nothing happens unless the computer takes them: see `takes_media` in the details.
+    pub fn remote_media(&self, key: MediaKey, is_down: bool) {
+        let key = key.into();
+        self.remote_input(RemoteInput::Media { key, is_down });
+    }
+
+    /// Sets how loud the computer plays, from 0 to 100, for a slider. Call it as often as the
+    /// slider moves: the ones in a row are added up to the last. Nothing happens unless the
+    /// computer said how loud it is: see `volume` in the details, which also comes again when
+    /// the level changed there, a few times a second at most. While a finger is on the slider,
+    /// don't let those move it.
+    pub fn remote_volume(&self, level: u8) {
+        let level = level.min(100);
+        self.remote_input(RemoteInput::Volume { level });
+    }
+
+    /// Switches the computer's sound off, or on again at the level it had. Like `remote_volume`,
+    /// only for a computer that said how loud it is.
+    pub fn remote_mute(&self, is_muted: bool) {
+        self.remote_input(RemoteInput::Mute { is_muted });
+    }
+
+    /// Switches the spot around the computer's pointer on or off, so that people who watch slides
+    /// can follow it. It's off again when the remote closes. Nothing happens unless the computer
+    /// draws one: see `shows_spot` in the details.
+    pub fn remote_spot(&self, is_on: bool) {
+        self.remote_input(RemoteInput::Spot { is_on });
     }
 
     /// Types this on the computer, as the phone's keyboard handed it over. A new line is Enter, and
@@ -573,10 +733,27 @@ impl Engine {
             if let Some(is_on) = state.alerts_on {
                 link.set_alerts_on(is_on);
             }
+            link.set_can(state.can);
             state.link = Some(link);
         }
         Ok(())
     }
+}
+
+/// The web address that this text is, or nothing if it isn't exactly one that's safe to show and
+/// to open: http or https, a plain name, and nothing that could show one place and lead to
+/// another. It's the check that the engine itself uses for an address that's offered, on both
+/// devices. The scheme comes back in small letters.
+#[uniffi::export]
+pub fn web_address(text: String) -> Option<String> {
+    net::web_address(&text)
+}
+
+/// The biggest picture that fits on the clipboard, in bytes: 5 MB. Look at a file's size before
+/// reading it, and offer to send what's bigger as a file.
+#[uniffi::export]
+pub fn max_picture_bytes() -> u64 {
+    net::MAX_PICTURE as u64
 }
 
 /// Takes over an open file from Android.

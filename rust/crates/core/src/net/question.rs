@@ -99,11 +99,23 @@ pub(super) async fn ask(
     topic: Topic,
     patience: Duration,
 ) -> (Answer, Duration) {
+    ask_about(connection, topic.about(), &[], patience).await
+}
+
+/// The same, for a question that isn't on the list of `Topic`, because what it's about travels
+/// along: `said` goes right after the first byte. The answer has the same shape and rules.
+pub(super) async fn ask_about(
+    connection: &Connection,
+    about: About,
+    said: &[u8],
+    patience: Duration,
+) -> (Answer, Duration) {
     let ask = async {
         let (to, mut from) = connection.0.open_bi().await?;
         // Giving up resets the stream, which takes the question away over there.
         let mut to = Outgoing::new(to);
-        protocol::write_about(&mut to, topic.about()).await?;
+        protocol::write_about(&mut to, about).await?;
+        to.write_all(said).await?;
         let mut answer = [0];
         match from.read_exact(&mut answer).await {
             // An older version lets go of a stream it doesn't know, without a word.
@@ -165,6 +177,12 @@ impl Asker {
         if write.await.is_ok() {
             self.to.finish().await;
         }
+    }
+
+    /// Ends it without a word, which is what an older version does with a question it doesn't
+    /// know. For a device that can't do what's asked.
+    pub async fn let_go(mut self) {
+        self.to.finish().await;
     }
 
     /// Waits for the person here, and passes on what they say. It's also done when the asker gives

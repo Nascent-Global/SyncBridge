@@ -1144,3 +1144,416 @@ fn pairing_problems_have_a_kind() {
         assert_eq!(Problem::of(&error), kind, "{error}");
     }
 }
+
+/// What's private doesn't show up where someone prints an event: not a web address, and not which
+/// notification someone has.
+#[test]
+fn what_is_private_stays_out_of_what_is_printed() {
+    let secret = "https://museu.example/visit?ticket=4711";
+    let hidden = || Hidden {
+        text: secret.into(),
+    };
+    for event in [
+        EngineEvent::AddressAsked {
+            id: 7,
+            address: hidden(),
+        },
+        EngineEvent::AlertClosed { key: hidden() },
+    ] {
+        let shown = format!("{event:?}");
+        assert!(
+            !shown.contains("museu") && !shown.contains("4711"),
+            "{shown}"
+        );
+        assert!(shown.contains("39 bytes"), "{shown}");
+    }
+    // And a picture's event never has the picture in it, only how big it is.
+    let event = EngineEvent::Picture {
+        is_png: true,
+        size: 300_000,
+    };
+    assert_eq!(
+        format!("{event:?}"),
+        "Picture { is_png: true, size: 300000 }"
+    );
+}
+
+/// The check that both apps use before they show or open an address, and the biggest picture.
+#[test]
+fn the_app_can_ask_what_passes() {
+    assert_eq!(
+        web_address(" HTTPS://museu.example/visit \n".into()).as_deref(),
+        Some("https://museu.example/visit")
+    );
+    for text in [
+        "museu.example",
+        "file:///etc/passwd",
+        "intent://museu.example#Intent;scheme=https;end",
+        "https://bank.example@evil.example",
+        "https://museu.example/\nhttps://other.example",
+    ] {
+        assert_eq!(web_address(text.into()), None, "{text}");
+    }
+    assert_eq!(max_picture_bytes(), 5 * 1024 * 1024);
+}
+
+/// A phone and its computer, connected, where both can do everything new and have heard so.
+fn able(folder: &Folder) -> (Arc<Engine>, Link) {
+    use syncbridge_core::net::Can;
+
+    let at_phone = folder.0.join("phone");
+    let computer = TestComputer::new(folder, "Test Mac");
+    drop(phone(&at_phone));
+    pair_on_disk(&at_phone, &computer);
+    let engine = phone(&at_phone);
+    // Said before the computer is there, like an app that starts.
+    engine.set_can(true, true, true, true);
+    let link = computer.link();
+    link.set_can(Can {
+        open_links: true,
+        take_pictures: true,
+        media_keys: true,
+        spot: true,
+        ..Can::default()
+    });
+    wait_for(|| engine.events().contains(&EngineEvent::Here).then_some(()));
+    wait_for(|| {
+        link.events()
+            .any(|event| matches!(event, LinkEvent::Here { .. }))
+            .then_some(())
+    });
+    engine.send_details(Some("Android 16".into()), Some(82), false);
+    let phone_can = wait_for(|| {
+        link.events().find_map(|event| match event {
+            LinkEvent::Details { details } => Some(details.can),
+            _ => None,
+        })
+    });
+    assert!(phone_can.open_links && phone_can.take_pictures);
+    assert!(phone_can.close_alerts && phone_can.ring);
+    // A phone doesn't claim what only a computer does.
+    assert!(!phone_can.media_keys && !phone_can.spot);
+    link.send_details(Details {
+        os: Some("macOS 27.3".into()),
+        ..Details::default()
+    });
+    let computer_can = wait_for(|| {
+        engine.events().into_iter().find_map(|event| match event {
+            EngineEvent::Details {
+                opens_links,
+                takes_pictures,
+                takes_media,
+                shows_spot,
+                ..
+            } => Some([opens_links, takes_pictures, takes_media, shows_spot]),
+            _ => None,
+        })
+    });
+    assert_eq!(computer_can, [true; 4]);
+    (engine, link)
+}
+
+/// The next thing the app hears, when it's one thing.
+fn next_event(engine: &Engine) -> EngineEvent {
+    wait_for(|| {
+        let mut events = engine.events();
+        assert!(events.len() < 2, "{events:?}");
+        events.pop()
+    })
+}
+
+/// A web address goes each way, and opens only after a yes.
+#[test]
+fn a_web_address_is_offered_each_way() {
+    use syncbridge_core::net::{AddressEvent, Answer, WebAddress};
+
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-address");
+    let (engine, link) = able(&folder);
+    let address_event = || {
+        wait_for(|| {
+            link.events().find_map(|event| match event {
+                LinkEvent::Address(event) => Some(event),
+                _ => None,
+            })
+        })
+    };
+
+    // Up to the computer. What isn't a web address doesn't even leave.
+    assert!(engine.offer_address("file:///etc/passwd".into()).is_err());
+    assert!(engine.offer_address("museu.example".into()).is_err());
+    let offered = engine
+        .offer_address(" https://museu.example/visit\n".into())
+        .unwrap();
+    let AddressEvent::Asked { id, address } = address_event() else {
+        panic!("that's no question");
+    };
+    assert_eq!(address.as_str(), "https://museu.example/visit");
+    link.answer_address(id, true);
+    let (answer, wait) = (RemoteAnswer::Yes, 0);
+    assert_eq!(
+        next_event(&engine),
+        EngineEvent::AddressAnswered {
+            id: offered,
+            answer,
+            wait
+        }
+    );
+
+    // Down to the phone. A no lasts for half a minute.
+    let offered = link.offer_address(WebAddress::new("https://other.example").unwrap());
+    let EngineEvent::AddressAsked { id, address } = next_event(&engine) else {
+        panic!("that's no question");
+    };
+    assert_eq!(address.text, "https://other.example");
+    engine.answer_address(id, false);
+    let AddressEvent::Answered { id, answer, wait } = address_event() else {
+        panic!("that's no answer");
+    };
+    assert_eq!((id, answer), (offered, Answer::No));
+    assert_eq!(wait, Duration::from_secs(30));
+    assert_eq!(engine.lock().address_asked, None);
+}
+
+/// The app is asked about an address, and then its computer is forgotten.
+#[test]
+fn an_address_question_never_outlives_its_computer() {
+    use syncbridge_core::net::WebAddress;
+
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-address-over");
+    let (engine, link) = able(&folder);
+    // The first question got a yes, so nothing stands in the way of the second.
+    for answers in [true, false] {
+        link.offer_address(WebAddress::new("https://museu.example").unwrap());
+        let EngineEvent::AddressAsked { id, .. } = next_event(&engine) else {
+            panic!("that's no question");
+        };
+        if answers {
+            engine.answer_address(id, true);
+            continue;
+        }
+        engine.disconnect().unwrap();
+        assert_eq!(engine.events(), [EngineEvent::AddressAskOver { id }]);
+    }
+}
+
+/// A picture goes each way, and what's too big is refused before anything is sent.
+#[test]
+fn a_copied_picture_goes_each_way() {
+    use syncbridge_core::net::{MAX_PICTURE, Picture};
+
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-picture");
+    let (engine, link) = able(&folder);
+    let png = |length: usize| {
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        bytes.resize(length, 7);
+        bytes
+    };
+
+    // Too big, and not a picture: neither leaves, and the app can tell which it was.
+    let too_big = engine.send_picture(png(MAX_PICTURE + 1));
+    assert!(matches!(too_big, Err(EngineError::TooBig)), "{too_big:?}");
+    let text = engine.send_picture(b"Dinner at seven, at the usual place".to_vec());
+    assert!(matches!(text, Err(EngineError::Failed { .. })), "{text:?}");
+    assert_eq!(engine.take_picture().map(|picture| picture.is_png), None);
+
+    // Up to the computer.
+    let sent = engine.send_picture(png(MAX_PICTURE)).unwrap();
+    let arrived = wait_for(|| {
+        link.events().find_map(|event| match event {
+            LinkEvent::ClipPicture { picture } => Some(picture),
+            _ => None,
+        })
+    });
+    assert!(arrived.bytes() == png(MAX_PICTURE));
+    assert_eq!(next_event(&engine), EngineEvent::ClipSent { id: sent });
+
+    // Down to the phone. The event says what it is, and the app fetches it once.
+    for size in [300_000, 1000] {
+        link.send_picture(Picture::new(png(size)).unwrap());
+        let (is_png, size) = (true, size as u64);
+        assert_eq!(next_event(&engine), EngineEvent::Picture { is_png, size });
+    }
+    // The newest is the one that's there, like on any clipboard.
+    let picture = engine.take_picture().unwrap();
+    assert!(picture.is_png && picture.bytes == png(1000));
+    assert!(engine.take_picture().is_none());
+
+    // It doesn't stay behind for the next computer.
+    link.send_picture(Picture::new(png(1000)).unwrap());
+    assert!(matches!(next_event(&engine), EngineEvent::Picture { .. }));
+    engine.disconnect().unwrap();
+    assert!(engine.take_picture().is_none());
+}
+
+/// The computer can close the notifications it was shown since it arrived, and no others.
+#[test]
+fn the_computer_closes_only_what_it_was_shown() {
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-close");
+    let (engine, link) = able(&folder);
+    let app = || "Messages".to_owned();
+    // Android's key has a tag in it that isn't tidy. The computer gets it tidied.
+    let given = "0|com.chat|7|two  spaces|10123";
+    engine.send_alert(given.into(), app(), "Zoë".into(), "Six?".into());
+    engine.send_alert(
+        "0|com.chat|8|null|10123".into(),
+        app(),
+        "Ana".into(),
+        "Hi".into(),
+    );
+    let mut keys = Vec::new();
+    wait_for(|| {
+        keys.extend(link.events().filter_map(|event| match event {
+            LinkEvent::Alert { alert } => Some(alert.key),
+            _ => None,
+        }));
+        (keys.len() == 2).then_some(())
+    });
+    assert_eq!(keys[0], "0|com.chat|7|two spaces|10123");
+
+    // One that it never saw, then one that it did. Only that one reaches the app, with the key
+    // as Android knows it, and only once.
+    assert!(link.close_alert("0|com.bank|1|null|10200".into()));
+    assert!(link.close_alert(keys[0].clone()));
+    assert!(link.close_alert(keys[0].clone()));
+    let closed = next_event(&engine);
+    let EngineEvent::AlertClosed { key } = closed else {
+        panic!("{closed:?}");
+    };
+    assert_eq!(key.text, given);
+    // One that's gone from the phone meanwhile can't be closed any more.
+    engine.send_alert_gone("0|com.chat|8|null|10123".into());
+    assert!(link.close_alert(keys[1].clone()));
+    std::thread::sleep(Duration::from_millis(300));
+    let news: Vec<_> = engine.events();
+    assert_eq!(news, []);
+
+    // After the computer left and came back, what it saw before doesn't count.
+    engine.send_alert(
+        "0|com.chat|9|null|10123".into(),
+        app(),
+        "Zoë".into(),
+        "?".into(),
+    );
+    wait_for(|| {
+        link.events()
+            .any(|event| matches!(event, LinkEvent::Alert { .. }))
+            .then_some(())
+    });
+    drop(link);
+    wait_for(|| engine.events().contains(&EngineEvent::Away).then_some(()));
+    assert_eq!(
+        engine.lock().sent_keys.closed("0|com.chat|9|null|10123"),
+        None
+    );
+}
+
+/// The computer makes the phone ring, and the app always hears when to stop.
+#[test]
+fn the_computer_rings_the_phone() {
+    use syncbridge_core::net::RingEvent;
+
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-ring");
+    let (engine, link) = able(&folder);
+    let ring_event = || {
+        wait_for(|| {
+            link.events().find_map(|event| match event {
+                LinkEvent::Ring(event) => Some(event),
+                _ => None,
+            })
+        })
+    };
+
+    // The computer stops it.
+    link.ring();
+    assert_eq!(next_event(&engine), EngineEvent::RingStart);
+    assert_eq!(ring_event(), RingEvent::Ringing);
+    link.stop_ring();
+    assert_eq!(next_event(&engine), EngineEvent::RingStop);
+    assert_eq!(ring_event(), RingEvent::Over { by_phone: false });
+
+    // Someone picks the phone up. The app isn't told to stop what it just stopped.
+    link.ring();
+    assert_eq!(next_event(&engine), EngineEvent::RingStart);
+    assert_eq!(ring_event(), RingEvent::Ringing);
+    engine.ring_stopped();
+    assert_eq!(ring_event(), RingEvent::Over { by_phone: true });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(engine.events(), []);
+
+    // The computer is disconnected on the phone while it rings. The link can't say stop any
+    // more, so the engine does.
+    link.ring();
+    assert_eq!(next_event(&engine), EngineEvent::RingStart);
+    engine.disconnect().unwrap();
+    assert_eq!(engine.events(), [EngineEvent::RingStop]);
+}
+
+/// The media keys and the spot go through the remote, when the computer takes them.
+#[test]
+fn media_keys_and_the_spot_reach_the_computer() {
+    use syncbridge_core::net::{self, RemoteEvent};
+
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-media");
+    let (engine, link) = able(&folder);
+    link.allow_remote(true);
+    std::thread::sleep(Duration::from_millis(20));
+    engine.open_remote();
+    let remote = wait_for(|| {
+        link.events().find_map(|event| match event {
+            LinkEvent::Remote(RemoteEvent::Started { remote }) => Some(remote),
+            _ => None,
+        })
+    });
+    wait_for(|| {
+        engine
+            .events()
+            .contains(&EngineEvent::RemoteOpened)
+            .then_some(())
+    });
+    // The computer says how loud it is, so the app has a slider for it.
+    link.set_volume(Some((40, true)));
+    let heard = wait_for(|| {
+        engine.events().into_iter().find_map(|event| match event {
+            EngineEvent::Details {
+                volume: Some(level),
+                is_muted,
+                ..
+            } => Some((level, is_muted)),
+            _ => None,
+        })
+    });
+    assert_eq!(heard, (40, true));
+    engine.remote_volume(250);
+    engine.remote_mute(false);
+    for expected in [
+        RemoteInput::Volume { level: 100 },
+        RemoteInput::Mute { is_muted: false },
+    ] {
+        assert_eq!(remote.next(), Some(expected));
+    }
+    engine.remote_spot(true);
+    engine.remote_move(2., 0.);
+    engine.remote_media(MediaKey::PlayPause, true);
+    engine.remote_media(MediaKey::PlayPause, false);
+    engine.remote_media(MediaKey::Mute, true);
+    engine.remote_media(MediaKey::Mute, false);
+    engine.remote_spot(false);
+    let media = |key, is_down| RemoteInput::Media { key, is_down };
+    for expected in [
+        RemoteInput::Spot { is_on: true },
+        RemoteInput::Move { dx: 2., dy: 0. },
+        media(net::MediaKey::PlayPause, true),
+        media(net::MediaKey::PlayPause, false),
+        media(net::MediaKey::Mute, true),
+        media(net::MediaKey::Mute, false),
+        RemoteInput::Spot { is_on: false },
+    ] {
+        assert_eq!(remote.next(), Some(expected));
+    }
+}

@@ -4,6 +4,7 @@
 //! both sides must already trust each other's fingerprint before they can connect. Pairing is how
 //! they get to know it. After that, a `Link` keeps them connected.
 
+mod address;
 mod alert;
 mod background;
 mod clip;
@@ -17,17 +18,20 @@ mod node;
 mod number;
 mod paired;
 mod pairing;
+mod picture;
 mod protocol;
 mod question;
 mod receive;
 mod remote;
+mod ring;
 mod send;
 mod session;
 mod text;
 mod trust;
 
-pub use alert::Alert;
-pub use details::Details;
+pub use address::{AddressEvent, MAX_ADDRESS, WebAddress, web_address};
+pub use alert::{Alert, AlertKey};
+pub use details::{Can, Details};
 pub use error::{Error, Result};
 pub use identity::{Fingerprint, Identity};
 pub use link::{Link, LinkEvent, Save};
@@ -35,11 +39,14 @@ pub use nearby::{Found, Search};
 pub use node::{Connection, Node, local_address};
 pub use paired::{Device, Me, Paired};
 pub use pairing::Code;
+pub use picture::{MAX_PICTURE, Picture, PictureKind, PictureProblem};
 pub use protocol::MAX_CLIP;
 pub use question::{Answer, Answer as RemoteAnswer, AskEvent};
 pub use remote::{
-    Remote, RemoteButton, RemoteEvent, RemoteInput, RemoteKey, RemoteRefusal, RemoteText, TypingKey,
+    MediaKey, Remote, RemoteButton, RemoteEvent, RemoteInput, RemoteKey, RemoteRefusal, RemoteText,
+    TypingKey,
 };
+pub use ring::{RingEvent, RingRefusal};
 pub use send::{FileToSend, FolderToSend};
 pub use session::{CODE_LASTS, Event, Session};
 

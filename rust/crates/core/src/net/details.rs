@@ -10,10 +10,55 @@
 use quinn::{RecvStream, SendStream};
 
 use super::protocol::{self, Outgoing};
-use super::{Connection, Error, Result};
+use super::{Connection, Error, Result, Side};
 
 /// The longest a name in here can be, like the name of a chip.
 const MAX_NAME: usize = 60;
+
+/// What a device can do with the newer things the other one could send it. Everything is off
+/// until its interface says otherwise with `Link::set_can`, and it's all off for an older version,
+/// which says nothing about it. Nothing is sent to a device that didn't say it can take it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Can {
+    /// It asks its person when a web address is offered, and opens it after a yes.
+    pub open_links: bool,
+    /// It takes pictures on its clipboard.
+    pub take_pictures: bool,
+    /// Only a computer: it presses the media keys that the phone sends in the remote.
+    pub media_keys: bool,
+    /// Only a computer: it draws the spot around its pointer when the phone says so.
+    pub spot: bool,
+    /// Only a phone: it closes a notification that was closed on the computer.
+    pub close_alerts: bool,
+    /// Only a phone: it rings when the computer asks.
+    pub ring: bool,
+}
+
+impl Can {
+    /// The lines of the details, in the order of the fields.
+    const LINES: [&str; 6] = ["links", "pictures", "media", "spot", "closing", "ring"];
+
+    fn all(&mut self) -> [&mut bool; 6] {
+        [
+            &mut self.open_links,
+            &mut self.take_pictures,
+            &mut self.media_keys,
+            &mut self.spot,
+            &mut self.close_alerts,
+            &mut self.ring,
+        ]
+    }
+
+    /// Without what only the other kind of device can do. Nobody can claim it, and nobody is
+    /// believed who does.
+    pub(super) fn of(mut self, side: Side) -> Self {
+        match side {
+            Side::Phone => (self.media_keys, self.spot) = (false, false),
+            Side::Computer => (self.close_alerts, self.ring) = (false, false),
+        }
+        self
+    }
+}
 
 /// Each one is `None` when the device couldn't find it out, or doesn't say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,6 +87,12 @@ pub struct Details {
     /// From a computer: whether it can type what the phone sends in the remote. The link fills this
     /// in as well, from `Link::set_takes_text`.
     pub takes_text: Option<bool>,
+    /// What it can do with the newer things. The link fills this in too, from `Link::set_can`.
+    pub can: Can,
+    /// From a computer: how loud it plays, from 0 to 100, and whether it's muted. The link fills
+    /// this in from `Link::set_volume`. Missing from an older computer and from one that can't
+    /// tell, and then the phone has no slider for it.
+    pub volume: Option<(u8, bool)>,
 }
 
 impl Details {
@@ -91,6 +142,17 @@ impl Details {
         if let Some(takes_text) = self.takes_text {
             line("text", yes_or_no(takes_text));
         }
+        if let Some((level, is_muted)) = self.volume {
+            let state = if is_muted { "muted" } else { "not" };
+            line("volume", format!("{} {state}", level.min(100)));
+        }
+        // Only what it can do gets a line. Without one it can't, like an older version.
+        let mut can = self.can;
+        for (key, can) in Can::LINES.into_iter().zip(can.all()) {
+            if *can {
+                line(key, yes_or_no(true));
+            }
+        }
         text
     }
 
@@ -117,7 +179,19 @@ impl Details {
                 "alerts" => details.alerts_on = yes(value),
                 "remote" => details.allows_remote = yes(value),
                 "text" => details.takes_text = yes(value),
-                _ => {}
+                "volume" => {
+                    details.volume = value.split_once(' ').and_then(|(level, state)| {
+                        let level = level.parse::<u8>().ok().filter(|level| *level <= 100);
+                        Some((level?, state == "muted"))
+                    });
+                }
+                key => {
+                    // Only a clear yes is one.
+                    let lines = Can::LINES.into_iter().zip(details.can.all());
+                    for (_, can) in lines.filter(|(line, _)| *line == key) {
+                        *can = yes(value) == Some(true);
+                    }
+                }
             }
         }
         details
@@ -191,7 +265,93 @@ mod tests {
             alerts_on: Some(false),
             allows_remote: Some(true),
             takes_text: Some(true),
+            can: Can {
+                open_links: true,
+                take_pictures: true,
+                media_keys: true,
+                spot: true,
+                close_alerts: true,
+                ring: true,
+            },
+            volume: Some((40, false)),
         }
+    }
+
+    #[test]
+    fn says_how_loud_it_is() {
+        for volume in [(0, false), (40, true), (100, false)] {
+            let details = Details {
+                volume: Some(volume),
+                ..Details::default()
+            };
+            assert_eq!(Details::read(&details.write()), details);
+        }
+        let quiet = Details {
+            volume: Some((40, true)),
+            ..Details::default()
+        };
+        assert_eq!(quiet.write(), "volume 40 muted\n");
+        // More than all of it is all of it.
+        let loud = Details {
+            volume: Some((250, false)),
+            ..Details::default()
+        };
+        assert_eq!(Details::read(&loud.write()).volume, Some((100, false)));
+        // An older computer says nothing, and what isn't a level from 0 to 100 is nothing too.
+        assert_eq!(Details::read("os macOS 14\nremote yes\n").volume, None);
+        for nonsense in [
+            "volume",
+            "volume 40",
+            "volume loud not",
+            "volume 101 not",
+            "volume -1 not",
+            "volume 4.5 not",
+            "volume  40 not",
+        ] {
+            assert_eq!(Details::read(nonsense).volume, None, "{nonsense}");
+        }
+    }
+
+    #[test]
+    fn says_what_it_can_do_and_nothing_about_the_rest() {
+        // Each one has a line of its own, and only when it's so.
+        let lines = ["links", "pictures", "media", "spot", "closing", "ring"];
+        for (number, line) in lines.into_iter().enumerate() {
+            let mut can = Can::default();
+            *can.all()[number] = true;
+            let details = Details {
+                can,
+                ..Details::default()
+            };
+            assert_eq!(details.write(), format!("{line} yes\n"));
+            assert_eq!(Details::read(&details.write()), details);
+        }
+        // An older version says nothing about any of it, and then it can't. Neither can one that
+        // says anything but a clear yes, and a later line counts.
+        let older = "os Android 16\nbattery 82 not\nalerts yes\n";
+        assert_eq!(Details::read(older).can, Can::default());
+        let unclear =
+            "links no\npictures maybe\nmedia\nspot  yes\nclosing YES\nring yes\nring no\n";
+        assert_eq!(Details::read(unclear).can, Can::default());
+        // And an older version skips these lines, like any it doesn't know: what it does know
+        // still reads the same with them in between.
+        let mixed = format!("links yes\n{older}ring yes\n");
+        let read = Details::read(&mixed);
+        assert_eq!(read.os.as_deref(), Some("Android 16"));
+        assert_eq!(
+            (read.battery, read.alerts_on),
+            (Some((82, false)), Some(true))
+        );
+        assert!(read.can.open_links && read.can.ring && !read.can.take_pictures);
+
+        // Nobody is believed who claims what only the other kind of device can do.
+        let everything = all().can;
+        let phone = everything.of(Side::Phone);
+        assert!(!phone.media_keys && !phone.spot && phone.ring && phone.close_alerts);
+        let computer = everything.of(Side::Computer);
+        assert!(!computer.ring && !computer.close_alerts && computer.media_keys && computer.spot);
+        assert!(phone.open_links && phone.take_pictures);
+        assert!(computer.open_links && computer.take_pictures);
     }
 
     #[test]

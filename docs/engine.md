@@ -8,6 +8,7 @@ Kotlin cannot call Rust by itself. Everything marked `uniffi` in this crate gets
 |---|---|
 | `rust/crates/mobile/src/lib.rs` | `Engine`, with everything the app may ask for |
 | `rust/crates/mobile/src/events.rs` | `EngineEvent`, `Computer`, `Problem`, `EngineError`: what the engine answers |
+| `rust/crates/mobile/src/keys.rs` | `SentKeys`: which notifications the computer may close |
 | `rust/crates/mobile/src/bindgen.rs` | The small program that writes the Kotlin half |
 | `rust/crates/mobile/src/tests.rs` | Tests that go the whole way as the app does |
 | `rust/crates/mobile/uniffi.toml` | The Kotlin package name and the library name |
@@ -89,6 +90,32 @@ There is no function for sending a folder from the phone.
 | `remote_still_down()` | A finger is still down. Call it every half second while a button or key is held, from the screen itself. After a second and a half without this or any input, everything is let go on the computer |
 | `send_details(os, battery, is_charging)` | Tells the computer about this phone: the system, like "Android 16", and the battery from 0 to 100. Nothing follows |
 
+### The newer things
+
+Each of these only works with a computer that said it can do it, in the `Details` event. Without that the call does nothing or says so, and nothing is sent.
+
+| Function | What it does |
+|---|---|
+| `set_can(open_links, take_pictures, close_alerts, ring)` | What this app can do: ask its person about a web address and open it, take pictures on the clipboard, close a notification that was closed on the computer, and ring. All off until it's called. Call it at start and when one changes. The computer hears it right away. What's off never comes as an event. It stays when another computer is paired |
+| `offer_address(address)` | Offers a web address, to be opened on the computer if its person says yes. Returns the id of `AddressAnswered`. One waits at a time: a new one takes the place of the one before, which gets `NoAnswer`. Can fail, when the text isn't a web address that passes `web_address` |
+| `answer_address(id, opens)` | Replies to `AddressAsked`. The app opens the address itself after a yes |
+| `send_picture(bytes)` | Sends a copied PNG or JPEG to the computer. Returns the id of `ClipSent` or `ClipFailed`. Fails with `EngineError.TooBig` when it's over 5 MB, before anything is sent, so the app can offer to send it as a file. Fails too when it isn't a PNG or a JPEG |
+| `take_picture()` | The picture that the computer copied, after the `Picture` event: `CopiedPicture` with `is_png` and `bytes`. It's the newest one, handed over once |
+| `remote_media(key, is_down)` | `MediaKey` is `PlayPause`, `Next`, `Previous`, `VolumeUp`, `VolumeDown` or `Mute`. Pressed and let go like `remote_key`. Needs `takes_media` |
+| `remote_spot(is_on)` | The spot around the computer's pointer, for slides. Needs `shows_spot` |
+| `remote_volume(level)` | Sets how loud the computer plays, from 0 to 100, for a slider. Call it for every move of the slider: they are added up to the last. Needs `volume` in the details |
+| `remote_mute(is_muted)` | Switches the computer's sound off or on again. Needs `volume` too |
+| `ring_stopped()` | Someone stopped the ring on the phone. The computer hears it. No `RingStop` follows |
+
+Two functions that don't need an engine:
+
+| Function | What it does |
+|---|---|
+| `web_address(text)` | The web address that the text is, with its scheme in small letters, or nothing. The same check the engine uses on both devices before an address is shown or opened |
+| `max_picture_bytes()` | 5,242,880. Look at a file's size before reading it |
+
+`send_alert` remembers the key it was called with while the computer is connected, and `send_alert_gone` forgets it. That's how `AlertClosed` only ever names a notification that this phone sent since the computer arrived: at most 256 keys of at most 1,024 bytes are remembered, the oldest is forgotten first, and all of them when the computer goes away.
+
 ### Reading what happened
 
 | Function | What it does |
@@ -115,7 +142,14 @@ There is no function for sending a folder from the phone.
 | `Clip` | `text` | The computer copied this text |
 | `ClipSent` | `id` | The computer has the text that was sent |
 | `ClipFailed` | `id`, `reason` | It does not have it |
-| `Details` | `os`, `model`, `chip`, `memory_used`, `memory_all`, `disk_free`, `disk_all`, `battery`, `is_charging`, `uptime`, `version`, `allows_remote` | What the computer said about itself. Each field is missing when the computer could not find it out |
+| `Details` | `os`, `model`, `chip`, `memory_used`, `memory_all`, `disk_free`, `disk_all`, `battery`, `is_charging`, `uptime`, `version`, `allows_remote`, `takes_text`, `opens_links`, `takes_pictures`, `takes_media`, `shows_spot`, `volume`, `is_muted` | What the computer said about itself. Each field is missing when the computer could not find it out. The four from `opens_links` on are false from an older computer. `volume` is how loud it plays from 0 to 100: it comes again when that changes, at most four times a second, and it's missing from a computer that can't tell |
+| `Picture` | `is_png`, `size` | The computer copied a picture. Get it with `take_picture` |
+| `AddressAsked` | `id`, `address` | The computer's person would like this web address opened here. `address.text` is the address, which was checked. Ask, and call `answer_address`. One at a time |
+| `AddressAskOver` | `id` | Nobody waits for that answer any more. Take the question away |
+| `AddressAnswered` | `id`, `answer`, `wait` | What became of `offer_address`, with the values of `RemoteAnswer` |
+| `AlertClosed` | `key` | The computer's person closed this notification there. `key.text` is the key that `send_alert` was called with |
+| `RingStart` | | Ring now, until `RingStop` |
+| `RingStop` | | Stop ringing. Always comes, a minute after `RingStart` at the latest, unless the app called `ring_stopped` |
 | `RemoteOpened` | | The computer said yes. What the person does from now on arrives |
 | `RemoteRefused` | `why` | A `RemoteProblem`: `NotAllowed` (the person at the computer has not allowed it, or stopped it), `TooOld` (SyncBridge there has to be updated) or `Away` |
 | `RemoteAnswered` | `answer`, `wait` | What became of `ask_remote`, a `RemoteAnswer`: `Yes` (now call `open_remote`), `No`, `NoAnswer`, `TooOld` or `Away`. `wait` is how many seconds asking again gets the same no |
@@ -136,7 +170,11 @@ There is no function for sending a folder from the phone.
 
 `Computer` is a record with `id` (the fingerprint as text), `name`, and `is_mac`. `is_mac` is true when the computer's model is exactly "Mac", which is what the desktop app sends on macOS.
 
-Some things `core` reports never reach Kotlin. `LinkEvent::Alert` and `LinkEvent::AlertGone` are dropped, because only a phone sends those. The pairing events `Waiting` and `Code` are dropped, because there is nothing to show for them, and the phone never shows a code.
+`address` and `key` are a `Hidden`: a record with one field, `text`. Printing an event shows how long that is and not what it says, so neither ends up in a log.
+
+When the app drops its computer while a question about an address is open or the phone rings, the engine says `AddressAskOver` and `RingStop` itself, like `AlertsAskOver`.
+
+Some things `core` reports never reach Kotlin. `LinkEvent::Alert` and `LinkEvent::AlertGone` are dropped, because only a phone sends those. The same goes for what a computer hears about a ring, and for an `AlertClosed` with a key that this phone didn't send. The pairing events `Waiting` and `Code` are dropped, because there is nothing to show for them, and the phone never shows a code.
 
 ## How Kotlin polls it
 
@@ -169,4 +207,4 @@ For the tools this needs and the exact steps, see the [README at the top of the 
 
 ## Tests
 
-`rust/crates/mobile/src/tests.rs` has fifteen tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `ids_are_never_used_again` checks that a new link never repeats an id. `a_computer_finds_the_phone_and_asks` and `the_phone_asks_while_a_computer_asks_too` cover being found, and need a network that carries multicast. `disconnecting_reaches_the_other_side` and `a_notification_can_be_taken_away` cover those two. `a_no_after_a_yes_hangs_up`, `a_yes_only_counts_for_the_number_that_was_seen`, `pairing_that_just_worked_counts`, `stopping_in_the_middle_leaves_nothing_half_done` and `looking_can_stop_and_start_often` cover pairings that are interrupted. `the_phone_controls_the_computer` covers the remote, and `the_computer_asks_for_the_phones_notifications` covers asking the other way round and what each side knows about the other. `a_question_never_outlives_its_computer` checks that the app is told to take a question away. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.
+`rust/crates/mobile/src/keys.rs` has three tests of its own, for which keys can be closed. `rust/crates/mobile/src/tests.rs` has eight tests for the newer things: `what_is_private_stays_out_of_what_is_printed` and `the_app_can_ask_what_passes` need no connection, and `a_web_address_is_offered_each_way`, `an_address_question_never_outlives_its_computer`, `a_copied_picture_goes_each_way`, `the_computer_closes_only_what_it_was_shown`, `the_computer_rings_the_phone` and `media_keys_and_the_spot_reach_the_computer` use the real ports like the others. It has fifteen older tests. `pairs_connects_and_moves_files` goes the whole way as the app does, on one computer: it pairs with a code, connects, moves a file in each direction, then checks details, a notification, the phone's battery, copied text each way, a folder from the computer, and that the pairing is remembered after a restart and forgotten after disconnecting. It uses the real ports, so it cannot run while SyncBridge itself is open on the same computer. `ids_are_never_used_again` checks that a new link never repeats an id. `a_computer_finds_the_phone_and_asks` and `the_phone_asks_while_a_computer_asks_too` cover being found, and need a network that carries multicast. `disconnecting_reaches_the_other_side` and `a_notification_can_be_taken_away` cover those two. `a_no_after_a_yes_hangs_up`, `a_yes_only_counts_for_the_number_that_was_seen`, `pairing_that_just_worked_counts`, `stopping_in_the_middle_leaves_nothing_half_done` and `looking_can_stop_and_start_often` cover pairings that are interrupted. `the_phone_controls_the_computer` covers the remote, and `the_computer_asks_for_the_phones_notifications` covers asking the other way round and what each side knows about the other. `a_question_never_outlives_its_computer` checks that the app is told to take a question away. `pairing_problems_have_a_kind` checks that each failure maps to a `Problem`.

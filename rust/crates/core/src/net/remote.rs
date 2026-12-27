@@ -6,7 +6,9 @@
 //! before.
 //!
 //! This is the only way one device can act on the other, so it's kept narrow. A frame can move the
-//! pointer, press one of two buttons, scroll, press one of four keys, or bring text. There's no
+//! pointer, press one of two buttons, scroll, press one of four keys or one of six media keys,
+//! bring text, switch the spot around the pointer on and off, or say how loud the computer
+//! plays. There's no
 //! frame for Cmd, Ctrl or any shortcut, and text can't smuggle one in: see `RemoteText`. That's a
 //! limit on what's said here, and not on what can be reached with it: a pointer can do whatever a
 //! mouse can, and text can go into any field, also one that runs it as a command.
@@ -102,6 +104,52 @@ pub enum RemoteInput {
         key: TypingKey,
         times: u16,
     },
+    /// A media key went down or up, like the two for slides. Only after the computer said that it
+    /// takes them, with `Can::media_keys`.
+    Media {
+        key: MediaKey,
+        is_down: bool,
+    },
+    /// The spot around the computer's pointer goes on or off, so that people who watch slides can
+    /// follow it. It comes in order with the movements. Only after the computer said that it draws
+    /// one, with `Can::spot`. It's off when the remote ends: nothing says so then, like nothing
+    /// says that a button is let go.
+    Spot {
+        is_on: bool,
+    },
+    /// How loud the computer plays from now on, from 0 to 100. It comes from a slider, so many in
+    /// a row are added up to the last one, like movements. Only after the computer said how loud
+    /// it is, with `Link::set_volume`, like the next one.
+    Volume {
+        level: u8,
+    },
+    /// The computer's sound goes off or on again, whatever its level is.
+    Mute {
+        is_muted: bool,
+    },
+}
+
+/// The keys for what's playing on the computer, and for how loud. Each is one key that the system
+/// knows by this name, so there's still no way to send a letter or a shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaKey {
+    PlayPause,
+    Next,
+    Previous,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl MediaKey {
+    pub const ALL: [Self; 6] = [
+        Self::PlayPause,
+        Self::Next,
+        Self::Previous,
+        Self::VolumeUp,
+        Self::VolumeDown,
+        Self::Mute,
+    ];
 }
 
 /// The keys of a phone's keyboard that don't make text. Its arrows are `RemoteKey`. Nothing here is
@@ -226,13 +274,17 @@ struct Waiting {
     held: Held,
 }
 
-/// Left, right, next and back.
+/// Left, right, next and back, then the six media keys. And whether the spot is on, which isn't
+/// something that's held down.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Held([bool; 4]);
+struct Held {
+    down: [bool; 4 + MediaKey::ALL.len()],
+    spot: bool,
+}
 
 impl Held {
     fn is_any(self) -> bool {
-        self.0.contains(&true)
+        self.down.contains(&true)
     }
 
     /// False if it's like that already, which happens when messages are repeated.
@@ -240,13 +292,19 @@ impl Held {
         let (index, is_down) = match *input {
             RemoteInput::Button { button, is_down } => (button as usize, is_down),
             RemoteInput::Key { key, is_down } => (2 + key as usize, is_down),
+            RemoteInput::Media { key, is_down } => (4 + key as usize, is_down),
+            RemoteInput::Spot { is_on } => {
+                return std::mem::replace(&mut self.spot, is_on) != is_on;
+            }
             // Nothing of these is ever held.
             RemoteInput::Move { .. }
             | RemoteInput::Scroll { .. }
             | RemoteInput::Text(_)
-            | RemoteInput::Typing { .. } => return true,
+            | RemoteInput::Typing { .. }
+            | RemoteInput::Volume { .. }
+            | RemoteInput::Mute { .. } => return true,
         };
-        std::mem::replace(&mut self.0[index], is_down) != is_down
+        std::mem::replace(&mut self.down[index], is_down) != is_down
     }
 }
 
@@ -261,12 +319,16 @@ impl Waiting {
             let is_down = false;
             self.add(RemoteInput::Key { key, is_down });
         }
+        for key in MediaKey::ALL {
+            let is_down = false;
+            self.add(RemoteInput::Media { key, is_down });
+        }
     }
 
     /// Movements in a row become one, so a slow reader gets one big step and not a thousand small
     /// ones. The same goes for text, up to the length of a piece. False if there's too much that can't be added up.
     fn add(&mut self, input: RemoteInput) -> bool {
-        use RemoteInput::{Move, Scroll, Text, Typing};
+        use RemoteInput::{Move, Mute, Scroll, Text, Typing, Volume};
 
         let sum = |a: f32, b: f32| (a + b).clamp(-MAX_DISTANCE, MAX_DISTANCE);
         let is_full = self.inputs.len() >= MAX_WAITING;
@@ -278,6 +340,9 @@ impl Waiting {
             | (Some(Scroll { dx, dy }), Scroll { dx: x, dy: y }) => {
                 (*dx, *dy) = (sum(*dx, x), sum(*dy, y));
             }
+            // A slider that's dragged says where it is all the time, and only the last counts.
+            (Some(Volume { level }), Volume { level: newer }) => *level = newer,
+            (Some(Mute { is_muted }), Mute { is_muted: newer }) => *is_muted = newer,
             (Some(Text(last)), Text(more)) if last.0.len() + more.0.len() <= MAX_PIECE => {
                 last.0.push_str(&more.0);
             }
@@ -325,8 +390,34 @@ struct Shared {
     left: Notify,
 }
 
-/// Whether this computer can type what the phone sends. It can change while the remote is open.
-pub(super) type TakesText = Arc<AtomicBool>;
+/// What this computer does with what the phone sends: whether it can type, press media keys,
+/// draw the spot, and set how loud it plays. Each can change while the remote is open. What it
+/// doesn't take is thrown away.
+#[derive(Default)]
+pub(super) struct Takes {
+    pub text: AtomicBool,
+    pub media: AtomicBool,
+    pub spot: AtomicBool,
+    pub volume: AtomicBool,
+}
+
+impl Takes {
+    /// Whether this goes on to the interface. Letting go always does: a key that went down while
+    /// it was taken has to come up again.
+    fn takes(&self, input: &RemoteInput) -> bool {
+        let is_taken = |what: &AtomicBool| what.load(Ordering::Relaxed);
+        match input {
+            RemoteInput::Text(_) | RemoteInput::Typing { .. } => is_taken(&self.text),
+            RemoteInput::Media { is_down, .. } => !is_down || is_taken(&self.media),
+            RemoteInput::Spot { is_on } => !is_on || is_taken(&self.spot),
+            RemoteInput::Volume { .. } | RemoteInput::Mute { .. } => is_taken(&self.volume),
+            RemoteInput::Move { .. }
+            | RemoteInput::Scroll { .. }
+            | RemoteInput::Button { .. }
+            | RemoteInput::Key { .. } => true,
+        }
+    }
+}
 
 impl Shared {
     /// From here on nothing goes in or comes out. What nobody has read yet is thrown away, so that
@@ -447,13 +538,13 @@ impl Ask {
     }
 
     /// Says yes. The future does the work, and is done when the remote is over.
-    pub fn accept(mut self, takes_text: TakesText) -> (Remote, Running, impl Future<Output = ()>) {
+    pub fn accept(mut self, takes: Arc<Takes>) -> (Remote, Running, impl Future<Output = ()>) {
         let shared = Arc::<Shared>::default();
         let feed = Feed(shared.clone());
         let work = async move {
             let left = feed.0.clone();
             let is_done = tokio::select! {
-                result = self.listen(&feed, &takes_text) => result.is_ok(),
+                result = self.listen(&feed, &takes) => result.is_ok(),
                 () = left.left.notified() => false,
             };
             drop(feed);
@@ -466,7 +557,7 @@ impl Ask {
     }
 
     /// Goes on until the phone closes it, which is `Ok`, or something is wrong.
-    async fn listen(&mut self, feed: &Feed, takes_text: &AtomicBool) -> Result<()> {
+    async fn listen(&mut self, feed: &Feed, takes: &Takes) -> Result<()> {
         protocol::write_answer(&mut self.to, true).await?;
         let mut pace = Pace::new(Instant::now());
         loop {
@@ -494,8 +585,7 @@ impl Ask {
             if !pace.allows(&input, Instant::now()) {
                 return Err(Error::BadMessage);
             }
-            let is_typed = matches!(input, RemoteInput::Text(_) | RemoteInput::Typing { .. });
-            if is_typed && !takes_text.load(Ordering::Relaxed) {
+            if !takes.takes(&input) {
                 // The phone knew better a moment ago.
                 continue;
             }
@@ -547,8 +637,14 @@ impl Pace {
         }
         self.frames += 1;
         match input {
-            RemoteInput::Move { .. } | RemoteInput::Scroll { .. } => {}
-            RemoteInput::Button { .. } | RemoteInput::Key { .. } => self.presses += 1,
+            // A level counts like a movement and not like a press: a slider that's dragged sends
+            // up to two hundred a second, and they add up to the last one anyway.
+            RemoteInput::Move { .. } | RemoteInput::Scroll { .. } | RemoteInput::Volume { .. } => {}
+            RemoteInput::Button { .. }
+            | RemoteInput::Key { .. }
+            | RemoteInput::Media { .. }
+            | RemoteInput::Spot { .. }
+            | RemoteInput::Mute { .. } => self.presses += 1,
             RemoteInput::Text(text) => self.text += text.0.len(),
             RemoteInput::Typing { times, .. } => self.text += usize::from(*times),
         }
@@ -564,9 +660,9 @@ impl Pace {
 pub(super) struct Outbox {
     state: Mutex<Out>,
     changed: Notify,
-    /// The computer said that it can type. An older one never does, and would end the remote at the
-    /// first letter.
-    takes_text: AtomicBool,
+    /// What the computer said that it takes: text, media keys and the spot. An older one never
+    /// says so, and would end the remote at the first frame that it doesn't know.
+    takes: Takes,
 }
 
 struct Out {
@@ -602,14 +698,24 @@ impl Outbox {
     pub fn add(&self, input: RemoteInput) {
         let mut state = lock(&self.state);
         state.heard_app = Instant::now();
+        // What the computer doesn't take is left out here, so it never gets a frame that it would
+        // take for nonsense.
+        if !self.takes.takes(&input) {
+            return;
+        }
         if state.is_open && !state.is_closing {
             state.is_closing = !state.waiting.add(input);
             self.changed.notify_one();
         }
     }
 
-    pub fn set_takes_text(&self, takes_text: bool) {
-        self.takes_text.store(takes_text, Ordering::Relaxed);
+    /// What the computer said that it takes: text, media keys, the spot and a level for how loud
+    /// it plays, in that order.
+    pub fn set_takes(&self, text: bool, media: bool, spot: bool, volume: bool) {
+        self.takes.text.store(text, Ordering::Relaxed);
+        self.takes.media.store(media, Ordering::Relaxed);
+        self.takes.spot.store(spot, Ordering::Relaxed);
+        self.takes.volume.store(volume, Ordering::Relaxed);
     }
 
     /// Text from the keyboard, however long. All of it goes, or nothing does and this is false.
@@ -639,7 +745,7 @@ impl Outbox {
         let has_room = state.waiting.inputs.len() + inputs.len() <= MAX_WAITING;
         let is_fine = state.is_open
             && !state.is_closing
-            && self.takes_text.load(Ordering::Relaxed)
+            && self.takes.text.load(Ordering::Relaxed)
             && has_room
             && state.typed.1 + length <= MAX_TYPED;
         if is_fine {
@@ -775,6 +881,17 @@ async fn ask(connection: &Connection) -> Result<Option<(Outgoing, RecvStream)>> 
 
 /// The only one that something comes after: as many bytes of text as the first number says.
 const TEXT: u8 = 5;
+/// A media key: which one, then down or up. It has a frame of its own, apart from the two keys
+/// for slides, so that a computer can take those and not these.
+const MEDIA: u8 = 7;
+/// The spot: on or off, then nothing.
+const SPOT: u8 = 8;
+/// How loud the computer plays: a level from 0 to 100, then nothing.
+const VOLUME: u8 = 9;
+/// Its sound: off or on again, then nothing.
+const MUTE: u8 = 10;
+/// The highest level there is.
+const LOUDEST: u8 = 100;
 
 /// Turns inputs into frames. A movement hardly ever ends on a whole step, so what's left over goes
 /// with the next one.
@@ -804,6 +921,22 @@ impl Writer {
             }
             RemoteInput::Typing { key, times } => {
                 frames.extend(write_frame(6, key as i16, times as i16));
+                return;
+            }
+            RemoteInput::Media { key, is_down } => {
+                frames.extend(write_frame(MEDIA, key as i16, is_down.into()));
+                return;
+            }
+            RemoteInput::Spot { is_on } => {
+                frames.extend(write_frame(SPOT, is_on.into(), 0));
+                return;
+            }
+            RemoteInput::Volume { level } => {
+                frames.extend(write_frame(VOLUME, level.min(LOUDEST).into(), 0));
+                return;
+            }
+            RemoteInput::Mute { is_muted } => {
+                frames.extend(write_frame(MUTE, is_muted.into(), 0));
                 return;
             }
         };
@@ -875,6 +1008,31 @@ fn read_frame([kind, a, b, c, d]: [u8; FRAME]) -> Option<RemoteInput> {
                 .ok()
                 .filter(|times| (1..=MAX_PIECE as u16).contains(times))?,
         },
+        MEDIA => RemoteInput::Media {
+            key: *usize::try_from(a)
+                .ok()
+                .and_then(|key| MediaKey::ALL.get(key))?,
+            is_down: is_down()?,
+        },
+        SPOT => RemoteInput::Spot {
+            is_on: match (a, b) {
+                (0, 0) => false,
+                (1, 0) => true,
+                _ => return None,
+            },
+        },
+        VOLUME => RemoteInput::Volume {
+            level: u8::try_from(a)
+                .ok()
+                .filter(|level| *level <= LOUDEST && b == 0)?,
+        },
+        MUTE => RemoteInput::Mute {
+            is_muted: match (a, b) {
+                (0, 0) => false,
+                (1, 0) => true,
+                _ => return None,
+            },
+        },
         _ => return None,
     })
 }
@@ -912,6 +1070,16 @@ mod tests {
                 inputs.push(RemoteInput::Typing { key, times });
             }
         }
+        for is_down in [true, false] {
+            for key in MediaKey::ALL {
+                inputs.push(RemoteInput::Media { key, is_down });
+            }
+            inputs.push(RemoteInput::Spot { is_on: is_down });
+            inputs.push(RemoteInput::Mute { is_muted: is_down });
+        }
+        for level in [0, 1, 40, 100] {
+            inputs.push(RemoteInput::Volume { level });
+        }
         for input in inputs {
             let mut frames = Vec::new();
             Writer::default().write(&input, &mut frames);
@@ -934,7 +1102,27 @@ mod tests {
             (6, 0, 0),
             (6, 1, 257),
             (6, 1, -1),
-            (7, 0, 1),
+            // A seventh media key, one before the first, and something between down and up.
+            (7, 6, 1),
+            (7, -1, 1),
+            (7, 0, 2),
+            (7, 0, -1),
+            // A spot that's neither on nor off, or that says more than that.
+            (8, 2, 0),
+            (8, -1, 0),
+            (8, 1, 1),
+            (8, 0, 7),
+            // Louder than all of it, less than nothing, and a level that says more than that.
+            (9, 101, 0),
+            (9, 256, 0),
+            (9, i16::MAX, 0),
+            (9, -1, 0),
+            (9, 40, 1),
+            // Sound that's neither off nor on.
+            (10, 2, 0),
+            (10, -1, 0),
+            (10, 1, 1),
+            (11, 0, 0),
         ] {
             assert_eq!(read_frame(write_frame(kind, a, b)), None, "{kind} {a} {b}");
         }
@@ -1046,7 +1234,7 @@ mod tests {
         assert!(!outbox.add_text("closed"));
         lock(&outbox.state).is_open = true;
         assert!(!outbox.add_text("the computer can't type"));
-        outbox.set_takes_text(true);
+        outbox.set_takes(true, false, false, false);
         assert!(!outbox.add_text(&"x".repeat(MAX_TYPED + 1)));
         assert!(!outbox.add_text(&"x\n".repeat(200)));
         assert!(!outbox.add_key(key, MAX_TYPED as u16 + 1));
@@ -1146,5 +1334,239 @@ mod tests {
             .take_while(|input| waiting.add(input.clone()))
             .count();
         assert_eq!(fitted + expected.len(), MAX_WAITING);
+    }
+
+    fn media(key: MediaKey, is_down: bool) -> RemoteInput {
+        RemoteInput::Media { key, is_down }
+    }
+
+    #[test]
+    fn media_keys_are_keys_with_frames_of_their_own() {
+        // Each one says which key it is, in the order of the list. That order is the protocol.
+        let numbers = MediaKey::ALL.map(|key| write_frame(MEDIA, key as i16, 1)[2]);
+        assert_eq!(numbers, [0, 1, 2, 3, 4, 5]);
+        // A computer that only knows the keys for slides takes none of them for one of those.
+        let frame = write_frame(MEDIA, MediaKey::Next as i16, 1);
+        assert_ne!(frame[0], 4);
+
+        // They're held and let go like the others. A key that's down already isn't pressed again,
+        // and everything comes up when the app goes quiet.
+        let mut waiting = Waiting::default();
+        let (play, louder) = (MediaKey::PlayPause, MediaKey::VolumeUp);
+        for input in [
+            media(play, true),
+            media(play, true),
+            media(louder, true),
+            media(play, false),
+            media(play, false),
+        ] {
+            assert!(waiting.add(input));
+        }
+        let expected = [media(play, true), media(louder, true), media(play, false)];
+        assert_eq!(waiting.inputs, expected);
+        assert!(waiting.held.is_any());
+        waiting.inputs.clear();
+        waiting.release();
+        assert_eq!(waiting.inputs, [media(louder, false)]);
+        assert!(!waiting.held.is_any());
+
+        // They count as presses: more than a person can do is too much.
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        let press = media(MediaKey::Mute, true);
+        assert!((0..MAX_PRESSES).all(|_| pace.allows(&press, start)));
+        assert!(!pace.allows(&press, start));
+    }
+
+    #[test]
+    fn the_spot_goes_on_and_off_in_order_with_the_moves() {
+        let spot = |is_on| RemoteInput::Spot { is_on };
+        let mut waiting = Waiting::default();
+        for input in [
+            // Off when it's off already is nothing.
+            spot(false),
+            move_by(1., 0.),
+            spot(true),
+            spot(true),
+            move_by(2., 0.),
+            move_by(3., 0.),
+            spot(false),
+            move_by(4., 0.),
+        ] {
+            assert!(waiting.add(input));
+        }
+        // Movements add up between two changes, and never across one.
+        let expected = [
+            move_by(1., 0.),
+            spot(true),
+            move_by(5., 0.),
+            spot(false),
+            move_by(4., 0.),
+        ];
+        assert_eq!(waiting.inputs, expected);
+        // It isn't something that's held down, so nobody has to keep saying that it's there.
+        assert!(waiting.add(spot(true)));
+        assert!(!waiting.held.is_any());
+        // Switching it all the time is cut off like clicking all the time.
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        assert!((0..MAX_PRESSES).all(|number| pace.allows(&spot(number % 2 == 0), start)));
+        assert!(!pace.allows(&spot(true), start));
+    }
+
+    #[test]
+    fn a_computer_only_gets_what_it_said_it_takes() {
+        let spot = |is_on| RemoteInput::Spot { is_on };
+        let play = |is_down| media(MediaKey::PlayPause, is_down);
+        let waiting = |outbox: &Outbox| -> Vec<RemoteInput> {
+            lock(&outbox.state).waiting.inputs.drain(..).collect()
+        };
+        // An older computer says nothing, so nothing of this leaves the phone. The rest does.
+        let outbox = Outbox::default();
+        lock(&outbox.state).is_open = true;
+        for input in [play(true), play(false), spot(true), spot(false), LEFT_DOWN] {
+            outbox.add(input);
+        }
+        assert_eq!(waiting(&outbox), [LEFT_DOWN]);
+        // Each has a yes of its own.
+        outbox.set_takes(false, true, false, false);
+        for input in [play(true), spot(true), play(false)] {
+            outbox.add(input);
+        }
+        assert_eq!(waiting(&outbox), [play(true), play(false)]);
+        outbox.set_takes(false, false, true, false);
+        for input in [play(true), spot(true), spot(false)] {
+            outbox.add(input);
+        }
+        assert_eq!(waiting(&outbox), [spot(true), spot(false)]);
+        // A key that's down when the computer stops taking them still comes up.
+        outbox.set_takes(false, true, true, false);
+        outbox.add(play(true));
+        outbox.add(spot(true));
+        outbox.set_takes(false, false, false, false);
+        outbox.add(play(false));
+        outbox.add(spot(false));
+        let expected = [play(true), spot(true), play(false), spot(false)];
+        assert_eq!(waiting(&outbox), expected);
+        // The same goes for text, whichever way it comes.
+        let (key, times) = (TypingKey::Enter, 1);
+        outbox.add(RemoteInput::Text(RemoteText::new("x").unwrap()));
+        outbox.add(RemoteInput::Typing { key, times });
+        assert_eq!(waiting(&outbox), []);
+
+        // The computer's side of the same rule, for a phone that doesn't keep to it.
+        let takes = Takes::default();
+        for refused in [play(true), spot(true)] {
+            assert!(!takes.takes(&refused));
+        }
+        for taken in [play(false), spot(false), LEFT_DOWN, move_by(1., 0.)] {
+            assert!(takes.takes(&taken));
+        }
+        takes.media.store(true, Ordering::Relaxed);
+        assert!(takes.takes(&play(true)) && !takes.takes(&spot(true)));
+        takes.spot.store(true, Ordering::Relaxed);
+        assert!(takes.takes(&spot(true)));
+    }
+
+    #[test]
+    fn a_dragged_slider_adds_up_to_where_it_ends() {
+        let volume = |level| RemoteInput::Volume { level };
+        let mute = |is_muted| RemoteInput::Mute { is_muted };
+        let mut waiting = Waiting::default();
+        // A whole drag from one end to the other, and then two taps on mute.
+        for level in 0..=100 {
+            assert!(waiting.add(volume(level)));
+        }
+        assert!(waiting.add(mute(true)) && waiting.add(mute(false)));
+        // A level after something else is a new one: it doesn't jump over the mute before it.
+        assert!(waiting.add(volume(30)) && waiting.add(volume(20)));
+        assert!(waiting.add(move_by(1., 0.)) && waiting.add(volume(20)));
+        let expected = [
+            volume(100),
+            mute(false),
+            volume(20),
+            move_by(1., 0.),
+            volume(20),
+        ];
+        assert_eq!(waiting.inputs, expected);
+        // Neither is something that's held down.
+        assert!(!waiting.held.is_any());
+
+        // A drag counts like a movement, so its two hundred a second are far from too much. Mute
+        // is pressed, and counts like a press.
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        assert!((0..MAX_FRAMES).all(|number| pace.allows(&volume((number % 101) as u8), start)));
+        assert!(!pace.allows(&volume(50), start));
+        let mut pace = Pace::new(start);
+        assert!((0..MAX_PRESSES).all(|number| pace.allows(&mute(number % 2 == 0), start)));
+        assert!(!pace.allows(&mute(true), start));
+
+        // The phone never writes more than all of it, whatever it was handed.
+        let mut frames = Vec::new();
+        Writer::default().write(&volume(250), &mut frames);
+        assert_eq!(read_frame(frames.try_into().unwrap()), Some(volume(100)));
+
+        // Only a computer that said how loud it is gets a level, or is told to be quiet. An older
+        // one never said so, and then nothing of this leaves the phone.
+        let outbox = Outbox::default();
+        lock(&outbox.state).is_open = true;
+        outbox.set_takes(true, true, true, false);
+        for input in [volume(40), mute(true), LEFT_DOWN] {
+            outbox.add(input);
+        }
+        assert_eq!(lock(&outbox.state).waiting.inputs, [LEFT_DOWN]);
+        outbox.set_takes(false, false, false, true);
+        for input in [volume(40), volume(41), mute(true)] {
+            outbox.add(input);
+        }
+        let expected = [LEFT_DOWN, volume(41), mute(true)];
+        assert_eq!(lock(&outbox.state).waiting.inputs, expected);
+        // And a computer that didn't say so throws them away.
+        let takes = Takes::default();
+        assert!(!takes.takes(&volume(40)) && !takes.takes(&mute(false)));
+        takes.volume.store(true, Ordering::Relaxed);
+        assert!(takes.takes(&volume(40)) && takes.takes(&mute(false)));
+    }
+
+    #[test]
+    fn small_movements_add_up_while_the_spot_is_on() {
+        // Turning the phone moves the pointer a little at a time, many times a second.
+        let spot = |is_on| RemoteInput::Spot { is_on };
+        let mut waiting = Waiting::default();
+        assert!(waiting.add(spot(true)));
+        for _ in 0..10_000 {
+            assert!(waiting.add(move_by(0.015625, -0.03125)));
+        }
+        assert!(waiting.add(spot(false)));
+        // They become one, between the two changes of the spot, however slow the reader is.
+        let expected = [spot(true), move_by(156.25, -312.5), spot(false)];
+        assert_eq!(waiting.inputs, expected);
+
+        // On the wire nothing of them is lost either, also when each is less than one step and
+        // they go out one by one.
+        let (mut writer, mut frames) = (Writer::default(), Vec::new());
+        writer.write(&spot(true), &mut frames);
+        for _ in 0..640 {
+            writer.write(&move_by(0.015625, -0.03125), &mut frames);
+        }
+        writer.write(&spot(false), &mut frames);
+        let read: Vec<_> = frames
+            .chunks(FRAME)
+            .map(|frame| read_frame(frame.try_into().unwrap()).unwrap())
+            .collect();
+        assert_eq!(read.first(), Some(&spot(true)));
+        assert_eq!(read.last(), Some(&spot(false)));
+        let moved = read[1..read.len() - 1].iter().map(|input| match input {
+            RemoteInput::Move { dx, dy } => (*dx, *dy),
+            other => panic!("{other:?}"),
+        });
+        let total = moved.fold((0., 0.), |sum, by| (sum.0 + by.0, sum.1 + by.1));
+        assert_eq!(total, (10., -20.));
+        // And they count like any other movement: far more than a hand makes are let through.
+        let start = Instant::now();
+        let mut pace = Pace::new(start);
+        assert!(pace.allows(&spot(true), start));
+        assert!((1..MAX_FRAMES).all(|_| pace.allows(&move_by(0.1, 0.), start)));
     }
 }

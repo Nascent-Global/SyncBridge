@@ -19,7 +19,21 @@ Still to come: the phone as a trackpad and as a slide remote. Windows is being w
 
 ## Install
 
-There are no downloads yet, so you build SyncBridge yourself. One script does it:
+Every release has the apps ready to use, on the [releases page](https://github.com/Nascent-Global/Syncbridge/releases): an APK for the phone, and downloads for a Mac, for Linux and for Windows.
+
+On a Mac or on Linux, one line fetches the newest release for your computer, checks it against the release's list of checksums and puts it in place. Running it again later updates it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nascent-Global/Syncbridge/main/install.sh | sh
+```
+
+It needs no sudo. On a Mac the app goes into Applications; on Linux the program goes into `~/.local/bin` and SyncBridge is added to your app menu. To take one release in particular, put `SYNCBRIDGE_VERSION=v0.2.0` in front of `sh`. While the repository is private the line only works with the GitHub tool installed and signed in (`gh auth login`), which the script then uses.
+
+On Windows, unzip the download and run `SyncBridge.exe`. On the phone, open the APK.
+
+### Build it yourself
+
+One script builds everything from the source:
 
 ```bash
 ./build.sh

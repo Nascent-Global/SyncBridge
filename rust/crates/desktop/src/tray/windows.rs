@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Builder;
 use std::time::Duration;
 
-use super::{Choice, Choices, IconPlace};
+use super::{Choice, Choices, IconPlace, RingLine};
 use crate::windows::registry::Key;
 use crate::windows::{Bool, Handle, wide, wide_into};
 
@@ -196,11 +196,12 @@ const LIGHT_TASKBAR: &str = "SystemUsesLightTheme";
 const GOES_WITHIN: Duration = Duration::from_millis(500);
 
 /// What the menu says right now.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Menu {
     status: String,
     is_controlled: bool,
     can_send: bool,
+    ring: RingLine,
 }
 
 /// One line of the menu.
@@ -218,8 +219,17 @@ fn lines(menu: &Menu) -> Vec<Line> {
     if menu.is_controlled {
         lines.push(Line::Does("Stop the remote", Choice::StopRemote));
     }
+    if menu.ring == RingLine::Ringing {
+        lines.push(Line::Does("Stop ringing", Choice::StopRing));
+    }
     if menu.can_send {
         lines.push(Line::Does("Send files…", Choice::SendFiles));
+    }
+    match menu.ring {
+        RingLine::CanRing => lines.push(Line::Does("Ring my phone", Choice::Ring)),
+        // Dimmed in its place: a menu keeps its lines where they are.
+        RingLine::Dimmed => lines.push(Line::Says("Ring my phone".into())),
+        RingLine::Hidden | RingLine::Ringing => {}
     }
     lines.extend([
         Line::Rule,
@@ -274,7 +284,12 @@ impl Tray {
     /// `Choice::IconIsGone` is sent before this returns, and `Choice::IconIsBack` once Windows
     /// says that there's a taskbar. `None` if Windows gives it no window to listen with.
     pub fn new(choices: Choices) -> Option<Self> {
-        let menu = Arc::new(Mutex::new(Menu::default()));
+        let menu = Arc::new(Mutex::new(Menu {
+            status: String::new(),
+            is_controlled: false,
+            can_send: false,
+            ring: RingLine::Hidden,
+        }));
         let (started, has_started) = channel();
         let (end, ended) = channel();
         let (shared, tells) = (menu.clone(), choices.clone());
@@ -312,6 +327,16 @@ impl Tray {
     pub fn set_can_send(&self, can_send: bool) {
         self.change(|menu| menu.can_send = can_send);
     }
+
+    /// How the line about ringing the phone stands.
+    pub fn set_ring(&self, ring: RingLine) {
+        self.change(|menu| menu.ring = ring);
+    }
+
+    /// The menu has no line for a copied web address on Windows, as on Linux: nothing here
+    /// reads the clipboard for it when the menu opens. It's offered from its card on the
+    /// Clipboard screen.
+    pub fn set_can_offer_link(&self, _: Option<bool>) {}
 
     /// Nothing hangs under the icon on Windows yet, so nobody needs to know where it is.
     pub fn icon_place(&self) -> Option<IconPlace> {
@@ -558,6 +583,7 @@ impl Here {
         if self.is_menu_open.replace(true) {
             return;
         }
+        self.choose(Choice::MenuOpened);
         let menu = self.menu.lock().unwrap_or_else(PoisonError::into_inner);
         let lines = lines(&menu);
         drop(menu);
@@ -644,6 +670,14 @@ mod tests {
             status: status.into(),
             is_controlled,
             can_send,
+            ring: RingLine::Hidden,
+        }
+    }
+
+    fn ringing(ring: RingLine) -> Menu {
+        Menu {
+            ring,
+            ..menu("Zoë’s phone is here", false, true)
         }
     }
 
@@ -685,6 +719,24 @@ mod tests {
         expected.extend(rest);
         let status = "Zoë’s phone is controlling this computer";
         assert_eq!(lines(&menu(status, true, true)), expected);
+    }
+
+    #[test]
+    fn the_line_about_ringing_keeps_its_place() {
+        use Line::{Does, Says};
+        let after_status = |ring| lines(&ringing(ring))[1..].to_vec();
+        let send = Does("Send files…", Choice::SendFiles);
+        let rest = lines(&menu("", false, false))[1..].to_vec();
+        let with = |before: Vec<Line>| [before, rest.clone()].concat();
+        // It's under "Send files…", where it can be picked or is grey.
+        let can_ring = with(vec![send.clone(), Does("Ring my phone", Choice::Ring)]);
+        assert_eq!(after_status(RingLine::CanRing), can_ring);
+        let dimmed = with(vec![send.clone(), Says("Ring my phone".into())]);
+        assert_eq!(after_status(RingLine::Dimmed), dimmed);
+        // While it rings, the way to stop it comes first.
+        let stops = with(vec![Does("Stop ringing", Choice::StopRing), send.clone()]);
+        assert_eq!(after_status(RingLine::Ringing), stops);
+        assert_eq!(after_status(RingLine::Hidden), with(vec![send]));
     }
 
     #[test]
@@ -758,21 +810,28 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn a_click_opens_the_window_and_the_other_button_the_menu() {
+        use Choice::MenuOpened;
+
         let with_phone = || menu("Zoë’s phone is here", false, true);
         assert_eq!(told(LEFT_UP, with_phone(), 0), [Choice::Open]);
-        // The menu was closed without a pick.
-        assert_eq!(told(RIGHT_UP, with_phone(), 0), []);
+        // The menu was opened, and closed without a pick.
+        assert_eq!(told(RIGHT_UP, with_phone(), 0), [MenuOpened]);
         // Its lines count from one, without the grey one and the rules.
-        assert_eq!(told(RIGHT_UP, with_phone(), 1), [Choice::SendFiles]);
-        assert_eq!(told(RIGHT_UP, with_phone(), 2), [Choice::Open]);
-        assert_eq!(told(RIGHT_UP, with_phone(), 3), [Choice::Quit]);
-        assert_eq!(told(RIGHT_UP, with_phone(), 4), []);
+        let picked = |menu, line| told(RIGHT_UP, menu, line)[1..].to_vec();
+        assert_eq!(picked(with_phone(), 1), [Choice::SendFiles]);
+        assert_eq!(picked(with_phone(), 2), [Choice::Open]);
+        assert_eq!(picked(with_phone(), 3), [Choice::Quit]);
+        assert_eq!(picked(with_phone(), 4), []);
         assert_eq!(
-            told(RIGHT_UP, menu("No phone yet", false, false), 2),
+            picked(menu("No phone yet", false, false), 2),
             [Choice::Quit]
         );
         let controlled = menu("Zoë’s phone is controlling this computer", true, true);
-        assert_eq!(told(RIGHT_UP, controlled, 1), [Choice::StopRemote]);
+        assert_eq!(picked(controlled, 1), [Choice::StopRemote]);
+        // A grey "Ring my phone" has no number, so the lines after it keep theirs.
+        assert_eq!(picked(ringing(RingLine::CanRing), 2), [Choice::Ring]);
+        assert_eq!(picked(ringing(RingLine::Dimmed), 2), [Choice::Open]);
+        assert_eq!(picked(ringing(RingLine::Ringing), 1), [Choice::StopRing]);
         // The pointer only passed over it (`WM_MOUSEMOVE`).
         assert_eq!(told(0x0200, with_phone(), 1), []);
     }
@@ -785,6 +844,8 @@ mod tests {
         tray.set_status("No phone yet");
         tray.set_can_send(true);
         tray.set_controlled(false);
+        tray.set_ring(RingLine::CanRing);
+        tray.set_can_offer_link(Some(true));
         assert_eq!(tray.icon_place(), None);
         // There was a taskbar to put it on.
         assert!(heard.try_recv().is_err());

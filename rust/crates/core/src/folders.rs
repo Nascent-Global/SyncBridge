@@ -9,10 +9,12 @@ pub fn data() -> io::Result<PathBuf> {
         return Ok(home()?.join("Library/Application Support/SyncBridge"));
     }
     if cfg!(windows) {
-        // The folder Windows gives each person for what their programs keep.
-        return match std::env::var_os("APPDATA").map(PathBuf::from) {
+        // The folder Windows gives each person for what their programs keep on this computer.
+        // Not the one that follows them to other computers (APPDATA): this device's identity is
+        // a private key, and a company's network would copy that one to its server.
+        return match std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
             Some(folder) if folder.is_absolute() => Ok(folder.join("SyncBridge")),
-            _ => Ok(home()?.join("AppData").join("Roaming").join("SyncBridge")),
+            _ => Ok(home()?.join("AppData").join("Local").join("SyncBridge")),
         };
     }
     match std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {

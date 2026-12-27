@@ -224,16 +224,40 @@ impl Also {
     }
 }
 
+/// The systems that differ in what they can do with the newer things.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Mac,
+    Windows,
+    Linux,
+}
+
+impl System {
+    /// The one this was built for.
+    pub fn this() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
 /// What this computer can do with the newer things, which the phone goes by: it only offers what
-/// works here. Only a Mac presses media keys and draws the spot. Only a Mac takes pictures on its
-/// clipboard too: on Linux GPUI's clipboard only writes text, so a picture from the phone would
-/// empty it. Pictures still go from a computer with Linux to the phone. Closing notifications
-/// and ringing are a phone's.
-pub fn this_computer_can(is_mac: bool, draws_spot: bool) -> Can {
+/// works here. A Mac and Windows press media keys, and only a Mac draws the spot. Only a Mac
+/// takes pictures on its clipboard too: on Linux GPUI's clipboard only writes text, so a picture
+/// from the phone would empty it. On Windows GPUI writes a picture in a way that browsers and
+/// newer programs paste from, and not as the plain bitmap that many others want, so nobody
+/// knows yet where it could be pasted, and it isn't promised. Pictures still go from a computer
+/// with Linux or Windows to the phone. Closing notifications and ringing are a phone's.
+pub fn this_computer_can(system: System, draws_spot: bool) -> Can {
+    let is_mac = system == System::Mac;
     Can {
         open_links: true,
         take_pictures: is_mac,
-        media_keys: is_mac,
+        media_keys: is_mac || system == System::Windows,
         spot: is_mac && draws_spot,
         ..Can::default()
     }
@@ -285,8 +309,7 @@ impl FilesScreen {
     /// Every new link starts out knowing nothing about this computer.
     pub(super) fn tell_link_what_this_can(&self) {
         if let Some(link) = &self.link {
-            let is_mac = cfg!(target_os = "macos");
-            link.set_can(this_computer_can(is_mac, self.also.draws_spot));
+            link.set_can(this_computer_can(System::this(), self.also.draws_spot));
             link.set_volume(self.also.volume);
         }
     }
@@ -596,18 +619,23 @@ mod tests {
 
     #[test]
     fn says_truthfully_what_each_system_can_do() {
-        let mac = this_computer_can(true, true);
+        let mac = this_computer_can(System::Mac, true);
         assert!(mac.open_links && mac.take_pictures && mac.media_keys && mac.spot);
         // The spot's window went wrong once.
-        let mac = this_computer_can(true, false);
+        let mac = this_computer_can(System::Mac, false);
         assert!(mac.media_keys && !mac.spot);
-        let linux = this_computer_can(false, true);
+        let linux = this_computer_can(System::Linux, true);
         assert!(linux.open_links);
         // Its clipboard can't be given a picture, so the phone never sends it one.
         assert!(!linux.take_pictures);
         assert!(!linux.media_keys && !linux.spot);
+        // Windows opens addresses and presses the media keys. Nobody has seen a picture pasted
+        // from its clipboard yet, and it draws no spot.
+        let windows = this_computer_can(System::Windows, true);
+        assert!(windows.open_links && windows.media_keys);
+        assert!(!windows.take_pictures && !windows.spot);
         // Only a phone closes notifications and rings.
-        for can in [mac, linux] {
+        for can in [mac, linux, windows] {
             assert!(!can.close_alerts && !can.ring);
         }
     }

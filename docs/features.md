@@ -8,13 +8,13 @@ This page lists what a person can do with SyncBridge. For each feature it says h
 
 Pairing makes one phone and one computer trust each other. Each device keeps one partner. Pairing again replaces it.
 
-**On the computer.** Without a phone, the desktop app shows the Connect screen (`rust/crates/desktop/src/screens/connect/`), and Settings over it when someone opens them. While its window is open it does three things at once:
+**On the computer.** Without a phone, the desktop app shows the Connect screen (`rust/crates/desktop/src/screens/connect/`), and Settings over it when someone opens them. Without a phone, the panel under its icon shows the same: the code, "Copy link", the phones nearby with "Connect", and the number to compare. While the window or the panel is open it does three things at once:
 
 - It shows a QR code. The code is a link, and "Copy link" copies it as text. A code works once and for five minutes, and a fresh one replaces it. A new code is also made when the computer's address changes.
 - It lets phones on the network find it. When a phone asks to pair, the screen shows "Does (the phone's name) show (number)?" with "Yes, they match" and "No".
 - It looks for phones on the network and lists up to three. Clicking one asks it to pair. The Android app answers while it looks for a computer and is on screen.
 
-Closing the window stops all three.
+They stop once neither the window nor the panel is open.
 
 **On the phone.** Until there is a computer, the app is all about connecting (`Stage.kt` and `connect/`). On Android 17 and later it first explains and asks for access to the local network. Then it looks for computers. One computer nearby gets the whole screen with a "Connect" button. Several are a plain list. Tapping one asks it to pair, and both show a number to compare. The round button opens the camera to scan the computer's code instead. The code is a `syncbridge://` link, so the phone's own camera app can open it too.
 
@@ -245,9 +245,29 @@ The macOS entries exist only for the bundled app, not for `cargo run`. The Share
 
 On Linux and Windows, "Open With" starts a second SyncBridge if one is already running, and that one cannot reach the phone.
 
+## Two themes
+
+Both apps can be shown in two themes, chosen in Settings under "Theme": **Classic**, the look the apps started with, and **Material**, which follows Material Design 3. Under Material, "Colour" offers four sets of colours: Violet (the classic violet at full strength), Soft violet, Indigo and Plum. In the last three the surfaces are close to grey. A choice shows at once in the whole app and is remembered. Each device has its own choice.
+
+A device that never had SyncBridge starts in Material with Soft violet. One that already had it stays in Classic until someone chooses.
+
+Light and dark hold for both themes. On the phone that is "Look" in Settings (System, Light, Dark); the computer follows the system. Material's dark surfaces are lighter than Material's own, so dark is never near-black. The colours come from the classic violet by Material's tonal palettes (`ui/theme/MaterialColours.kt` on the phone, `src/material.rs` on the computer, the same numbers), and tests work out the contrast of every pair that carries words, in all four sets, light and dark.
+
+What a screen holds, and its words, are the same in both themes. What differs in Material:
+
+- **Shapes that say how things stand.** The computer on the phone, and the phone on the computer, sit in a shape: scalloped while the other device is here, turning while the phone looks for a computer, a plain rounded square while it's away. The words say it too.
+- **The phone's Home** is one card with the computer, its name, its state and "Disconnect", then what isn't allowed yet, then what the computer says about itself. There is no slanted header and no row of colour squares.
+- **The phone's Files** shows an empty shelf when nothing has moved. The send button is a floating button with "Send files", and a file on its way has a wavy line.
+- **The phone's trackpad** has a strip along its right edge where one finger scrolls, as two fingers do on the pad. It follows "Natural scrolling".
+- **A sheet on the phone** that can be put away has a handle. Dragging it down means the same as a tap beside the sheet.
+- **The computer's window** has the phone, "Ring my phone" and "Disconnect" in a drawer on the side, and the screen as a rounded pane. Files is two rounded cards, "Send to your phone" and "From your phone", with no slanted edge between them.
+- **Buttons, switches and lists** are Material's: a filled button for the one thing to do, a switch with a tick when it's on, rows that belong together in one container.
+
+The icons are Phosphor's in both themes.
+
 ## Look and keyboard on the computer
 
-The desktop app is light or dark like the computer, and changes along with it. There's no setting for that. Every control can be reached with Tab and pressed with Enter or Space, and a ring shows where the keyboard is. Cmd (Ctrl on Linux and Windows) with 1, 2, 3 and 4 opens Files, Clipboard, Alerts and Remote, which need a phone, and with a comma Settings, which don't. Settings has "What you can do", a page that lists every feature with where it is. A question about a file or a pairing number never has the focus by itself, so typing can't answer it.
+The desktop app is light or dark like the computer, and changes along with it. There's no setting for that. Its theme and colours are chosen in Settings (see [Two themes](#two-themes)). Every control can be reached with Tab and pressed with Enter or Space, and a ring shows where the keyboard is. Cmd (Ctrl on Linux and Windows) with 1, 2, 3 and 4 opens Files, Clipboard, Alerts and Remote, which need a phone, and with a comma Settings, which don't. Settings has "What you can do", a page that lists every feature with where it is. A question about a file or a pairing number never has the focus by itself, so typing can't answer it.
 
 A card from the phone whose whole text is one plain web address has "Open", by the same rule as on the phone (`screens/clipboard/address.rs`).
 
@@ -283,7 +303,14 @@ The phone is the computer's trackpad and keyboard, turns its slides, and presses
 
 ## Running in the background
 
-**On the computer, under its icon.** A click on the icon in the menu bar opens a panel: the phone on top with "Ring my phone", a row of four icons with their names (Files, Clipboard, Alerts, Remote), the chosen part with what's done day to day, and "Open SyncBridge", "Settings" and "Quit". Files can be dropped onto it. A question from the phone sits above the row, and right after what's asked changes nothing in the panel takes a press for a moment, so a click that was on its way can't answer. A right-click on the icon shows the plain menu. Started with the computer, no window opens; a hint from the icon says once that it's there. On Linux a tray icon can only show a plain menu, so there the menu has ticks and a submenu, and "Open the panel" opens the panel as a small window. On Windows the panel opens upwards from the icon beside the clock.
+**On the computer, under its icon.** A click on the icon in the menu bar opens a panel, and the panel is enough to use the whole app: the window never has to be opened.
+
+- **With a phone.** The phone is on top with "Ring my phone" and "Disconnect". "Disconnect" asks first, in the panel, and "Stay connected" is the main answer. Under it is a row of four icons with their names (Files, Clipboard, Alerts, Remote) and the chosen part. Each part is its screen's whole list, scrolling inside the part, with what a row can do in the window: stopping a file, "Try again", "Show", "Clear", pictures and "Send as a file" on the clipboard, closing a notification, the switches. Files can be dropped onto the panel.
+- **While the phone is away.** The row and the part are greyed and take no clicks and no keys, and a cover says "(phone) is away" and "Nothing is kept for later", with "Try again". "Disconnect", "Open SyncBridge", "Settings" and "Quit" still work. The cover lifts by itself when the phone is back. When the link itself can't start, the cover says why.
+- **Without a phone.** The panel shows the code, "Copy link", the phones nearby with "Connect", and then the number to compare, as the Connect screen does. Neither answer about the number has the keyboard by itself.
+- **Settings.** "Settings" at the bottom opens the settings inside the panel, with the theme and its colours, the permission lines, "Check for updates" and "What you can do". The permissions that are asked for after the first pairing come up in the panel too.
+
+A question from the phone sits above the row, and right after what's shown changes nothing in the panel takes a press for a moment, so a click that was on its way can't answer. A right-click on the icon shows the plain menu. Started with the computer, no window opens; a hint from the icon says once that it's there. On Linux a tray icon can only show a plain menu, so there the menu has ticks and a submenu, and "Open the panel" opens the panel as a small window. On Windows the panel opens upwards from the icon beside the clock.
 
 **On the computer.** Closing the window keeps SyncBridge running, as long as there is an icon in the menu bar or the system tray to bring it back. The link stays up without a window, and files keep arriving. On a Mac the app is in the Dock while its big window is open, and only in the menu bar once that is closed. Quitting with the keyboard needs two presses within 2 seconds while the window is open. "Start with this Mac" (or "the computer") starts SyncBridge at login without a window. More in [desktop.md](desktop.md#running-in-the-background).
 

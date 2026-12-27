@@ -56,6 +56,9 @@ Between an Android phone and a Mac.
 | Staying connected while the phone app is closed, and reconnecting after a restart or a change of network | Works |
 | The bubble under the Mac's menu bar icon | Works |
 | The panel under the menu bar or tray icon | Built, untested |
+| Pairing, disconnecting and Settings from the panel, without the window | Built, untested |
+| The Material theme with its four sets of colours, on the phone | Built, untested |
+| The Material theme with its four sets of colours, on the computer | Built, untested |
 | Starting with the computer | Built, untested |
 | Sharing to the computer from another app on the phone | Works |
 | "Send to Mac" over selected text on the phone | Built, untested |
@@ -81,6 +84,7 @@ Transfers over the internet, linking without a local network, screen mirroring, 
 | The remote: the volume and the pointer spot | Built, untested | Not built | Not built |
 | The icon in the menu bar or tray, with its menu | Works | Built, untested | Built, untested |
 | The panel under the icon | Built, untested | Built, untested | Built, untested |
+| The Material theme | Built, untested | Built, untested | Built, untested |
 | The bubble under the icon | Works | Not built | Not built |
 | "Open (site) on my phone" in the icon's menu | Built, untested | Not built | Not built |
 | Starting with the computer | Built, untested | Built, untested | Built, untested |
@@ -139,6 +143,8 @@ Builds for every system are on the GitHub releases page.
 - **Speed depends on the Wi-Fi band.** With the phone on 2.4 GHz and the computer on 5 GHz of the same router, 2.5 MB took about 20 seconds to the phone and 1 second back. With both on 5 GHz it took under a second each way.
 - **The Play Store restricts apps that ask for the battery exemption**, which SyncBridge does.
 - **On GNOME under Wayland the window may have no title bar.** The desktop draws none there, and the app draws its own only on Windows.
+- **The Material theme has hardly been seen.** On the phone it was looked at on an emulator, screen by screen, and not on a real phone, with large text, with a screen reader or in a right-to-left language. On the computer nobody has seen it at all: its shapes are drawn by hand, and a wrong one would only show on a screen.
+- **The magnifying glass in the phone's Apps search** was typed in from memory and still has to be compared with Phosphor's own file.
 - **On Windows, three things only a real machine can show:** whether the lock check can read what it needs (if not, the remote never starts), whether Windows drops injected input behind its lock and its administrator prompts, and whether notifications show for a program that isn't installed from the Store.
 
 ## Automated tests
@@ -152,6 +158,6 @@ Tests live next to the code they test.
 | `rust/crates/mobile/src/tests.rs`, `keys.rs` | The whole way through the engine, on one computer, and which notifications the computer may close |
 | `rust/crates/desktop/src/` | The settings file, the login item, files from outside, the macOS Service, the wording of notifications, reading the system's details, the clipboard watch, a picture's size and preview, the words about a web address and about ringing, the phone's low battery, the contrast of the colours, and parts of the small windows and the tray. The Windows code runs against a stand-in for Windows' own functions |
 | `rust/crates/cli/src/job.rs` | Reading a path that was dragged into the terminal |
-| `android/app/src/test/` | The QR code reader, which pairing codes may be used, the lines of the Permissions page, the states of the Alerts tab, the questions between the devices, pictures, web addresses, ringing, screenshots, the remote, and the contrast of the colours. The full list is in [android.md](android.md#tests) |
+| `android/app/src/test/` | The QR code reader, which pairing codes may be used, the lines of the Permissions page, the states of the Alerts tab, the questions between the devices, pictures, web addresses, ringing, screenshots, the remote, the contrast of the colours in both themes, which theme a phone starts in, and the Material theme's shapes and lists. The full list is in [android.md](android.md#tests) |
 
 The link and engine tests use real network ports on the local computer, so they cannot run while SyncBridge itself is open there. The GitHub workflows build the desktop app for Linux and for Windows when started by hand, and run no tests.

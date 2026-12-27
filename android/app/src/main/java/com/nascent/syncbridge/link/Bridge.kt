@@ -1,5 +1,6 @@
 package com.nascent.syncbridge.link
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
@@ -56,7 +57,16 @@ enum class FactKind { Os, Model, Chip, Memory, Disk, Battery, Uptime, Network, A
 @Immutable
 data class Fact(val kind: FactKind, val value: String, val share: Float? = null)
 
-/** Text that was copied on one of the two devices, and offered to the other. What [isPrivate] is never shown. */
+/**
+ * A picture for the clipboard: the bytes of a PNG or JPEG file, and a small [preview] of it, if it
+ * could be made. [copiedAt] is when this phone copied it, if it did.
+ */
+@Immutable
+class Picture(val bytes: ByteArray, val isPng: Boolean, val preview: Bitmap?, val copiedAt: Long? = null) {
+  val size get() = bytes.size.toLong()
+}
+
+/** Text that was copied on one of the two devices, and offered to the other, or a [picture] instead. What [isPrivate] is never shown. */
 @Immutable
 data class Clip(
   val id: Long,
@@ -64,7 +74,22 @@ data class Clip(
   val isFromComputer: Boolean,
   val time: Long = System.currentTimeMillis(),
   val isPrivate: Boolean = false,
+  /** Only the newest picture is kept, because one can be 5 MB. [text] is empty then. */
+  val picture: Picture? = null,
 )
+
+/** A web address that the computer's person would like opened here. The engine checked it. An answer names its [id]. */
+@Immutable
+data class LinkAsked(val id: Long, val address: String)
+
+/** What became of a web address that this phone offered to the computer. */
+enum class LinkOffer { Waiting, Opened, SaidNo, Unanswered, TooOld, Away }
+
+/** What's done with a sound or a film on the computer. */
+enum class Media { PlayPause, Next, Previous, Louder, Quieter, Mute }
+
+/** How far the pointer goes for the same finger. */
+enum class PointerSpeed(val times: Float) { Slow(.6f), Medium(1f), Fast(1.6f) }
 
 /** The last notification that went to the computer: when, and from which app, if that's known. */
 @Immutable
@@ -210,6 +235,25 @@ interface Bridge : Wire {
   /** Someone at the computer would like this phone's alerts there, and nobody here has answered yet. */
   val alertsAsked: Boolean get() = false
 
+  /** A web address the computer would like opened here, and nobody here has answered yet. */
+  val linkAsked: LinkAsked? get() = null
+
+  /** Only for the one with this [id]. Opening it is up to the screen. */
+  fun answerLink(id: Long, opens: Boolean) = Unit
+
+  /** The computer's person is looking for this phone, and it rings. */
+  val isRinging: Boolean get() = false
+
+  /** What the phone's own setting makes of it. On silent there's nothing to hear. */
+  val ringsHow: RingHow get() = RingHow.Sounds
+
+  /** Whether the computer may do that. A choice about that computer, on from the start. */
+  val mayRing: Boolean get() = true
+
+  fun letRing(on: Boolean) = Unit
+
+  fun stopRinging() = Unit
+
   /** Shows that alerts really arrive. Null until the first one went. */
   val lastAlert: LastAlert? get() = null
 
@@ -238,7 +282,7 @@ interface Bridge : Wire {
   val clips: List<Clip>
 
   /** The last text that was copied on the computer and sent here. */
-  val clip: String? get() = clips.firstOrNull { it.isFromComputer }?.text
+  val clip: String? get() = clips.firstOrNull { it.isFromComputer }?.takeIf { it.picture == null }?.text
 
   /** Why the last text couldn't be sent. */
   val clipProblem: String?
@@ -267,6 +311,32 @@ interface Bridge : Wire {
 
   /** Presses Backspace there, this many times. The same goes for what it says. */
   suspend fun erase(times: Int): Boolean = false
+
+  /** Whether the computer has media keys to press, and whether it draws a spot around its pointer. */
+  val takesMedia: Boolean get() = false
+  val showsSpot: Boolean get() = false
+
+  /** How loud the computer plays, from 0 to 100, and whether its sound is off. Null when it can't tell, and then neither can be set. */
+  val volume: Int? get() = null
+  val isMuted: Boolean get() = false
+
+  /** Presses this once. */
+  fun media(what: Media) = Unit
+
+  fun setVolume(level: Int) = Unit
+
+  fun mute(on: Boolean) = Unit
+
+  /** The bright spot around the computer's pointer. It's off again when the remote closes. */
+  fun showSpot(on: Boolean) = Unit
+
+  /** Whether two fingers move the page itself, as on this phone, and not the way a mouse wheel does. */
+  val scrollsNaturally: Boolean get() = true
+  val pointerSpeed: PointerSpeed get() = PointerSpeed.Medium
+
+  fun scrollNaturally(on: Boolean) = Unit
+
+  fun choosePointerSpeed(speed: PointerSpeed) = Unit
 
   /** Tries to start the engine once more, after [cannotStart]. */
   fun startAgain() = Unit
@@ -309,6 +379,25 @@ interface Bridge : Wire {
    * it's from before there was this computer. None of it goes up by itself any more.
    */
   val copiedUpTo: Long get() = 0
+
+  /** Whether the computer takes a picture on its clipboard, and how large one can be, in bytes. */
+  val takesPictures: Boolean get() = false
+
+  /** Whether the computer has said yet what it can do. That comes a moment after it's here. */
+  val saidWhatItCan: Boolean get() = true
+  val mostPictureBytes: Long get() = 0
+
+  /** The picture that's on its way to the computer. How far it is isn't known. */
+  val pictureGoing: Picture? get() = null
+
+  /** The last one that didn't make it. [clipProblem] says why. */
+  val pictureFailed: Picture? get() = null
+
+  /** Sends a picture that was copied on this phone, to paste on the computer. */
+  fun sendPicture(picture: Picture, isPrivate: Boolean = false) = Unit
+
+  /** Puts a picture from the computer on this phone's clipboard. */
+  fun copyPicture(picture: Picture) = Unit
 
   /** Forgets everything in [clips]. */
   fun clearClips()

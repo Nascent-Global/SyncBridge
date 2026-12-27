@@ -12,7 +12,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.indication
@@ -35,9 +34,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,10 +50,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,14 +95,18 @@ import com.nascent.syncbridge.ui.Heading
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
+import com.nascent.syncbridge.ui.Toggle
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.press
 import com.nascent.syncbridge.ui.theme.LocalLook
 import kotlinx.coroutines.delay
 
-private enum class Mode(val title: Int) { Trackpad(R.string.trackpad), Slides(R.string.slides) }
+internal enum class Mode(val title: Int) { Trackpad(R.string.trackpad), Slides(R.string.slides), Media(R.string.media) }
 
-/** What's under the two modes. */
+/** The ones that work with this computer. "Media" needs its keys. */
+internal fun modes(takesMedia: Boolean) = Mode.entries.filter { it != Mode.Media || takesMedia }
+
+/** What's under the modes. */
 internal enum class Shown { Nothing, Controls, Waiting, Away, NoAnswer, NotAllowed, Asked, SaidNo, Unanswered, TooOld, Ended }
 
 /**
@@ -129,7 +134,7 @@ internal fun shown(before: Shown, remote: Remote, reach: Reach, isLong: Boolean)
 private const val SOON = 1_000L
 
 /**
- * The phone as a trackpad, or as a clicker for slides. The app shows it in the dark look always, so
+ * The phone as a trackpad, as a clicker for slides, or for what plays there. The app shows it in the dark look always, so
  * that it doesn't light up a room.
  *
  * The remote is open for exactly as long as this [isInUse] and in front: not while it fades out, not
@@ -138,9 +143,14 @@ private const val SOON = 1_000L
 @Composable
 fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () -> Unit) {
   val look = LocalLook.current
-  var mode by rememberSaveable { mutableStateOf(Mode.Trackpad) }
-  // Since when this has been open. It goes on while someone looks at the trackpad in between.
-  var since by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
+  var picked by rememberSaveable { mutableStateOf(Mode.Trackpad) }
+  val modes = modes(bridge.takesMedia)
+  val mode = picked.takeIf { it in modes } ?: Mode.Trackpad
+  // When the first slide was turned. It goes on while someone looks at the trackpad in between.
+  var since by rememberSaveable { mutableStateOf<Long?>(null) }
+  // The switch on Trackpad stays as it was set, and the held circle on Slides adds to it.
+  var wantsSpot by rememberSaveable { mutableStateOf(false) }
+  var isPointing by remember { mutableStateOf(false) }
   val hand = remember(bridge) { Hand(bridge) }
   val pad = remember(hand) { Pad(hand) }
   val isHere = bridge.reach == Reach.Here
@@ -172,7 +182,25 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
     delay(SOON)
     isLong = true
   }
-  if (mode == Mode.Slides && isOn && isInUse) InTheHand(hand)
+  val view = LocalView.current
+  val turn = { what: Press ->
+    if (since == null) since = System.currentTimeMillis()
+    hand.tap(what)
+    Touch.PastThePoint.play(view)
+  }
+  if (mode == Mode.Slides && isOn && isInUse) {
+    VolumeKeys { isUp -> turn(if (isUp) Press.Next else Press.Back) }
+    StaysOn()
+  }
+  // The computer puts it out when the remote closes, so it's said again whenever that opens.
+  val spot = (wantsSpot || isPointing) && bridge.showsSpot
+  var isSpotOn by remember(isOn) { mutableStateOf(false) }
+  LaunchedEffect(isOn, spot) {
+    if (isOn && spot != isSpotOn) {
+      bridge.showSpot(spot)
+      isSpotOn = spot
+    }
+  }
   // The phone's keyboard is only up while what it types can go somewhere.
   var wantsToType by remember { mutableStateOf(false) }
   val isTyping = wantsToType && isInUse && isOn && mode == Mode.Trackpad && bridge.takesText
@@ -187,18 +215,26 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
     AnimatedVisibility(!isTyping, enter = expandVertically(Motion.grow) + fadeIn(Motion.fade), exit = shrinkVertically(Motion.grow) + fadeOut(Motion.fade)) { Row(
       Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth().background(look.soft, CircleShape).padding(4.dp).selectableGroup(),
     ) {
-      for (choice in Mode.entries) {
+      for (choice in modes) {
         val isPicked = choice == mode
         Box(
           Modifier
             .weight(1f)
             .clip(CircleShape)
             .background(if (isPicked) look.fill else Color.Transparent)
-            .selectable(isPicked, role = Role.Tab) { mode = choice }
+            .selectable(isPicked, role = Role.Tab) { picked = choice }
             .heightIn(min = 48.dp),
           Alignment.Center,
         ) {
-          Text(stringResource(choice.title), color = if (isPicked) look.onFill else look.text, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+          // With large text the words get smaller before one would break in the middle.
+          BasicText(
+            stringResource(choice.title),
+            Modifier.padding(horizontal = 4.dp),
+            style = MaterialTheme.typography.bodyLarge.copy(color = if (isPicked) look.onFill else look.text, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 16.sp, stepSize = .5.sp),
+          )
         }
       }
     } }
@@ -211,28 +247,34 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
       when {
         now == Shown.Nothing -> Box(Modifier.fillMaxSize())
         now != Shown.Controls -> Words(now, bridge)
-        mode == Mode.Trackpad -> Trackpad(pad, hand, bridge, isTyping) { wantsToType = it }
-        else -> Slides(since, { since = System.currentTimeMillis() }, hand)
+        mode == Mode.Trackpad -> Trackpad(pad, hand, bridge, isTyping, wantsSpot, { wantsSpot = it }) { wantsToType = it }
+        mode == Mode.Slides -> Slides(bridge, bridge.computer?.name.orEmpty(), since, { since = null }, { isPointing = it }, turn)
+        else -> MediaControls(bridge, bridge.computer?.name.orEmpty())
       }
     }
   }
 }
 
-/** While slides are shown, the volume keys turn them, and the phone doesn't go to sleep in the middle of a talk. */
+/** While this is there and in front, the phone's volume keys do [act] instead of changing its own volume. */
 @Composable
-private fun InTheHand(hand: Hand) {
+internal fun VolumeKeys(act: (isUp: Boolean) -> Unit) {
   val activity = LocalActivity.current as? MainActivity
+  val now by rememberUpdatedState(act)
+  LifecycleResumeEffect(activity) {
+    val mine = { isUp: Boolean -> now(isUp) }
+    activity?.onVolume = mine
+    // Going from one mode to another, the next one may have them already.
+    onPauseOrDispose { if (activity?.onVolume === mine) activity.onVolume = null }
+  }
+}
+
+/** The phone doesn't go to sleep in the middle of a talk. */
+@Composable
+private fun StaysOn() {
   val view = LocalView.current
-  LifecycleResumeEffect(activity, hand) {
-    activity?.onVolume = { isUp ->
-      hand.tap(if (isUp) Press.Next else Press.Back)
-      Touch.PastThePoint.play(view)
-    }
+  LifecycleResumeEffect(view) {
     view.keepScreenOn = true
-    onPauseOrDispose {
-      activity?.onVolume = null
-      view.keepScreenOn = false
-    }
+    onPauseOrDispose { view.keepScreenOn = false }
   }
 }
 
@@ -286,7 +328,15 @@ private fun Ask(why: Int, button: Int, name: String, bridge: Bridge) {
  * third one brings up the phone's keyboard. While that's up, the line that's typed stands beside it.
  */
 @Composable
-private fun Trackpad(pad: Pad, hand: Hand, bridge: Bridge, isTyping: Boolean, onType: (Boolean) -> Unit) {
+private fun Trackpad(
+  pad: Pad,
+  hand: Hand,
+  bridge: Bridge,
+  isTyping: Boolean,
+  hasSpot: Boolean,
+  onSpot: (Boolean) -> Unit,
+  onType: (Boolean) -> Unit,
+) {
   val look = LocalLook.current
   val view = LocalView.current
   // Where the fingers are. Only read while drawing, so a movement draws and does nothing else.
@@ -353,7 +403,7 @@ private fun Trackpad(pad: Pad, hand: Hand, bridge: Bridge, isTyping: Boolean, on
       }
       if (!isTouched && !(hasMoved && hasScrolled)) {
         Text(
-          stringResource(if (hasMoved) R.string.pad_hint_scroll else R.string.pad_hint),
+          stringResource(if (hasMoved) R.string.pad_hint_scroll else if (hasSpot && bridge.showsSpot) R.string.pad_hint_spot else R.string.pad_hint),
           Modifier.padding(start = 16.dp, end = 16.dp, bottom = 22.dp),
           color = look.quiet,
           style = MaterialTheme.typography.bodySmall,
@@ -377,6 +427,31 @@ private fun Trackpad(pad: Pad, hand: Hand, bridge: Bridge, isTyping: Boolean, on
         KeyboardButton(isTyping, if (isTyping) Modifier.width(76.dp) else Modifier.weight(1f)) { onType(!isTyping) }
       }
     }
+    // While typing there's no room for it. It stays as it was set.
+    if (bridge.showsSpot && !isTyping) SpotSwitch(hasSpot, bridge.computer?.name.orEmpty(), onSpot)
+  }
+}
+
+/** The other way to the spot, for anyone who can't hold and turn, and for phones that can't tell how they're turned. */
+@Composable
+private fun SpotSwitch(isOn: Boolean, name: String, onChange: (Boolean) -> Unit) {
+  val look = LocalLook.current
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(24.dp))
+      .background(look.soft)
+      .toggleable(isOn, role = Role.Switch, onValueChange = onChange)
+      .heightIn(min = 56.dp)
+      .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+    Arrangement.spacedBy(14.dp),
+    Alignment.CenterVertically,
+  ) {
+    Column(Modifier.weight(1f)) {
+      Text(stringResource(R.string.spot), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+      Text(if (isOn) stringResource(R.string.spot_on, name) else stringResource(R.string.spot_off), color = look.quiet, style = MaterialTheme.typography.bodySmall)
+    }
+    Toggle(isOn)
   }
 }
 
@@ -438,56 +513,4 @@ private fun Modifier.hold(what: Press, hand: Hand): Modifier {
         }
       }
     }
-}
-
-/** One big button for the next slide, a smaller one to go back, and how long you've been talking. */
-@Composable
-private fun Slides(since: Long, onStartOver: () -> Unit, hand: Hand) {
-  val look = LocalLook.current
-  val view = LocalView.current
-  var seconds by remember { mutableIntStateOf(((System.currentTimeMillis() - since) / 1000).toInt()) }
-  LaunchedEffect(since) {
-    while (true) {
-      seconds = ((System.currentTimeMillis() - since) / 1000).toInt()
-      delay(500)
-    }
-  }
-  val turn = { what: Press ->
-    hand.tap(what)
-    Touch.PastThePoint.play(view)
-  }
-  val timeLabel = stringResource(R.string.slides_time)
-  Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(10.dp)) {
-    Text(
-      "%d:%02d".format(seconds / 60, seconds % 60),
-      Modifier
-        .align(Alignment.CenterHorizontally)
-        .clip(CircleShape)
-        .clickable(onClick = onStartOver)
-        .padding(horizontal = 18.dp, vertical = 6.dp)
-        .semantics { contentDescription = timeLabel },
-      fontSize = 44.sp,
-      fontWeight = FontWeight.Light,
-      style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
-    )
-    Box(
-      Modifier.weight(2f).fillMaxWidth().press(RoundedCornerShape(32.dp), look.fill) { turn(Press.Next) },
-      Alignment.Center,
-    ) {
-      Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Caret, null, Modifier.size(64.dp), look.onFill)
-        Text(stringResource(R.string.slides_next), color = look.onFill, style = MaterialTheme.typography.headlineSmall)
-        Text(stringResource(R.string.slides_volume), Modifier.padding(top = 4.dp), color = look.onFill.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
-      }
-    }
-    Box(
-      Modifier.weight(1f).fillMaxWidth().press(RoundedCornerShape(32.dp), look.soft) { turn(Press.Back) },
-      Alignment.Center,
-    ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Caret, null, Modifier.size(26.dp).graphicsLayer { rotationZ = 180f }, look.text)
-        Text(stringResource(R.string.slides_back), style = MaterialTheme.typography.labelLarge)
-      }
-    }
-  }
 }

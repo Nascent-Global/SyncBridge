@@ -15,9 +15,9 @@ fun Intent.sharedFiles(context: Context): List<Uri> {
     Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(this, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
     else -> return emptyList()
   }
-  // Only what Android lends us. A path could point at this app's own private files.
-  val lent = files.filter { it.scheme == "content" }
-  return lent
+  // Only what Android lends us. A path could point at this app's own private files, and some
+  // addresses at files that only this app may read.
+  return files.filter { it.canBeLentTo(context) }
 }
 
 /** Text that another app handed over through "Share", like a link from the browser. */

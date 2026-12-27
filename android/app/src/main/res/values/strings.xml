@@ -136,6 +136,10 @@
     <string name="notice_link_detail">Shows that SyncBridge stays connected to your computer</string>
     <string name="notice_offers">Files from your computer</string>
     <string name="notice_offers_detail">Asks before a file from your computer is saved</string>
+    <string name="notice_questions">Questions from your computer</string>
+    <string name="notice_questions_detail">Asks before a link is opened, or this phone’s alerts are shown there</string>
+    <string name="notice_ringing">Ringing</string>
+    <string name="notice_ringing_detail">Shows that your computer is ringing this phone, with a way to stop it</string>
     <string name="notice_away">Away. Connects by itself when it’s back</string>
     <!-- The button on the quiet notification, and why there was nothing to send. %1$s is the computer's name -->
     <string name="notice_send_copied">Send what I copied</string>
@@ -155,6 +159,10 @@
     <string name="clip_copied_on">Copied on %1$s</string>
     <string name="clip_copy_here">Copy here</string>
     <string name="clip_private">Something private</string>
+    <string name="clip_picture">Picture</string>
+    <string name="clip_too_big">Too big for the clipboard, which takes pictures up to %1$d MB. It can go as a file.</string>
+    <string name="clip_no_pictures">%1$s can’t take a picture on its clipboard. It can go as a file.</string>
+    <string name="clip_as_file">Send as a file</string>
     <string name="notice_clips">Copied on your computer</string>
     <string name="notice_clips_detail">Offers what you copied on your computer, to copy on this phone</string>
 
@@ -174,6 +182,28 @@
     <string name="open_gone">It isn’t on this phone any more</string>
     <string name="open_installs">SyncBridge doesn’t open files that install something. It’s in Download/SyncBridge</string>
     <string name="open_no_folder">Nothing on this phone shows folders. It’s in Download/SyncBridge</string>
+    <!-- The computer would like a web address opened here. %1$s is where it leads, %2$s the computer's name -->
+    <string name="open_question">Open %1$s from %2$s?</string>
+    <string name="open_not_encrypted">This page isn’t encrypted (http). Others on the way can read it.</string>
+    <string name="open_this_network">This leads to a device on your own network, not to a page on the internet.</string>
+    <string name="open_this_phone">This leads to this phone itself, not to a page on the internet.</string>
+    <!-- Offering one from this phone -->
+    <string name="open_there">Open on my computer</string>
+    <string name="open_there_opened">It opened on %1$s</string>
+    <string name="open_there_not">The link wasn’t opened.</string>
+    <string name="open_there_too_old">Update SyncBridge on %1$s to open links there</string>
+    <string name="open_there_no_link">That isn’t a web address.</string>
+    <!-- The computer rings this phone. %1$s is its name, or the time -->
+    <string name="ringing">%1$s is ringing this phone</string>
+    <string name="ringing_detail">It stops by itself after a minute</string>
+    <string name="ringing_notice">Tap “Stop” when you’ve found it</string>
+    <string name="rang">%1$s rang this phone</string>
+    <string name="rang_detail">At %1$s, for a minute. Nobody stopped it.</string>
+    <string name="rang_detail_quiet">At %1$s, for a minute, without a sound. Nobody stopped it.</string>
+    <!-- Why there's nothing to hear while it rings -->
+    <string name="ring_silent">On silent, so it makes no sound</string>
+    <string name="ring_vibrates">On vibrate, so it makes no sound</string>
+    <string name="ring_not_disturbed">Do Not Disturb is on, so it makes no sound</string>
     <string name="open_link_nothing">Nothing on this phone opens web addresses</string>
     <!-- Home: what the computer says about itself -->
     <string name="fact_os">System</string>
@@ -280,6 +310,28 @@
     <!-- "Usage access" is Android's own name for it -->
     <string name="perm_usage">Usage access</string>
     <string name="perm_usage_why">So SyncBridge knows when your home screen is showing, and can ask there instead of in a notification. It looks at nothing else.</string>
+    <!-- The folder that new screenshots are offered from. %1$s is its name -->
+    <string name="shots_folder">Screenshots folder</string>
+    <string name="shots_why">So SyncBridge can offer a screenshot you just took. It sees only the folder you choose, and sends nothing without your tap.</string>
+    <string name="shots_none">Not chosen yet</string>
+    <string name="shots_choose">Choose folder</string>
+    <string name="shots_chosen">Chosen: %1$s</string>
+    <string name="shots_what_counts">Only screenshots in it are offered: pictures in a folder called Screenshots, or whose name begins with “Screenshot”.</string>
+    <string name="shots_change">Change folder</string>
+    <string name="shots_remove">Remove</string>
+    <string name="shots_gone">The folder isn’t there any more</string>
+    <string name="shots_again">Choose again</string>
+    <!-- Said before Android's file picker opens. The steps are what it shows -->
+    <string name="shots_where">Choose your Screenshots folder</string>
+    <string name="shots_where_detail">Android’s file picker opens next. In it:</string>
+    <string name="shots_step_pictures">Pictures</string>
+    <string name="shots_step_shots">Screenshots</string>
+    <string name="shots_step_use">Use this folder</string>
+    <string name="shots_where_else">On some phones “Screenshots” is inside DCIM.</string>
+    <!-- The offer, in a notification. %1$s is the computer's name, or the file's name and then its size -->
+    <string name="shots_offer">Send this screenshot to %1$s</string>
+    <string name="shots_offer_detail">%1$s, %2$s</string>
+    <string name="shots_send">Send</string>
     <!-- Home, while something isn't allowed yet -->
     <string name="missing_notices">Files from %1$s can’t ask while SyncBridge is closed</string>
 
@@ -291,6 +343,17 @@
 
     <string name="setting_take">Take files without asking</string>
     <string name="setting_take_detail">Only from %1$s</string>
+    <string name="setting_remote">For the remote</string>
+    <string name="setting_scroll">Natural scrolling</string>
+    <string name="setting_scroll_on">Two fingers up move the page up, as on this phone</string>
+    <string name="setting_scroll_off">Two fingers up move the page down, as with a mouse wheel</string>
+    <string name="setting_speed">Pointer speed</string>
+    <string name="speed_slow">Slow</string>
+    <string name="speed_medium">Medium</string>
+    <string name="speed_fast">Fast</string>
+    <string name="setting_ring">Let %1$s ring this phone</string>
+    <string name="setting_ring_on">At the ringer’s volume. A silenced phone stays silent</string>
+    <string name="setting_ring_off">Off. “Ring my phone” on %1$s does nothing here</string>
     <string name="setting_theme">Look</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>
@@ -341,6 +404,7 @@
     <string name="remote_ended">The remote was stopped on %1$s</string>
     <string name="looking_for">Looking for %1$s</string>
     <string name="pad_hint">Move one finger to move the pointer</string>
+    <string name="pad_hint_spot">Move one finger to point</string>
     <string name="pad_hint_scroll">Two fingers to scroll</string>
     <string name="pad_click">Click</string>
     <string name="pad_right_click">Right click</string>
@@ -352,7 +416,34 @@
     <string name="slides_next">Next</string>
     <string name="slides_volume">The volume keys work too</string>
     <string name="slides_back">Back</string>
-    <string name="slides_time">Time since you opened this. Tap to start over</string>
+    <string name="slides_waits">Starts with your first slide</string>
+    <string name="slides_start_over">Start over</string>
+    <!-- The round control that points, and the line above it -->
+    <string name="point_hold">Hold to point</string>
+    <string name="point_held">Pointing</string>
+    <string name="point_teach">Hold the circle and turn the phone to point on %1$s</string>
+    <string name="point_on">Turn the phone. The spot is on %1$s</string>
+    <string name="point_off">The spot is off</string>
+    <!-- Only read aloud -->
+    <string name="point_state_on">On</string>
+    <string name="point_state_off">Off</string>
+    <!-- The switch for the same on Trackpad -->
+    <string name="spot">Pointer spot</string>
+    <string name="spot_on">On. A bright spot follows the pointer on %1$s</string>
+    <string name="spot_off">Off</string>
+    <!-- Media. %1$s is the computer's name -->
+    <string name="media">Media</string>
+    <string name="media_play">Play or pause</string>
+    <string name="media_previous">Previous</string>
+    <string name="media_next">Next</string>
+    <string name="media_mute">Mute</string>
+    <string name="media_muted">Muted</string>
+    <string name="media_volume">Volume</string>
+    <string name="media_bar_hint">A tap on the bar sets it there. The volume keys move it too</string>
+    <string name="media_keys_only">This phone’s volume keys make %1$s louder and quieter</string>
+    <!-- Only read aloud -->
+    <string name="media_percent">%1$d percent</string>
+    <string name="media_percent_muted">%1$d percent, muted</string>
 
     <string name="back">Back</string>
     <string name="setting_by_itself">Connect by itself</string>

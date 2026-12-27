@@ -394,7 +394,7 @@ private fun Modifier.requiredLaptop() =
  * Nothing passes below [end]. When nothing should move, they stand still around the computer.
  */
 @Composable
-private fun Rings(centre: () -> Offset, share: () -> Float, end: () -> Float) {
+internal fun Rings(centre: () -> Offset, share: () -> Float, end: () -> Float) {
   val look = LocalLook.current
   val isStill = Motion.isStill
   val time = if (isStill) {
@@ -412,6 +412,7 @@ private fun Rings(centre: () -> Offset, share: () -> Float, end: () -> Float) {
       drawCircle(look.accent, radius.dp.toPx(), centre(), alpha, pen)
     }
     val from = end()
+    if (from >= size.height) return@Canvas
     val fade = Brush.verticalGradient(listOf(look.back.copy(alpha = 0f), look.back), from, from + 34.dp.toPx())
     drawRect(fade, Offset(0f, from), Size(size.width, size.height - from))
   }

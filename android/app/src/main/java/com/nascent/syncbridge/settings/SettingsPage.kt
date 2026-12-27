@@ -36,18 +36,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Bridge
+import com.nascent.syncbridge.link.PointerSpeed
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
+import com.nascent.syncbridge.ui.Label
 import com.nascent.syncbridge.ui.Laptop
 import com.nascent.syncbridge.ui.Line
 import com.nascent.syncbridge.ui.RoundButton
@@ -115,6 +119,28 @@ fun SettingsPage(
         height = 76.dp,
         onChange = bridge::takeWithoutAsking,
       )
+      SwitchLine(
+        stringResource(R.string.setting_ring, name),
+        if (bridge.mayRing) stringResource(R.string.setting_ring_on) else stringResource(R.string.setting_ring_off, name),
+        bridge.mayRing,
+        height = 76.dp,
+        onChange = bridge::letRing,
+      )
+      Label(stringResource(R.string.setting_remote), Modifier.padding(top = 24.dp, bottom = 4.dp).semantics { heading() })
+      SwitchLine(
+        stringResource(R.string.setting_scroll),
+        stringResource(if (bridge.scrollsNaturally) R.string.setting_scroll_on else R.string.setting_scroll_off),
+        bridge.scrollsNaturally,
+        hasLine = false,
+        onChange = bridge::scrollNaturally,
+      )
+      Text(stringResource(R.string.setting_speed), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodyLarge)
+      Choice(
+        listOf(PointerSpeed.Slow to R.string.speed_slow, PointerSpeed.Medium to R.string.speed_medium, PointerSpeed.Fast to R.string.speed_fast),
+        bridge.pointerSpeed,
+        bridge::choosePointerSpeed,
+      )
+      Hairline(Modifier.padding(top = 16.dp))
       val (allowed, all) = count(permissions.lines)
       Line(stringResource(R.string.permissions), stringResource(R.string.permissions_count, allowed, all), height = 70.dp, onClick = onPermissions) {
         Icon(Icons.Caret, null, Modifier.size(18.dp), look.quiet)

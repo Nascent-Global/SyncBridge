@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.shots.BeforePicker
+import com.nascent.syncbridge.shots.FolderLine
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.InPlainSight
@@ -59,7 +62,8 @@ import com.nascent.syncbridge.ui.theme.LocalLook
  * [name] is the computer.
  */
 @Composable
-fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) {
+fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) = Box {
+  var asksForFolder by remember { mutableStateOf(false) }
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
       RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, LocalLook.current.text, onClick = onBack)
@@ -68,8 +72,11 @@ fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
       Text(stringResource(R.string.permissions), Modifier.padding(top = 10.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
       Groups(permissions, name, permissions.lines)
+      Hairline()
+      FolderLine { asksForFolder = true }
     }
   }
+  BeforePicker(asksForFolder) { asksForFolder = false }
 }
 
 /**

@@ -4,7 +4,7 @@ Everyone who works in this repository reads this first: the lead, every subagent
 
 ## What it is
 
-Your Android phone and your Mac or Linux computer feel like one device. One phone with one computer, on the same Wi-Fi, with no account and no server. `design/GOAL.md` is the whole goal in 16 lines, and it is the judge of every idea: what it leaves out (internet transfers, screen mirroring, calls and SMS, iPhone, Windows) stays out.
+Your Android phone and your Mac, Linux or Windows computer feel like one device. One phone with one computer, on the same Wi-Fi, with no account and no server. `design/GOAL.md` is the whole goal in 16 lines, and it is the judge of every idea: what it leaves out (internet transfers, screen mirroring, calls and SMS, iPhone) stays out. Windows was left out until the owner asked for it on 2026-12-27; it is being built and has not run anywhere yet.
 
 ## Where things are
 
@@ -18,7 +18,7 @@ Your Android phone and your Mac or Linux computer feel like one device. One phon
 | `PRODUCT.md` | Who it is for and how it should feel |
 | `DESIGN.md` | The design specification: every ruling with its source (section 0), the flows and every permission, where each feature is found, each screen with its states, the colours, type, spacing and motion, and the open questions for the owner. Pictures and builds are held to it |
 
-Code: `rust/crates/core` (the shared engine, no interface code), `rust/crates/desktop` (GPUI 0.3.0, macOS and Linux), `rust/crates/mobile` (the UniFFI bridge), `rust/crates/cli` (a test terminal app), `android/` (Kotlin, Jetpack Compose, minimum SDK 31).
+Code: `rust/crates/core` (the shared engine, no interface code), `rust/crates/desktop` (GPUI 0.3.0, macOS and Linux, with Windows being added), `rust/crates/mobile` (the UniFFI bridge), `rust/crates/cli` (a test terminal app), `android/` (Kotlin, Jetpack Compose, minimum SDK 31).
 
 ## Rules that come from the owner
 
@@ -65,6 +65,9 @@ These were decided, some of them twice. A picture or a change that goes against 
 | Alerts and the remote are on from the start. Right after pairing the app itself asks for what each needs (reading notifications on the phone, Accessibility on the Mac), so nobody has to find a switch first. Both can be switched off, and that is remembered for the device. "Take files without asking" still starts off | 2026-12-26, after trying round 12: "enabled by default" |
 | The licence is MIT | 2026-12-26 |
 | Builds on GitHub run for `main` only, and changes to them are made on `main`, not on a work branch | 2026-12-26: "for stuff like this do on main" |
+| SyncBridge is to work on Windows too | 2026-12-27: "add windows networking and such it works on windows too" |
+| These are to be built: opening a link on the other device, media keys in the remote, pictures on the clipboard (5 MB at most), dismissing a notification on either device, sending a screenshot right after it's taken, a timer and a pointer spot for slides, "Ring my phone", and the phone's low battery shown on the computer | 2026-12-27: "lets do others" |
+| Not for now: working over the phone's hotspot or a USB cable | 2026-12-27 |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 
 ## Rules of the craft

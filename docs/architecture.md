@@ -1,24 +1,24 @@
 # Architecture
 
-This page describes the pieces of SyncBridge, which one runs where, and how they talk to each other. For what goes over the network, see [protocol.md](protocol.md).
+This page describes the pieces of SyncBridge, which one runs where, how they talk to each other, and how the repository is laid out. For what goes over the network, see [protocol.md](protocol.md).
 
 ## The pieces
 
 | Piece | Where it is | Language | Runs on |
 |---|---|---|---|
 | core | `rust/crates/core` | Rust | Inside the desktop app, inside the Android app (through the mobile bridge), and inside the CLI |
-| Desktop app | `rust/crates/desktop` | Rust, GPUI 0.3.0 | macOS and Linux |
+| Desktop app | `rust/crates/desktop` | Rust, GPUI 0.3.0 | macOS, Linux and Windows |
 | Mobile bridge | `rust/crates/mobile` | Rust, UniFFI | Android, as `libsyncbridge.so` |
 | Android app | `android/` | Kotlin, Jetpack Compose | Android (minimum SDK 31) |
-| CLI | `rust/crates/cli` | Rust, ratatui | macOS and Linux, in a terminal |
+| CLI | `rust/crates/cli` | Rust, ratatui | A computer, in a terminal |
 
-The main decision is that there is one shared engine. The phone runs the same `core` as the computer, so pairing, trust and the protocol exist only once. Kotlin does the screens and everything specific to Android. The desktop crate only draws state and sends commands. `core` has no interface code in it, which is why the CLI can use it too.
+There is one shared engine. The phone runs the same `core` as the computer, so pairing, trust and the protocol exist only once. Kotlin does the screens and everything specific to Android. The desktop crate only draws state and sends commands. `core` has no interface code in it, which is why the CLI can use it too.
 
-Windows is being added: everything builds there, and nothing has been started on a Windows computer. `core` builds there: `rust/crates/core/src/net/networks.rs` has a Windows half that, for now, only knows the one network Windows would use by itself, and `folders.rs`, `user.rs` and the name cleaning in `net/receive.rs` know Windows. The desktop app has a Windows half of its own under `rust/crates/desktop/src/windows/`, a tray in `tray/windows.rs` and the remote in `remote/windows.rs`, all written as FFI by hand. On the Mac they compile into the test build and run against a stand-in for Windows' functions (`windows/pretend.rs`).
+On Windows, `rust/crates/core/src/net/networks.rs` only knows the one network Windows would use by itself, and `folders.rs`, `user.rs` and the name cleaning in `net/receive.rs` have branches for Windows. The desktop app's Windows code is under `rust/crates/desktop/src/windows/`, with a tray in `tray/windows.rs` and the remote in `remote/windows.rs`. It calls Windows' own functions, which are declared by hand. On other systems that code is compiled into the test build and runs against a stand-in for those functions (`windows/pretend.rs`).
 
 ```mermaid
 flowchart LR
-  subgraph Computer["Computer: macOS or Linux"]
+  subgraph Computer["Computer: macOS, Linux or Windows"]
     D["Desktop app<br/>rust/crates/desktop<br/>GPUI"]
     DC["core<br/>Link, Session, Search"]
     D -->|"commands"| DC
@@ -81,7 +81,7 @@ Looking through a folder before sending it can take a while, so it runs on Tokio
 
 The desktop app runs on GPUI's main thread. Its state lives in entities that outlive the windows: `SyncBridge` in `app.rs`, the screens, and the two small windows. `background.rs` owns them all in a global called `Running`.
 
-The `Link` belongs to the Files screen (`rust/crates/desktop/src/screens/files/transfers.rs`), because files came first and everything shares the one link. The Files screen polls it on a timer: every 40 milliseconds while a file is moving, every 200 milliseconds otherwise. What it reads either changes its own list of transfers or is passed on as a GPUI event. `app.rs` subscribes to those events and hands them to the screen they belong to.
+The `Link` belongs to the Files screen (`rust/crates/desktop/src/screens/files/transfers.rs`), and everything shares that one link. The Files screen polls it on a timer: every 40 milliseconds while a file is moving, every 200 milliseconds while the phone is here, and once a second while it is away. What it reads either changes its own list of transfers or is passed on as a GPUI event. `app.rs` subscribes to those events and hands them to the screen they belong to.
 
 | `LinkEvent` | Becomes | Ends up in |
 |---|---|---|
@@ -89,9 +89,9 @@ The `Link` belongs to the Files screen (`rust/crates/desktop/src/screens/files/t
 | `Offered` | `FileOffered` | The Files screen's list, and `background::file_offered`, which decides between the bubble and the big window |
 | `Progress`, `Saved`, `Sent`, `Failed` | A new status on a `Transfer` | The Files screen, the bubble, the small sending window |
 | `Clip` | `ClipArrived` | The Clipboard screen, and the computer's clipboard while sync is on |
-| `Alert` | `AlertArrived` | The Notifications screen, and a system notification |
+| `Alert` | `AlertArrived` | The Alerts screen (`Notifications` in the code), and a system notification |
 | `Details` | `PhoneDetails` | The battery line under the phone in the sidebar |
-| `ClipSent`, `ClipFailed` | Nothing | Not shown |
+| `ClipSent`, `ClipFailed` | `ClipReached`, `ClipNotSent` | The clip's card on the Clipboard screen |
 | `Stopped` | Every unfinished transfer fails | The Files screen shows the reason |
 
 In the other direction, the Clipboard screen emits `ClipCopied` when something new is copied, and `app.rs` passes it to the Files screen's `send_clip`. `app.rs` also asks `about.rs` for the computer's details and passes them to `send_details`. That work runs on GPUI's background executor, because one of the system tools it calls is slow.
@@ -160,7 +160,7 @@ The dotted arrows are events, and the answers to `events()`. An event waits in a
 
 Each role keeps its own identity and its own list of paired devices under `test-cli/computer` and `test-cli/phone` in the data folder (`rust/crates/cli/src/job.rs`), so both roles can run on one computer.
 
-The notes call a `core`-based program that plays the computer for the phone a "stand-in computer". The CLI's "Show pairing code" and "Computer: connect" can serve as one.
+A program built on `core` that plays the computer for the phone is called a "stand-in computer". The CLI's "Show pairing code" and "Computer: connect" can serve as one.
 
 ## Where things are kept
 
@@ -171,4 +171,37 @@ The notes call a `core`-based program that plays the computer for the phone a "s
 | Settings | `settings` in the data folder | Android `SharedPreferences` named `settings` |
 | Received files | `Downloads/SyncBridge` in the home folder | `Download/SyncBridge` in shared storage |
 
-The data folder on a computer is `~/Library/Application Support/SyncBridge` on macOS, and `$XDG_DATA_HOME/syncbridge` or `~/.local/share/syncbridge` on Linux (`rust/crates/core/src/folders.rs`).
+The data folder on a computer is `~/Library/Application Support/SyncBridge` on macOS, `$XDG_DATA_HOME/syncbridge` or `~/.local/share/syncbridge` on Linux, and `%LOCALAPPDATA%\SyncBridge` on Windows (`rust/crates/core/src/folders.rs`).
+
+## Layout of the repository
+
+| Folder | What it holds |
+|---|---|
+| `rust/crates/core` | Everything that has no interface: identity, pairing, finding devices, the lasting connection, the stream protocol, sending and receiving. Both apps and the command line tool use it |
+| `rust/crates/desktop` | The desktop app |
+| `rust/crates/mobile` | The bridge between `core` and the Android app. It builds into `libsyncbridge.so`, and UniFFI writes its Kotlin half |
+| `rust/crates/cli` | A terminal tool for trying `core` without the apps. It can play the phone or the computer |
+| `android/` | The Android app, in Kotlin with Jetpack Compose |
+| `branding/` | The logo as SVG files, and `export.sh`, which regenerates the desktop icons from `icon.svg` |
+| `build.sh` | Builds the apps into `output/`. See the [README at the top of the repository](../README.md) |
+| `install.sh` | Installs the newest release on a Mac or on Linux |
+| `VERSION` | The one version number that every part carries |
+| `docs/` | These pages |
+
+Inside `rust/crates/core/src`:
+
+| Path | What it holds |
+|---|---|
+| `net/` | The network code. See [protocol.md](protocol.md) for a file-by-file account |
+| `transfer.rs`, `clip.rs`, `phone.rs` | Plain data the desktop app and the CLI show: a file on its way, a piece of copied text, the paired phone |
+| `folders.rs` | Where SyncBridge keeps its own files and received files on a computer |
+| `format.rs` | Sizes and times as people read them ("1.4 MB", "2 hr ago") |
+| `user.rs` | The user's first name, and the computer's name and kind |
+
+## Where to start reading the code
+
+1. `rust/crates/core/src/net/protocol.rs`. Its header comment lists every kind of stream in a few lines each.
+2. `rust/crates/core/src/net/link.rs`. `Link` is the lasting connection. Its `LinkEvent` and its public functions are what both apps are built on.
+3. `rust/crates/core/src/net/session.rs`, then `pairing.rs` and `number.rs`. This is how two devices come to trust each other.
+4. For the desktop: `rust/crates/desktop/src/main.rs`, then `background.rs`, `app.rs` and `screens/files/transfers.rs`, which holds the `Link`.
+5. For Android: `rust/crates/mobile/src/lib.rs` and `events.rs`, then `android/app/src/main/java/com/nascent/syncbridge/link/Bridge.kt` and `EngineBridge.kt`, then `SyncBridgeApp.kt`, `MainActivity.kt` and `Shell.kt`.

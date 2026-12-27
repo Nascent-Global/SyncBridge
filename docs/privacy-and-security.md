@@ -4,7 +4,7 @@ This page says what leaves each device and when, where it goes, what is kept and
 
 ## The short version
 
-- There is no account and no server. SyncBridge only talks to the one device it is paired with, and to devices on the local network while it is looking for one to pair with.
+- There is no account and no server. SyncBridge only talks to the one device it is paired with, and to devices on the local network while it is looking for one to pair with. The one exception is "Check for updates", which asks GitHub for the newest release when its button is pressed.
 - Everything a person sends goes over the link: one QUIC connection, encrypted with TLS 1.3, where both sides show a certificate and each accepts only the fingerprint it saved at pairing (`rust/crates/core/src/net/trust.rs`, `net/node.rs`).
 - Questions for finding devices are plain text on the local network. They are sent with a time-to-live of 1, so they do not pass a router (`net/nearby.rs`).
 - Files are asked about before they are saved, unless "Take files without asking" was switched on. A web address is asked about before it is opened, always. Copied text, copied pictures, notifications and device details arrive without a question, and so does the request to ring the phone, which has a switch. Each has its own rules below.
@@ -15,22 +15,23 @@ This page says what leaves each device and when, where it goes, what is kept and
 | What | When | Who can receive it |
 |---|---|---|
 | The question "which phones are here?" | While the Connect screen's window is open and no phone is paired, every 2 seconds | Anyone on the local network. It says nothing about who asks |
-| The computer's fingerprint, pairing port, name and kind ("Mac" or "Linux computer") | The same period, as an answer to any device that asks which computers are here | Anyone on the local network who asks |
+| The computer's fingerprint, pairing port, name and kind ("Mac", "Linux computer" or "Windows computer") | The same period, as an answer to any device that asks which computers are here | Anyone on the local network who asks |
 | The computer's name and kind, during pairing | When a phone uses the code, or connects to pair by number | The device that connected |
 | The question "where are you?" | While a phone is paired and not connected, every second during each round of calling | Anyone on the local network can see it. Only the paired phone can tell it is meant for it |
 | Files and folders | When the person drops, picks or hands them in | The paired phone, over the link |
 | Copied text | While "Sync the clipboard" is on: every new copy of text. With it off: only a card the person sends again by hand | The paired phone, over the link |
 | A copied picture, as a PNG or JPEG file of at most 5 MB | While "Sync the clipboard" is on: every new copy that is a picture and has no text, to a phone that said it takes pictures. Also when the person presses a picture's button, or "Send as a file", which sends it as a file the phone is asked about | The paired phone, over the link |
 | System, model, chip, memory, disk, battery, uptime, SyncBridge version, and whether the phone may control this computer right now | When the phone connects, and every minute while it is connected. Sent again right away when the last one changes. There is no switch | The paired phone, over the link |
-| What this computer can do: open web addresses, take pictures on its clipboard, and on a Mac press media keys and draw the pointer spot | With the details above. There is no switch | The paired phone, over the link |
-| On a Mac, how loud it plays from 0 to 100, and whether its sound is off | While the phone is connected: when it connects and whenever the volume changes, at most four times a second. Also when someone changes it at the Mac. There is no switch | The paired phone, over the link |
+| What this computer can do: open web addresses, and on a Mac take pictures on its clipboard, press media keys and draw the pointer spot. A Windows computer says that it presses media keys | With the details above. There is no switch | The paired phone, over the link |
+| On a Mac, how loud it plays from 0 to 100, and whether its sound is off | While the phone is connected and may use the remote, which means the remote's switch is on and macOS allows it: whenever the volume changes, at most four times a second, also when someone changes it at the Mac | The paired phone, over the link |
 | The question whether the phone will show its alerts here. It carries nothing else | When someone presses "Ask (phone)" on the Alerts screen | The paired phone, over the link |
 | A web address, to be opened on the phone after a yes there | When someone presses "Open on my phone" on a card of the Clipboard screen, or picks "Open (site) on my phone" in the Mac's menu bar icon's menu | The paired phone, over the link |
 | The request to ring the phone, and the request to stop. They carry nothing else | When someone presses "Ring my phone" or "Stop ringing" | The paired phone, over the link |
 | The key of a notification to close on the phone. It is the key the phone gave that notification | When someone presses the cross on a row of the Alerts screen | The paired phone, over the link |
 | Yes or no to a web address the phone offered | When the person answers "Open (site) from (phone)?" | The paired phone, over the link |
+| One request for the newest release of SyncBridge, which says which version asks | Only when "Check for updates" is pressed in Settings | GitHub, over HTTPS |
 
-The computer's name is what the system calls it: the computer name on macOS, the host name on Linux (`rust/crates/core/src/user.rs`).
+The computer's name is what the system calls it: the computer name on macOS and on Windows, the host name on Linux (`rust/crates/core/src/user.rs`).
 
 ## What leaves the phone
 
@@ -50,6 +51,7 @@ The computer's name is what the system calls it: the computer name on macOS, the
 | The question whether the phone may be the computer's remote. It carries nothing else | When the person taps "Ask (name)" on the Remote tab | The paired computer, over the link |
 | Pointer movement, the two mouse buttons, scrolling, "next" and "back", typed text with Enter and Backspace, and to a Mac: six media keys, a volume level, mute, and the pointer spot on or off | While the Remote tab is in front, after the computer said yes | The paired computer, over the link |
 | That the ring was stopped on the phone, and yes or no to a web address the computer offered | When the person taps "Stop", or answers "Open (site) from (name)?" | The paired computer, over the link |
+| One request for the newest release of SyncBridge, which says which version asks | Only when "Check for updates" is tapped in Settings | GitHub, over HTTPS |
 
 The phone's name is Android's device name, or the model if there is none. The model is the maker and the model (`link/EngineBridge.kt`). The app itself sends the system and the battery (`tellAboutThisPhone`). Whether alerts are on is added by the engine, from what the app last told it (`set_alerts_on`).
 
@@ -67,10 +69,10 @@ The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own no
 | Received files | `Downloads/SyncBridge` | Until the person deletes them |
 | Copied text, from both devices | Memory only, at most 50 | Three hours each, or until the app quits |
 | Copied pictures, from both devices, each with a small preview | Memory only, in the same list, at most 64 MB together. The newest always stays | Three hours each, or until the app quits |
-| A picture that goes as a file, after "Send as a file" | `syncbridge-clipboard` in the system's temporary folder, in a folder of its own, readable only by the user | Until SyncBridge next starts, which empties that folder |
+| A picture that goes as a file, after "Send as a file" | `clipboard` in the data folder, in a folder of its own, readable only by the user | Until SyncBridge next starts, which removes it |
 | Notifications from the phone | Memory only, at most 100 | Until the app quits, or until one is closed here or gone from the phone |
 | The list of transfers, the phone's battery, whether the phone says its alerts are on, what the phone said it can do, whether it rings, and whether its low battery was already said | Memory only | Until the app quits. The battery is cleared when the phone goes away |
-| The login item, if switched on | A LaunchAgent on macOS, an autostart entry on Linux | Until switched off |
+| The login item, if switched on | A LaunchAgent on macOS, an autostart entry on Linux, a value under the person's own Run key in the registry on Windows | Until switched off |
 
 While clipboard sync is on, text and pictures from the phone are also placed on the computer's clipboard. Notifications from the phone are also handed to the system's notification centre, and so is the one that says the phone's battery is low. What the system does with them after that is outside SyncBridge.
 
@@ -93,11 +95,11 @@ While clipboard sync is on, text and pictures from the phone are also placed on 
 | What the computer said about itself | Memory only | Until disconnect or until the app closes |
 | The last text passed on for each notification, to avoid repeats | Memory only, at most 200 | Until the notification is removed or the listener stops |
 
-The app writes this phone's fingerprint to Android's system log when the engine starts. The code comments treat fingerprints as not secret. It also writes one line when a picture from the computer was refused, with nothing about the picture.
+The app writes this phone's fingerprint to Android's system log when the engine starts. A fingerprint is not a secret: a device shows it to be recognised. It also writes one line when a picture from the computer was refused, with nothing about the picture.
 
 ## What is asked first, and what is not
 
-`design/GOAL.md` promises "Nothing arrives without your yes". This is how the code stands today:
+What the receiving device asks its person about, and what arrives without a question:
 
 | Thing | Is the receiver asked? |
 |---|---|
@@ -129,17 +131,21 @@ On a Mac, Settings has a Permissions page with a line for the local network, not
 
 To notice a new copy, the app asks macOS how often the clipboard has changed, which does not read the clipboard. It reads the text, or a picture if there is no text, only when that number moved, and only while sync is on.
 
-The menu of the menu bar icon reads the clipboard's text each time it is opened, also with sync off, to offer "Open (site) on my phone". It keeps the text only if it is one web address, shows the site's name in the menu, and sends nothing before that line is chosen. It doesn't look for the mark a password manager sets.
+The menu of the menu bar icon reads the clipboard's text when it is opened, to offer "Open (site) on my phone". It does so only while "Sync the clipboard" is on and an address could be offered, and never reads what a password manager marked. It keeps the text only if it is one web address, shows the site's name in the menu, and sends nothing before that line is chosen.
 
 ### Linux
 
-The desktop app shows notifications through the desktop's notification service and writes an autostart entry if the login switch is on. None of this was tried, according to the notes.
+The desktop app shows notifications through the desktop's notification service and writes an autostart entry if the login switch is on. The remote is not built for Linux, so nothing there moves the pointer.
+
+### Windows
+
+Windows' firewall asks once, when SyncBridge first listens on the network. Notifications show until someone switches them off in Windows' Settings. Windows lets a program move the pointer and type without asking, so for the remote the switch in SyncBridge alone decides. The remote can't reach a window that runs as administrator, the sign-in screen or the lock screen. Starting with the computer writes one value under the person's own Run key.
 
 ### Android
 
 The full list with reasons is in [android.md](android.md#permissions). In short: local network access (Android 17 and later) and the camera are asked when first needed. Notifications, the battery exemption and showing over other apps are asked only after a tap, on the Permissions page or on Home's card. Notification access is granted on a page of Android's own settings, which the app opens after a tap. So is Usage access, which the app uses only to tell whether the home screen is in front when a question arrives. The Permissions page lists all of them with one sentence of why and whether each is allowed, and comes once after "Yes, every time".
 
-Three things came with round thirteen:
+Three more things:
 
 - `VIBRATE` is granted at install. It is used only when the computer rings a phone that is set to vibrate.
 - The Screenshots folder is not a permission. The person picks one folder in Android's own file picker, and Android then lets the app read what is in that folder, for reading only, until "Remove". The app asks for no photos or storage permission. It lists the folder's files (name, kind, size and time) when Android says something changed, at most every 4 seconds and only while the computer is connected, and opens a new screenshot once to make the small picture on its offer.
@@ -170,13 +176,11 @@ Source: `rust/crates/core/src/net/receive.rs`.
 - On the phone, only `content://` addresses are accepted from other apps' share menus, because a path could point at the app's own private files.
 - On the phone, an offer bigger than the free space is refused before it is accepted. A single file's hidden entry in `Download/SyncBridge` is deleted on every way a transfer can fail, and entries left by an earlier run are deleted at start. Only entries that Android says this app made, that are still unfinished and that are in that folder are deleted.
 
-## Honest limits
-
-These follow from the code and from what its comments and the notes say.
+## Limits
 
 **Finding devices is not authenticated.** The questions and answers are plain text, and anyone on the network can send either. An answer proves nothing. While a device waits to be paired, it tells its fingerprint, name and kind to anyone on the local network who asks. The phone does this while the app is looking for a computer.
 
-**"Where are you?" can be recognised by someone who knows both fingerprints.** The comment in `net/nearby.rs` says so. Such a person could tell that the question is for a certain device, and so that the pair exists on this network. They cannot use it to get in. A device does not answer the same question twice, among the last 64 it answered.
+**"Where are you?" can be recognised by someone who knows both fingerprints.** Such a person could tell that the question is for a certain device, and so that the pair exists on this network. They cannot use it to get in. A device does not answer the same question twice, among the last 64 it answered.
 
 **A pairing code is a key for five minutes.** Anyone who sees the code can pair, once. "Copy link" puts the same code on the clipboard as text.
 
@@ -190,9 +194,9 @@ These follow from the code and from what its comments and the notes say.
 
 **Whoever has the identity file can pretend to be the device.** On a computer the file is readable only by the user. On the phone it is in the app's private files and left out of backups and transfers. So are the phone's two preference files. Nothing else the app keeps in its files on the phone is excluded from backup (`android:allowBackup="true"` in the manifest). The picture in the cache is not backed up, because Android leaves an app's cache out by itself.
 
-**Clipboard sync is on by default and sends what is copied.** On macOS, text that a password manager marked as concealed or transient is skipped. On Android, text marked as sensitive is not sent by itself, and that mark exists from Android 13 on. On Linux there is no such mark to read, so everything copied as text is sent while sync is on. Text only ever goes to the paired device.
+**Clipboard sync is on by default and sends what is copied.** On macOS, text that a password manager marked as concealed or transient is skipped. On Android, text marked as sensitive is not sent by itself, and that mark exists from Android 13 on. On Windows, a clip that carries one of Windows' own privacy marks is skipped. On Linux there is no such mark to read, so everything copied as text is sent while sync is on. Text only ever goes to the paired device.
 
-**Notifications are passed on with their text.** Once the phone's switch and Android's access are both on, every notification that passes the filter is sent, including what a message says. It then shows in the computer's notification centre, where anyone looking at the computer can read it. Which apps may pass is chosen on the page behind "Apps" on the Alerts tab. The switch goes off when the computer is disconnected or replaced.
+**Notifications are passed on with their text.** Once the phone's switch and Android's access are both on, every notification that passes the filter is sent, including what a message says. It then shows in the computer's notification centre, where anyone looking at the computer can read it. Which apps may pass is chosen on the page behind "Apps" on the Alerts tab. Without a computer the switch is off. A computer that is newly paired starts with it on, and nothing is sent before Android's access is granted.
 
 **The phone looks at which app is in front, once per question, if Usage access is allowed.** When a question arrives while SyncBridge is closed, the app asks Android whether the launcher was the last thing resumed, to decide between the sheet and a notification. It reads nothing about other apps beyond that, keeps nothing and sends nothing. Without Usage access the question is always a notification.
 
@@ -210,7 +214,7 @@ These follow from the code and from what its comments and the notes say.
 
 **The paired phone can type on the computer.** With the remote open, what's typed on the phone goes into whatever field the computer is typing in, also one that runs it as a command. The remote is on from the start for a paired phone, and macOS has to allow Accessibility first. Only text, Enter and Backspace can be sent: no control characters, no Cmd, Ctrl or shortcut, at most 256 bytes a piece and 4,096 bytes a second. Esc twice, locking and sleep stop it like the rest of the remote. What was typed isn't saved, logged or put on the clipboard on either device. On the phone the current line stays in memory until Enter, a click or closing the keyboard, and the phone's keyboard is asked not to learn from it. A password typed this way shows in that line.
 
-**What was chosen for a device is kept for it.** Each app keeps the choices for the last five devices under each one's fingerprint, never its name, and only the choices. On the phone they're left out of Android's backups. Disconnecting no longer takes them back: pairing the same device again restores them.
+**What was chosen for a device is kept for it.** Each app keeps the choices for the last five devices under each one's fingerprint, never its name, and only the choices. On the phone they're left out of Android's backups. Disconnecting does not erase them: pairing the same device again restores them.
 
 **The paired computer can put a question on the phone.** "Show this phone's alerts on (name)?" comes up over the app, or as a notification while the app is closed. Nothing is switched on without a tap on "Allow" while the question is still showing. A yes only counts once the question has been in sight for a second, counted anew after anything of the app's own lay over it, and on a notification from when it was posted. "Allow" on the notification needs the phone unlocked. While a control that allows something shows (the pairing number, a pairing link's question, a file's, the alerts or a web address's question, the Alerts tab, Settings and Permissions), SyncBridge hides other apps' windows, so none can take that tap (`ui/InPlainSight.kt`). It doesn't hide them on the other screens, because screen dimmers and filters are such windows too. A question that was taken away is never answered. After a no the phone says no by itself for 30 seconds, and more than 6 questions in a minute get a no too. The same limits hold the other way round, for the phone's question about the remote.
 
@@ -224,8 +228,10 @@ These follow from the code and from what its comments and the notes say.
 
 **Only a pairing code's address is checked for being local.** The engine refuses a code that points anywhere but a local address, and the phone looks before that too. After pairing, the link connects to the address it saved or learned from an answer on the local network, and nothing in the engine refuses an address because it is not a local one. The multicast questions do not leave the local network. The check goes by the kind of address. A network that hands out public addresses to its own devices is refused too.
 
-**Some networks stop devices from finding each other.** The notes list this as a risk. Scanning the code can still work, unless the network blocks all traffic between devices.
+**Some networks stop devices from finding each other.** Scanning the code can still work, unless the network blocks all traffic between devices.
 
-**Battery.** A quiet connection still sends a keep-alive every 5 seconds. The notes say this has to be measured on a phone and probably slowed down when idle.
+**Battery.** A quiet connection still sends a keep-alive every 5 seconds. What that costs on a phone has not been measured.
 
-**Real devices.** Parts of this were tried on an emulator and with a real phone, and parts were not tried at all. Nothing of round thirteen was tried on a device: pictures on the clipboard, web addresses, ringing, closing notifications, the screenshot offer, media keys, the volume and the pointer spot. What this page says about them is read from the code and its unit tests. See [status.md](status.md) for what was and was not tried.
+**"Check for updates" reaches GitHub.** It is the only request SyncBridge makes beyond the local network, and it is made only when its button is pressed. It is one HTTPS request to GitHub's list of SyncBridge's releases, made by the app itself on the phone and by the system's own `curl` on the computer. It says which version of SyncBridge asks, and GitHub sees the address it comes from, as with any request. Nothing is downloaded, no redirect is followed, and "Open" only opens a page of SyncBridge's own releases on GitHub, in the browser.
+
+**Untested parts.** [status.md](status.md) lists what has not been tried between real devices. For those parts, this page says what the code does.

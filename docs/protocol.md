@@ -117,7 +117,7 @@ Here the mark uses the context `syncbridge 2026 here I am` and covers the answer
 | Questions a beacon remembers having answered (`REMEMBER`) | 64. A repeated question is not answered again |
 | How often a beacon looks for new networks to listen on (`CHECK_NETWORKS_EVERY`) | Every 3 seconds. In between it sleeps until a question arrives |
 
-The code comments are plain about the limit of this: fingerprints are not secret. Someone who already learned both fingerprints could recognise the question. It gives nothing away to anyone else, and nobody can use it to get in, because the connection that follows still checks the certificate.
+This has a limit: fingerprints are not secret. Someone who already learned both fingerprints could recognise the question. It gives nothing away to anyone else, and nobody can use it to get in, because the connection that follows still checks the certificate.
 
 `Beacon::for_paired` answers this question. The link starts one for as long as it runs.
 
@@ -169,7 +169,7 @@ Source: `net/number.rs`, `Session::ask`, `Session::be_found`.
 One device picks the other from a list of devices found on the network. Both screens then show a six-digit number, and the people compare them.
 
 1. The device that waits (`be_found`) opens a pairing node that accepts anyone, and starts a beacon so that it can be found.
-2. The device that asks (`ask`) opens a node that trusts only the fingerprint from the answer it got, and connects. The comment in the code notes that anyone could have sent that fingerprint, but at least it has to be the same device.
+2. The device that asks (`ask`) opens a node that trusts only the fingerprint from the answer it got, and connects. Anyone could have sent that fingerprint, but at least it has to be the same device.
 3. The asker opens a stream and sends the BLAKE3 hash of a 32-byte random value, then its name and model. Sending the hash first locks the value in.
 4. The answerer sends its own 32-byte random value, then its name and model.
 5. The asker sends its random value. The answerer checks it against the hash. If it does not fit, pairing stops and no number is shown.

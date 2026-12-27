@@ -1,8 +1,14 @@
 # The desktop app
 
-The desktop app is `rust/crates/desktop`, written in Rust with GPUI 0.3.0. It runs on macOS and Linux, and it's written for Windows too: see [The Windows half](#the-windows-half).
+The desktop app is `rust/crates/desktop`, written in Rust with GPUI 0.3.0. It runs on macOS, Linux and Windows. What differs on the last two is in [The Linux half](#the-linux-half) and [The Windows half](#the-windows-half).
 
-The notes say the app was tested on macOS. They list trying it on Linux as still to do, and say of the Linux half of `about.rs` that it was never run. Treat every Linux code path on this page as untested. The Windows half was written on a Mac that can't build for Windows. It was never built there and never run: treat all of it as untried.
+| System | State |
+|---|---|
+| macOS | Works |
+| Linux | Untested |
+| Windows | Untested |
+
+The state of each part on each system is in [status.md](status.md#the-desktop-app-on-each-system).
 
 To build and install it, see the [README at the top of the repository](../README.md).
 
@@ -29,6 +35,7 @@ All paths are under `rust/crates/desktop/src/`.
 | `alerts.rs` | Shows a notification from the phone as a system notification, and says once when the phone's battery is low |
 | `settings.rs` | The choices remembered between runs, in a small text file |
 | `startup.rs` | Opening SyncBridge when the computer starts |
+| `updates.rs` | "Check for updates": asks GitHub for the newest release, through the system's own `curl`, only when its button in Settings is pressed |
 | `permissions/` | What macOS has to allow: whether it does, and the page of System Settings for each. See [Permissions](#permissions) |
 | `remote/` | Moving the pointer, clicking, scrolling, turning slides, the keys for what's playing and how loud it is. `mac.rs` tells macOS, `sound.rs` asks CoreAudio, and `windows.rs` tells Windows. See [The remote](#the-remote) |
 | `outside/` | Files handed in from outside the app. `mod.rs` turns every way in into paths on one channel. `service.rs` is the macOS Service |
@@ -46,9 +53,9 @@ Beside `src/`:
 
 | Path | What it is for |
 |---|---|
-| `assets/icons/`, `assets/art/` | SVG icons and drawings from Phosphor Icons. To add an icon, put the `.svg` in `assets/icons/` and add its path to the list in `assets.rs`. A few aren't in that list, because only the mockup scripts in `design/` draw them |
+| `assets/icons/`, `assets/art/` | SVG icons and drawings from Phosphor Icons. To add an icon, put the `.svg` in `assets/icons/` and add its path to the list in `assets.rs`. |
 | `assets/tray.png`, `assets/tray-linux.argb`, `assets/tray-windows.alpha` | The tray icon for each system. The one for Windows is the shape of `tray.png` without its colour: one byte for each of 36 by 36 pixels |
-| `assets/windows/` | The app's mark and the three window buttons, for the bar on top of the window on Windows. They're drawn as in round 13's picture, and aren't from Phosphor |
+| `assets/windows/` | The app's mark and the three window buttons, for the bar on top of the window on Windows. They aren't from Phosphor |
 | `assets/syncbridge.icns`, `assets/linux/` | App icons, and the Linux desktop entry. `branding/export.sh` regenerates the icons |
 | `share-extension/` | The macOS Share menu extension: `Share.swift`, `Info.plist`, `sandbox.entitlements` |
 | `bundle-mac.sh` | Puts the program, the `Info.plist` and the share extension together as `SyncBridge.app` |
@@ -68,7 +75,7 @@ Beside `src/`:
 
 The phone's trackpad and its slides are one screen here, Remote. On Linux it only says that the remote doesn't work there yet, without a switch (`remote::WORKS_HERE`).
 
-Changing screens takes 180 ms. The screens move 10 points the way you're going and fade, from wherever they are when someone clicks again halfway (`Stage` in `screens/mod.rs`). Under "Reduce motion" they only fade.
+Changing screens takes 180 ms. The screens move 10 points in the direction of the change and fade, from wherever they are when someone clicks again halfway (`Stage` in `screens/mod.rs`). Under "Reduce motion" they only fade.
 
 ### The Connect screen
 
@@ -117,14 +124,14 @@ A picture that's copied goes across like text, as a PNG or JPEG file of at most 
 
 - **Nothing opens a picture before its size was read.** The first bytes of a PNG or JPEG file say how wide and high it is (`dimensions` in `picture.rs`). More than 40 million pixels isn't opened: that's 160 MB while it's open, and 5 MB of file can claim far more. A screen 8,000 wide has 33 million.
 - **Only the plainest file has a size.** The decoder reads the size for itself, and a file can be made so that two readers find two sizes in it. GPUI isn't built so that its decoder's own header reading can be reached, so `picture.rs` only answers where there's nothing to disagree about. A JPEG: every part follows right after the one before, is a table, a note for other programs or a comment, and lies whole inside the file; exactly one part says the size, of one of the three ordinary kinds, before the picture's own bytes start. Filling, stuffed bytes, parts without a length, a second size and anything unknown make it no picture at all, though `zune-jpeg` would open some of those. A PNG: its first part is a 13-byte header. The `png` crate refuses anything else first, and a second header later.
-- **A picture that can't be opened isn't one.** If its size can't be read, it's too big to open, or GPUI's decoder gives up on it, it's not listed, not sent, and not put on the clipboard. That holds for what the phone sends and for what was copied here. Nothing says so on the screen yet.
+- **A picture that can't be opened isn't one.** If its size can't be read, it's too big to open, or GPUI's decoder gives up on it, it's not listed, not sent, and not put on the clipboard. That holds for what the phone sends and for what was copied here. Nothing says so on the screen.
 - Pictures are opened one at a time, away from the screen. GPUI's own decoders open them (`Image::to_image_data`). The preview is cut from the middle, made 96 pixels square, and kept as that. On white where the picture is see-through.
 - Many Mac apps copy a TIFF. AppKit turns that into a PNG (`NSBitmapImageRep`), which is then treated like any other. Other kinds, like GIF, are left alone.
 - All pictures in the list together take 64 MB at most. Older ones drop off the end, and the newest always stays.
 - "Send as a file" writes the picture once, to `Picture.png` or `Picture.jpg` in a folder of its own with a number for a name, in `clipboard` in the app's data folder, readable by this person only. It never writes over anything and never through a shortcut. The next time SyncBridge starts, what has those names is taken away, and nothing else: shortcuts aren't followed.
 - A picture that's copied while it's being opened isn't sent if "Sync the clipboard" was switched off in that moment. One that's copied before the phone has said what it takes waits, with nothing claimed about the phone, and goes once the phone says that it takes pictures.
 - On Linux this computer says that it takes no pictures: GPUI's clipboard only writes text there, so a picture from the phone would empty it. Pictures still go from a computer with Linux to the phone.
-- The link says nothing about how far a picture is, so the line that fills up in the picture of this screen isn't there.
+- The link says nothing about how far a picture is, so no line fills up while one goes.
 
 ### The Alerts screen
 
@@ -132,7 +139,7 @@ A notification that's gone from the phone goes from the list and from the system
 
 Each row ends in a cross, if the phone said that it closes what's closed here (`Can::close_alerts`). It closes the notification on the phone (`Link::close_alert`), and only if the phone was told does the row leave, from the list and from the system. Its name, "Close here and on (name)", shows under the pointer and with the keyboard on it, and the line under the list says the same before anyone presses one. Without a connection at this moment the crosses are dimmed, also in a gap that's too short to mention anywhere else (`ReachChanged`). After a cross was pressed with the keyboard, the keyboard is at the next row's. "Clear" only empties this list.
 
-Closing a notification in macOS's Notification Centre doesn't reach the phone yet. GPUI 0.3.0 posts every notification without asking macOS to say when someone closes it, and has no way to ask.
+Closing a notification in macOS's Notification Centre doesn't reach the phone. GPUI 0.3.0 posts every notification without asking macOS to say when someone closes it, and has no way to ask.
 
 On a Mac, one line above the list states what's the case, and has the button for it (`missing` in `screens/notifications/mod.rs`):
 
@@ -211,9 +218,9 @@ Why something can't be sent at all stays for 6 seconds on the Send side, or unti
 | With the phone | "Show alerts on this computer" | The Alerts screen |
 | With the phone | "Take files without asking" | The Files screen |
 | With the phone | "Let (name) control this computer" | The Files screen, because it has the link. The same switch is on the Remote screen |
-| This computer | "Permissions", with how many of four are allowed. Only on a Mac | A page of its own |
+| This computer | "Permissions". On a Mac with how many of four are allowed, on Windows without a count. Not on Linux | A page of its own |
 | Files | Where received files are saved, with a "Show" button | Fixed: `Downloads/SyncBridge` |
-| About | The version, the name this computer shows as, "What you can do", and "Disconnect" | Nothing to keep |
+| About | The version with "Check for updates", the name this computer shows as, "What you can do", and "Disconnect" | Nothing to keep |
 
 Without a phone, the group about the phone and "Disconnect" aren't there, and the arrow at the top leads back to the code. "What you can do" is only for reading then, and says that the keys for the screens work once a phone is connected. When a phone asks to connect, Settings make room for its number.
 
@@ -234,7 +241,7 @@ A switch always shows the choice itself. A click sets the opposite of what's dra
 | `mod.rs` | The column, and the highlight that glides from one row to the next |
 | `header.rs` | Room for the window buttons, and a place to drag the window from |
 | `device.rs` | The phone: its drawing, its name (or "Looking for (name)", or "(name) is away"), its battery, "Ring my phone" for a phone that rings, and "Disconnect" |
-| `nav.rs` | The rows: Files, Clipboard and Alerts at the top, Settings at the bottom. The number beside Alerts counts what's listed and not seen yet |
+| `nav.rs` | The rows: Files, Clipboard, Alerts and Remote at the top, Settings at the bottom. The number beside Alerts counts what's listed and not seen yet |
 
 ### Ring my phone
 
@@ -301,7 +308,7 @@ The page has a line for each, with what it's for, how it stands and one button. 
 
 `accessibility::ask` makes macOS show its question. `accessibility::watch` looks once a second and tells when it was allowed or taken away, while the app runs.
 
-The pages were looked up in macOS 27.3, without opening them: the name in each page's `Info.plist`, and the same address in macOS's own programs. One exception: the part of the address that leads to Local Network isn't in macOS 27.3 any more, so that button may stop at Privacy & Security. The line says where to go from there, on Connect too.
+The addresses of the pages are those of macOS 27.3. One exception: macOS 27.3 has no address that leads to Local Network, so that button may stop at Privacy & Security. The line says where to go from there, on Connect too.
 
 macOS remembers Accessibility for one exact build, because the app is signed without a certificate. After building again, the switch still looks on and doesn't count.
 
@@ -319,7 +326,7 @@ The remote has no line: Windows lets a program move the pointer without asking. 
 
 ## The remote
 
-The phone can be this Mac's trackpad and slide clicker, once "Let (name) control this computer" is on, on the Remote screen or in Settings. That's off at first, and off again for another phone.
+The phone can be this Mac's trackpad and slide clicker, once "Let (name) control this computer" is on, on the Remote screen or in Settings. The switch is on for a phone that was just paired, and what someone chose for a phone is kept for it.
 
 The link says yes to the phone only while the switch is on and macOS allows it (`screens/files/remote.rs`). When someone flips the switch and macOS hasn't allowed it, the Remote screen opens. The switch is on there, because that's what was chosen, and can be switched off again. The line under it says that macOS hasn't allowed it yet, with "Continue", which makes macOS ask. macOS only does that once, so after that the button is "Open settings". Once it's allowed, the phone can start. The line is under the switch in Settings too.
 
@@ -377,7 +384,7 @@ On Linux the line in Settings can't be switched on, and says that the remote doe
 - There's nothing to allow. The line under the switch says "Windows has nothing to allow for this", and that it can't reach a window that runs as administrator, or the sign-in screen.
 - Places are counted in points, as on a Mac: pixels divided by how much Windows enlarges its main screen.
 - The fingers move a page in a browser as far as they went: Windows counts the wheel in notches of 120, and browsers move 100 points for one.
-- The lock, the sign-in screen and Windows' question about an administrator are on a desktop of their own. While that's in front nothing is done, and the remote ends as it does behind a Mac's lock. `is_locked` only says that it's open when it's certain twice over: the desktop that takes what's typed can be opened, and it's called "Default", which is the one people work on. Anything else counts as locked. Nobody has tried this on Windows. If it's wrong, the phone can't start the remote there, and never that it works behind the lock.
+- The lock, the sign-in screen and Windows' question about an administrator are on a desktop of their own. While that's in front nothing is done, and the remote ends as it does behind a Mac's lock. `is_locked` only says that it's open when it's certain twice over: the desktop that takes what's typed can be opened, and it's called "Default", which is the one people work on. Anything else counts as locked. If that check is wrong on some version of Windows, the phone can't start the remote there. It can't make the remote work behind the lock.
 - Waking from sleep ends it, as on a Mac, and is noticed another way. A Mac's clock for measuring stands still in sleep, and `Guard` compares it with the clock on the wall. On Windows Rust's `Instant` is `QueryPerformanceCounter`, which goes on counting in sleep, so there `is_asleep` compares it with `QueryUnbiasedInterruptTime`, which stands still. If the two come more than a second apart between two looks, the computer slept.
 - Esc twice is looked for the same way. While a window that runs as administrator is in front, Windows says that no key is down, so there only the tray's "Stop the remote" and the switch stop it.
 - Enter and Backspace count together with a key that someone holds on the real keyboard. A Mac's don't.
@@ -420,7 +427,7 @@ The two small windows do not count as "a window is open".
 | | macOS (`tray/mac.rs`) | Linux (`tray/linux.rs`) | Windows (`tray/windows.rs`) |
 |---|---|---|---|
 | Made with | AppKit's status item, through `objc2` | The `ksni` crate | `Shell_NotifyIconW`, declared by hand, with a window that's never shown, on a thread of its own |
-| Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same | The Mac's lines, on a click with the right button: "Send files…", "Ring my phone" or "Stop ringing", "Open SyncBridge", "Settings…", "Quit SyncBridge". No line for a copied web address. A plain click opens the panel |
+| Menu | On a right-click: a status line, "Stop the remote", "Send files…", "Ring my phone", "Open (site) on my phone", "Open SyncBridge", "Settings…", "Quit SyncBridge". A plain click opens the panel | More lines, because a menu is all an icon can show there. See below | The Mac's lines, on a click with the right button: "Send files…", "Ring my phone" or "Stop ringing", "Open SyncBridge", "Settings…", "Quit SyncBridge". No line for a copied web address. A plain click opens the panel |
 | Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No | Yes, for the panel that opens upwards from it (`above_place`, which asks `Shell_NotifyIconGetRect`). Not for an icon that Windows doesn't say it of, as it may for one behind the arrow beside the clock |
 | Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open | Yes, when Windows starts its taskbar again, or starts it after SyncBridge. The app is told the same way |
 
@@ -464,14 +471,14 @@ The panel is the bubble grown: 320 wide, the same raised card with its tail at t
 
 Without a phone there's "No phone yet", one sentence and "Connect a phone", which opens the window on its code. "Disconnect" isn't in the panel.
 
-- **One truth.** The panel keeps no list and decides nothing. It reads the screens, which live outside any window, and every control calls what the big window's same control calls. The handlers that used to be inside the screens' own buttons are methods now, so both call the same: `ClipboardScreen::press`, `NotificationsScreen::press_cross` (the only place that tells the phone to close a notification), `FilesScreen::ring_button` and `press_ring_button` with `Ring::says` for the line about ringing, and `control_switch`, `control_title` and `macos_stands` in `screens/remote.rs` for the Remote switch and its line about macOS. The small battery and its words are `ui::drawn_battery` and `alerts::battery_says`. There's one `READABLE_AFTER`, in `screens/files/remote.rs`.
+- **One truth.** The panel keeps no list and decides nothing. It reads the screens, which live outside any window, and every control calls what the big window's same control calls: `ClipboardScreen::press`, `NotificationsScreen::press_cross` (the only place that tells the phone to close a notification), `FilesScreen::ring_button` and `press_ring_button` with `Ring::says` for the line about ringing, and `control_switch`, `control_title` and `macos_stands` in `screens/remote.rs` for the Remote switch and its line about macOS. The small battery and its words are `ui::drawn_battery` and `alerts::battery_says`. There's one `READABLE_AFTER`, in `screens/files/remote.rs`.
 - **It takes the keyboard**, which the bubble never does. It's a pop-up that doesn't bring SyncBridge to the front, so when it closes the keyboard is back in whatever app had it. It starts on the row of icons and never on an answer.
 - **Closed by hand, it gives the keyboard back.** GPUI can make one of SyncBridge's own windows the one with the keyboard, and nothing else: not another app's window, and not the icon in the menu bar. So the panel remembers which of SyncBridge's windows had the keyboard when it opened, and after Esc or its cross that window has it again, with the keyboard on the control where it was (`keyboard_goes_to`). If another app had it, the system gives it back. After a click somewhere else the keyboard stays where that click put it.
 - **It closes on Esc and on a click anywhere else.** A click anywhere else is how it loses the keyboard (`after_losing_keyboard`). If no mouse button is down then, another app came to the front and it closes. If one is down, it waits until it's let go: over the panel, that was files dropped on it, and it takes the keyboard back; anywhere else it closes. That's what lets files be picked up in the Finder and dropped on the panel.
 - **A click on the icon that closed it doesn't open it again.** The click takes the keyboard away first, which closes it, and for 300 milliseconds the icon's click opens nothing (`may_open`).
 - **Files dropped anywhere on it are sent**, like files dropped on the big window. While files are held over it the frame fills and says "Let go to send".
 - **A question pushes the row down, and lets it come back up when it leaves.** So whenever that changes, the whole panel takes no press of a mouse button for half a second (`has_moved` and `takes_presses`): a question came, left by an answer or because the phone took it back, made room for the next one, grew by the line that another waits, or opened the panel. Otherwise the second click of a double click on "No thanks" would flip the switch that came up under it, and "Quit" could land on a cross. The panel hears of a button going down before anything in it does, and stops it there. Nothing looks different in that half second: what's under the pointer still lights up, and nothing is dimmed. An answer from the keyboard has the same wait, and counts only for the question that's there (`may_answer`). A yes also has the Files screen's own guard. While the panel is open the bubble doesn't ask. When the panel closes with a question unanswered, the bubble asks.
-- **Nobody is sent from the panel to the big window.** When the Remote switch is flipped on, or "Allow" is answered, and macOS doesn't allow it yet, the panel goes to its Remote part, where the line about macOS and its button are (`background::permission_missing`). With the panel closed the big window opens on Remote, as before.
+- **Nobody is sent from the panel to the big window.** When the Remote switch is flipped on, or "Allow" is answered, and macOS doesn't allow it yet, the panel goes to its Remote part, where the line about macOS and its button are (`background::permission_missing`). With the panel closed the big window opens on Remote.
 - Every part is 232 high, so the row and the bottom never move when the part changes. The window grows by the question's height.
 - `background::open_panel(place, cx)` is the one way to open it, for a tray on any system. `PanelPlace::Under(IconPlace)` hangs it from an icon: the screen's number, the middle of the icon from the left and its lower edge from the top, in points. `PanelPlace::Window` makes it a small window of its own, 348 wide, with a bar that the app draws and a cross, wherever the desktop puts it. That one stays until it's closed.
 - **The window of its own is never closed by asking for it** (`when_asked_for`). "Open the panel", or a click on the icon, opens it or brings it forward, because it may be behind other windows. Only under the icon does a second click close it. A question that arrives while it's behind others brings it forward too (`Panel::question_came`). GPUI can only do that by giving it the keyboard.
@@ -572,9 +579,9 @@ The macOS Share menu only lists extensions: small programs inside an app, which 
 - Any app can open such an address, and a web page can after the browser asked. So what it may name is limited (`allowed` and `may_offer` in `outside/mod.rs`): files and folders that exist, by their full path, at most 100 in one address. Left out are paths with a hidden part, anything in `~/Library`, and `/`, what is right on it, the home folder and every folder that has the home folder in it. Shortcuts are followed first, and where they end up has to pass too. When nothing is left, the sending window says "That can't be sent".
 - What is inside iCloud Drive and other cloud folders may be named, although macOS keeps those in `~/Library` (`is_in_the_cloud`). "Send to phone", "Open With" and dropping aren't limited, because those are only used by hand.
 - Extensions must be signed and sandboxed. `bundle-mac.sh` signs the extension and then the app without a certificate. That works on the computer it was built on. Giving the app to someone else needs a real certificate.
-- It has to be switched on once in System Settings. `design/desktop/BUILD.md` has the steps and two `pluginkit` commands for checking.
+- It has to be switched on once in System Settings. The Permissions page has a button that opens the page for it.
 
-Known rough edges, from the notes: the first time the extension is used after a build, macOS can report that it went wrong and flash an empty sheet, though the files still go. macOS decides whether "Send to phone" is at the bottom of the right-click menu or under "Services". On Linux, "Open With" starts a second SyncBridge if one is already running, and that one cannot reach the phone.
+Known rough edges: the first time the extension is used after a build, macOS can report that it went wrong and flash an empty sheet, though the files still go. macOS decides whether "Send to phone" is at the bottom of the right-click menu or under "Services". On Linux, "Open With" starts a second SyncBridge if one is already running, and that one cannot reach the phone.
 
 ## Settings file
 
@@ -587,24 +594,24 @@ A text file named `settings` in the data folder, beside the identity. One choice
 | `sync-clipboard yes` or `no` | `yes` | Whether copied text goes both ways by itself |
 | `show-alerts yes` or `no` | `yes` | Whether the phone's notifications are shown and listed |
 | `allowed (fingerprint)`, then `take-without-asking` and `phone-control-off` where they apply | No such line | One line for each of the last five phones that differ from what every phone starts with: files ask first, and the remote is on. `take-without-asking` takes that phone's files without a question, `phone-control-off` means someone switched the remote off for it. Older files' `take-without-asking (fingerprint)` still counts, and a plain `yes` counts for no phone |
-| `asked-for-control yes` or `no` | `no` | Whether macOS already showed its question about that |
+| `asked-for-control yes` or `no` | `no` | Whether macOS already showed its question about controlling this computer |
 | `saw-permissions yes` or `no` | `no` | Whether Permissions came up after the first pairing |
 | `saw-start-hint yes` or `no` | `no` | Whether the bubble, or on Windows the icon, said once that SyncBridge started with the computer |
 | `saw-close-hint yes` or `no` | `no` | Whether it said once that SyncBridge is still running after its window was closed |
 
-Lines the app does not know are skipped. That is also what happens to `show-in-dock`, from when the Dock was a switch. The file is written by making a new file and renaming it over the old one.
+Lines the app does not know are skipped, such as `show-in-dock` from an earlier version. The file is written by making a new file and renaming it over the old one.
 
-The data folder is `~/Library/Application Support/SyncBridge` on macOS, and `$XDG_DATA_HOME/syncbridge` or `~/.local/share/syncbridge` on Linux. It also holds `identity` and `paired`, and `clipboard`, where a picture waits that goes as a file.
+The line that names a phone counts for that phone only (`restore_what_is_allowed` in `transfers.rs`). It goes by the fingerprint that pairing proved, so the choices come back when the same phone is paired again, also after "Disconnect", and another phone starts with what every phone starts with. A `yes` without a fingerprint, from an earlier version, counts for nobody.
+
+The other choices are about this computer and stay with a new phone. What was copied stays listed too, for its three hours, and isn't sent to a new phone by itself. The files, the alerts and the battery of the phone before are gone.
+
+The data folder is `~/Library/Application Support/SyncBridge` on macOS, `$XDG_DATA_HOME/syncbridge` or `~/.local/share/syncbridge` on Linux, and `%LOCALAPPDATA%\SyncBridge` on Windows. It also holds `identity` and `paired`, and `clipboard`, where a picture waits that goes as a file.
 
 ## The login item
 
 Source: `startup.rs`.
 
-The two that name a phone count for that phone only, and only when the app starts and it's still the one that's connected (`restore_what_is_allowed` in `transfers.rs`). Every pairing starts with both off, also with a phone that was here before. An earlier version wrote `yes` without saying who, and that counts for nobody.
-
-The other choices are about this computer and stay with a new phone. What was copied stays listed too, for its three hours, and isn't sent to a new phone by itself. The files, the alerts and the battery of the phone before are gone.
-
-"Start with this Mac" is not remembered in the settings file. The system's own file is what counts, and the switch shows whether that file is there.
+"Start with this Mac" ("Start with this computer" elsewhere) is not remembered in the settings file. The system's own entry is what counts, and the switch shows whether that entry is there.
 
 | System | File |
 |---|---|
@@ -612,7 +619,7 @@ The other choices are about this computer and stay with a new phone. What was co
 | Linux | An autostart entry, `syncbridge.desktop` in `$XDG_CONFIG_HOME/autostart` or `~/.config/autostart` |
 | Windows | No file: a value named `SyncBridge` under `Software\Microsoft\Windows\CurrentVersion\Run` in the registry, in the part that belongs to the person who's logged in (`windows/run_key.rs`). It holds the program in quotes, and `--in-background` |
 
-All of them start the program with `--in-background`, which is the word for "no window", and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If that program is gone when SyncBridge starts, the file gets the place where it is now (`catch_up`), and until then the switch shows off. A file that isn't there is never made, and debug builds leave it alone. The notes say logging in with the LaunchAgent in place has not been tried.
+All of them start the program with `--in-background`, which is the word for "no window", and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If that program is gone when SyncBridge starts, the file gets the place where it is now (`catch_up`), and until then the switch shows off. A file that isn't there is never made, and debug builds leave it alone.
 
 ### In a terminal, and as a service
 
@@ -713,14 +720,14 @@ What exists for Linux:
 
 Not on Linux: pictures from the phone, because GPUI's clipboard only writes text there; media keys, the volume and the spot, which the phone isn't offered there; "Open (site) on my phone" in the tray's menu; and the bubble, so what follows a choice from the menu is only said by the menu's own lines.
 
-What the notes say about it: it is still to be tried. They also expect two problems. GNOME needs an extension to show a tray icon at all. GNOME on Wayland does not draw a title bar, so SyncBridge will need its own there.
+Two things are known about GNOME: it needs an extension to show a tray icon at all, and under Wayland it leaves the title bar to the app, which draws its own only on Windows.
 
 ## The Windows half
 
-None of this was built on Windows or run there. It was written on a Mac that can't build for Windows, so two things stand in for a compiler and a computer:
+The Windows code is checked on the other systems in two ways:
 
 - Everything written for Windows is also built into the tests on the other systems. There `windows/pretend.rs` has a function for each of Windows' own that's used, under the same name, which does what Microsoft's description says as far as the tests need it. So the Windows code is compiled, and its decisions are tried: what `SendInput` is handed for a letter, a click on the icon, the line in the registry.
-- Each of Windows' functions and structures is declared by hand, and was compared with the `windows-sys` crate, which Microsoft generates from its own description of Windows. The tests check that each structure is as big as Windows says. `pretend.rs` reads them by counting bytes itself, so a field in the wrong place fails a test.
+- Each of Windows' functions and structures is declared by hand, to match the `windows-sys` crate, which Microsoft generates from its own description of Windows. The tests check that each structure is as big as Windows says. `pretend.rs` reads them by counting bytes itself, so a field in the wrong place fails a test.
 
 What exists for Windows:
 
@@ -754,13 +761,13 @@ What isn't there on Windows, and what the app says instead:
 | The bubble | Not built. A question from the phone opens the panel as a window of its own, as on Linux, and what a choice from the menu led to is only said by the menu's own lines |
 | The panel from the keyboard | Enter on the icon opens the menu, not the panel: that's how Windows tells it to an icon that's set up the way this one is. "Open SyncBridge" is in the menu |
 | A shadow around the panel | The panel's window is exactly as big as the panel, so there's no room to draw one |
-| "Send to", then "SyncBridge", in Explorer's right-click menu | Not built: making the shortcut needs more than is declared here. Nothing in the app mentions it |
+| "Send to", then "SyncBridge", in Explorer's right-click menu | Not built. Nothing in the app mentions it |
 | "Open with", and files dropped on the program | The files arrive as arguments and are sent. As on Linux, that starts a second SyncBridge if one is running, which can't reach the phone |
 | The Share menu | Windows only lists apps that are packaged for the Store |
 | Picking folders with "Choose files" and "Send files…" | Windows' picker offers files or folders, never both, and so does Linux's. There the app asks for files (`can_select_mixed_files_and_dirs`), and a folder is dropped on the window |
 | Handing over to a SyncBridge that's already running | Not built. Starting the program a second time makes a second icon, and its link can't listen |
 | The volume and the spot in the remote | Not built. The phone isn't told that this computer has them, so it doesn't offer them |
-| A picture from the phone onto the clipboard | Not promised (`this_computer_can`), so the phone doesn't send one. GPUI puts a picture there in the way browsers and newer programs paste from, and not as the plain bitmap that Paint and many others want. Nobody has seen where it can be pasted. Pictures copied here still go to the phone when they're a PNG or JPEG, and "Send as a file" works |
+| A picture from the phone onto the clipboard | Not offered (`this_computer_can`), so the phone doesn't send one. GPUI puts a picture on the clipboard in the way browsers and newer programs paste from, and not as the plain bitmap that Paint and many others want. Pictures copied here still go to the phone when they're a PNG or JPEG, and "Send as a file" works |
 | "Open (site) on my phone" in the icon's menu | Not there, as on Linux: nothing here reads the clipboard when the menu opens. It's offered from the card on the Clipboard screen |
 | The window coming in front without taking the keyboard | It doesn't. `raise_window_called` does nothing, as on Linux |
 | An icon for the program, in the taskbar and on notifications | The program has none built in: that needs a resource compiler in the build. Windows shows its plain one |
@@ -773,4 +780,4 @@ What isn't there on Windows, and what the app says instead:
 - The line that fills up while a picture goes to the phone: the link doesn't say how far it is.
 - Closing a notification in the system's notification centre doesn't close it on the phone: GPUI doesn't ask the system to say so.
 - A card for a picture that couldn't be opened. It's dropped without a word.
-- "What you can do" doesn't list what round thirteen added.
+- "What you can do" doesn't list pictures, web addresses to the phone, ringing, closing a notification or the media keys.

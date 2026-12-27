@@ -25,7 +25,7 @@ All paths are under `android/app/src/main/java/com/nascent/syncbridge/` unless t
 | `remote/` | `RemoteScreen.kt`, the three modes and the trackpad, and `Pad.kt`, which turns touches into what the computer is told and knows what's held. `SlidesScreen.kt` is Slides with its timer and "Hold to point", `Pointing.kt` turns the gyroscope's readings into pointer movement, `MediaScreen.kt` is Media, and `Level.kt` works out the volume bar |
 | `ring/` | `RingScreen.kt`, the whole screen while the computer rings this phone |
 | `shots/` | A screenshot offered right after it was taken. `ShotsFolder.kt` keeps the one chosen folder, `ShotsWatch.kt` notices a new file in it, `Screenshots.kt` decides what counts and when, and `FolderLine.kt` is its line on the Permissions page |
-| `settings/` | `SettingsPage.kt`. `PermissionsPage.kt`, the Permissions page and the same page after pairing. `Needs.kt` decides what each of its lines says, without Android. `Permissions.kt` looks at the phone and does what the buttons say |
+| `settings/` | `SettingsPage.kt`. `PermissionsPage.kt`, the Permissions page and the same page after pairing. `Needs.kt` decides what each of its lines says, without Android. `Permissions.kt` looks at the phone and does what the buttons say. `Updates.kt` asks GitHub for the newest release when "Check for updates" is pressed, and `UpdateLine.kt` is its line |
 | `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt`. `SendCopiedActivity.kt` is the button "Send what I copied" on the quiet notification: not exported, and the only one of them that reads the clipboard. A tap on a screenshot's offer leads there too. `OpenSheet.kt` is the sheet of "Open on my computer". `Lent.kt` decides which addresses from other apps are taken |
 | `ui/` | Shared pieces: icons, the laptop drawing, motion and vibration, rows, buttons, and the theme. `InPlainSight.kt` keeps other apps' windows off a control that allows something, and knows since when a question has been in sight |
 | `engine/` | The Kotlin half of the bridge to Rust. It is generated and ignored by Git |
@@ -138,7 +138,7 @@ Source: `link/EngineBridge.kt`.
 
 Source: `link/LinkService.kt`, `SyncBridgeApp.kt`, `link/Starter.kt`, `link/Notices.kt`.
 
-The notes call this "the helper". It is a foreground service of the type "connected device". Android only lets an app stay alive in the background with a notification that says so.
+It is a foreground service of the type "connected device". Android only lets an app stay alive in the background with a notification that says so.
 
 The connection does not live in the service. It lives in the bridge. The service only watches the bridge and:
 
@@ -180,9 +180,9 @@ What the service needs is the group "While SyncBridge is closed" on the Permissi
 | `copied` | Low | Text copied on the computer |
 | `saved` | Low | Files that were saved without asking |
 
-Questions and ringing were in `offers` before. Each of the two new channels is made once, no louder than someone had set `offers` (`noLouderThan`), and never touched again, so it is the person's from then on.
+`questions` and `ringing` are each made once, no louder than someone had set `offers` (`noLouderThan`), and never touched again, so they are the person's from then on.
 
-An app cannot lower a channel's importance once the channel exists. So copied text and saved files got new channels, and the earlier `clips` channel, which was `Default` and made a sound, is deleted when the app starts.
+An app cannot lower a channel's importance once the channel exists. A channel named `clips` from an earlier version, which made a sound, is deleted when the app starts.
 
 ## Permissions
 
@@ -192,7 +192,7 @@ Source: `android/app/src/main/AndroidManifest.xml`.
 |---|---|---|
 | `ACCESS_LOCAL_NETWORK` | From Android 17 on, nothing on the local network can be reached without it | Before looking for computers, with one sentence of explanation first. Later from its line on the Permissions page |
 | `CAMERA` | Scanning the code on the computer. The camera is not required: a phone without one can pair by number | When the scan button is first tapped, or from its line on the Permissions page |
-| `INTERNET` | Android requires it for any network socket. The manifest gives no reason of its own | Granted at install |
+| `INTERNET` | Android requires it for any network socket. "Check for updates" also uses it, for its one request to GitHub | Granted at install |
 | `ACCESS_NETWORK_STATE` | To call the computer again when the network changes | Granted at install |
 | `CHANGE_WIFI_MULTICAST_STATE` | To hear the computer asking where this phone is | Granted at install |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Staying connected while the app is closed | Granted at install |
@@ -212,7 +212,7 @@ Four more things are not permissions the app requests:
 - **The Screenshots folder.** Someone picks one folder in Android's own file picker, and Android lets the app read what is in that folder until it is given back (`takePersistableUriPermission`, for reading only). The app asks for no photos or storage permission. See the last line of the Permissions page.
 - **The gyroscope.** "Hold to point" reads it 50 times a second, only while the circle is held. Android asks for a permission only above 200 readings a second.
 
-The notes add that Play Store restricts asking for the battery exemption, so that needs a second look before publishing there.
+The Play Store restricts apps that ask for the battery exemption.
 
 ### The Permissions page
 
@@ -267,14 +267,14 @@ There are two aliases over selected text because Android only takes the name of 
 
 ## The screens
 
-**Before there is a computer** (`Stage.kt`, `connect/`). The states: asking for local network access, access refused, looking, nothing found, one computer found, several to choose from, the number to compare, pairing failed, and "Connect by itself from now on?". After "Yes, every time" the Permissions page comes once, with what that answer needs. The round button opens the camera (`connect/ScanScreen.kt`). `connect/Camera.kt` shows the back camera with CameraX and hands each picture's brightness to `connect/CodeReader.kt`, which finds the code with ZXing. The notes say these two were chosen over Google's ML Kit so that F-Droid stays possible.
+**Before there is a computer** (`Stage.kt`, `connect/`). The states: asking for local network access, access refused, looking, nothing found, one computer found, several to choose from, the number to compare, pairing failed, and "Connect by itself from now on?". After "Yes, every time" the Permissions page comes once, with what that answer needs. The round button opens the camera (`connect/ScanScreen.kt`). `connect/Camera.kt` shows the back camera with CameraX and hands each picture's brightness to `connect/CodeReader.kt`, which finds the code with ZXing. ZXing is open source, which Google's ML Kit is not, so the app can be built for F-Droid.
 
 **Once there is a computer** (`Shell.kt`). One bar at the bottom, always there.
 
 | Tab | File | What it shows |
 |---|---|---|
 | Home | `home/HomeTab.kt` | The computer: its drawing, name and how things stand, "Disconnect" as an outlined button on a line of its own, a card while something that is switched on isn't allowed yet, and what the computer says about itself |
-| Files | `files/FilesList.kt` | A slot where files from the computer come out, the list of everything that moved, and "Send files". Empty, it has a drawing and no sentence: the slot, and the broken outline of a paper that hasn't come out of it |
+| Files | `files/FilesList.kt` | A slot where files from the computer come out, the list of everything that moved, and "Send files". Empty, it has a drawing: the slot, and the broken outline of a paper that hasn't come out of it |
 | Clipboard | `clipboard/ClipboardScreen.kt` | One list of cards for both devices, text and pictures, with sync and clear in the top row. A picture's card has a small preview and its size, and "Send as a file" when it is over 5 MB or the computer doesn't take pictures. Empty, it shows the two devices, "Copy on one, paste on the other", and why the phone only sends by itself while it's in front |
 | Alerts | `alerts/AlertsScreen.kt` | The switch "Show this phone's alerts on (name)". Off, a drawing of what it does. Switched on but not allowed by the phone, "Not allowed on this phone yet" with "Allow". On, when the last notification went and from which app, "Only while this phone is locked", and one row, "Apps" |
 | Remote | `remote/RemoteScreen.kt` | Three modes: Trackpad, Slides, and Media with a computer that has media keys. Open only while the screen is in front, after the computer said yes. Until then, "Ask (name)" |
@@ -283,13 +283,13 @@ All five tabs are in the debug app and in the release app.
 
 **The apps** (`alerts/AppsScreen.kt`) is a page of its own, behind "Apps" on the Alerts tab, which says how many are off. It has a search on top that filters with every letter, without minding capitals or accents, and one switch for each app. When nothing fits it says "No app called (what was typed)". The list is read once, beside the main thread, when the app opens (`alerts/PhoneApps.kt`), so it is there when the page opens.
 
-**Dark** is set B of `DESIGN.md` 5.2. Every colour is in `ui/theme/Look.kt`, once for light and once for dark. Scanning and the Remote tab are always in that dark.
+**Light and dark.** Every colour is in `ui/theme/Look.kt`, once for light and once for dark. Scanning and the Remote tab are always dark.
 
 **Help under a file** (`files/Hints.kt`). One line, once ever each: after the first file sent from inside the app ("From any app: Share, then Send to my computer"), after the first that had to be answered (it leads to "Take files without asking" in Settings), and after the first that waited in a notification (it leads to Android's page for showing over other apps). Nothing is said about what is switched on already. Until a file was sent from here, the front paper also lifts once by itself when Files opens, three times at most (`files/Nudge.kt`), and not with "Remove animations" on.
 
 **The modes of Remote.** Trackpad has the switch "Pointer spot" with a computer that draws one, except while typing. Slides (`remote/SlidesScreen.kt`) has the time on top, which begins with the first slide that's turned, "Start over", "Next", "Back", and the round "Hold to point": while it is held, the gyroscope's readings move the computer's pointer and the spot is on. Gravity says where up is, so sideways is sideways however the phone is held, and a hand that is nearly still is evened out (`remote/Pointing.kt`). It is only there with a gyroscope and a computer that draws the spot. For a screen reader one tap begins and another ends. A line that teaches it shows until it was held once (`has_pointed`). Media (`remote/MediaScreen.kt`) has tiles for "Play or pause", "Previous", "Next" and "Mute", and the computer's volume as a bar: a tap sets it, a drag follows the finger, and the phone's volume keys go in steps of 5 (`remote/Level.kt`). While a finger is on the bar, and for a moment after, the computer's own word doesn't move it. Without a volume from the computer there is no bar, and the volume keys press the computer's keys.
 
-**Settings** (`settings/SettingsPage.kt`), reached from the settings icon on any tab: "Connect by itself" (every time, or only while SyncBridge is open), "Look" (system, light, dark), "Take files without asking", "Let (name) ring this phone", "For the remote" with "Natural scrolling" and "Pointer speed" (Slow, Medium, Fast), "Permissions" with how many are allowed, where received files go, this phone's name, and the version.
+**Settings** (`settings/SettingsPage.kt`), reached from the settings icon on any tab: "Connect by itself" (every time, or only while SyncBridge is open), "Look" (system, light, dark), "Take files without asking", "Let (name) ring this phone", "For the remote" with "Natural scrolling" and "Pointer speed" (Slow, Medium, Fast), "Permissions" with how many are allowed, where received files go, this phone's name, the version, and "Check for updates", which asks GitHub for the newest release only when it is tapped (`settings/Updates.kt`).
 
 **Small sheets over other apps**: the send sheet (`share/SendSheet.kt`), the sheet of "Open on my computer" (`share/OpenSheet.kt`), and the offer sheet (`link/OfferActivity.kt`), which asks about a file, about alerts or about a web address.
 
@@ -313,7 +313,7 @@ The app goes to the Files tab when something is offered. It vibrates when a file
 |---|---|---|
 | `connects_by_itself` | Not set until asked | Stay connected while the app is closed. Removed on disconnect |
 | `syncs_clipboard` | On | Copied text goes across by itself |
-| `takes_without_asking` | Off | Switched off again on disconnect and on pairing with a new computer |
+| `takes_without_asking` | Off | Take files from this computer without a question. Off without a computer and for a new one |
 | `shows_alerts` | Off without a computer, on for a computer that was just paired | Send notifications to the computer |
 | `may_ring` | On | "Let (name) ring this phone" |
 | `natural_scrolling` | On | Two fingers move the page as on the phone. It belongs to the phone, not to one computer |
@@ -337,7 +337,7 @@ The identity and the paired computer are in `engine/` in the app's private files
 
 Source: `android/app/src/debug/java/com/nascent/syncbridge/TryOut.kt`.
 
-The debug app has a "Try" chip at the side of the screen. It swaps the real bridge for `Pretend`, a `Bridge` with no network behind it, to see the screens and movements before there is a real computer. Nothing leaves the phone. Its chips: no, one or three computers nearby, a computer that asks, disconnecting there, fail to connect, offers of several kinds (also one that waited while the app was closed), copy on the computer, alerts (not allowed, the computer's question, a notification that went), reconnecting, away, here, the remote's answers, an engine that can't start, and stop pretending. For round thirteen: a picture copied on the computer, the question about a link (an ordinary one, a router's, a very long one), ringing with a sound and on silent, and a computer that does or doesn't take pictures, have media keys, say its volume and draw a spot.
+The debug app has a "Try" chip at the side of the screen. It swaps the real bridge for `Pretend`, a `Bridge` with no network behind it, to see the screens and movements before there is a real computer. Nothing leaves the phone. Its chips: no, one or three computers nearby, a computer that asks, disconnecting there, fail to connect, offers of several kinds (also one that waited while the app was closed), copy on the computer, alerts (not allowed, the computer's question, a notification that went), reconnecting, away, here, the remote's answers, an engine that can't start, and stop pretending. Also: a picture copied on the computer, the question about a link (an ordinary one, a router's, a very long one), ringing with a sound and on silent, and a computer that does or doesn't take pictures, have media keys, say its volume and draw a spot.
 
 The release app does not contain it. Its `TryOut` passes the real bridge straight through.
 
@@ -363,5 +363,5 @@ This is different from a "stand-in computer", which is a real program on a compu
 
 `android/app/src/test/java/com/nascent/syncbridge/connect/CodeReaderTest.kt` reads pictures of the desktop's stylised QR code, also from the side, small and noisy. `clipboard/WebAddressTest.kt` checks which copied texts may be opened as a web address, `files/OpenTest.kt` which files are never opened, and `settings/AutostartTest.kt` which phones have a page for starting by itself. `link/LocalAddressTest.kt` checks which pairing codes may be used: local addresses pass, and a public address, a host name, an empty host and a malformed link are refused. `settings/NeedsTest.kt` goes through the lines of the Permissions page, their buttons, the count, Home's card, and when a no is for good. `link/QuestionsTest.kt` checks when the computer hears yes about alerts, and the wait after a no to the remote. `alerts/AlertsTest.kt` checks the three states of the Alerts tab and the search on the page with the apps. `files/HintsTest.kt` and `files/NudgeTest.kt` check the help under a file and the paper that lifts. `ui/LookTest.kt` works out the contrast of the colour pairs in light and dark. The rest: `alerts/PhoneAppsTest.kt` (the list of apps is only asked for what's new), `clipboard/OnClipboardTest.kt` (what "Send what I copied" finds), `connect/ProblemTest.kt` (the words for a failed pairing), `link/PassedAlertsTest.kt` (notifications that are taken away or posted anew), `link/StoppedTest.kt` (staying stopped) and `remote/PadTest.kt` (what fingers become on the trackpad).
 
-Round thirteen added: `clipboard/PicturesTest.kt` (a picture's first bytes, one that says it's huge, the states of its card), `clipboard/PictureShelfTest.kt` (only one file, under a name made here, and how a picture on its way ends), `link/WebQuestionTest.kt` (the host, what is said about an address, when "Open" may stand on the notification, an address beside a page's title), `link/RingingTest.kt` (the phone's setting decides the sound, a new channel is never louder than the old one, only a ring nobody stopped leaves a notification), `link/PostedTest.kt` (a tap counts after a second), `link/ChoicesTest.kt` (ringing is on from the start and a no is remembered), `link/HomeScreenTest.kt` (when a question opens over the home screen), `remote/ModesTest.kt` (Media only with its keys, the bar and its steps, the clock), `remote/PointingTest.kt` (what turning the phone becomes), `share/LentTest.kt` (which addresses from other apps are taken), `shots/ScreenshotsTest.kt` (what counts as a screenshot, once and only right after, the 4 seconds between looks) and more cases in `ui/PlainSightTest.kt` (a covered question starts its second anew). 206 unit tests passed on 2026-12-27. None of round thirteen has been tried on a phone or an emulator.
+Also: `clipboard/PicturesTest.kt` (a picture's first bytes, one that says it's huge, the states of its card), `clipboard/PictureShelfTest.kt` (only one file, under a name made here, and how a picture on its way ends), `link/WebQuestionTest.kt` (the host, what is said about an address, when "Open" may stand on the notification, an address beside a page's title), `link/RingingTest.kt` (the phone's setting decides the sound, a new channel is never louder than the old one, only a ring nobody stopped leaves a notification), `link/PostedTest.kt` (a tap counts after a second), `link/ChoicesTest.kt` (ringing is on from the start and a no is remembered), `link/HomeScreenTest.kt` (when a question opens over the home screen), `remote/ModesTest.kt` (Media only with its keys, the bar and its steps, the clock), `remote/PointingTest.kt` (what turning the phone becomes), `share/LentTest.kt` (which addresses from other apps are taken), `shots/ScreenshotsTest.kt` (what counts as a screenshot, once and only right after, the 4 seconds between looks) `settings/UpdatesTest.kt` (versions are compared as numbers, only a page of SyncBridge's own releases is opened, what each answer from GitHub means) and `ui/PlainSightTest.kt` (a covered question starts its second anew).
 

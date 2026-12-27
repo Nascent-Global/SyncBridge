@@ -85,6 +85,7 @@ import com.nascent.syncbridge.ui.SoftButton
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.rememberInSight
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 
 /**
  * The part of a screen under the computer. It starts [from] this share of the height, and scrolls
@@ -111,14 +112,14 @@ fun Under(from: Float, bottom: Dp = 24.dp, content: @Composable ColumnScope.() -
 val SCAN_ROOM = 160.dp
 
 @Composable
-fun Looking() = Under(.575f, SCAN_ROOM) {
+fun Looking() = if (isMaterial) MaterialLooking() else Under(.575f, SCAN_ROOM) {
   Heading(stringResource(R.string.looking))
   Detail(stringResource(R.string.looking_detail), Modifier.padding(top = 6.dp))
 }
 
 /** One computer nearby gets the whole screen. Once it [isAsked], it can't be asked again until it answers. */
 @Composable
-fun Found(computer: Computer, isAsked: Boolean, onConnect: () -> Unit) = Under(.575f, SCAN_ROOM) {
+fun Found(computer: Computer, isAsked: Boolean, onConnect: () -> Unit) = if (isMaterial) MaterialFound(computer, isAsked, onConnect) else Under(.575f, SCAN_ROOM) {
   Text(
     computer.name,
     Modifier.semantics { heading() },
@@ -146,7 +147,7 @@ fun Found(computer: Computer, isAsked: Boolean, onConnect: () -> Unit) = Under(.
  * number to compare. [asked] is the one that was tapped. Until it answers, no other can be.
  */
 @Composable
-fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) = Under(.3f, SCAN_ROOM) {
+fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) = if (isMaterial) MaterialChoose(nearby, asked, onPick) else Under(.3f, SCAN_ROOM) {
   val look = LocalLook.current
   Heading(stringResource(R.string.which_one))
   Detail(pluralStringResource(R.plurals.computers_here, nearby.size, nearby.size), Modifier.padding(top = 6.dp, bottom = 18.dp))
@@ -184,7 +185,7 @@ fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) =
 }
 
 @Composable
-fun NothingHere() = Under(.32f, SCAN_ROOM) {
+fun NothingHere() = if (isMaterial) MaterialNothingHere() else Under(.32f, SCAN_ROOM) {
   Heading(stringResource(R.string.nothing_here))
   Detail(stringResource(R.string.nothing_here_detail), Modifier.padding(top = 6.dp, bottom = 26.dp))
   Column(Modifier.widthIn(max = 330.dp), Arrangement.spacedBy(20.dp)) {
@@ -212,7 +213,7 @@ internal fun Problem.reasons(): List<Int> = words().toList() - R.string.failed_o
  * says so. [name] is the other computer, if that's known.
  */
 @Composable
-fun StillPaired(problem: Problem, name: String?, paired: String, reach: Reach, onRead: () -> Unit) = Sheet(colour = LocalLook.current.raised) {
+fun StillPaired(problem: Problem, name: String?, paired: String, reach: Reach, onRead: () -> Unit) = Sheet(colour = LocalLook.current.raised, onDismiss = onRead) {
   val other = name?.let(::readable) ?: stringResource(R.string.that_computer)
   Heading(stringResource(R.string.failed_paired))
   for (words in problem.reasons()) {
@@ -224,7 +225,7 @@ fun StillPaired(problem: Problem, name: String?, paired: String, reach: Reach, o
 
 /** Connecting didn't work: what happened, and what to do next. [name] is the computer it was tried with, if that's known. */
 @Composable
-fun Failed(problem: Problem, name: String?, onAgain: () -> Unit) = Under(.32f, SCAN_ROOM) {
+fun Failed(problem: Problem, name: String?, onAgain: () -> Unit) = if (isMaterial) MaterialFailed(problem, name, onAgain) else Under(.32f, SCAN_ROOM) {
   val (heading, detail) = problem.words()
   Heading(stringResource(heading, name?.let(::readable) ?: stringResource(R.string.your_computer).replaceFirstChar { it.uppercase() }), Modifier.widthIn(max = 300.dp))
   Detail(stringResource(detail, name?.let(::readable) ?: stringResource(R.string.your_computer)), Modifier.padding(top = 8.dp, bottom = 24.dp).widthIn(max = 320.dp))
@@ -233,7 +234,7 @@ fun Failed(problem: Problem, name: String?, onAgain: () -> Unit) = Under(.32f, S
 
 /** The computer called [name] disconnected this phone. Said once, where connecting starts again. */
 @Composable
-fun Left(name: String, onAgain: () -> Unit) = Under(.32f, SCAN_ROOM) {
+fun Left(name: String, onAgain: () -> Unit) = if (isMaterial) MaterialLeft(name, onAgain) else Under(.32f, SCAN_ROOM) {
   Heading(stringResource(R.string.left, readable(name)), Modifier.widthIn(max = 300.dp))
   Detail(stringResource(R.string.left_detail), Modifier.padding(top = 8.dp, bottom = 24.dp).widthIn(max = 320.dp))
   PillButton(stringResource(R.string.look_again), Modifier.widthIn(min = 142.dp), onClick = onAgain)
@@ -284,7 +285,7 @@ internal fun underNumber(shown: Comparing) =
  * has to be compared on the computer, and "No" stays as the way out.
  */
 @Composable
-fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
+fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = if (isMaterial) MaterialSameNumber(shown, onAnswer) else Under(.385f) {
   val number = "${shown.number.take(3)} ${shown.number.drop(3)}"
   InPlainSight()
   // It can come up by itself, under a finger that was on its way to something else. Nobody has
@@ -341,7 +342,7 @@ fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
 
 /** Three dots that light up one after the other while someone else has to act. When nothing should move, they fade in and stay. */
 @Composable
-private fun Waiting() {
+internal fun Waiting() {
   val ink = LocalLook.current.accent
   val seen = remember { Animatable(0f) }
   LaunchedEffect(Unit) { seen.animateTo(1f, Motion.fade) }
@@ -360,7 +361,14 @@ private fun Waiting() {
 }
 
 @Composable
-fun ByItself(computer: Computer?, onAnswer: (Boolean) -> Unit) = Question {
+fun ByItself(computer: Computer?, onAnswer: (Boolean) -> Unit, reach: Reach = Reach.Here) {
+  // In Material the computer's name stands under its shape, and the question lies over that.
+  if (isMaterial) MaterialConnected(computer, reach)
+  ByItselfQuestion(computer, onAnswer)
+}
+
+@Composable
+private fun ByItselfQuestion(computer: Computer?, onAnswer: (Boolean) -> Unit) = Question {
   Heading(stringResource(R.string.by_itself), Modifier.widthIn(max = 260.dp))
   Detail(
     stringResource(R.string.by_itself_detail, computer.inWords()),
@@ -410,6 +418,7 @@ fun LinkQuestion(address: String, paired: String?, onAnswer: (Boolean) -> Unit) 
 @Composable
 fun CannotStart(onAgain: () -> Unit) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialCannotStart(onAgain)
   Box(Modifier.fillMaxSize().background(look.back)) {
     Column(
       Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(start = 28.dp, end = 28.dp, top = 58.dp, bottom = 40.dp),

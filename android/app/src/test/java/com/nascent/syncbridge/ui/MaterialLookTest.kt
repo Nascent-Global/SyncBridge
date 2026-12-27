@@ -14,7 +14,7 @@ import org.junit.Test
  * names. This works out, for all four sets in light and in dark, that what such a screen lays on
  * what can still be read. The pairs are the ones `LookTest` has for the classic theme.
  *
- * Three of them fall a little short, and are named in [notYet]. Each is on a screen that gets its
+ * Two of them fall a little short, and are named in [notYet]. Each is on a screen that gets its
  * Material form later, with Material's own colour for what lies on that ground. A pair leaves
  * this test with the classic drawing it stands for, and nothing may be added to [notYet].
  */
@@ -32,8 +32,6 @@ class MaterialLookTest {
   private val notYet = setOf(
     // Clipboard: the copy icon and "Open" on a card from the computer. 4.4 to 1 in dark.
     "Accent on the computer's card",
-    // Home: "And 2 more" on the card about what isn't allowed yet. 4.1 to 1 in dark.
-    "Accent on a control",
     // Clipboard: the send icon while the computer is away. 2.9 to 1 in light, of the 3 an icon needs.
     "A send icon that's off",
   )
@@ -64,7 +62,6 @@ class MaterialLookTest {
     check("Accent on ground", 4.5) { it.accent to it.back }
     check("Accent on the computer's card", 4.5) { it.accent to it.fromComputer }
     check("Accent on the phone's card", 4.5) { it.accent to it.fromPhone }
-    check("Accent on a control", 4.5) { it.accent to it.soft.compositeOver(it.front) }
     check("Words on fill", 4.5) { it.onFill to it.fill }
     check("Small words on fill", 4.5) { it.onFill.copy(alpha = .85f) to it.fill }
     check("Danger on surface", 4.5) { it.danger to it.front }

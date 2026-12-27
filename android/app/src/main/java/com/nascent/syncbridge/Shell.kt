@@ -192,8 +192,8 @@ fun Shell(
   // The page with the apps goes when its tab does, and when there's nothing left to choose.
   val hasApps = tab == Tab.Alerts && bridge.showsAlerts
   LaunchedEffect(hasApps) { if (!hasApps) inApps = false }
-  // Home's header has the live colour, which is a dark one in the classic theme, and in Material while the look is light.
-  val isHomeDarkOnTop = reach != Reach.Away && (!isMaterial || !look.isDark)
+  // The classic Home has a violet header. Material's Home starts with the page's own colour.
+  val isHomeDarkOnTop = reach != Reach.Away && !isMaterial
   val isDarkOnTop = !inSettings && (tab == Tab.Remote || tab == Tab.Home && isHomeDarkOnTop)
   LaunchedEffect(isDarkOnTop, look.isDark) { onDark(isDarkOnTop || look.isDark) }
 

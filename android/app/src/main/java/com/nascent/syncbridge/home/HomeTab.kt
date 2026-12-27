@@ -88,6 +88,7 @@ import com.nascent.syncbridge.ui.theme.Night
 import com.nascent.syncbridge.ui.theme.Violet
 import com.nascent.syncbridge.ui.theme.VioletDark
 import com.nascent.syncbridge.ui.theme.VioletDeep
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlinx.coroutines.delay
 
 /** How much lower the header is on the left than on the right, as a share of the width. */
@@ -116,6 +117,7 @@ fun HomeTab(
   onSettings: () -> Unit,
   onDisconnect: () -> Unit,
 ) {
+  if (isMaterial) return MaterialHome(bridge, reach, permissions, onMissing, onSettings, onDisconnect)
   val isAway = reach == Reach.Away
   val scroll = rememberScrollState()
   var headerHeight by remember { mutableIntStateOf(0) }
@@ -377,7 +379,7 @@ private fun About(fact: Fact, isOld: Boolean) {
 
 /** "for 2 h 14 min" while connected, or "last here 12 min ago" when away. */
 @Composable
-private fun howLong(span: Long, isAway: Boolean): String {
+internal fun howLong(span: Long, isAway: Boolean): String {
   val minutes = (span / 60_000).toInt()
   val (hours, rest) = minutes / 60 to minutes % 60
   return when {

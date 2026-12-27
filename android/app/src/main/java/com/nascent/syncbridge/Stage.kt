@@ -61,6 +61,8 @@ import com.nascent.syncbridge.connect.Failed
 import com.nascent.syncbridge.connect.Found
 import com.nascent.syncbridge.connect.Left
 import com.nascent.syncbridge.connect.Looking
+import com.nascent.syncbridge.connect.MaterialComputer
+import com.nascent.syncbridge.connect.MaterialScanButton
 import com.nascent.syncbridge.connect.MayLook
 import com.nascent.syncbridge.connect.NothingHere
 import com.nascent.syncbridge.connect.SameNumber
@@ -80,6 +82,7 @@ import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.mix
 import com.nascent.syncbridge.ui.theme.DarkLook
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlinx.coroutines.delay
 
 /** Whether the app may use the local network. Android asks from version 17 on. */
@@ -198,7 +201,9 @@ fun Stage(
   }
   LaunchedEffect(isScanning, look.isDark) { onDark(isScanning || look.isDark) }
 
-  BoxWithConstraints(Modifier.fillMaxSize().background(look.back)) {
+  // In Material the page has its own colour, and the computer is drawn in one of Material's shapes.
+  val material = isMaterial
+  BoxWithConstraints(Modifier.fillMaxSize().background(if (material) look.front else look.back)) {
     val density = LocalDensity.current
     val width = constraints.maxWidth.toFloat()
     val height = constraints.maxHeight.toFloat()
@@ -228,13 +233,14 @@ fun Stage(
     val together = glide(if (scene == Scene.ByItself) 1f else 0f, if (Motion.isStill) Motion.fade else Motion.pop)
     val scan = glide(if (isScanning) 1f else 0f, Motion.connect)
 
-    if (rings.isSeen()) Rings({ Offset(laptopX.value, laptopY.value) }, { rings.value }) { ringsEnd.value }
-    Canvas(Modifier.fillMaxSize()) {
+    if (material) MaterialComputer(scene, isHere, maxHeight)
+    if (!material && rings.isSeen()) Rings({ Offset(laptopX.value, laptopY.value) }, { rings.value }) { ringsEnd.value }
+    if (!material) Canvas(Modifier.fillMaxSize()) {
       val size = 165.dp.toPx() * laptopWidth.value / (300.dp.toPx() * fit)
       if (glow.value > .001f) drawCircle(look.glow, size * glow.value, Offset(laptopX.value, laptopY.value), glow.value.coerceIn(0f, 1f))
     }
 
-    Laptop(
+    if (!material) Laptop(
       Modifier
         .clearAndSetSemantics { hideFromAccessibility() }
         .requiredLaptop()
@@ -252,7 +258,7 @@ fun Stage(
       { near.value },
       { dots.value },
     )
-    if (together.isSeen()) {
+    if (!material && together.isSeen()) {
       Handset(
         156.dp,
         Modifier.graphicsLayer {
@@ -305,7 +311,7 @@ fun Stage(
               }
             }
           }
-          Scene.ByItself -> ByItself(computer, onByItself)
+          Scene.ByItself -> ByItself(computer, onByItself, bridge.reach)
         }
       }
     }
@@ -359,6 +365,7 @@ private fun ScanButton(
   onClick: () -> Unit,
 ) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialScanButton(isScanning, shown, open, modifier, onClick)
   Box(
     modifier
       .size(98.dp)

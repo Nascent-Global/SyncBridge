@@ -81,6 +81,7 @@ import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,21 +153,29 @@ fun FilesList(
   }
 
   val slot = stringResource(R.string.files_slot, bridge.computer?.name.orEmpty())
+  val material = isMaterial
   var bottom by remember { mutableStateOf(PAPERS) }
   Column(Modifier.fillMaxSize()) {
     ComputerChip(bridge, reach, onSettings)
+    // How much of the file that's coming is here, for the paper in Material's slot.
+    val come = arriving.firstOrNull()?.let { first -> (first.status as? Status.Moving)?.takeIf { first.size > 0 }?.let { it.bytes / first.size.toFloat() } } ?: 0f
     Slot(
       arriving.isNotEmpty() || isPeeking,
       Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp).semantics { contentDescription = slot },
+      come,
     )
     Box(Modifier.weight(1f).fillMaxWidth()) {
       // Under the papers the list goes on. The card that takes their place is a thing of its own.
       val (below, atEnd) = if (isAway) bottom to 0.dp else 0.dp to bottom
       if (arriving.isEmpty() && files.isEmpty()) {
         val nothing = stringResource(R.string.files_none)
-        Box(Modifier.fillMaxSize().padding(bottom = bottom), Alignment.Center) { NothingYet(Modifier.semantics { contentDescription = nothing }) }
+        Box(Modifier.fillMaxSize().padding(bottom = bottom), Alignment.Center) {
+          // In Material, an empty shelf. No sentence goes with either drawing.
+          if (material) Shelf(Modifier.semantics { contentDescription = nothing }) else NothingYet(Modifier.semantics { contentDescription = nothing })
+        }
       } else {
-        Column(Modifier.fillMaxSize().padding(bottom = below).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = atEnd)) {
+        // Material's rows and bubbles bring their own room at the sides.
+        Column(Modifier.fillMaxSize().padding(bottom = below).verticalScroll(rememberScrollState()).padding(horizontal = if (material) 8.dp else 24.dp).padding(bottom = atEnd)) {
           for ((i, file) in arriving.withIndex()) key(file.id) { Bubble(file, bridge, hasTail = i == 0) }
           for (file in files) key(file.id) { Joining(isNew = { known.add(file.time) && isOpen }) {
             File(file, bridge, hint?.hint.takeIf { file.id == hint?.file }) { if (it == Hint.Take) onTaking() else onAskOver() }
@@ -182,7 +191,8 @@ fun FilesList(
         contentAlignment = Alignment.BottomCenter,
         label = "sending",
       ) { off ->
-        if (off) AwayNote(bridge, Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 14.dp)) else Papers(lift, pick)
+        val side = if (material) 16.dp else 24.dp
+        if (off) AwayNote(bridge, Modifier.padding(start = side, end = side, top = 10.dp, bottom = if (material) 16.dp else 14.dp)) else Papers(lift, pick)
       }
     }
   }
@@ -218,8 +228,9 @@ private fun Joining(isNew: () -> Boolean, content: @Composable () -> Unit) {
  * and comes a little further out while the computer is saying something.
  */
 @Composable
-private fun Slot(isBusy: Boolean, modifier: Modifier = Modifier) {
+private fun Slot(isBusy: Boolean, modifier: Modifier = Modifier, come: Float = 0f) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialSlot(isBusy, come, modifier)
   val out by animateFloatAsState(if (isBusy) 1f else 0f, Motion.pop, label = "paper")
   Box(modifier.size(132.dp, 44.dp), Alignment.TopCenter) {
     Box(
@@ -244,6 +255,7 @@ private fun Slot(isBusy: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun Bubble(file: Transfer, bridge: Bridge, hasTail: Boolean) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialBubble(file, bridge, hasTail)
   val shade = look.fromComputer
   val status = file.status
   val isOffered = status == Status.Offered
@@ -317,11 +329,11 @@ private fun HowFar(file: Transfer, back: Color, modifier: Modifier) {
 }
 
 /** How far a paper has to be flicked up before it counts, and how far it goes with the thumb at most. */
-private val FAR_ENOUGH = 56.dp
-private val FARTHEST = 90.dp
+internal val FAR_ENOUGH = 56.dp
+internal val FARTHEST = 90.dp
 
 /** How much further it flies, once it's let go. */
-private val AWAY = 200.dp
+internal val AWAY = 200.dp
 
 /**
  * Three papers close together, tucked behind the send button. Flicking them up sends, and so does
@@ -331,6 +343,7 @@ private val AWAY = 200.dp
 @Composable
 private fun Papers(lift: Animatable<Float, AnimationVector1D>, onSend: () -> Unit) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialPapers(lift, onSend)
   val view = LocalView.current
   val scope = rememberCoroutineScope()
   val seen = remember { Animatable(1f) }
@@ -421,6 +434,15 @@ private fun File(file: Transfer, bridge: Bridge, hint: Hint?, onHint: (Hint) -> 
       isOpening = false
     }
   }
+  if (isMaterial) {
+    MaterialFile(file, bridge, isUp, trouble, canOpen, touch)
+    AnimatedVisibility(hint != null, enter = expandVertically(Motion.grow) + fadeIn(Motion.fade), exit = shrinkVertically(Motion.grow) + fadeOut(Motion.fade)) {
+      var last by remember { mutableStateOf(hint) }
+      if (hint != null) last = hint
+      last?.let { Said(it, bridge.computer?.name.orEmpty()) { onHint(it) } }
+    }
+    return
+  }
   Row(Modifier.fillMaxWidth().then(touch).heightIn(min = 72.dp).padding(vertical = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
     Icon(drawingFor(file), null, Modifier.size(32.dp), look.accent)
     Column(Modifier.weight(1f)) {
@@ -475,12 +497,14 @@ private fun File(file: Transfer, bridge: Bridge, hint: Hint?, onHint: (Hint) -> 
 @Composable
 private fun Said(hint: Hint, name: String, onClick: () -> Unit) {
   val look = LocalLook.current
+  // Under the words of its file, which start further in in Material.
+  val start = if (isMaterial) 76.dp else 46.dp
   if (hint == Hint.Share) {
-    Label(stringResource(R.string.hint_share), Modifier.padding(start = 46.dp, top = 8.dp, bottom = 12.dp))
+    Label(stringResource(R.string.hint_share), Modifier.padding(start = start, top = 8.dp, bottom = 12.dp))
     return
   }
   Row(
-    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(start = 46.dp, top = 8.dp, bottom = 12.dp),
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(start = start, top = 8.dp, bottom = 12.dp),
     Arrangement.spacedBy(4.dp),
     Alignment.CenterVertically,
   ) {

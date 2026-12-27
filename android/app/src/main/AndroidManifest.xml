@@ -29,6 +29,8 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Vibrates when the computer rings a phone that's set to vibrate. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Keeps the phone awake while a file is moving, and only then. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Keeps other apps' windows from covering the question about a pairing link. -->
@@ -130,6 +132,23 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- A second way to share, for a web address: the computer asks whether to open it. The app
+             turns it on while there's a computer that can. -->
+        <activity-alias
+            android:name=".share.OpenOnComputer"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/open_there"
+            android:targetActivity=".share.SendActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- "Send what I copied" on the quiet notification. It sends the clipboard without asking, so
              no other app may start it. -->
         <activity
@@ -184,6 +203,19 @@
         <receiver
             android:name=".link.CopyHere"
             android:exported="false" />
+
+        <!-- Lets an app that pastes read the one picture from the computer that's on the clipboard.
+             Nobody can ask it for anything by themselves: Android gives each app that pastes the
+             right to that one address. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.pictures"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/picture_paths" />
+        </provider>
     </application>
 
 </manifest>

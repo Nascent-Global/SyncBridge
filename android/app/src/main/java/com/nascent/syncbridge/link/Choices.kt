@@ -17,14 +17,16 @@ internal data class Choices(
   /** The apps whose alerts it doesn't get, by package name. */
   val quiet: Set<String>,
   val syncsClipboard: Boolean,
+  /** Whether it may ring this phone. */
+  val mayRing: Boolean = true,
 ) {
   /**
    * What a computer starts with that was never here before. Alerts are on, but nothing leaves until
    * the phone lets the app read them, and only while it's locked. Everything else that would allow
-   * something is off. What was forbidden stays so: apps that were told to keep quiet do, and a
+   * something is off, except ringing this phone, which gives nothing away. What was forbidden stays so: apps that were told to keep quiet do, and a
    * clipboard that wasn't synced isn't.
    */
-  fun forAnother() = copy(byItself = null, takesWithoutAsking = false, showsAlerts = true, onlyLocked = true)
+  fun forAnother() = copy(byItself = null, takesWithoutAsking = false, showsAlerts = true, onlyLocked = true, mayRing = true)
 
   /** Without a computer nothing is on. */
   fun forNobody() = forAnother().copy(showsAlerts = false)
@@ -43,7 +45,7 @@ internal class Known(val all: List<Pair<String, Choices>> = emptyList()) {
   fun choicesFor(fingerprint: String?, before: Choices) =
     if (fingerprint == null) before.forNobody() else all.firstOrNull { it.first == fingerprint }?.second ?: before.forAnother()
 
-  /** One line for each: the fingerprint, a letter for each yes, and the quiet apps. */
+  /** One line for each: the fingerprint, a letter for each choice, and the quiet apps. */
   fun toText() = all.joinToString("\n") { (fingerprint, its) ->
     val letters = buildString {
       append(when (its.byItself) { true -> 'b'; false -> 'o'; null -> '-' })
@@ -51,6 +53,8 @@ internal class Known(val all: List<Pair<String, Choices>> = emptyList()) {
       if (its.showsAlerts) append('a')
       if (its.onlyLocked) append('l')
       if (its.syncsClipboard) append('s')
+      // The no has the letter, because lines from before there was this choice have none.
+      if (!its.mayRing) append('q')
     }
     "$fingerprint $letters ${its.quiet.sorted().joinToString(",")}"
   }
@@ -60,7 +64,7 @@ internal class Known(val all: List<Pair<String, Choices>> = emptyList()) {
     fun from(text: String?) = Known(
       text.orEmpty().lines().mapNotNull { line ->
         val (fingerprint, letters, quiet) = line.split(' ').takeIf { it.size == 3 } ?: return@mapNotNull null
-        if (fingerprint.isEmpty() || !letters.matches(Regex("[bo-]t?a?l?s?"))) return@mapNotNull null
+        if (fingerprint.isEmpty() || !letters.matches(Regex("[bo-]t?a?l?s?q?"))) return@mapNotNull null
         fingerprint to Choices(
           byItself = when (letters[0]) { 'b' -> true; 'o' -> false; else -> null },
           takesWithoutAsking = 't' in letters,
@@ -68,6 +72,7 @@ internal class Known(val all: List<Pair<String, Choices>> = emptyList()) {
           onlyLocked = 'l' in letters,
           quiet = quiet.split(',').filter { it.isNotEmpty() }.toSet(),
           syncsClipboard = 's' in letters,
+          mayRing = 'q' !in letters,
         )
       }.distinctBy { it.first }.take(MOST_KNOWN),
     )

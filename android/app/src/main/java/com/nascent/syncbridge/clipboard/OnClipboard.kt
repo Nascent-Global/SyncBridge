@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.Html
 import com.nascent.syncbridge.R
 
 /** What one look at this phone's clipboard found, for someone who asked to send it. */
@@ -36,7 +37,7 @@ fun ClipboardManager.look(context: Context): OnClipboard {
   return sortOut(
     isEmpty = clip == null,
     // Only what is text already. An address of a file isn't opened to see what's in it.
-    text = item?.words(context),
+    text = item?.words(),
     isPrivate = clip?.description?.isPrivate == true,
     isOurs = clip?.description?.label == context.getString(R.string.app_name),
     copiedAt = clip?.description?.timestamp ?: 0,
@@ -50,5 +51,5 @@ internal val ClipDescription.isPrivate get() = extras?.getBoolean("android.conte
  * The text of something that was copied, or null if it isn't text. For a copied file Android would
  * give the file's address instead, or even read out what's in it. Neither is what was copied.
  */
-internal fun ClipData.Item.words(context: Context): String? =
-  (text ?: htmlText?.let { coerceToText(context) } ?: uri?.takeIf { it.scheme == "http" || it.scheme == "https" })?.toString()
+internal fun ClipData.Item.words(): String? =
+  (text ?: htmlText?.let { Html.fromHtml(it, Html.FROM_HTML_MODE_COMPACT) } ?: uri?.takeIf { it.scheme == "http" || it.scheme == "https" })?.toString()

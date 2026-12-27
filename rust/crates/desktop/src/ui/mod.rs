@@ -13,9 +13,12 @@ mod qr;
 mod switch;
 mod title_bar;
 
-pub use button::{button, danger_button, icon_button, on, pressed_button, primary_button};
+pub use button::{
+    button, danger_button, icon_button, on, pressed_button, primary_button, sidebar_button,
+};
 pub use control::{
-    Follows, control, focus_of, link, ring, ring_inside, round_button, round_word, row_button,
+    Follows, control, focus_of, link, ring, ring_inside, round_button, round_word,
+    round_word_plain, row_button,
 };
 pub use drag_area::window_drag_area;
 pub use drawings::{card_to_phone, laptop_drawing, laptop_showing, phone_drawing};

@@ -99,7 +99,8 @@ private class Pace(private val settings: ContentResolver) : MotionDurationScale 
 fun ComponentActivity.show(content: @Composable () -> Unit) =
   setContent(window.decorView.createLifecycleAwareWindowRecomposer(Pace(contentResolver), lifecycle)) {
     val sight = remember { PlainSight(window::setHideOverlayWindows) }
-    CompositionLocalProvider(LocalPlainSight provides sight, content = content)
+    val layers = remember { Layers() }
+    CompositionLocalProvider(LocalPlainSight provides sight, LocalLayers provides layers, content = content)
   }
 
 /** What you feel. These follow the phone's own vibration settings, and need no permission. */

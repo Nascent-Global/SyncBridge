@@ -21,6 +21,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -30,18 +31,25 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
 import com.nascent.syncbridge.MainActivity
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.clipboard.PictureShelf
+import com.nascent.syncbridge.clipboard.PictureTrip
+import com.nascent.syncbridge.clipboard.mayTake
+import com.nascent.syncbridge.clipboard.previewOf
 import com.nascent.syncbridge.engine.Computer as EngineComputer
 import com.nascent.syncbridge.engine.Engine
 import com.nascent.syncbridge.engine.EngineEvent
 import com.nascent.syncbridge.engine.EngineException
+import com.nascent.syncbridge.engine.MediaKey
 import com.nascent.syncbridge.engine.Problem as EngineProblem
 import com.nascent.syncbridge.engine.RemoteAnswer
 import com.nascent.syncbridge.engine.RemoteButton
 import com.nascent.syncbridge.engine.RemoteKey
 import com.nascent.syncbridge.engine.RemoteProblem
 import com.nascent.syncbridge.engine.TypingKey
+import com.nascent.syncbridge.engine.maxPictureBytes
 import java.io.File
 import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
@@ -84,12 +92,18 @@ private const val COPIED_UP_TO = "copied_up_to"
 private const val SYNCS_CLIPBOARD = "syncs_clipboard"
 private const val TAKES_WITHOUT_ASKING = "takes_without_asking"
 private const val SHOWS_ALERTS = "shows_alerts"
+private const val NATURAL_SCROLLING = "natural_scrolling"
+private const val POINTER_SPEED = "pointer_speed"
+private const val MAY_RING = "may_ring"
 private const val LAST_ALERT = "last_alert"
 
 /** Whose choices the settings above are, by its fingerprint, and those of the computers that were here before. */
 private const val CHOICES_OF = "choices_of"
 private const val KNOWN_COMPUTERS = "known_computers"
 private const val LAST_ALERT_APP = "last_alert_app"
+
+/** A picture is 5 MB at most. After this long on its way, it isn't going to arrive. */
+private const val LONGEST_TRIP = 2 * 60_000L
 
 /** After this long without the computer, say that it's away. The engine keeps trying anyway. */
 private const val GIVE_UP = 12_000L
@@ -100,8 +114,8 @@ private val SAVED_IN = "${Environment.DIRECTORY_DOWNLOADS}/SyncBridge"
 /** Something on this phone went wrong, and [words] says what, in the phone's language. */
 private class Trouble(@param:StringRes val words: Int) : Exception()
 
-/** Text on its way to the computer, when it was copied, if that's known, and whether it was marked as private. */
-private class OnItsWay(val text: String, val copiedAt: Long?, val isPrivate: Boolean)
+/** Text or a picture on its way to the computer, when it was copied, if that's known, and whether it was marked as private. */
+private class OnItsWay(val text: String, val copiedAt: Long?, val isPrivate: Boolean, val picture: Picture? = null)
 
 /**
  * The real thing: joins the screens to the engine, which is written in Rust and shared with the
@@ -155,6 +169,28 @@ class EngineBridge(private val context: Context) : Bridge {
     answer = { yes -> ask { it.answerAlerts(yes) } },
   )
   override val alertsAsked get() = alerts.isAsked
+
+  /** What the computer was last told that this app can do. */
+  private var toldCan: List<Boolean>? = null
+
+  /** Takes a notification off this phone by its key. [AlertListener] sets this while Android lets it. */
+  var closeAlert: ((String) -> Unit)? = null
+  override var linkAsked by mutableStateOf<LinkAsked?>(null)
+    private set
+
+  /** What became of the last address that was offered, and its number, once it has one. */
+  var linkOffer by mutableStateOf<LinkOffer?>(null)
+    private set
+  private var linkOffered: Long? = null
+  override var isRinging by mutableStateOf(false)
+    private set
+  override var ringsHow by mutableStateOf(RingHow.Sounds)
+    private set
+  override var mayRing by mutableStateOf(true)
+    private set
+  private val ringer = Ringer(context)
+  private var rangAt = 0L
+  private var ringClock: Job? = null
   override val showsAlerts get() = wantsAlerts && canReadAlerts
   override val alertsNeedAccess get() = wantsAlerts && !canReadAlerts
   override var lastAlert by mutableStateOf<LastAlert?>(null)
@@ -215,6 +251,29 @@ class EngineBridge(private val context: Context) : Bridge {
   private var question by mutableStateOf(RemoteQuestion())
   override val canAskRemote get() = question.canAsk
   private var untilCanAsk: Job? = null
+  override val takesMedia get() = details?.takesMedia == true
+  override val showsSpot get() = details?.showsSpot == true
+  override val volume get() = details?.volume?.toInt()
+  override val isMuted get() = details?.isMuted == true
+  override var scrollsNaturally by mutableStateOf(true)
+    private set
+  override var pointerSpeed by mutableStateOf(PointerSpeed.Medium)
+    private set
+  override val saidWhatItCan get() = details != null
+  override val takesPictures get() = details?.takesPictures == true
+  override val mostPictureBytes by lazy { runCatching { maxPictureBytes().toLong() }.getOrDefault(0) }
+  private val trip = PictureTrip()
+  override val pictureGoing get() = trip.going
+  override val pictureFailed get() = trip.failed
+  private var tripClock: Job? = null
+
+  /** Where the picture on this phone's clipboard is, for the apps that paste it. One thing at a time happens there. */
+  private val shelf = PictureShelf(File(context.cacheDir, "clipboard-picture"))
+  private val shelving = Dispatchers.IO.limitedParallelism(1)
+
+  /** Goes up with each picture from the computer, and when they're forgotten. Only the newest one counts. */
+  @Volatile
+  private var newestPicture = 0
   override var isReady by mutableStateOf(false)
     private set
   override var cannotStart by mutableStateOf(false)
@@ -277,6 +336,9 @@ class EngineBridge(private val context: Context) : Bridge {
     syncsClipboard = settings.getBoolean(SYNCS_CLIPBOARD, true)
     takesWithoutAsking = settings.getBoolean(TAKES_WITHOUT_ASKING, false)
     wantsAlerts = settings.getBoolean(SHOWS_ALERTS, false)
+    mayRing = settings.getBoolean(MAY_RING, true)
+    scrollsNaturally = settings.getBoolean(NATURAL_SCROLLING, true)
+    pointerSpeed = PointerSpeed.entries.firstOrNull { it.name == settings.getString(POINTER_SPEED, null) } ?: PointerSpeed.Medium
     if (settings.contains(LAST_ALERT)) lastAlert = LastAlert(settings.getLong(LAST_ALERT, 0), settings.getString(LAST_ALERT_APP, null).orEmpty())
     // Until the listener says so itself. The phone keeps the apps it allows in one list.
     readsAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
@@ -312,7 +374,6 @@ class EngineBridge(private val context: Context) : Bridge {
       belongTo(paired?.let(::computerOf))
       isReady = true
       running.complete(engine)
-      ask { it.setCan(openLinks = false, takePictures = false, closeAlerts = false, ring = false) }
       tellAboutAlerts()
       if (isLooking) ask { it.look() }
       watchNetwork()
@@ -489,12 +550,23 @@ class EngineBridge(private val context: Context) : Bridge {
         details = event
         // It was allowed on the computer while the tab here says that it isn't. Then nobody has to ask.
         if (triesAgain(remote, before, event.allowsRemote)) openRemote()
+        offerOpening()
       }
       EngineEvent.AlertsAsked -> alerts.asked(showsAlerts)
       EngineEvent.AlertsAskOver -> alerts.over()
-      // The engine only says these once `setCan` promised them, and it promises nothing yet.
-      is EngineEvent.Picture, is EngineEvent.AddressAsked, is EngineEvent.AddressAskOver, is EngineEvent.AddressAnswered,
-      is EngineEvent.AlertClosed, EngineEvent.RingStart, EngineEvent.RingStop -> Unit
+      is EngineEvent.Picture -> takePicture()
+      is EngineEvent.AddressAsked -> linkAsked = LinkAsked(event.id, event.address.text)
+      is EngineEvent.AddressAskOver -> if (linkAsked?.id == event.id) linkAsked = null
+      is EngineEvent.AddressAnswered -> if (event.id == linkOffered) linkOffer = when (event.answer) {
+        RemoteAnswer.YES -> LinkOffer.Opened
+        RemoteAnswer.NO -> LinkOffer.SaidNo
+        RemoteAnswer.NO_ANSWER -> LinkOffer.Unanswered
+        RemoteAnswer.TOO_OLD -> LinkOffer.TooOld
+        RemoteAnswer.AWAY -> LinkOffer.Away
+      }
+      is EngineEvent.AlertClosed -> if (showsAlerts) closeAlert?.invoke(event.key.text)
+      EngineEvent.RingStart -> ring()
+      EngineEvent.RingStop -> stopRing(endedThere(SystemClock.elapsedRealtime() - rangAt))
       is EngineEvent.Clip -> {
         remember(event.text, isFromComputer = true)
         copiedUpTo = System.currentTimeMillis()
@@ -508,11 +580,16 @@ class EngineBridge(private val context: Context) : Bridge {
         }
       }
       is EngineEvent.ClipSent -> sending.remove(event.id)?.let {
-        remember(it.text, isFromComputer = false, it.isPrivate)
+        if (it.picture != null) {
+          remember(it.picture, isFromComputer = false, it.isPrivate)
+          trip.arrived(it.picture)
+        } else {
+          remember(it.text, isFromComputer = false, it.isPrivate)
+        }
         if (it.copiedAt != null) copiedUpTo = maxOf(copiedUpTo, it.copiedAt)
       }
       is EngineEvent.ClipFailed -> {
-        sending.remove(event.id)
+        sending.remove(event.id)?.picture?.let(trip::ended)
         clipProblem = event.reason
       }
       is EngineEvent.Failed -> {
@@ -641,7 +718,78 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /** Says how alerts stand, when that has changed. Before the engine runs there's nobody to tell, and it's told as soon as it does. */
   private fun tellAboutAlerts() {
-    if (engine != null) alerts.stand(showsAlerts)
+    if (engine == null) return
+    alerts.stand(showsAlerts)
+    tellWhatItCan()
+  }
+
+  /** The computer only offers what this phone says it can do, so this says no more than what works right now. */
+  private fun tellWhatItCan() {
+    val can = listOf(true, true, showsAlerts, mayRing)
+    if (can == toldCan) return
+    toldCan = can
+    val (opensLinks, takesPictures, closesAlerts, rings) = can
+    ask { it.setCan(opensLinks, takesPictures, closesAlerts, rings) }
+  }
+
+  override fun answerLink(id: Long, opens: Boolean) {
+    if (linkAsked?.id != id) return
+    linkAsked = null
+    ask { it.answerAddress(id, opens) }
+  }
+
+  /** Offers an address that passed the engine's check to the computer. What comes of it is in [linkOffer]. */
+  fun offerLink(address: String) {
+    linkOffered = null
+    linkOffer = LinkOffer.Waiting
+    main.launch {
+      val engine = running.await()
+      // Like a file: shared from another app, SyncBridge may have only just opened.
+      if (computer != null && reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
+      if (engine == null || computer == null || reach != Reach.Here) {
+        linkOffer = LinkOffer.Away
+        return@launch
+      }
+      withContext(work) { runCatching { engine.offerAddress(address) } }
+        .onSuccess { linkOffered = it }
+        .onFailure { linkOffer = LinkOffer.Away }
+    }
+  }
+
+  /** The computer's person looks for this phone. It has a clock of its own, in case nothing says when to stop. */
+  private fun ring() {
+    // Switched off just before the computer heard of that.
+    if (!mayRing) return ask { it.ringStopped() }
+    ringClock?.cancel()
+    rangAt = SystemClock.elapsedRealtime()
+    isRinging = true
+    ringsHow = ringer.start()
+    ringClock = main.launch {
+      delay(RINGS_FOR)
+      stopRing(RingEnd.Over)
+    }
+  }
+
+  override fun letRing(on: Boolean) {
+    mayRing = on
+    settings.edit().putBoolean(MAY_RING, on).apply()
+    if (!on) stopRinging()
+    tellWhatItCan()
+  }
+
+  override fun stopRinging() {
+    if (!isRinging) return
+    stopRing(RingEnd.StoppedHere)
+    ask { it.ringStopped() }
+  }
+
+  private fun stopRing(end: RingEnd) {
+    if (!isRinging) return
+    isRinging = false
+    ringClock?.cancel()
+    ringer.stop()
+    val at = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - rangAt)
+    if (leavesNotice(end)) computer?.let { Notices(context).rang(it.name, at, ringsHow) }
   }
 
   /** The yes only goes once the phone allows it too. See [AlertsTalk]. */
@@ -658,7 +806,7 @@ class EngineBridge(private val context: Context) : Bridge {
    */
   private fun chooseFor(fingerprint: String?) {
     val listener = AlertChoices(context)
-    val before = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard)
+    val before = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard, mayRing)
     val owner = settings.getString(CHOICES_OF, null)
     val known = Known.from(settings.getString(KNOWN_COMPUTERS, null)).let { if (owner == null) it else it.with(owner, before) }
     val now = if (fingerprint != null && fingerprint == owner) before else known.choicesFor(fingerprint, before)
@@ -666,6 +814,7 @@ class EngineBridge(private val context: Context) : Bridge {
     takesWithoutAsking = now.takesWithoutAsking
     wantsAlerts = now.showsAlerts
     syncsClipboard = now.syncsClipboard
+    mayRing = now.mayRing
     listener.onlyLocked = now.onlyLocked
     listener.quiet = now.quiet
     settings.edit().apply {
@@ -673,11 +822,15 @@ class EngineBridge(private val context: Context) : Bridge {
       putBoolean(TAKES_WITHOUT_ASKING, now.takesWithoutAsking)
       putBoolean(SHOWS_ALERTS, now.showsAlerts)
       putBoolean(SYNCS_CLIPBOARD, now.syncsClipboard)
+      putBoolean(MAY_RING, now.mayRing)
       putString(CHOICES_OF, fingerprint)
       putString(KNOWN_COMPUTERS, known.toText())
     }.apply()
     // The engine forgets how alerts stand with every computer, so it's told anew, whatever it is.
-    if (engine != null) alerts.startOver(showsAlerts)
+    if (engine != null) {
+      alerts.startOver(showsAlerts)
+      tellWhatItCan()
+    }
   }
 
   /**
@@ -738,11 +891,14 @@ class EngineBridge(private val context: Context) : Bridge {
   }
 
   override fun movePointer(dx: Float, dy: Float) {
-    if (remote == Remote.On) ask { it.remoteMove(dx, dy) }
+    val times = pointerSpeed.times
+    if (remote == Remote.On) ask { it.remoteMove(dx * times, dy * times) }
   }
 
   override fun scroll(dx: Float, dy: Float) {
-    if (remote == Remote.On) ask { it.remoteScroll(dx, dy) }
+    // The computer moves its page with the fingers. The other way round is a mouse wheel.
+    val way = if (scrollsNaturally) 1 else -1
+    if (remote == Remote.On) ask { it.remoteScroll(dx * way, dy * way) }
   }
 
   override fun press(what: Press, isDown: Boolean) {
@@ -754,6 +910,43 @@ class EngineBridge(private val context: Context) : Bridge {
         Press.Back -> it.remoteKey(RemoteKey.BACK, isDown)
       }
     }
+  }
+
+  override fun media(what: Media) {
+    val key = when (what) {
+      Media.PlayPause -> MediaKey.PLAY_PAUSE
+      Media.Next -> MediaKey.NEXT
+      Media.Previous -> MediaKey.PREVIOUS
+      Media.Louder -> MediaKey.VOLUME_UP
+      Media.Quieter -> MediaKey.VOLUME_DOWN
+      Media.Mute -> MediaKey.MUTE
+    }
+    if (remote == Remote.On) ask {
+      it.remoteMedia(key, true)
+      it.remoteMedia(key, false)
+    }
+  }
+
+  override fun setVolume(level: Int) {
+    if (remote == Remote.On) ask { it.remoteVolume(level.coerceIn(0, 100).toUByte()) }
+  }
+
+  override fun mute(on: Boolean) {
+    if (remote == Remote.On) ask { it.remoteMute(on) }
+  }
+
+  override fun showSpot(on: Boolean) {
+    if (remote == Remote.On) ask { it.remoteSpot(on) }
+  }
+
+  override fun scrollNaturally(on: Boolean) {
+    scrollsNaturally = on
+    settings.edit().putBoolean(NATURAL_SCROLLING, on).apply()
+  }
+
+  override fun choosePointerSpeed(speed: PointerSpeed) {
+    pointerSpeed = speed
+    settings.edit().putString(POINTER_SPEED, speed.name).apply()
   }
 
   override val takesText get() = details?.takesText == true
@@ -786,6 +979,8 @@ class EngineBridge(private val context: Context) : Bridge {
     remember(null)
     forgetQuestions()
     chooseFor(null)
+    stopRing(RingEnd.Lost)
+    linkAsked = null
     belongTo(null)
     number = null
     isPairing = false
@@ -808,6 +1003,9 @@ class EngineBridge(private val context: Context) : Bridge {
     offering.clear()
     unlisted = emptyMap()
     sending.clear()
+    trip.forget()
+    tripClock?.cancel()
+    forgetPictures()
     movingSince.clear()
   }
 
@@ -948,8 +1146,90 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
+  /**
+   * The computer copied a picture. It's checked before it's opened, the preview is made beside the
+   * main thread, and with sync on it's ready to paste right away.
+   */
+  private fun takePicture() {
+    val number = ++newestPicture
+    main.launch {
+      // The one before makes way, whatever becomes of this one.
+      withContext(shelving) { shelf.clear() }
+      val taken = withContext(work) { runCatching { engine?.takePicture() }.getOrNull() } ?: return@launch
+      val picture = withContext(Dispatchers.IO) {
+        val preview = if (mayTake(taken.bytes, taken.isPng, mostPictureBytes)) previewOf(taken.bytes) else null
+        preview?.let { Picture(taken.bytes, taken.isPng, it) }
+      }
+      if (picture == null) Log.w(TAG, "A picture from the computer was refused")
+      // Another one came meanwhile, or there's no computer any more.
+      if (picture == null || number != newestPicture) return@launch
+      remember(picture, isFromComputer = true)
+      copiedUpTo = System.currentTimeMillis()
+      if (syncsClipboard) copyPicture(picture)
+    }
+  }
+
+  override fun copyPicture(picture: Picture) {
+    val number = newestPicture
+    main.launch {
+      val address = withContext(shelving) {
+        // Forgotten while this waited its turn. Then nothing may be left lying there.
+        if (number != newestPicture) null else runCatching {
+          val file = shelf.put(picture.bytes, picture.isPng, System.currentTimeMillis())
+          FileProvider.getUriForFile(context, "${context.packageName}.pictures", file)
+        }.getOrNull()
+      } ?: return@launch
+      if (number != newestPicture) return@launch
+      runCatching {
+        // Android asks the provider which type it is. An app that pastes gets to read this one address, until something else is copied.
+        context.getSystemService(ClipboardManager::class.java)
+          .setPrimaryClip(ClipData.newUri(context.contentResolver, context.getString(R.string.app_name), address))
+      }
+    }
+  }
+
+  /** Nothing of a picture from the computer stays: not the file, and not an address on the clipboard that leads nowhere. */
+  private fun forgetPictures() {
+    newestPicture++
+    main.launch(shelving) { shelf.clear() }
+    runCatching {
+      val clipboard = context.getSystemService(ClipboardManager::class.java)
+      // Android only says what's there while the app is in front. Otherwise it's left alone.
+      val held = clipboard.primaryClipDescription
+      if (held?.label == context.getString(R.string.app_name) && held.hasMimeType("image/*")) clipboard.clearPrimaryClip()
+    }
+  }
+
+  override fun sendPicture(picture: Picture, isPrivate: Boolean) {
+    clipProblem = null
+    trip.begins(picture)
+    tripClock?.cancel()
+    // The engine always says how it ended. If it ever doesn't, the card mustn't wait for good.
+    tripClock = main.launch {
+      delay(LONGEST_TRIP)
+      if (trip.ended(picture)) clipProblem = context.getString(R.string.problem_not_sent)
+    }
+    main.launch {
+      val engine = running.await()
+      if (engine == null || computer == null) {
+        trip.ended(picture)
+        return@launch
+      }
+      if (reach == Reach.Reconnecting) withTimeoutOrNull(A_MOMENT) { isHere.first { it } }
+      // The computer left meanwhile, and it already says that it didn't go.
+      if (trip.going !== picture) return@launch
+      withContext(work) { runCatching { engine.sendPicture(picture.bytes) } }
+        .onSuccess { sending[it] = OnItsWay("", picture.copiedAt, isPrivate, picture) }
+        .onFailure {
+          trip.ended(picture)
+          clipProblem = reasonFor(it, R.string.problem_not_sent)
+        }
+    }
+  }
+
   override fun clearClips() {
     clips = emptyList()
+    forgetPictures()
   }
 
   override fun syncClipboard(on: Boolean) {
@@ -995,6 +1275,11 @@ class EngineBridge(private val context: Context) : Bridge {
       delay(60_000)
       tellAboutThisPhone()
     }
+  }
+
+  /** The same for a picture. Only the newest one is kept, from either device. */
+  private fun remember(picture: Picture, isFromComputer: Boolean, isPrivate: Boolean = false) {
+    clips = (listOf(Clip(nextClip++, "", isFromComputer, isPrivate = isPrivate, picture = picture)) + clips.filter { it.picture == null }).take(MOST_CLIPS)
   }
 
   /** Forgets what was copied more than three hours ago, for as long as there's anything to forget. */
@@ -1171,6 +1456,7 @@ class EngineBridge(private val context: Context) : Bridge {
   private fun belongTo(now: Computer?) {
     computer = now
     nameSendingAfter(now)
+    offerOpening()
     givingUp?.cancel()
     holdMulticast()
     if (now != null) waitForComputer()
@@ -1188,12 +1474,26 @@ class EngineBridge(private val context: Context) : Bridge {
    */
   private fun nameSendingAfter(now: Computer?) {
     val isMac = now?.isMac == true
-    for ((entry, isOn) in listOf("SendToMac" to isMac, "SendToComputer" to !isMac)) {
-      val state = if (isOn) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-      runCatching {
-        val name = ComponentName(context, "com.nascent.syncbridge.share.$entry")
-        context.packageManager.setComponentEnabledSetting(name, state, PackageManager.DONT_KILL_APP)
-      }
+    for ((entry, isOn) in listOf("SendToMac" to isMac, "SendToComputer" to !isMac)) offer(entry, isOn)
+  }
+
+  /** "Open on my computer" is only among the ways to share while there's a computer that opens links. */
+  private fun offerOpening() {
+    // One that hasn't said anything yet since the app started may well do. Then it stays as it was.
+    val opens = if (computer == null) false else details?.opensLinks ?: return
+    if (opens == offersOpening) return
+    offersOpening = opens
+    offer("OpenOnComputer", opens)
+  }
+
+  private var offersOpening: Boolean? = null
+
+  /** Turns one of the ways into this app from others on or off, by its name in the manifest. */
+  private fun offer(entry: String, isOn: Boolean) {
+    val state = if (isOn) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    runCatching {
+      val name = ComponentName(context, "com.nascent.syncbridge.share.$entry")
+      context.packageManager.setComponentEnabledSetting(name, state, PackageManager.DONT_KILL_APP)
     }
   }
 
@@ -1211,6 +1511,13 @@ class EngineBridge(private val context: Context) : Bridge {
 
   /** The computer is gone for now. Remembers when it was last here, and forgets what it said about the remote. */
   private fun left() {
+    stopRing(RingEnd.Lost)
+    linkAsked = null
+    // Nothing is kept for later, and that goes for a picture on its way too.
+    trip.going?.let {
+      trip.ended(it)
+      clipProblem = context.getString(R.string.problem_not_sent)
+    }
     question = question.left()
     if (details?.allowsRemote != null) details = details?.copy(allowsRemote = null)
     if (hereSince != null) lastHere = System.currentTimeMillis()

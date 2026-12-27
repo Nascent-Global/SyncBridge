@@ -12,10 +12,14 @@ import android.util.Log
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.ContextCompat
 import com.nascent.syncbridge.SyncBridgeApp
+import com.nascent.syncbridge.shots.Offers
+import com.nascent.syncbridge.shots.ShotsFolder
+import com.nascent.syncbridge.shots.watchForShots
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -75,7 +79,8 @@ class LinkService : Service() {
       // With sync on it's on the clipboard already, so there's nothing to ask.
       val clip = if (app.isWatched || bridge.syncsClipboard) null else bridge.clip
       val saved = files.filter { it.direction == Direction.ToPhone && it.status == Status.Finished }
-      return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking, !app.isWatched && bridge.alertsAsked, bridge.canReadAlerts)
+      return Standing(bridge.computer, steady(shown, bridge.reach), moving, offers, clip, saved, !app.isWatched && bridge.takesWithoutAsking, !app.isWatched && bridge.alertsAsked, bridge.canReadAlerts,
+        bridge.linkAsked.takeIf { !app.isWatched }, !app.isWatched && bridge.isRinging, bridge.ringsHow)
     }
 
     /**
@@ -85,6 +90,8 @@ class LinkService : Service() {
     fun questions(): Set<Any> = buildSet {
       for (file in bridge.transfers) if (file.status == Status.Offered) add(file.id)
       if (bridge.alertsAsked) add("alerts")
+      bridge.linkAsked?.let { add("link ${it.id}") }
+      if (bridge.isRinging) add("ring")
     }
 
     try {
@@ -94,6 +101,18 @@ class LinkService : Service() {
       Log.w("SyncBridge", "Can't stay connected in the background", error)
       stopSelf()
       return
+    }
+    // Screenshots are only looked for while the computer is there: nothing is kept for later.
+    val folder = ShotsFolder.of(this)
+    val offers = Offers()
+    scope.launch {
+      snapshotFlow { folder.tree.takeIf { bridge.reach == Reach.Here } }.collectLatest { chosen ->
+        if (chosen == null) return@collectLatest
+        watchForShots(this@LinkService, chosen, offers) { shot ->
+          val computer = bridge.computer
+          if (computer != null && bridge.reach == Reach.Here) notices.screenshot(shot, computer.name)
+        }
+      }
     }
     scope.launch {
       snapshotFlow {
@@ -117,6 +136,8 @@ class LinkService : Service() {
           if (isNew && isTimeToAsk() && opensSheet { app.isWatched }) return@collect
           notices.offers(now)
           notices.alerts(now)
+          notices.link(now.link, now.computer)
+          notices.ringing(now)
         }
     }
   }
@@ -139,6 +160,7 @@ class LinkService : Service() {
     scope.cancel()
     runCatching { unregisterReceiver(putAway) }
     notices.forgetOffers()
+    notices.forgetScreenshot()
     if (awake.isHeld) awake.release()
     super.onDestroy()
   }

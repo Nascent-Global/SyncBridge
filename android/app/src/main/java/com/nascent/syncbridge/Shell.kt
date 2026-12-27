@@ -69,9 +69,11 @@ import com.nascent.syncbridge.remote.RemoteScreen
 import com.nascent.syncbridge.settings.Permissions
 import com.nascent.syncbridge.settings.PermissionsPage
 import com.nascent.syncbridge.settings.SettingsPage
+import com.nascent.syncbridge.ui.CoversTheRest
 import com.nascent.syncbridge.ui.Detail
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.Motion
+import com.nascent.syncbridge.ui.OnLayer
 import com.nascent.syncbridge.ui.SheetQuestion
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.inWords
@@ -241,6 +243,7 @@ fun Shell(
     Box(Modifier.fillMaxSize()) {
       if (asks) {
         Box(Modifier.fillMaxSize().background(look.shade).clickable(null, null) { isLeaving = false })
+        OnLayer(1) { CoversTheRest() }
         Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
           DisconnectQuestion(bridge) { yes ->
             isLeaving = false

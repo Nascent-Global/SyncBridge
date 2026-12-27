@@ -9,15 +9,16 @@ use syncbridge_core::net::Answer;
 use syncbridge_core::{Phone, user};
 
 use crate::about;
-use crate::alerts;
+use crate::alerts::{self, LowBattery};
 use crate::permissions::{Known, Seen};
 use crate::screens::permissions::{comes_by_itself, lines as permission_lines};
 use crate::screens::{
-    AlertArrived, AlertGone, AlertsAnswered, AskForAlerts, AskToDisconnect, CARD, CARD_MIDDLE,
-    CONTENT, ClipArrived, ClipCopied, ClipNotSent, ClipReached, ClipboardScreen, ConnectScreen,
-    FilesScreen, GoTo, NotSaved, NotificationsScreen, PhoneChanged, PhoneDetails, PhoneForgot,
-    PhoneSeen, RemoteChanged, RemoteScreen, Screen, SettingsScreen, Stage, Whereabouts,
-    WhereaboutsChanged,
+    AddressAnswered, Again, AlertArrived, AlertGone, AlertsAnswered, AskForAlerts, AskToDisconnect,
+    CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipNotSent, ClipReached, ClipboardScreen,
+    CloseAlert, ConnectScreen, FilesScreen, GoTo, NotSaved, NotificationsScreen, OpenOnPhone,
+    PhoneChanged, PhoneDetails, PhoneForgot, PhoneSeen, PictureArrived, PictureCopied,
+    ReachChanged, RemoteChanged, RemoteScreen, RingChanged, Screen, SendAsFile, SettingsScreen,
+    Stage, SyncChanged, Whereabouts, WhereaboutsChanged,
 };
 use crate::settings::Settings;
 use crate::sidebar::{Highlight, row_top};
@@ -68,6 +69,8 @@ pub struct SyncBridge {
     /// How full the phone's battery is, from 0 to 100, and whether it's charging. `None` until
     /// the phone says, and while it's away.
     pub phone_battery: Option<(u8, bool)>,
+    /// Whether it was said already that the phone's battery is low.
+    low_battery: LowBattery,
     /// The big window, while it's open.
     window: Option<AnyWindowHandle>,
     /// The connected phone. Without one, there's only the screen to connect it.
@@ -175,6 +178,35 @@ impl SyncBridge {
             });
         })
         .detach();
+        cx.subscribe(&files, |this, _, arrived: &PictureArrived, cx| {
+            let picture = arrived.picture.clone();
+            // Or by now: the phone may have taken over right after sending it.
+            let is_controlled = arrived.is_controlled || this.files.read(cx).is_controlled();
+            this.clipboard
+                .update(cx, |clips, _| clips.picture_arrived(picture, is_controlled));
+        })
+        .detach();
+        cx.subscribe(&files, |this, _, answered: &AddressAnswered, cx| {
+            let (id, answer) = (answered.id, answered.answer);
+            this.clipboard
+                .update(cx, |clips, cx| clips.address_answered(id, answer, cx));
+        })
+        .detach();
+        // The button under the phone, and the lines of the icon's menu.
+        cx.subscribe(&files, |_, _, _: &RingChanged, cx| {
+            cx.emit(PhoneStatus);
+            cx.notify();
+        })
+        .detach();
+        // What needs the phone at this moment can only be pressed while there's a connection.
+        cx.subscribe(&files, |this, _, _: &ReachChanged, cx| {
+            let is_reached = this.files.read(cx).is_connected();
+            this.notifications
+                .update(cx, |list, cx| list.phone_is_reached(is_reached, cx));
+            cx.emit(PhoneStatus);
+            cx.notify();
+        })
+        .detach();
         let notifications = cx.new(|cx| NotificationsScreen::new(known.clone(), cx));
         cx.subscribe(&files, |this, _, arrived: &AlertArrived, cx| {
             let alert = arrived.0.clone();
@@ -192,10 +224,24 @@ impl SyncBridge {
         cx.observe(&notifications, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&files, |this, _, details: &PhoneDetails, cx| {
             this.phone_battery = details.0.battery;
-            let shows = details.0.alerts_on;
-            this.notifications
-                .update(cx, |list, cx| list.phone_says(shows, cx));
+            this.say_if_battery_is_low(cx);
+            let (shows, can) = (details.0.alerts_on, details.0.can);
+            this.notifications.update(cx, |list, cx| {
+                list.phone_says(shows, cx);
+                list.phone_closes(can.close_alerts, cx);
+            });
+            this.clipboard
+                .update(cx, |clips, cx| clips.phone_can(can, cx));
+            // The icon's menu goes by what the phone can do.
+            cx.emit(PhoneStatus);
             cx.notify();
+        })
+        .detach();
+        cx.subscribe(&notifications, |this, _, close: &CloseAlert, cx| {
+            let key = close.0.clone();
+            let was_told = this.files.read(cx).close_alert(key.clone());
+            this.notifications
+                .update(cx, |list, cx| list.closed(&key, was_told, cx));
         })
         .detach();
         cx.subscribe(&notifications, |this, _, _: &AskForAlerts, cx| {
@@ -235,10 +281,34 @@ impl SyncBridge {
             });
         })
         .detach();
+        cx.subscribe(&clipboard, |this, _, copied: &PictureCopied, cx| {
+            let sent_as = this.files.read(cx).send_picture(copied.picture.clone());
+            let clip = copied.clip;
+            this.clipboard
+                .update(cx, |clips, cx| clips.picture_went(clip, sent_as, cx));
+        })
+        .detach();
+        cx.subscribe(&clipboard, |this, _, open: &OpenOnPhone, cx| {
+            let (clip, address) = (open.clip, open.address.clone());
+            let files = this.files.clone();
+            let id = files.update(cx, |files, cx| files.offer_address(address, false, cx));
+            this.clipboard
+                .update(cx, |clips, cx| clips.address_offered(clip, id, cx));
+        })
+        .detach();
+        // The icon's menu only looks at what's copied while that's synced.
+        cx.subscribe(&clipboard, |_, _, _: &SyncChanged, cx| cx.emit(PhoneStatus))
+            .detach();
+        // It goes the way files go, and Files is where to see how.
+        cx.subscribe(&clipboard, |this, _, file: &SendAsFile, cx| {
+            let file = file.0.clone();
+            this.files.update(cx, |files, cx| files.add(&[file], cx));
+        })
+        .detach();
         let mut this = Self {
             screen: Screen::Files,
             stage: Stage::showing(Screen::Files),
-            highlight: Spring::new(row_top(Screen::Files, 0.)),
+            highlight: Spring::new(row_top(Screen::Files, 0., false)),
             connect,
             files,
             clipboard,
@@ -247,6 +317,7 @@ impl SyncBridge {
             settings,
             known,
             phone_battery: None,
+            low_battery: LowBattery::default(),
             window: None,
             phone: None,
             last_phone: None,
@@ -350,6 +421,9 @@ impl SyncBridge {
     /// notifications. The tray says so all the time.
     fn remote_changed(&mut self, cx: &mut Context<Self>) {
         cx.emit(PhoneStatus);
+        let is_controlled = self.files.read(cx).is_controlled();
+        self.clipboard
+            .update(cx, |clips, _| clips.controlled(is_controlled));
         let phone = self.phone.as_ref();
         let Some(phone) = phone.filter(|_| self.files.read(cx).is_controlled()) else {
             alerts::remote_is_over(cx);
@@ -455,6 +529,7 @@ impl SyncBridge {
         }
         // How full the last one's was says nothing about this one.
         self.phone_battery = None;
+        self.low_battery = LowBattery::default();
         self.connected.set(self.phone.is_some());
         self.away.set(false);
         self.whereabouts_changed(cx);
@@ -469,10 +544,14 @@ impl SyncBridge {
                 .update(cx, |known, cx| known.network(Seen::connected(), cx));
         }
         // It may have been asleep when something was copied here. If it got it after all, that
-        // does no harm: the phone shows the same text only once.
-        if let Some(text) = self.clipboard.read(cx).to_send_again()
-            && let Some(sent_as) = self.files.read(cx).send_clip(text)
-        {
+        // does no harm: the phone shows the same thing only once.
+        let again = self.clipboard.read(cx).to_send_again();
+        let files = self.files.read(cx);
+        let sent_as = again.and_then(|again| match again {
+            Again::Text(text) => files.send_clip(text),
+            Again::Picture(picture) => files.send_picture(picture),
+        });
+        if let Some(sent_as) = sent_as {
             self.clipboard
                 .update(cx, |clips, _| clips.sent_again(sent_as));
         }
@@ -496,6 +575,22 @@ impl SyncBridge {
             .update(cx, |list, cx| list.phone_is(whereabouts, cx));
         cx.emit(PhoneStatus);
         cx.notify();
+    }
+
+    /// Whether "Ring my phone" is under the phone: for one that said that it rings. It stays
+    /// there while the phone is away, dimmed.
+    pub fn has_ring_button(&self, cx: &App) -> bool {
+        self.phone.is_some() && self.files.read(cx).phone_can().ring
+    }
+
+    /// One notification of this computer's own when the phone's battery gets low: once each time
+    /// it falls to 15% without charging, and not again before it was above that.
+    fn say_if_battery_is_low(&mut self, cx: &mut Context<Self>) {
+        if self.low_battery.hears(self.phone_battery)
+            && let (Some(phone), Some((percent, _))) = (&self.phone, self.phone_battery)
+        {
+            alerts::low_battery(&phone.name, percent, cx);
+        }
     }
 
     /// The first line about the phone, in the sidebar and in the tray. Only its name while it's
@@ -629,7 +724,8 @@ impl Render for SyncBridge {
         let welcome = self.welcome.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
         let said = self.said_shown.follow(window, cx);
-        let row = row_top(self.screen, room(window).height / px(1.));
+        let has_ring = self.has_ring_button(cx);
+        let row = row_top(self.screen, room(window).height / px(1.), has_ring);
         let highlight = Highlight {
             top: self.highlight.pull(row, window, cx),
             speed: self.highlight.speed(),

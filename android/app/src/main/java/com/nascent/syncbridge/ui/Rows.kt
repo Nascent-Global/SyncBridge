@@ -218,7 +218,7 @@ fun SwitchLine(
 
 /** How a switch looks. Violet means on. It says nothing to a screen reader: [SwitchLine] does. */
 @Composable
-private fun Toggle(isOn: Boolean) {
+internal fun Toggle(isOn: Boolean) {
   val look = LocalLook.current
   val along by animateFloatAsState(if (isOn) 1f else 0f, Motion.knob, label = "knob")
   val track by animateColorAsState(if (isOn) look.accent else look.off, Motion.tint, label = "track")

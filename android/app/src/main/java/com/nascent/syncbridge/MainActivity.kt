@@ -40,14 +40,19 @@ import com.nascent.syncbridge.connect.LinkQuestion
 import com.nascent.syncbridge.connect.StillPaired
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.OfferSheet
+import com.nascent.syncbridge.link.OpenQuestion
 import com.nascent.syncbridge.link.SETTINGS
 import com.nascent.syncbridge.link.Status
+import com.nascent.syncbridge.link.answerLink
 import com.nascent.syncbridge.link.localHostOf
+import com.nascent.syncbridge.ring.RingScreen
 import com.nascent.syncbridge.settings.AfterPairing
 import com.nascent.syncbridge.settings.openAppPage
 import com.nascent.syncbridge.settings.rememberPermissions
+import com.nascent.syncbridge.ui.CoversTheRest
 import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Motion
+import com.nascent.syncbridge.ui.OnLayer
 import com.nascent.syncbridge.ui.show
 import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
@@ -199,10 +204,13 @@ class MainActivity : ComponentActivity() {
               )
             }
           }
-          PairingProblem(bridge)
-          AlertsAsked(bridge)
+          // Each lies over the ones before it. `Shell` has one of its own on layer 1.
+          OnLayer(2) { PairingProblem(bridge) }
+          OnLayer(3) { AlertsAsked(bridge) }
+          OnLayer(4) { LinkAskedFor(bridge) }
+          OnLayer(5) { Ringing(bridge) }
         }
-        ConnectQuestion()
+        OnLayer(6) { ConnectQuestion() }
       }
     }
   }
@@ -268,6 +276,7 @@ class MainActivity : ComponentActivity() {
       Box(Modifier.fillMaxSize()) {
         val host = code?.let(::localHostOf)
         if (code != null && host != null) {
+          CoversTheRest()
           Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { heldCode = null })
           Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
             LinkQuestion(host, bridge.computer?.name) { yes ->
@@ -306,6 +315,7 @@ class MainActivity : ComponentActivity() {
     ) { asks ->
       Box(Modifier.fillMaxSize()) {
         if (asks) {
+          CoversTheRest()
           Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { answerAlerts(bridge, yes = false) })
           Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
             AlertsQuestion(bridge, colour = LocalLook.current.raised) { yes -> if (!yes || isInSight) answerAlerts(bridge, yes) }
@@ -313,6 +323,38 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  /** The computer would like a web address opened here. Asked like the one about alerts, after a problem or that one was dealt with. */
+  @Composable
+  private fun LinkAskedFor(bridge: Bridge) {
+    val asked = bridge.linkAsked.takeIf { bridge.computer != null && bridge.problem == null && heldCode == null && !bridge.alertsAsked }
+    BackHandler(asked != null) { asked?.let { answerLink(bridge, it, yes = false) } }
+    AnimatedContent(
+      asked,
+      transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
+      label = "address",
+    ) { link ->
+      Box(Modifier.fillMaxSize()) {
+        if (link != null) {
+          CoversTheRest()
+          Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { answerLink(bridge, link, yes = false) })
+          Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
+            OpenQuestion(bridge, link, colour = LocalLook.current.raised) { yes -> answerLink(bridge, link, yes) }
+          }
+        }
+      }
+    }
+  }
+
+  /** The computer rings this phone. That's over everything else, for as long as it rings. */
+  @Composable
+  private fun Ringing(bridge: Bridge) {
+    AnimatedContent(
+      bridge.isRinging,
+      transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
+      label = "ringing",
+    ) { rings -> if (rings) RingScreen(bridge) else Box(Modifier.fillMaxSize()) }
   }
 
   /** While the page after pairing is open there's no Files to answer in, so a file's question comes up here. */
@@ -334,6 +376,7 @@ class MainActivity : ComponentActivity() {
     ) { problem ->
       Box(Modifier.fillMaxSize()) {
         if (problem != null) {
+          CoversTheRest()
           // Kept, so that the words stay while it fades out.
           val name = remember { bridge.problemWith }
           val paired = remember { bridge.computer?.name.orEmpty() }

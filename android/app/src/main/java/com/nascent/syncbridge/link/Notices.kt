@@ -6,10 +6,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.text.format.Formatter
 import com.nascent.syncbridge.MainActivity
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.share.SendCopiedActivity
+import com.nascent.syncbridge.shots.NewShot
 
 /** What the background service has to tell. Only things a notification shows are in here. */
 data class Standing(
@@ -29,7 +31,15 @@ data class Standing(
   val asksAboutAlerts: Boolean = false,
   /** Whether the phone lets the app read notifications. Without that, a yes opens Android's page. */
   val canReadAlerts: Boolean = false,
+  /** A web address the computer would like opened here, and the app isn't on screen to ask. */
+  val link: LinkAsked? = null,
+  /** The computer rings this phone, and the app isn't on screen to say so. */
+  val isRinging: Boolean = false,
+  val ringsHow: RingHow = RingHow.Sounds,
 )
+
+/** How much a new channel may stand out, when what's in it was in a channel before that someone may have turned down. */
+internal fun noLouderThan(before: Int?, wanted: Int) = if (before == null) wanted else minOf(before, wanted)
 
 /**
  * The notifications: a quiet one while connected, one for each question from the computer, and quiet
@@ -51,6 +61,10 @@ class Notices(private val context: Context) {
   /** Whether the question about alerts is up. */
   private var isAskingAboutAlerts = false
 
+  /** The question about a web address that's up, by its number. */
+  private var askedAbout: Long? = null
+  private var saysThatItRings = false
+
   /** The files that the notification about saved ones counts. */
   private var told = emptyList<Transfer>()
 
@@ -65,7 +79,28 @@ class Notices(private val context: Context) {
     clips.description = context.getString(R.string.notice_clips_detail)
     val saved = NotificationChannel(SAVED_FILES, context.getString(R.string.notice_saved), NotificationManager.IMPORTANCE_LOW)
     saved.description = context.getString(R.string.notice_saved_detail)
+    // Looked at before it's made: how someone set the files' channel, back when questions and
+    // ringing were in it too. They must not come back louder than that.
+    val before = manager.getNotificationChannel(OFFERS)
     manager.createNotificationChannels(listOf(link, offers, clips, saved))
+    // Someone waits for the answer, so it comes up like a file's question.
+    makeOnce(QUESTIONS, R.string.notice_questions, R.string.notice_questions_detail, before) {
+      if (before != null) setSound(before.sound, before.audioAttributes)
+    }
+    // It has to be seen at once, for its "Stop". The ringing itself is the sound, if there's to be one.
+    makeOnce(RINGING, R.string.notice_ringing, R.string.notice_ringing_detail, before) {
+      setSound(null, null)
+      enableVibration(false)
+    }
+  }
+
+  /** Makes a channel that comes up over the screen, unless there is one. After that it's the person's, and never touched again. */
+  private fun makeOnce(id: String, name: Int, detail: Int, before: NotificationChannel?, set: NotificationChannel.() -> Unit) {
+    if (manager.getNotificationChannel(id) != null) return
+    val channel = NotificationChannel(id, context.getString(name), noLouderThan(before?.importance, NotificationManager.IMPORTANCE_HIGH))
+    channel.description = context.getString(detail)
+    channel.set()
+    manager.createNotificationChannel(channel)
   }
 
   /** The quiet one. It says how things stand with the computer. */
@@ -134,7 +169,7 @@ class Notices(private val context: Context) {
     val allow = Notification.Action.Builder(null, context.getString(R.string.allow), OfferActivity.allowAlerts(context))
       .setAuthenticationRequired(true)
       .build()
-    val notice = Notification.Builder(context, OFFERS)
+    val notice = Notification.Builder(context, QUESTIONS)
       .setSmallIcon(R.drawable.ic_notice)
       .setContentTitle(context.getString(R.string.alerts_asked, name))
       // "Allow" may open Android's page, and then this says so before it does.
@@ -148,6 +183,93 @@ class Notices(private val context: Context) {
       .build()
     runCatching { manager.notify(ALERTS_ID, notice) }
   }
+
+  /** Asks whether a web address may be opened, the way a file's question does. A newer one takes its place. */
+  fun link(asked: LinkAsked?, computer: Computer?) {
+    if (asked?.id == askedAbout) return
+    askedAbout = asked?.id
+    if (asked == null) {
+      manager.cancel(ADDRESS_ID)
+      return
+    }
+    val title = context.getString(R.string.open_question, hostIn(asked.address), computer?.name.orEmpty())
+    val words = (listOf(asked.address) + beware(asked.address).map { context.getString(it.words) }).joinToString("\n")
+    val notice = Notification.Builder(context, QUESTIONS)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(title)
+      .setContentText(asked.address)
+      .setStyle(Notification.BigTextStyle().setBigContentTitle(title).bigText(words))
+      .setContentIntent(OfferActivity.tap(context))
+      .setCategory(Notification.CATEGORY_MESSAGE)
+      .setAutoCancel(true)
+      .addAction(action(R.string.no_thanks, Answer.noLink(context, asked.id)))
+    // Where Android could cut off what counts, only the sheet asks, which shows all of it.
+    val screen = context.resources.configuration
+    if (fitsNotification(asked.address, screen.fontScale, screen.screenWidthDp)) {
+      notice.addAction(
+        Notification.Action.Builder(null, context.getString(R.string.open), OfferActivity.openLink(context, asked.id)).setAuthenticationRequired(true).build(),
+      )
+    }
+    runCatching { manager.notify(ADDRESS_ID, notice.build()) }
+  }
+
+  /** Says that the computer rings this phone, with the way to stop it. Anyone who finds it may, so that works on a locked phone too. */
+  fun ringing(now: Standing) {
+    if (now.isRinging == saysThatItRings) return
+    saysThatItRings = now.isRinging
+    if (!now.isRinging) {
+      manager.cancel(RING_ID)
+      return
+    }
+    val notice = Notification.Builder(context, RINGING)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(context.getString(R.string.ringing, now.computer?.name.orEmpty()))
+      .setContentText(listOfNotNull(now.ringsHow.why, R.string.ringing_notice).joinToString(". ") { context.getString(it) })
+      .setStyle(Notification.BigTextStyle())
+      .setContentIntent(OfferActivity.tap(context))
+      // Swiping it away has to stop it too, or nothing would be left to stop it with.
+      .setDeleteIntent(Answer.stopRinging(context))
+      .setCategory(Notification.CATEGORY_ALARM)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setOngoing(true)
+      .addAction(action(R.string.sheet_stop, Answer.stopRinging(context)))
+      .build()
+    runCatching { manager.notify(RING_ID, notice) }
+  }
+
+  /** Says once, and quietly, why the phone rang at [time], when nobody stopped it. */
+  fun rang(name: String, time: Long, how: RingHow) {
+    val at = android.text.format.DateFormat.getTimeFormat(context).format(time)
+    val notice = Notification.Builder(context, LINK)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(context.getString(R.string.rang, name))
+      .setContentText(context.getString(if (how == RingHow.Sounds) R.string.rang_detail else R.string.rang_detail_quiet, at))
+      .setContentIntent(openApp())
+      .setAutoCancel(true)
+      .build()
+    runCatching { manager.notify(RANG_ID, notice) }
+  }
+
+  /**
+   * Offers to send a screenshot that was just taken. A tap is the yes, on a phone that's unlocked. A
+   * new one takes the place of the last.
+   */
+  fun screenshot(shot: NewShot, computer: String) {
+    val send = SendCopiedActivity.sendShot(context, shot.address)
+    val notice = Notification.Builder(context, QUESTIONS)
+      .setSmallIcon(R.drawable.ic_notice)
+      .setContentTitle(context.getString(R.string.shots_offer, computer))
+      .setContentText(context.getString(R.string.shots_offer_detail, shot.name, Formatter.formatShortFileSize(context, shot.size)))
+      .setContentIntent(send)
+      .setCategory(Notification.CATEGORY_RECOMMENDATION)
+      // On a locked phone that hides what's private, the picture is hidden too.
+      .setVisibility(Notification.VISIBILITY_PRIVATE)
+      .addAction(Notification.Action.Builder(null, context.getString(R.string.shots_send), send).setAuthenticationRequired(true).build())
+    if (shot.preview != null) notice.setLargeIcon(shot.preview).setStyle(Notification.BigPictureStyle().bigPicture(shot.preview).bigLargeIcon(null as Bitmap?))
+    runCatching { manager.notify(SHOT_ID, notice.build()) }
+  }
+
+  fun forgetScreenshot() = manager.cancel(SHOT_ID)
 
   /** Offers text that was copied on the computer, with a button that copies it here. */
   fun clip(now: Standing) {
@@ -213,6 +335,8 @@ class Notices(private val context: Context) {
     val nothing = Standing(null, Reach.Away, null, emptyList())
     offers(nothing)
     alerts(nothing)
+    link(null, null)
+    ringing(nothing)
     manager.cancel(CLIP_ID)
   }
 
@@ -256,10 +380,20 @@ class Notices(private val context: Context) {
     /** The question about this phone's alerts. */
     private const val ALERTS_ID = 4
 
+    /** The question about a web address, that the phone rings, and that it rang. */
+    private const val ADDRESS_ID = 5
+    private const val RING_ID = 6
+    private const val RANG_ID = 7
+
+    /** The offer to send a screenshot. */
+    private const val SHOT_ID = 8
+
     /** The one notification about saved files, under [SAVED]. */
     private const val SAVED_ID = 0
     private const val LINK = "link"
     private const val OFFERS = "offers"
+    private const val QUESTIONS = "questions"
+    private const val RINGING = "ringing"
 
     // Android never lets an app make a channel quieter than it was made. So these two have names
     // of their own, and the loud one that copied text used to have is taken away.
@@ -285,7 +419,7 @@ class Notices(private val context: Context) {
         for (old in manager.activeNotifications) {
           val isLeftover = when (old.tag) {
             OFFER, SAVED -> true
-            null -> old.id == CLIP_ID || old.id == ALERTS_ID
+            null -> old.id in setOf(CLIP_ID, ALERTS_ID, ADDRESS_ID, RING_ID, SHOT_ID)
             else -> false
           }
           if (isLeftover) manager.cancel(old.tag, old.id)

@@ -25,7 +25,8 @@ const ON_PHONE: (f32, f32) = (150., 0.);
 /// How high it flies in between.
 const ARC: f32 = 74.;
 
-/// What the note shows, which is all that can be sent. It changes every time it lands.
+/// What the note shows. It changes every time it lands. A picture can be sent too, and has no
+/// drawing here yet: none was approved.
 const KINDS: [&str; 2] = ["text-aa", "link"];
 
 /// What it means that the phone is away. The list says it too.
@@ -85,7 +86,9 @@ impl Empty {
                     Place::Laptop => "Copy it on your computer".into(),
                     // Android lets an app see what's copied only while it's on the screen.
                     Place::Between => {
-                        format!("Text and links. {phone} sends while SyncBridge is open on it")
+                        format!(
+                            "Text, links and pictures. {phone} sends while SyncBridge is open on it"
+                        )
                     }
                     Place::Phone => "Paste it on your phone".into(),
                 };
@@ -227,7 +230,7 @@ mod tests {
             empty.words(),
             (
                 "Hi Maya, copy here, paste there".into(),
-                "Text and links. Zoë’s phone sends while SyncBridge is open on it".into()
+                "Text, links and pictures. Zoë’s phone sends while SyncBridge is open on it".into()
             )
         );
 

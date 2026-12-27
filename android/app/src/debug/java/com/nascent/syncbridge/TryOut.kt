@@ -1,5 +1,6 @@
 package com.nascent.syncbridge
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.foundation.background
@@ -32,13 +33,20 @@ import com.nascent.syncbridge.link.Direction
 import com.nascent.syncbridge.link.Fact
 import com.nascent.syncbridge.link.FactKind
 import com.nascent.syncbridge.link.LastAlert
+import com.nascent.syncbridge.link.LinkAsked
+import com.nascent.syncbridge.link.Media
+import com.nascent.syncbridge.link.Picture
+import com.nascent.syncbridge.link.PointerSpeed
 import com.nascent.syncbridge.link.Press
 import com.nascent.syncbridge.link.Problem
+import com.nascent.syncbridge.link.RINGS_FOR
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.link.Remote
+import com.nascent.syncbridge.link.RingHow
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
 import com.nascent.syncbridge.link.Way
+import java.io.ByteArrayOutputStream
 import java.text.BreakIterator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -67,7 +75,7 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
         if (now == null) {
           for (count in listOf(0, 1, 3)) Chip("$count nearby") {
             isOpen = false
-            pretend = Pretend(scope, count) { uri ->
+            pretend = Pretend(scope, count, real::copyPicture) { uri ->
               context.contentResolver.query(uri, null, null, null, null)?.use { row ->
                 row.moveToFirst()
                 val size = row.getColumnIndex(OpenableColumns.SIZE)
@@ -86,11 +94,21 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           Chip("Offer an app") { now.offer("Pretend app.apk"); isOpen = false }
           Chip("Offer a folder") { now.offer("Pretend trip", files = 12); isOpen = false }
           Chip("Copy on the computer") { now.copyThere("Copied on the pretend Mac at ${System.currentTimeMillis() % 100_000}"); isOpen = false }
+          Chip("Copy a picture there") { now.copyPictureThere(); isOpen = false }
           Chip("Copy a link there") { now.copyThere("https://example.com/pretend/${System.currentTimeMillis() % 100_000}"); isOpen = false }
           Chip("Alerts allowed") { now.showAlerts(true); isOpen = false }
           Chip("Alerts not allowed") { now.showsAlerts = false; now.alertsNeedAccess = true; isOpen = false }
           Chip("Ask for alerts") { now.askForAlerts(); isOpen = false }
           Chip("Alerts question over") { now.alertsAsked = false; isOpen = false }
+          Chip("Ask to open a link") { now.askToOpen("https://example.com/tickets/2041?seat=14C"); isOpen = false }
+          Chip("Ask about a router") { now.askToOpen("http://192.168.1.1/admin"); isOpen = false }
+          Chip("Ask about a long link") { now.askToOpen("https://a-very-long-name-that-goes-on.and-on.example.org/" + "path/".repeat(60)); isOpen = false }
+          Chip("Ring this phone") { now.ringsHow = RingHow.Sounds; now.ring(); isOpen = false }
+          Chip("Ring it on silent") { now.ringsHow = RingHow.Silent; now.ring(); isOpen = false }
+          Chip("It takes pictures, or not") { now.takesPictures = !now.takesPictures; isOpen = false }
+          Chip("It has media keys, or not") { now.takesMedia = !now.takesMedia; isOpen = false }
+          Chip("It says its volume, or not") { now.volume = if (now.volume == null) 62 else null; isOpen = false }
+          Chip("It draws a spot, or not") { now.showsSpot = !now.showsSpot; isOpen = false }
           Chip("An alert goes") { now.lastAlert = LastAlert(System.currentTimeMillis(), "Pretend app"); isOpen = false }
           Chip("Reconnecting") { now.reach = Reach.Reconnecting; isOpen = false }
           Chip("Away") { now.leave(); isOpen = false }
@@ -128,6 +146,8 @@ private fun Chip(text: String, onClick: () -> Unit) {
 private class Pretend(
   private val scope: CoroutineScope,
   count: Int,
+  /** Really puts it on this phone's clipboard. */
+  private val copy: (Picture) -> Unit,
   private val about: (Uri) -> Pair<String, Long>,
 ) : Bridge {
   override var cannotStart by mutableStateOf(false)
@@ -208,6 +228,93 @@ private class Pretend(
   override fun press(what: Press, isDown: Boolean) = Unit
 
   override fun stillDown() = Unit
+
+  override var takesMedia by mutableStateOf(true)
+  override var showsSpot by mutableStateOf(true)
+  override var volume by mutableStateOf<Int?>(62)
+  override var isMuted by mutableStateOf(false)
+  override var scrollsNaturally by mutableStateOf(true)
+  override var pointerSpeed by mutableStateOf(PointerSpeed.Medium)
+  override var takesPictures by mutableStateOf(true)
+  override val mostPictureBytes = 5L * 1024 * 1024
+  override var pictureGoing by mutableStateOf<Picture?>(null)
+  override var linkAsked by mutableStateOf<LinkAsked?>(null)
+  override var isRinging by mutableStateOf(false)
+  override var ringsHow by mutableStateOf(RingHow.Sounds)
+  override var mayRing by mutableStateOf(true)
+
+  override fun letRing(on: Boolean) {
+    mayRing = on
+    if (!on) isRinging = false
+  }
+
+  /** What was pressed there shows in the corner, like what's typed. */
+  override fun media(what: Media) {
+    typed = "$what"
+  }
+
+  override fun setVolume(level: Int) {
+    volume = level
+  }
+
+  override fun mute(on: Boolean) {
+    isMuted = on
+  }
+
+  override fun showSpot(on: Boolean) {
+    typed = if (on) "Spot on" else "Spot off"
+  }
+
+  override fun scrollNaturally(on: Boolean) {
+    scrollsNaturally = on
+  }
+
+  override fun choosePointerSpeed(speed: PointerSpeed) {
+    pointerSpeed = speed
+  }
+
+  override fun sendPicture(picture: Picture, isPrivate: Boolean) {
+    pictureGoing = picture
+    scope.launch {
+      delay(2_000)
+      pictureGoing = null
+      clips = listOf(Clip(nextId++, "", isFromComputer = false, isPrivate = isPrivate, picture = picture)) + clips.filter { it.picture == null }
+    }
+  }
+
+  fun copyPictureThere() {
+    if (computer == null) return
+    val drawn = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
+    drawn.eraseColor(android.graphics.Color.HSVToColor(floatArrayOf(System.currentTimeMillis() % 360f, .5f, .9f)))
+    val bytes = ByteArrayOutputStream().also { drawn.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    val picture = Picture(bytes, true, drawn)
+    clips = listOf(Clip(nextId++, "", isFromComputer = true, picture = picture)) + clips.filter { it.picture == null }
+    if (syncsClipboard) copy(picture)
+  }
+
+  override fun copyPicture(picture: Picture) = copy(picture)
+
+  fun askToOpen(address: String) {
+    if (computer != null) linkAsked = LinkAsked(nextId++, address)
+  }
+
+  override fun answerLink(id: Long, opens: Boolean) {
+    if (linkAsked?.id == id) linkAsked = null
+  }
+
+  /** Without a sound: only the screen. */
+  fun ring() {
+    if (computer == null || !mayRing) return
+    isRinging = true
+    scope.launch {
+      delay(RINGS_FOR)
+      isRinging = false
+    }
+  }
+
+  override fun stopRinging() {
+    isRinging = false
+  }
 
   override var takesText by mutableStateOf(true)
   var typingFails by mutableStateOf(false)
@@ -301,6 +408,8 @@ private class Pretend(
     showsAlerts = false
     alertsNeedAccess = false
     alertsAsked = false
+    linkAsked = null
+    isRinging = false
     transfers = emptyList()
   }
 

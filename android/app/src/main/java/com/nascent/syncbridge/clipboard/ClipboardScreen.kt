@@ -4,7 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.text.format.DateUtils
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -54,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.files.short
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.AwayNote
@@ -65,6 +70,7 @@ import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
 import com.nascent.syncbridge.ui.Laptop
 import com.nascent.syncbridge.ui.Motion
+import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
@@ -85,6 +91,7 @@ internal data class Copied(val text: String, val isPrivate: Boolean, val copiedA
 @Composable
 fun SendWhatWasCopied(bridge: Bridge) {
   if (!bridge.syncsClipboard) return
+  SendPictureThatWasCopied(bridge)
   val context = LocalContext.current
   val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
   // So the same text doesn't go twice, while the first one is still on its way.
@@ -155,6 +162,8 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   val clips = bridge.clips
   // What this phone holds and the computer doesn't have yet. Once it's in the list, it's there.
   val waiting = rememberCopied()?.takeUnless { bridge.has(it) }
+  // A picture that went up is in the list, and doesn't wait any more.
+  val picture = rememberPhonePicture(bridge)?.takeUnless { held -> clips.any { !it.isFromComputer && it.picture != null && it.picture.copiedAt == held.copiedAt } }
   val send = stringResource(R.string.clip_send, computer.inWords())
   val canSend = reach != Reach.Away
 
@@ -184,9 +193,39 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       if (!canSend) item(key = "away") { AwayNote(bridge, Modifier.animateItem(Motion.fade, null, Motion.fade)) }
       if (waiting != null) {
         item(key = "waiting") {
-          Card(null, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem) {
+          Card(null, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem.takeIf { bridge.pictureFailed == null }) {
             RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
               bridge.sendClip(waiting.text, waiting.copiedAt, waiting.isPrivate)
+            }
+          }
+        }
+      }
+      if (picture != null) {
+        item(key = "picture") {
+          val state = pictureCard(picture.picture != null && bridge.pictureGoing === picture.picture, picture.picture == null, reach == Reach.Here && bridge.saidWhatItCan, bridge.takesPictures)
+          val isGoing = state == PictureCard.Going
+          val problem = when (state) {
+            PictureCard.TooBig -> stringResource(R.string.clip_too_big, (bridge.mostPictureBytes / (1024 * 1024)).toInt())
+            PictureCard.NotTaken -> stringResource(R.string.clip_no_pictures, computer?.name ?: computer.inWords())
+            else -> bridge.clipProblem.takeIf { picture.picture != null && bridge.pictureFailed === picture.picture }
+          }
+          val asFile: (@Composable () -> Unit)? = if (state != PictureCard.TooBig && state != PictureCard.NotTaken) null else {
+            {
+              PillButton(stringResource(R.string.clip_as_file), Modifier.padding(top = 10.dp), height = 48.dp, side = 20.dp, isOn = canSend) { bridge.sendAsFile(picture) }
+            }
+          }
+          Card(
+            null,
+            stringResource(if (isGoing) R.string.clip_from_phone else R.string.clip_not_sent),
+            null,
+            problem,
+            inside = { PictureInside(picture.preview, if (isGoing) stringResource(R.string.sheet_sending_text) else short(picture.size), picture.isPrivate) },
+            below = asFile,
+          ) {
+            if (state == PictureCard.Waiting) {
+              RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
+                picture.picture?.let { bridge.sendPicture(it, picture.isPrivate) }
+              }
             }
           }
         }
@@ -194,6 +233,22 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
       items(clips, key = { it.id }) { clip ->
         var problem by remember { mutableStateOf<String?>(null) }
         val from = if (clip.isFromComputer) computer?.name ?: computer.inWords() else null
+        val sent = clip.picture
+        if (sent != null) {
+          val isGoing = bridge.pictureGoing === sent
+          Card(from, ago(clip.time, now), null, bridge.clipProblem.takeIf { bridge.pictureFailed === sent }, inside = {
+            PictureInside(sent.preview, if (isGoing) stringResource(R.string.sheet_sending_text) else short(sent.size), clip.isPrivate)
+          }) {
+            if (clip.isFromComputer) {
+              RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 48.dp, Color.Transparent, look.accent, iconSize = 21.dp) { bridge.copyPicture(sent) }
+            } else if (!isGoing) {
+              RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend && (reach != Reach.Here || bridge.takesPictures)) {
+                bridge.sendPicture(sent, clip.isPrivate)
+              }
+            }
+          }
+          return@items
+        }
         Card(from, ago(clip.time, now), if (clip.isPrivate) stringResource(R.string.clip_private) else clip.text, problem) {
           if (clip.isFromComputer) {
             val address = remember(clip.text) { webAddressIn(clip.text) }
@@ -217,7 +272,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
         }
       }
       item {
-        if (clips.isEmpty() && waiting == null) {
+        if (clips.isEmpty() && waiting == null && picture == null) {
           Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Between()
             Text(stringResource(R.string.clip_empty), Modifier.padding(top = 28.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -252,7 +307,17 @@ private fun Between() {
  * done with it, at the side, or below it when the text is large.
  */
 @Composable
-private fun Card(computer: String?, time: String, text: String, problem: String?, actions: @Composable () -> Unit) {
+private fun Card(
+  computer: String?,
+  time: String,
+  text: String?,
+  problem: String?,
+  /** What's shown instead of [text]. */
+  inside: (@Composable () -> Unit)? = null,
+  /** What can be done about the [problem]. */
+  below: (@Composable () -> Unit)? = null,
+  actions: @Composable () -> Unit,
+) {
   val look = LocalLook.current
   val from = if (computer != null) stringResource(R.string.clip_from_computer, computer) else stringResource(R.string.clip_from_phone)
   val words = @Composable {
@@ -260,8 +325,10 @@ private fun Card(computer: String?, time: String, text: String, problem: String?
       Icon(if (computer != null) Drawings.Laptop else Drawings.Phone, from, Modifier.size(18.dp), look.accent)
       Text(time, color = look.quiet, style = MaterialTheme.typography.bodySmall)
     }
-    Text(text, Modifier.padding(top = 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+    inside?.invoke()
+    if (text != null) Text(text, Modifier.padding(top = 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
     if (problem != null) Small(problem, Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
+    below?.invoke()
   }
   val card = Modifier
     .fillMaxWidth()
@@ -290,6 +357,24 @@ private fun Small(text: String, modifier: Modifier = Modifier, align: TextAlign 
   Text(text, modifier, color = LocalLook.current.quiet, style = MaterialTheme.typography.bodySmall, textAlign = align)
 }
 
+/** A picture on its card: small enough to tell which one it is, the word, and how large it is. One that's private isn't shown. */
+@Composable
+private fun PictureInside(preview: Bitmap?, detail: String, isPrivate: Boolean) {
+  val look = LocalLook.current
+  Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    val room = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp))
+    if (preview != null && !isPrivate) {
+      Image(remember(preview) { preview.asImageBitmap() }, null, room, contentScale = ContentScale.Crop)
+    } else {
+      Box(room.background(look.soft), Alignment.Center) { Icon(Drawings.Image, null, Modifier.size(28.dp), look.accent) }
+    }
+    Column(Modifier.weight(1f)) {
+      Text(stringResource(if (isPrivate) R.string.clip_private else R.string.clip_picture), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelLarge)
+      Small(detail)
+    }
+  }
+}
+
 /** "Just now", or how long ago in the phone's own words. */
 @Composable
 private fun ago(time: Long, now: Long): String {
@@ -300,7 +385,7 @@ private fun ago(time: Long, now: Long): String {
 /** The text on the clipboard, if it holds text. Android shows a note the first time each one is read. */
 internal fun ClipboardManager.copied(context: Context): Copied? {
   val clip = runCatching { primaryClip }.getOrNull()?.takeIf { it.itemCount > 0 } ?: return null
-  val text = clip.getItemAt(0).words(context)?.takeIf { it.isNotBlank() } ?: return null
+  val text = clip.getItemAt(0).words()?.takeIf { it.isNotBlank() } ?: return null
   val isOurs = clip.description.label == context.getString(R.string.app_name)
   return Copied(text, clip.description.isPrivate, clip.description.timestamp, isOurs)
 }

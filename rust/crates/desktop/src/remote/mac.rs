@@ -1,16 +1,21 @@
 //! Tells macOS to move the pointer, click, scroll and press keys, through CoreGraphics. Its
 //! functions are declared here as they are in C (`CGEvent.h`, `CGEventTypes.h`,
 //! `CGDirectDisplay.h`), so no library is added for them.
+//!
+//! The keys for what's playing aren't ordinary keys: macOS has no key code for them. The
+//! keyboard's own send an event of another kind, and so does this, made by AppKit (`NSEvent`).
 
 use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
 use std::time::{Duration, Instant};
 
+use objc2::encode::{Encoding, RefEncode};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSPoint, NSString};
+use syncbridge_core::net::MediaKey;
 
-use super::{Button, Event, Key, Point, Screen, System, TypingKey};
+use super::{Button, Event, Key, Point, Screen, Sound, System, TypingKey, sound};
 use crate::permissions::accessibility;
 
 #[repr(C)]
@@ -60,7 +65,27 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(object: Ref);
+    fn CFRetain(object: Ref) -> Ref;
 }
+
+/// A `CGEvent` as Objective-C names it, for what `NSEvent` hands over.
+#[repr(C)]
+struct CGEvent {
+    _nothing: [u8; 0],
+}
+
+// SAFETY: that's what `-[NSEvent CGEvent]` says it returns a pointer to.
+unsafe impl RefEncode for CGEvent {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
+}
+
+/// `NSEventTypeSystemDefined`, and the subtype that the keyboard's special keys have
+/// (`NX_SUBTYPE_AUX_CONTROL_BUTTONS`).
+const SYSTEM_DEFINED: usize = 14;
+const SPECIAL_KEY: i16 = 8;
+/// What such an event says about its key: down or up (`NX_KEYDOWN`, `NX_KEYUP`).
+const WENT_DOWN: isize = 0xa;
+const CAME_UP: isize = 0xb;
 
 /// `kCGHIDEventTap`: where a real mouse's events come in.
 const LIKE_A_MOUSE: u32 = 0;
@@ -167,8 +192,51 @@ impl Mac {
                     key_code(key),
                     is_down,
                 )),
+                Event::Media { key, is_down } => media_event(key, is_down),
             }
         }
+    }
+}
+
+/// What the keyboard's own key for this sends. `None` if AppKit couldn't make it.
+fn media_event(key: MediaKey, is_down: bool) -> Option<Owned> {
+    let state = if is_down { WENT_DOWN } else { CAME_UP };
+    let about_key = (media_code(key) << 16) | (state << 8);
+    // This runs on a thread of its own, which has nowhere to put what AppKit hands out.
+    autoreleasepool(|_| {
+        // SAFETY: a class method that takes these and returns an event or nothing. The numbers
+        // are the ones a keyboard sends (`IOLLEvent.h`). The event's `CGEvent` belongs to the
+        // event, so it's kept before the event goes.
+        unsafe {
+            let event: Option<Retained<AnyObject>> = objc2::msg_send![
+                objc2::class!(NSEvent),
+                otherEventWithType: SYSTEM_DEFINED,
+                location: NSPoint::new(0., 0.),
+                modifierFlags: (state as usize) << 8,
+                timestamp: 0f64,
+                windowNumber: 0isize,
+                context: None::<&AnyObject>,
+                subtype: SPECIAL_KEY,
+                data1: about_key,
+                data2: -1isize,
+            ];
+            let made: *mut CGEvent = objc2::msg_send![&*event?, CGEvent];
+            // AppKit may have none for it, and keeping nothing would end the program.
+            let made = NonNull::new(made)?;
+            Owned::new(CFRetain(made.as_ptr().cast()))
+        }
+    })
+}
+
+/// `NX_KEYTYPE_PLAY` and the others, from `ev_keymap.h`.
+fn media_code(key: MediaKey) -> isize {
+    match key {
+        MediaKey::VolumeUp => 0,
+        MediaKey::VolumeDown => 1,
+        MediaKey::Mute => 7,
+        MediaKey::PlayPause => 16,
+        MediaKey::Next => 17,
+        MediaKey::Previous => 18,
     }
 }
 
@@ -239,6 +307,10 @@ impl System for Mac {
         for is_down in [true, false] {
             self.press(key, is_down, None);
         }
+    }
+
+    fn set_sound(&mut self, to: Sound) {
+        sound::set(to);
     }
 }
 
@@ -435,6 +507,40 @@ mod tests {
     fn macos_can_be_asked_about_the_screen_and_esc() {
         let _ = (is_locked(), is_asleep());
         assert!(!escape_is_down(), "nobody presses Esc during a test");
+    }
+
+    /// Makes the events and reads them back the way an app would. None is posted, so nothing
+    /// plays and nothing gets louder.
+    #[test]
+    fn a_media_key_is_what_the_keyboard_sends() {
+        for (key, code) in [
+            (MediaKey::PlayPause, 16),
+            (MediaKey::Next, 17),
+            (MediaKey::Previous, 18),
+            (MediaKey::VolumeUp, 0),
+            (MediaKey::VolumeDown, 1),
+            (MediaKey::Mute, 7),
+        ] {
+            for (is_down, state) in [(true, 0xa), (false, 0xb)] {
+                let event = made(Event::Media { key, is_down });
+                assert_eq!(kind(&event), 14, "{key:?}");
+                // SAFETY: the event is there, and AppKit reads it back as its own kind.
+                let (subtype, about_key): (i16, isize) = unsafe {
+                    let made: *mut CGEvent = event.get().cast();
+                    let read: Option<Retained<AnyObject>> =
+                        objc2::msg_send![objc2::class!(NSEvent), eventWithCGEvent: made];
+                    let read = read.expect("AppKit knows the event");
+                    (
+                        objc2::msg_send![&*read, subtype],
+                        objc2::msg_send![&*read, data1],
+                    )
+                };
+                assert_eq!(subtype, 8, "{key:?}");
+                assert_eq!((about_key >> 16, (about_key >> 8) & 0xff), (code, state));
+            }
+        }
+        // Every key the engine knows has one.
+        assert_eq!(MediaKey::ALL.len(), 6);
     }
 
     #[test]

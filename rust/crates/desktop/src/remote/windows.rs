@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use syncbridge_core::net::MediaKey;
 
-use super::{Button, Event, Key, Point, Screen, System, TypingKey};
+use super::{Button, Event, Key, Point, Screen, Sound, System, TypingKey};
 use crate::windows::{Bool, Handle};
 
 /// `MOUSEINPUT` from `winuser.h`.
@@ -265,6 +265,7 @@ impl System for Windows {
             } => send(&[mouse(button_flag(button, is_down), 0, 0, 0)]),
             Event::Scroll { x, y } => self.turn(x, y),
             Event::Key { key, is_down } => send(&[arrow(key, is_down)]),
+            Event::Media { key, is_down } => send(&[media(key, is_down)]),
         }
     }
 
@@ -291,6 +292,11 @@ impl System for Windows {
         };
         send(&[keyboard(key, 0, 0), keyboard(key, 0, KEY_UP)]);
     }
+
+    /// Windows' volume isn't set from here yet. The phone is never told how loud this computer
+    /// is (`Link::set_volume`), so it has no slider and doesn't ask. The keys for louder, softer
+    /// and mute are media keys, and those work.
+    fn set_sound(&mut self, _: Sound) {}
 }
 
 /// Windows calls this for each screen while `screens` waits.
@@ -378,11 +384,14 @@ fn arrow(key: Key, is_down: bool) -> Input {
     keyboard(key, 0, NOT_NUMBER_PAD | up)
 }
 
-/// Windows' number for each key for what's playing and how loud: `VK_MEDIA_PLAY_PAUSE` and the
-/// others. Nothing presses them yet: whoever builds media keys into `Event` sends them from
-/// `post`, like an arrow, with `keyboard(media_code(key), 0, NOT_NUMBER_PAD | up)`.
-#[allow(dead_code)]
-pub(super) fn media_code(key: MediaKey) -> u16 {
+/// A key for what's playing or how loud, which Windows has as keys like any other.
+fn media(key: MediaKey, is_down: bool) -> Input {
+    let up = if is_down { 0 } else { KEY_UP };
+    keyboard(media_code(key), 0, NOT_NUMBER_PAD | up)
+}
+
+/// Windows' number for each of them: `VK_MEDIA_PLAY_PAUSE` and the others.
+fn media_code(key: MediaKey) -> u16 {
     match key {
         MediaKey::Mute => 0xAD,
         MediaKey::VolumeDown => 0xAE,
@@ -591,6 +600,33 @@ mod tests {
                 });
             });
             assert_eq!(next, [key(0x27, 0, 1), key(0x25, 0, 1 | KEY_UP)]);
+        }
+
+        #[test]
+        fn presses_the_keys_for_what_is_playing() {
+            let pressed = sent(|windows| {
+                for key in [MediaKey::PlayPause, MediaKey::VolumeUp] {
+                    windows.post(Event::Media { key, is_down: true });
+                    windows.post(Event::Media {
+                        key,
+                        is_down: false,
+                    });
+                }
+            });
+            let expected = [
+                key(0xB3, 0, 1),
+                key(0xB3, 0, 1 | KEY_UP),
+                key(0xAF, 0, 1),
+                key(0xAF, 0, 1 | KEY_UP),
+            ];
+            assert_eq!(pressed, expected);
+            // The phone is never told how loud this computer is, and nothing is done if it
+            // says so anyway.
+            let nothing = sent(|windows| {
+                windows.set_sound(Sound::Level(40));
+                windows.set_sound(Sound::Muted(true));
+            });
+            assert_eq!(nothing, []);
         }
 
         #[test]

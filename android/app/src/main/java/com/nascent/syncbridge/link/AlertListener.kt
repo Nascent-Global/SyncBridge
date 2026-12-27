@@ -45,6 +45,19 @@ class AlertListener : NotificationListenerService() {
     // Android starts the app for this, also after someone stopped it. Then it lets go, until it's opened.
     if (app.isStopped) return letGo()
     bridge.canReadAlerts = true
+    bridge.closeAlert = ::close
+  }
+
+  /**
+   * The computer's person closed this one there. Only what this phone sent to that computer can be
+   * closed that way, whatever the computer names. It's forgotten first, so it isn't reported back
+   * as gone.
+   */
+  private fun close(key: String) {
+    passed.belongTo(bridge.computer?.id)
+    if (!passed.isPassedOn(key)) return
+    passed.drop(key)
+    runCatching { cancelNotification(key) }
   }
 
   /**
@@ -58,6 +71,7 @@ class AlertListener : NotificationListenerService() {
 
   override fun onListenerDisconnected() {
     if (app.isStopped) return
+    bridge.closeAlert = null
     bridge.canReadAlerts = false
     passed.forget()
   }

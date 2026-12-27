@@ -1,6 +1,6 @@
 # SyncBridge documentation
 
-SyncBridge pairs one Android phone with one Mac or Linux computer on the same local network. Once paired, the two stay connected over QUIC (an encrypted transport on top of UDP) and move things between them: files and folders, copied text, the phone's notifications, and a few details each device tells about itself. There is no account and no server. Using the phone as a trackpad and as a slide remote is planned but not built. Windows is not supported.
+SyncBridge pairs one Android phone with one Mac or Linux computer on the same local network. Windows is being added and doesn't run yet. Once paired, the two stay connected over QUIC (an encrypted transport on top of UDP) and move things between them: files and folders, copied text, the phone's notifications, and a few details each device tells about itself. There is no account and no server. Using the phone as a trackpad and as a slide remote is planned but not built. Windows is not supported.
 
 These pages describe the code as it is. Everything in them comes from the source or from the running notes in `design/desktop/BUILD.md` and `design/android/BUILD.md`. Where the notes and the code disagree, the code is what is described.
 

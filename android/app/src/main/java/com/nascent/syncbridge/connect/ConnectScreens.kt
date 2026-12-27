@@ -83,8 +83,8 @@ import com.nascent.syncbridge.ui.Sheet
 import com.nascent.syncbridge.ui.SheetQuestion
 import com.nascent.syncbridge.ui.SoftButton
 import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.rememberInSight
 import com.nascent.syncbridge.ui.theme.LocalLook
-import kotlinx.coroutines.delay
 
 /**
  * The part of a screen under the computer. It starts [from] this share of the height, and scrolls
@@ -106,9 +106,6 @@ fun Under(from: Float, bottom: Dp = 24.dp, content: @Composable ColumnScope.() -
     )
   }
 }
-
-/** How long a number has to be there before a yes counts. */
-private const val TIME_TO_SEE = 600L
 
 /** Room for the round scan button. */
 val SCAN_ROOM = 160.dp
@@ -292,11 +289,7 @@ fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
   InPlainSight()
   // It can come up by itself, under a finger that was on its way to something else. Nobody has
   // compared anything that soon, so such a yes doesn't count.
-  var isSeen by remember(shown.number) { mutableStateOf(false) }
-  LaunchedEffect(shown.number) {
-    delay(TIME_TO_SEE)
-    isSeen = true
-  }
+  val isInSight = rememberInSight(shown.number)
   // As large as fits. It's never cut off and never on two lines: every digit counts.
   BasicText(
     number,
@@ -336,7 +329,7 @@ fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = Under(.385f) {
     Modifier.fillMaxWidth(),
     icon = if (says.canSayYes) null else Icons.Check,
     isOn = says.canSayYes,
-  ) { if (isSeen) onAnswer(true) }
+  ) { if (isInSight()) onAnswer(true) }
   val look = LocalLook.current
   PillButton(
     stringResource(R.string.no),

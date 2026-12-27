@@ -13,7 +13,7 @@ SyncBridge connects one Android phone with one Mac or Linux computer on the same
 - **Sending from anywhere:** the phone's share sheet, and on a Mac the Share menu and "Send to phone" in the Finder.
 - **It keeps running** with the window closed, and finds the other device again by itself.
 
-Still to come: the phone as a trackpad and as a slide remote. Windows and iPhone are not planned.
+Still to come: the phone as a trackpad and as a slide remote. Windows is being worked on and doesn't run yet. iPhone is not planned.
 
 [The docs folder](docs/README.md) explains how it all works and what has and hasn't been tried.
 
@@ -89,7 +89,7 @@ SyncBridge shows a tray icon through the StatusNotifier service. GNOME needs the
 
 ### On Windows
 
-SyncBridge does not work on Windows. The parts that find devices on the network are written for macOS, Linux and Android only. `./build.sh desktop` runs in Git Bash and would put `SyncBridge.exe` in `output/desktop-windows/`, but today the build stops in `syncbridge-core`.
+SyncBridge doesn't run on Windows yet. It's being made to: the engine and the command line tool build there, on one of GitHub's Windows machines, and the desktop app doesn't yet. Nothing has been started on a Windows computer. `./build.sh desktop` runs in Git Bash and would put `SyncBridge.exe` in `output/desktop-windows/`, but today the build stops in the desktop app.
 
 ### On the phone
 

@@ -123,7 +123,7 @@ The code comments are plain about the limit of this: fingerprints are not secret
 
 ### Listing networks
 
-Rust's standard library cannot list network interfaces, so `net/networks.rs` calls the system's `getifaddrs` and `setsockopt` directly. It works the same way on macOS, Linux and Android. It is the only unsafe code used for finding devices. These calls are Unix-only, so `core` does not build for Windows.
+Rust's standard library cannot list network interfaces, so `net/networks.rs` calls the system's `getifaddrs` and `setsockopt` directly. It works the same way on macOS, Linux and Android. On Windows the same file has a short half of its own: it sets the network to send on through Windows' own `setsockopt`, and takes the one address the system would use by itself in place of a list, so a Windows computer on a cable and on Wi-Fi at once only looks on one of them. It is the only unsafe code used for finding devices.
 
 ## Pairing
 

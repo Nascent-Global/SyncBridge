@@ -100,6 +100,10 @@ pub struct Theme {
     pub danger_raised: Hsla,
     pub danger_hover: Hsla,
     pub danger_pressed: Hsla,
+    /// The spot around the pointer, which is over other apps and not over anything of this one:
+    /// a violet ring between two white edges, the same in both looks.
+    pub spot: Hsla,
+    pub spot_edge: Hsla,
 }
 
 static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
@@ -154,6 +158,8 @@ static LIGHT: LazyLock<Theme> = LazyLock::new(|| Theme {
     on_sheet: rgb(0x6242D6).into(),
     paper_shade: rgba(0x1D183338).into(),
     device: rgb(0x6242D6).into(),
+    spot: rgb(0x6242D6).into(),
+    spot_edge: rgb(0xFFFFFF).into(),
 });
 
 static DARK: LazyLock<Theme> = LazyLock::new(|| Theme {
@@ -208,6 +214,8 @@ static DARK: LazyLock<Theme> = LazyLock::new(|| Theme {
     on_sheet: rgb(0x6242D6).into(),
     paper_shade: rgba(0x1D183338).into(),
     device: rgb(0x6242D6).into(),
+    spot: rgb(0x6242D6).into(),
+    spot_edge: rgb(0xFFFFFF).into(),
 });
 
 /// The theme for the window that's being drawn. It's right again as soon as the computer changes
@@ -554,6 +562,70 @@ mod tests {
                 PARTS,
             ),
             ("the grey card", t.grey_text, vec![t.grey], WORDS),
+            (
+                "Send as a file, and Open on my phone",
+                t.text,
+                vec![t.from_here, t.round],
+                WORDS,
+            ),
+            (
+                "Send as a file, hovered",
+                t.text,
+                vec![t.from_here, t.round_hover],
+                WORDS,
+            ),
+            (
+                "Send as a file, pressed",
+                t.text,
+                vec![t.from_here, t.selected_pressed],
+                WORDS,
+            ),
+            (
+                "how a picture stands, on this computer's card",
+                t.muted,
+                vec![t.from_here],
+                WORDS,
+            ),
+            (
+                "Ring my phone, hovered",
+                t.text,
+                vec![t.frame, t.round_hover],
+                WORDS,
+            ),
+            (
+                "Stop ringing in the sidebar",
+                t.on_accent,
+                vec![t.fill],
+                WORDS,
+            ),
+            (
+                "a low battery in the sidebar",
+                t.danger,
+                vec![t.frame],
+                WORDS,
+            ),
+            ("the cross on a row of Alerts", t.text, vec![t.pane], PARTS),
+            (
+                "the cross of Alerts, hovered",
+                t.text,
+                tint(t.pane, t.text, TINT),
+                PARTS,
+            ),
+            ("what a cross is called", t.pane, vec![t.text], WORDS),
+            (
+                "the ring around the pointer in the lit laptop",
+                t.accent,
+                vec![t.pane, t.accent.opacity(0.25)],
+                PARTS,
+            ),
+            // The spot is over anything at all. Its two colours are far enough apart that one of
+            // them shows.
+            (
+                "the spot's edges beside its violet",
+                t.spot_edge,
+                vec![t.spot],
+                PARTS,
+            ),
             //
             (
                 "the name of the violet half",
@@ -702,6 +774,13 @@ mod tests {
         assert_eq!(contrast(white, white), 1.);
         // The grey that's known for only just passing.
         assert!((contrast(rgb(0x767676), white) - 4.54).abs() < 0.01);
+    }
+
+    /// It's drawn over other apps, which have looks of their own.
+    #[test]
+    fn the_spot_is_the_same_in_both_looks() {
+        assert_eq!((LIGHT.spot, LIGHT.spot_edge), (DARK.spot, DARK.spot_edge));
+        assert_eq!(LIGHT.spot, LIGHT.fill);
     }
 
     #[test]

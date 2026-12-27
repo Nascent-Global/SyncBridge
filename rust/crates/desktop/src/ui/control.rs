@@ -120,7 +120,34 @@ pub fn round_word(
     label: &'static str,
     card: Hsla,
 ) -> Stateful<Div> {
-    painted(control(id, label), on_a_card(theme))
+    worded(painted(control(id, label), on_a_card(theme)), label)
+        .text_color(theme.accent)
+        .focus_visible(|button| button.shadow(ring(theme.accent, card)))
+}
+
+/// The same on this computer's darker card, where violet words are too faint in the dark: these
+/// have the colour of a quiet button's words. One that can't be pressed is dimmed, and the
+/// keyboard passes it by.
+pub fn round_word_plain(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    label: &'static str,
+    card: Hsla,
+    can_press: bool,
+) -> Stateful<Div> {
+    if !can_press {
+        let button = div().id(id).role(Role::Button).aria_label(label);
+        return worded(button, label)
+            .bg(theme.round)
+            .text_color(theme.disabled);
+    }
+    worded(painted(control(id, label), on_a_card(theme)), label)
+        .text_color(theme.text)
+        .focus_visible(|button| button.shadow(ring(theme.accent, card)))
+}
+
+fn worded(button: Stateful<Div>, label: &'static str) -> Stateful<Div> {
+    button
         .flex_none()
         .h(px(32.))
         .px(px(13.))
@@ -128,8 +155,7 @@ pub fn round_word(
         .items_center()
         .rounded_full()
         .text_size(px(12.))
-        .text_color(theme.accent)
-        .focus_visible(|button| button.shadow(ring(theme.accent, card)))
+        .whitespace_nowrap()
         .child(label)
 }
 

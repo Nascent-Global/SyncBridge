@@ -41,4 +41,54 @@ class PlainSightTest {
     // Left at 7 seconds and brought back at 60: what was before doesn't count.
     assertFalse(isLongEnough(60_000, 60_500))
   }
+
+  private var now = 0L
+  private val question = InSight { now }
+
+  @Test
+  fun `the second begins when a question is uncovered, not when it came`() {
+    question.changed(isInFront = true, isCovered = true)
+    now = 5_000
+    assertFalse("The ring lay over it", question.mayAnswer)
+    question.changed(isInFront = true, isCovered = false)
+    assertFalse("The thumb that stopped the ring", question.mayAnswer)
+    now = 5_999
+    assertFalse(question.mayAnswer)
+    now = 6_000
+    assertTrue(question.mayAnswer)
+  }
+
+  @Test
+  fun `covered or left again, it begins anew`() {
+    question.changed(isInFront = true, isCovered = false)
+    now = 2_000
+    assertTrue(question.mayAnswer)
+    // Hearing the same once more changes nothing.
+    question.changed(isInFront = true, isCovered = false)
+    assertTrue(question.mayAnswer)
+    question.changed(isInFront = true, isCovered = true)
+    assertFalse(question.mayAnswer)
+    question.changed(isInFront = true, isCovered = false)
+    assertFalse(question.mayAnswer)
+    now = 4_000
+    question.changed(isInFront = false, isCovered = false)
+    question.changed(isInFront = true, isCovered = false)
+    assertFalse(question.mayAnswer)
+  }
+
+  @Test
+  fun `only what lies higher covers, until the last of it is gone`() {
+    val layers = Layers()
+    assertFalse(layers.isCovered(0))
+    layers.cover(3)
+    layers.cover(5)
+    assertTrue(layers.isCovered(0))
+    assertTrue("The alerts question under the ring", layers.isCovered(3))
+    assertFalse("The ring itself", layers.isCovered(5))
+    layers.uncover(5)
+    assertFalse(layers.isCovered(3))
+    assertTrue(layers.isCovered(0))
+    layers.uncover(3)
+    assertFalse(layers.isCovered(0))
+  }
 }

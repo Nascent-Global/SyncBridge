@@ -153,4 +153,22 @@ class PassedAlertsTest {
     pass(2_000)
     assertEquals(listOf("200"), gone)
   }
+
+  @Test
+  fun `only what the computer has can be closed from there`() {
+    alerts.say("there", "a", isPassedOn = true)
+    alerts.say("here", "b", isPassedOn = false)
+    assertTrue(alerts.isPassedOn("there"))
+    assertFalse(alerts.isPassedOn("here"))
+    assertFalse(alerts.isPassedOn("made up"))
+    // Closed there, it isn't reported back as gone, and can't be closed twice.
+    alerts.drop("there")
+    pass(GONE_AFTER)
+    assertEquals(emptyList<String>(), gone)
+    assertFalse(alerts.isPassedOn("there"))
+    // Another computer never had any of them.
+    alerts.say("there", "a", isPassedOn = true)
+    alerts.belongTo("linux")
+    assertFalse(alerts.isPassedOn("there"))
+  }
 }

@@ -78,10 +78,19 @@ class ChoicesTest {
 
   @Test
   fun `every choice survives being written down`() {
-    for (byItself in listOf(true, false, null)) for (bits in 0..15) {
-      val its = Choices(byItself, bits and 1 > 0, bits and 2 > 0, bits and 4 > 0, if (bits and 1 > 0) setOf("a.b", "c.d") else emptySet(), bits and 8 > 0)
+    for (byItself in listOf(true, false, null)) for (bits in 0..31) {
+      val its = Choices(byItself, bits and 1 > 0, bits and 2 > 0, bits and 4 > 0, if (bits and 1 > 0) setOf("a.b", "c.d") else emptySet(), bits and 8 > 0, bits and 16 > 0)
       assertEquals(its, Known.from(Known().with(mac, its).toText()).choicesFor(mac, everything))
     }
+  }
+
+  @Test
+  fun `ringing is on from the start, and a no is remembered`() {
+    val off = everything.copy(mayRing = false)
+    val known = Known.from(Known().with(mac, off).toText())
+    assertFalse(known.choicesFor(mac, everything).mayRing)
+    assertTrue("Another computer", known.choicesFor(other, off).mayRing)
+    assertTrue("Written down before there was this choice", Known.from("$mac btals ").choicesFor(mac, off).mayRing)
   }
 
   @Test

@@ -35,6 +35,9 @@ class PassedAlerts(private val later: (Long, () -> Unit) -> () -> Unit, private 
   /** Whether these words are new. Apps post the same one again when nothing a person can see has changed. */
   fun isNew(key: String, words: String) = said[key]?.words != words
 
+  /** Whether the computer has this one, and it's still on the phone. */
+  fun isPassedOn(key: String) = said[key]?.isPassedOn == true
+
   /** These words were on the phone, and [isPassedOn] says whether the computer got them. */
   fun say(key: String, words: String, isPassedOn: Boolean) {
     val before = said.remove(key)

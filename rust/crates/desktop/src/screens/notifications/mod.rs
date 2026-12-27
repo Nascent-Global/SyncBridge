@@ -8,10 +8,17 @@
 //! When the phone says that it shows none, there's a button that asks it to: its person gets the
 //! question, and nobody is sent to look for a switch. An older phone doesn't say how it stands, and
 //! then nothing is claimed about it.
+//!
+//! The cross at the end of a row closes that notification here and on the phone, if the phone
+//! does that. "Clear" only empties this list.
 
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
-use gpui::{App, Context, Div, Entity, EventEmitter, SharedString, Task, Window, div};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Role, SharedString, Task,
+    Window, deferred, div,
+};
 use gpui::{prelude::*, px};
 use syncbridge_core::format;
 use syncbridge_core::net::{Alert, Answer};
@@ -23,8 +30,8 @@ use crate::permissions::{Known, Permission, State};
 use crate::settings::Settings;
 use crate::theme::{self, Theme};
 use crate::ui::{
-    artwork, focus_of, icon, icon_button, laptop_drawing, phone_drawing, primary_button, switch,
-    switch_in,
+    artwork, focus_of, icon, icon_button, laptop_drawing, phone_drawing, primary_button,
+    row_button, switch, switch_in,
 };
 
 /// What the switch is called, here and in Settings.
@@ -34,6 +41,37 @@ const MOST: usize = 100;
 
 /// Someone wants the phone to be asked whether its notifications may show here.
 pub struct AskForAlerts;
+
+/// Someone closed the notification with this key here, so the phone should close it too.
+/// `NotificationsScreen::closed` hears whether the phone was told.
+pub struct CloseAlert(pub String);
+
+/// What the cross at the end of a row is called, which is also what it does.
+fn closes_both(phone: &str) -> String {
+    format!("Close here and on {phone}")
+}
+
+/// The line under the list. It says what a cross does before anyone presses one, because that
+/// reaches another device and can't be taken back.
+fn under_the_list(phone: &str, closes_there: bool) -> String {
+    let listed = "What arrived on your phone since SyncBridge opened. Forgotten when you quit.";
+    if closes_there {
+        format!(
+            "{listed} Closing one here closes it on {phone} too. “Clear” only empties this list."
+        )
+    } else {
+        listed.into()
+    }
+}
+
+/// Which row the keyboard goes to when the one it's at leaves: the one after it, or the one
+/// before if it was the last. `rows` has them in the order they're drawn.
+fn next_after(rows: &[u64], leaves: u64) -> Option<u64> {
+    let place = rows.iter().position(|row| *row == leaves)?;
+    rows.get(place + 1)
+        .or_else(|| rows.get(place.checked_sub(1)?))
+        .copied()
+}
 
 /// How it goes with asking the phone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,15 +195,26 @@ pub struct NotificationsScreen {
     /// What the phone is called.
     phone: Option<String>,
     is_away: bool,
+    /// There's a connection to it at this moment. Only then can something be closed on it, so
+    /// only then can a cross be pressed: also not in a gap that's too short to mention.
+    is_reached: bool,
     /// Whether the phone shows its notifications here, as far as it said.
     phone_shows: Option<bool>,
     asking: Asking,
     /// Until the phone can be asked again after a no.
     waiting: Option<Task<()>>,
     known: Entity<Known>,
+    /// Whether the phone closes a notification that was closed here. Without that there's no
+    /// cross.
+    phone_closes: bool,
+    /// The row whose cross is under the pointer.
+    hovered: Option<u64>,
+    /// Where the keyboard is among the crosses, by row.
+    crosses: HashMap<u64, FocusHandle>,
 }
 
 impl EventEmitter<AskForAlerts> for NotificationsScreen {}
+impl EventEmitter<CloseAlert> for NotificationsScreen {}
 
 impl NotificationsScreen {
     pub fn new(known: Entity<Known>, cx: &mut Context<Self>) -> Self {
@@ -175,10 +224,14 @@ impl NotificationsScreen {
             shows: Settings::load().show_alerts,
             phone: None,
             is_away: false,
+            is_reached: false,
             phone_shows: None,
             asking: Asking::Not,
             waiting: None,
             known,
+            phone_closes: false,
+            hovered: None,
+            crosses: HashMap::new(),
         }
     }
 
@@ -190,8 +243,47 @@ impl NotificationsScreen {
         }
         self.phone = phone;
         self.phone_shows = None;
+        self.phone_closes = false;
         self.not_asking();
         cx.notify();
+    }
+
+    /// There's a connection to the phone now, or there isn't any more.
+    pub fn phone_is_reached(&mut self, is_reached: bool, cx: &mut Context<Self>) {
+        if self.is_reached != is_reached {
+            self.is_reached = is_reached;
+            cx.notify();
+        }
+    }
+
+    /// The phone said whether it closes a notification that was closed here. It's remembered
+    /// while the phone is away, so the crosses stay in their place, dimmed.
+    pub fn phone_closes(&mut self, closes: bool, cx: &mut Context<Self>) {
+        if self.phone_closes != closes {
+            self.phone_closes = closes;
+            cx.notify();
+        }
+    }
+
+    /// Someone pressed the cross of this row. If the keyboard did, it goes on to the next row.
+    fn close(&mut self, row: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let rows: Vec<u64> = self.arrived.all.iter().map(|arrived| arrived.id).collect();
+        let Some(arrived) = self.arrived.all.iter().find(|arrived| arrived.id == row) else {
+            return;
+        };
+        let next = next_after(&rows, row).and_then(|next| self.crosses.get(&next));
+        if let Some(next) = next.filter(|_| window.last_input_was_keyboard()) {
+            window.focus(next, cx);
+        }
+        cx.emit(CloseAlert(arrived.alert.key.clone()));
+    }
+
+    /// What became of a cross. Only if the phone was told does the row leave, here and in the
+    /// system: closing means the same on both devices or it doesn't happen.
+    pub fn closed(&mut self, key: &str, was_told: bool, cx: &mut Context<Self>) {
+        if was_told {
+            self.gone(key, cx);
+        }
     }
 
     /// The phone arrived or left.
@@ -289,6 +381,10 @@ impl NotificationsScreen {
     pub fn gone(&mut self, key: &str, cx: &mut Context<Self>) {
         alerts::dismiss(key, cx);
         self.arrived.remove(key);
+        let arrived = &self.arrived.all;
+        let is_listed = |row: &u64| arrived.iter().any(|arrived| arrived.id == *row);
+        self.crosses.retain(|row, _| is_listed(row));
+        self.hovered.take_if(|row| !is_listed(row));
         cx.notify();
     }
 
@@ -319,6 +415,8 @@ impl NotificationsScreen {
                 let clear = icon_button(theme, "trash", "Clear");
                 header.child(clear.on_click(cx.listener(|this, _, _, cx| {
                     this.arrived.all.clear();
+                    this.crosses.clear();
+                    this.hovered = None;
                     cx.notify();
                 })))
             })
@@ -534,7 +632,72 @@ fn strip(theme: &Theme) -> Div {
         .line_height(px(16.))
 }
 
-fn row(theme: &Theme, arrived: &Arrived) -> impl IntoElement + use<> {
+impl NotificationsScreen {
+    /// The cross at the end of a row, if the phone closes what's closed here. Without a
+    /// connection at this moment it can't be pressed, because nothing could be closed there. Under the pointer, and
+    /// with the keyboard on it, its name shows: it reaches another device.
+    fn cross(
+        &mut self,
+        theme: &Theme,
+        row: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.phone_closes {
+            return None;
+        }
+        let name = closes_both(self.phone.as_deref().unwrap_or("your phone"));
+        if !self.is_reached {
+            let cross = div()
+                .id(("close", row))
+                .role(Role::Button)
+                .aria_label(name)
+                .flex_none()
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("close", theme.disabled).size(px(14.)));
+            return Some(cross.into_any_element());
+        }
+        let focus = self.crosses.entry(row).or_insert_with(|| cx.focus_handle());
+        let has_keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
+        let shows_name = has_keyboard || self.hovered == Some(row);
+        let tip = shows_name.then(|| {
+            let tip = div()
+                .absolute()
+                .right_0()
+                .top(px(32.))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .bg(theme.text)
+                .text_color(theme.pane)
+                .text_size(px(12.))
+                .line_height(px(15.))
+                .whitespace_nowrap()
+                .child(name.clone());
+            // In front of the rows below it.
+            deferred(tip).with_priority(1)
+        });
+        let cross = row_button(("close", row), "close", name, theme.text)
+            .track_focus(focus)
+            .relative()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.hovered = Some(row);
+                } else {
+                    this.hovered.take_if(|hovered| *hovered == row);
+                }
+                cx.notify();
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.close(row, window, cx)))
+            .children(tip);
+        Some(cross.into_any_element())
+    }
+}
+
+fn row(theme: &Theme, arrived: &Arrived, cross: Option<AnyElement>) -> impl IntoElement + use<> {
     let (headline, text) = alerts::words(&arrived.alert);
     let letter: String = arrived.alert.app.chars().take(1).collect();
     let when = format::ago(arrived.at, SystemTime::now());
@@ -579,6 +742,7 @@ fn row(theme: &Theme, arrived: &Arrived) -> impl IntoElement + use<> {
                 .text_color(theme.muted)
                 .child(when.to_lowercase()),
         )
+        .children(cross)
 }
 
 impl Render for NotificationsScreen {
@@ -596,7 +760,7 @@ impl Render for NotificationsScreen {
         if is_silent && self.arrived.all.is_empty() {
             return screen.child(self.phone_is_silent(theme, cx));
         }
-        let phone = self.phone.as_deref().unwrap_or("Your phone");
+        let phone = self.phone.clone().unwrap_or("Your phone".into());
         let away = format!("{phone} is away. Nothing new arrives");
         let screen = screen
             .children(self.about_macos(theme, cx))
@@ -609,6 +773,16 @@ impl Render for NotificationsScreen {
         if self.arrived.all.is_empty() {
             return screen.child(self.nothing_yet(theme));
         }
+        let ids: Vec<u64> = self.arrived.all.iter().map(|arrived| arrived.id).collect();
+        self.crosses.retain(|row, _| ids.contains(row));
+        let mut crosses = Vec::new();
+        for id in ids {
+            crosses.push(self.cross(theme, id, window, cx));
+        }
+        let rows = self.arrived.all.iter().zip(crosses);
+        let rows: Vec<_> = rows
+            .map(|(arrived, cross)| row(theme, arrived, cross))
+            .collect();
 
         screen
             .child(
@@ -621,7 +795,7 @@ impl Render for NotificationsScreen {
                     .py(px(8.))
                     .flex()
                     .flex_col()
-                    .children(self.arrived.all.iter().map(|arrived| row(theme, arrived))),
+                    .children(rows),
             )
             .child(
                 div()
@@ -631,10 +805,7 @@ impl Render for NotificationsScreen {
                     .pb(px(16.))
                     .line_height(px(16.))
                     .text_color(theme.muted)
-                    .child(
-                        "What arrived on your phone since SyncBridge opened. Forgotten when you \
-                         quit.",
-                    ),
+                    .child(under_the_list(&phone, self.phone_closes)),
             )
     }
 }
@@ -755,5 +926,31 @@ mod tests {
         // It came while someone was looking.
         arrivals.add(alert("post"), true);
         assert_eq!(arrivals.unseen(), 1);
+    }
+
+    #[test]
+    fn says_what_a_cross_does_before_anyone_presses_one() {
+        assert_eq!(closes_both("Zoë’s phone"), "Close here and on Zoë’s phone");
+        let says = |closes| under_the_list("Zoë’s phone", closes);
+        assert!(says(true).contains("Closing one here closes it on Zoë’s phone too"));
+        assert!(says(true).contains("“Clear” only empties this list"));
+        // An older phone doesn't close anything, so nothing is said about it, and there's no
+        // cross either.
+        assert!(!says(false).contains("clos") && !says(false).contains("Clos"));
+        for closes in [true, false] {
+            assert!(says(closes).starts_with("What arrived on your phone"));
+        }
+    }
+
+    #[test]
+    fn the_keyboard_goes_on_to_the_next_row_when_one_leaves() {
+        let rows = [9, 7, 4];
+        assert_eq!(next_after(&rows, 9), Some(7));
+        assert_eq!(next_after(&rows, 7), Some(4));
+        // The last one: back to the one before it.
+        assert_eq!(next_after(&rows, 4), Some(7));
+        // The only one, or one that's gone already.
+        assert_eq!(next_after(&[9], 9), None);
+        assert_eq!(next_after(&rows, 5), None);
     }
 }

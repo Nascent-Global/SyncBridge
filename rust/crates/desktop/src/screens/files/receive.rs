@@ -5,7 +5,7 @@ use syncbridge_core::{Direction, Transfer};
 
 use super::item::{file_art, how_much};
 use super::send::{NOTHING_KEPT, side_title, trail};
-use super::{FilesScreen, Question, Whereabouts, may_it_control};
+use super::{FilesScreen, Question, Whereabouts, may_it_control, may_it_open, readable};
 use crate::screens::problem::{self, During};
 use crate::theme::Theme;
 use crate::ui::{artwork, between, button, link, primary_button};
@@ -28,7 +28,10 @@ impl FilesScreen {
             .any(|transfer| Some(transfer.id) != offer.as_ref().map(|offer| offer.id));
         let busy = if has_files { 1. } else { 0. };
         let busy = self.receive_busy.pull(busy, window, cx);
-        let peek = if offer.is_some() {
+        self.look_at_question();
+        // A web address that the phone offers comes out of the slot like a file would.
+        let asks_about_link = matches!(self.question(), Some(Question::Link(_)));
+        let peek = if offer.is_some() || asks_about_link {
             1.
         } else if !self.arriving.is_empty() {
             0.7
@@ -43,11 +46,11 @@ impl FilesScreen {
             .as_ref()
             .or(self.arriving())
             .map_or("file-text", |file| file_art(file));
+        let art = if asks_about_link { "link" } else { art };
         let is_listening = self.link.is_some() && self.whereabouts() == Whereabouts::Here;
         let can_clear = self
             .all(Direction::FromPhone)
             .any(|transfer| transfer.is_over());
-        self.look_at_question();
         let below = self.below_slot(theme, offer.as_ref(), cx);
         let asked = offer.as_ref().map(|offer| offer.id);
         let (items, focused) = self.items(theme, Direction::FromPhone, asked, window, cx);
@@ -84,7 +87,11 @@ impl FilesScreen {
                         peek,
                         is_listening,
                         // While it waits, arrowheads come out of it. A paper takes their place.
-                        is_listening && offer.is_none() && self.arriving.is_empty() && !has_files,
+                        is_listening
+                            && offer.is_none()
+                            && !asks_about_link
+                            && self.arriving.is_empty()
+                            && !has_files,
                         between(1., 0.62, busy),
                     ))
                     .child(below),
@@ -138,6 +145,37 @@ impl FilesScreen {
                 .items_center()
                 .child(div().text_size(px(17.)).text_center().child(asks))
                 .child(self.answers(theme, Question::Remote, "Allow", cx));
+        }
+        if let Some(to @ Question::Link(_)) = question
+            && let Some(address) = self.asked_address()
+        {
+            // The site is in the question and the whole address under it. A long one wraps, and
+            // its start is never cut.
+            let asks = may_it_open(address, &self.phone_name());
+            let address = readable(address);
+            return div()
+                .w_full()
+                .px(px(18.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    div()
+                        .max_w_full()
+                        .text_size(px(17.))
+                        .line_height(px(24.))
+                        .text_center()
+                        .child(asks),
+                )
+                .child(
+                    div()
+                        .max_w_full()
+                        .mt(px(2.))
+                        .text_center()
+                        .text_color(theme.muted)
+                        .child(address),
+                )
+                .child(self.answers(theme, to, "Open", cx));
         }
         if let Some(offer) = offer {
             let is_asked = question == Some(Question::File(offer.id));

@@ -1,3 +1,5 @@
+use std::cell::{Cell, OnceCell, RefCell};
+
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{
@@ -8,7 +10,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSData, NSObject, NSRect, NSSize, NSString, ns_string};
 
-use super::{Choice, Choices, IconPlace};
+use syncbridge_core::net::WebAddress;
+
+use super::{Choice, Choices, IconPlace, RingLine, link_line};
+use crate::screens::{copy_is_secret, host_of};
 
 /// The icon disappears when this is dropped.
 pub struct Tray {
@@ -18,8 +23,12 @@ pub struct Tray {
     stop_remote: Retained<NSMenuItem>,
     /// Only there with a phone.
     send_files: Retained<NSMenuItem>,
-    /// The menu doesn't keep this alive by itself.
-    _target: Retained<Target>,
+    /// "Ring my phone", and "Stop ringing" while it does.
+    ring: Retained<NSMenuItem>,
+    stop_ring: Retained<NSMenuItem>,
+    /// The menu doesn't keep this alive by itself. It also has the line about a copied web
+    /// address, which it fills in when the menu opens.
+    target: Retained<Target>,
 }
 
 impl Tray {
@@ -44,12 +53,28 @@ impl Tray {
         status.setEnabled(false);
         let stop_remote = add(ns_string!("Stop the remote"), Some(sel!(stopRemote:)));
         stop_remote.setHidden(true);
+        let stop_ring = add(ns_string!("Stop ringing"), Some(sel!(stopRing:)));
+        stop_ring.setHidden(true);
         let send_files = add(ns_string!("Send files…"), Some(sel!(sendFiles:)));
         send_files.setHidden(true);
+        let link = add(
+            &NSString::from_str(&link_line(None)),
+            Some(sel!(openOnPhone:)),
+        );
+        link.setHidden(true);
+        link.setEnabled(false);
+        let _ = target.ivars().link.set(link);
+        let ring = add(ns_string!("Ring my phone"), Some(sel!(ring:)));
+        ring.setHidden(true);
         menu.addItem(&NSMenuItem::separatorItem(main));
         add(ns_string!("Open SyncBridge"), Some(sel!(open:)));
         menu.addItem(&NSMenuItem::separatorItem(main));
         add(ns_string!("Quit SyncBridge"), Some(sel!(quit:)));
+
+        // The target hears when the menu is about to open, and looks at the clipboard then.
+        // SAFETY: `setDelegate:` takes an object or nothing. The menu doesn't keep it, and the
+        // target lives as long as the tray does.
+        let _: () = unsafe { msg_send![&*menu, setDelegate: &*target] };
 
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         item.setMenu(Some(&menu));
@@ -66,7 +91,9 @@ impl Tray {
             status,
             stop_remote,
             send_files,
-            _target: target,
+            ring,
+            stop_ring,
+            target,
         })
     }
 
@@ -83,6 +110,25 @@ impl Tray {
     /// Whether there's a phone to send files to.
     pub fn set_can_send(&self, can_send: bool) {
         self.send_files.setHidden(!can_send);
+    }
+
+    /// How the line about ringing the phone stands.
+    pub fn set_ring(&self, ring: RingLine) {
+        self.ring
+            .setHidden(matches!(ring, RingLine::Hidden | RingLine::Ringing));
+        self.ring.setEnabled(ring == RingLine::CanRing);
+        self.stop_ring.setHidden(ring != RingLine::Ringing);
+    }
+
+    /// Whether a web address can be offered to the phone right now: it's here, it opens them, and
+    /// the clipboard is synced. `None` without a phone, and then the line isn't there. Only while
+    /// one can be offered is the clipboard looked at when the menu opens, for what the line says.
+    pub fn set_can_offer_link(&self, can_offer: Option<bool>) {
+        let target = self.target.ivars();
+        target.can_offer.set(can_offer == Some(true));
+        if let Some(link) = target.link.get() {
+            link.setHidden(can_offer.is_none());
+        }
     }
 
     /// Where the icon is right now. `None` if macOS isn't showing it, as when the menu bar is too
@@ -136,41 +182,119 @@ impl Drop for Tray {
     }
 }
 
+/// What the menu's target keeps.
+struct Kept {
+    choices: Choices,
+    /// The line about a copied web address.
+    link: OnceCell<Retained<NSMenuItem>>,
+    /// The phone is here and opens web addresses.
+    can_offer: Cell<bool>,
+    /// The address that was on the clipboard when the menu last opened.
+    address: RefCell<Option<WebAddress>>,
+}
+
 define_class!(
     // SAFETY: NSObject has no rules for subclasses, and this has no `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Choices]
+    #[ivars = Kept]
     struct Target;
 
     impl Target {
         #[unsafe(method(open:))]
         fn open(&self, _: Option<&AnyObject>) {
-            let _ = self.ivars().unbounded_send(Choice::Open);
+            self.choose(Choice::Open);
         }
 
         #[unsafe(method(sendFiles:))]
         fn send_files(&self, _: Option<&AnyObject>) {
-            let _ = self.ivars().unbounded_send(Choice::SendFiles);
+            self.choose(Choice::SendFiles);
         }
 
         #[unsafe(method(stopRemote:))]
         fn stop_remote(&self, _: Option<&AnyObject>) {
-            let _ = self.ivars().unbounded_send(Choice::StopRemote);
+            self.choose(Choice::StopRemote);
+        }
+
+        #[unsafe(method(ring:))]
+        fn ring(&self, _: Option<&AnyObject>) {
+            self.choose(Choice::Ring);
+        }
+
+        #[unsafe(method(stopRing:))]
+        fn stop_ring(&self, _: Option<&AnyObject>) {
+            self.choose(Choice::StopRing);
+        }
+
+        /// The address that the line named when the menu opened, and no other.
+        #[unsafe(method(openOnPhone:))]
+        fn open_on_phone(&self, _: Option<&AnyObject>) {
+            if let Some(address) = self.ivars().address.borrow_mut().take() {
+                self.choose(Choice::OpenOnPhone(address));
+            }
         }
 
         #[unsafe(method(quit:))]
         fn quit(&self, _: Option<&AnyObject>) {
-            let _ = self.ivars().unbounded_send(Choice::Quit);
+            self.choose(Choice::Quit);
+        }
+
+        /// macOS calls this right before it shows the menu. Only now is the clipboard looked at,
+        /// because someone opened the menu, and only for text that is one web address. Not at
+        /// all while the clipboard isn't synced or nothing could be offered, and not what a
+        /// password manager copied: the same rule as for what's sent by itself.
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, _: Option<&AnyObject>) {
+            self.choose(Choice::MenuOpened);
+            let kept = self.ivars();
+            let looks = may_look(kept.can_offer.get(), copy_is_secret);
+            let text = if looks { copied_text() } else { None };
+            let address = text.and_then(|text| WebAddress::new(&text));
+            if let Some(link) = kept.link.get() {
+                let host = address.as_ref().map(host_of);
+                link.setTitle(&NSString::from_str(&link_line(host.as_deref())));
+                link.setEnabled(address.is_some() && kept.can_offer.get());
+            }
+            *kept.address.borrow_mut() = address;
         }
     }
 );
 
 impl Target {
     fn new(main: MainThreadMarker, choices: Choices) -> Retained<Self> {
-        let this = Self::alloc(main).set_ivars(choices);
+        let this = Self::alloc(main).set_ivars(Kept {
+            choices,
+            link: OnceCell::new(),
+            can_offer: Cell::new(false),
+            address: RefCell::new(None),
+        });
         // SAFETY: `init` is how every NSObject starts.
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn choose(&self, choice: Choice) {
+        let _ = self.ivars().choices.unbounded_send(choice);
+    }
+}
+
+/// Whether the menu looks at what's copied. `is_secret` is only asked when it would: it says
+/// whether a password manager marked what's there, without reading it.
+fn may_look(can_offer: bool, is_secret: impl FnOnce() -> bool) -> bool {
+    can_offer && !is_secret()
+}
+
+/// The text on the clipboard, if there's any.
+fn copied_text() -> Option<String> {
+    // SAFETY: `generalPasteboard` is a class method that takes nothing and returns an object.
+    // `stringForType:` takes the name of a kind and returns a string or nothing.
+    unsafe {
+        let pasteboard: Option<Retained<AnyObject>> =
+            msg_send![objc2::class!(NSPasteboard), generalPasteboard];
+        let text: Option<Retained<NSString>> = msg_send![
+            &*pasteboard?,
+            stringForType: ns_string!("public.utf8-plain-text"),
+        ];
+        text.map(|text| text.to_string())
     }
 }
 
@@ -180,6 +304,32 @@ mod tests {
     use objc2_foundation::NSPoint;
 
     use super::*;
+
+    #[test]
+    fn the_menu_only_looks_at_what_is_copied_while_it_could_be_offered() {
+        assert!(may_look(true, || false));
+        // A password manager's copy is left alone.
+        assert!(!may_look(true, || true));
+        // Sync is off, there's no phone, or it doesn't open addresses: nothing is looked at,
+        // also not whether it's a secret.
+        assert!(!may_look(false, || panic!("nothing is asked")));
+    }
+
+    /// Whether these exist in this macOS, and take and return what's written above. Nothing is
+    /// called, so nobody's clipboard is read.
+    #[test]
+    fn macos_has_what_the_menu_asks() {
+        use objc2::runtime::AnyClass;
+
+        let pasteboard = AnyClass::get(c"NSPasteboard").unwrap();
+        let text = sel!(stringForType:);
+        pasteboard
+            .verify_sel::<(&NSString,), *mut NSString>(text)
+            .unwrap();
+        let menu = AnyClass::get(c"NSMenu").unwrap();
+        menu.verify_sel::<(&AnyObject,), ()>(sel!(setDelegate:))
+            .unwrap();
+    }
 
     /// Only asks, and only if this computer has a screen right now.
     #[test]

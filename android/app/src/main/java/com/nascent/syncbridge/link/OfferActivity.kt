@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.SyncBridgeApp
 import com.nascent.syncbridge.alerts.AlertsQuestion
@@ -38,6 +39,7 @@ import com.nascent.syncbridge.files.OfferAnswers
 import com.nascent.syncbridge.files.drawingFor
 import com.nascent.syncbridge.files.readable
 import com.nascent.syncbridge.files.sizeFrom
+import com.nascent.syncbridge.ring.RingScreen
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Sheet
 import com.nascent.syncbridge.ui.show
@@ -46,8 +48,8 @@ import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 import com.nascent.syncbridge.ui.theme.chosenIsDark
 
 /**
- * The computer wants to send something, or would like this phone's alerts, and the app isn't on
- * screen. This asks in a small sheet, with two buttons that are easy to hit.
+ * The computer wants to send something, would like this phone's alerts or a web address opened, or
+ * rings this phone, and the app isn't on screen. This asks in a small sheet, with two buttons that are easy to hit.
  * It opens when the notification about it is tapped, and by itself while the home screen is showing,
  * if Android allows both things that takes: see `opensByItself`.
  */
@@ -57,9 +59,19 @@ class OfferActivity : ComponentActivity() {
     enableEdgeToEdge()
     val bridge = (application as SyncBridgeApp).bridge
     // "Allow" was tapped on the notification. If nobody waits for that any more, it changes nothing.
-    if (intent.action == ALLOW_ALERTS) {
+    // On one that had only just come up it can't have been read, so then the sheet asks.
+    val wasRead = intent.wasRead()
+    if (intent.action == ALLOW_ALERTS && (wasRead || !bridge.alertsAsked)) {
       if (bridge.alertsAsked) answerAlerts(bridge, yes = true, isApart = true)
       return finish()
+    }
+    // The same for "Open". It carries the number of the address that was on the notification.
+    if (intent.action == OPEN_LINK) {
+      val link = bridge.linkAsked?.takeIf { it.id == intent.data?.host?.toLongOrNull() } ?: return finish()
+      if (wasRead) {
+        answerLink(bridge, link, yes = true)
+        return finish()
+      }
     }
     show { SyncbridgeTheme(chosenIsDark()) { OfferSheet(bridge, onClose = ::finish) } }
   }
@@ -72,8 +84,20 @@ class OfferActivity : ComponentActivity() {
 
     /** What "Allow" on the notification about alerts does. It has no sheet: it answers, and opens Android's page if that's still needed. */
     fun allowAlerts(context: Context): PendingIntent =
-      PendingIntent.getActivity(context, 2, intent(context).setAction(ALLOW_ALERTS), PendingIntent.FLAG_IMMUTABLE)
+      PendingIntent.getActivity(context, 2, intent(context).setAction(ALLOW_ALERTS).postedNow(), RENEWED)
 
+    /**
+     * What "Open" on the notification about a web address does. Its number is in the address of the
+     * intent, so each question has one of its own, and a tap can never count for a newer one.
+     */
+    fun openLink(context: Context, id: Long): PendingIntent = PendingIntent.getActivity(
+      context,
+      3,
+      intent(context).setAction(OPEN_LINK).setData("syncbridge-address://$id".toUri()).postedNow(),
+      RENEWED,
+    )
+
+    private const val OPEN_LINK = "com.nascent.syncbridge.OPEN_LINK"
     private const val ALLOW_ALERTS = "com.nascent.syncbridge.ALLOW_ALERTS"
 
     /** Opens the question right now. Android only allows that from the background with "Display over other apps". */
@@ -81,18 +105,24 @@ class OfferActivity : ComponentActivity() {
   }
 }
 
-/** The oldest thing the computer is offering, with "No thanks" and "Take it", and then its question about alerts. It closes once nothing is left to answer. */
+/** The oldest thing the computer is offering, with "No thanks" and "Take it", and then its questions about a web address and about alerts. While it rings, that comes first and has the whole screen. It closes once nothing is left to answer. */
 @Composable
 fun OfferSheet(bridge: Bridge, onClose: () -> Unit) {
   val look = LocalLook.current
   val offer = bridge.transfers.lastOrNull { it.status == Status.Offered }
-  val isOver = offer == null && !bridge.alertsAsked
+  val link = bridge.linkAsked
+  val isOver = offer == null && link == null && !bridge.alertsAsked && !bridge.isRinging
   LaunchedEffect(isOver) { if (isOver) onClose() }
   if (isOver) return
   val context = LocalContext.current
+  if (bridge.isRinging) return RingScreen(bridge)
 
   // Tapping beside the sheet puts it away. The question stays in the notification.
   Box(Modifier.fillMaxSize().clickable(null, null, onClick = onClose), Alignment.BottomCenter) {
+    if (offer == null && link != null) {
+      OpenQuestion(bridge, link, Modifier.clickable(null, null) {}) { context.answerLink(bridge, link, it) }
+      return@Box
+    }
     if (offer == null) {
       AlertsQuestion(bridge, Modifier.clickable(null, null) {}) { context.answerAlerts(bridge, it, isApart = true) }
       return@Box

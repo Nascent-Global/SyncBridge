@@ -42,7 +42,8 @@ thread_local! {
     static INPUTS: RefCell<Vec<Sent>> = const { RefCell::new(Vec::new()) };
     static POINTER: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static DPI: Cell<u32> = const { Cell::new(96) };
-    static LOCKED: Cell<bool> = const { Cell::new(false) };
+    /// What the desktop that takes what's typed is called. `None` if it can't be opened.
+    static DESKTOP: RefCell<Option<String>> = RefCell::new(Some("Default".into()));
     static PICK: Cell<i32> = const { Cell::new(0) };
 }
 
@@ -75,8 +76,10 @@ pub fn set_dpi(dpi: u32) {
     DPI.set(dpi);
 }
 
-pub fn set_locked(is_locked: bool) {
-    LOCKED.set(is_locked);
+/// Which desktop takes what's typed: "Default" is the one people work on. `None` can't be
+/// opened, as behind the lock.
+pub fn set_desktop(name: Option<&str>) {
+    DESKTOP.set(name.map(str::to_owned));
 }
 
 /// Which line the next menu answers with. Zero is none.
@@ -502,11 +505,36 @@ pub unsafe extern "system" fn EnumDisplayMonitors(
 /// Nothing while the lock is in front.
 #[unsafe(no_mangle)]
 pub extern "system" fn OpenInputDesktop(_: u32, _: Bool, _: u32) -> Handle {
-    if LOCKED.get() {
-        handle(0)
-    } else {
+    if DESKTOP.with_borrow(Option::is_some) {
         handle(0x60)
+    } else {
+        handle(0)
     }
+}
+
+/// The desktop's name, with a zero at its end. As Microsoft describes it: how many bytes that
+/// takes is always written, and the name only if there's room for all of it.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetUserObjectInformationW(
+    _: Handle,
+    which: i32,
+    answer: *mut c_void,
+    room_in_bytes: u32,
+    needed: *mut u32,
+) -> Bool {
+    let Some(name) = DESKTOP.with_borrow(Clone::clone).filter(|_| which == 2) else {
+        return 0;
+    };
+    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let bytes = units.len() * 2;
+    unsafe {
+        *needed = bytes as u32;
+        if bytes > room_in_bytes as usize {
+            return 0;
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr(), answer.cast::<u16>(), units.len());
+    }
+    1
 }
 
 #[unsafe(no_mangle)]

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use syncbridge_core::net::MediaKey;
 
 use super::{Button, Event, Key, Point, Screen, Sound, System, TypingKey};
-use crate::windows::{Bool, Handle};
+use crate::windows::{Bool, Handle, from_wide};
 
 /// `MOUSEINPUT` from `winuser.h`.
 #[repr(C)]
@@ -101,6 +101,13 @@ unsafe extern "system" {
     ) -> Bool;
     fn OpenInputDesktop(flags: u32, inherits: Bool, may: u32) -> Handle;
     fn CloseDesktop(desktop: Handle) -> Bool;
+    fn GetUserObjectInformationW(
+        object: Handle,
+        which: i32,
+        answer: *mut std::ffi::c_void,
+        room_in_bytes: u32,
+        needed: *mut u32,
+    ) -> Bool;
 }
 
 /// `INPUT_MOUSE` and `INPUT_KEYBOARD`.
@@ -137,6 +144,11 @@ const DESKTOP_WIDTH: i32 = 78;
 const DESKTOP_HEIGHT: i32 = 79;
 /// `DESKTOP_SWITCHDESKTOP`: what's asked for to find out whether the desktop can be reached.
 const SWITCH: u32 = 0x0100;
+/// `UOI_NAME`: what a desktop is called.
+const NAME: i32 = 2;
+/// What Windows calls the desktop that people work on. The lock and the sign-in screen are on
+/// one called "Winlogon", and a screen saver has its own.
+const EVERYDAY: &str = "Default";
 /// How many dots an inch has while Windows enlarges nothing (`USER_DEFAULT_SCREEN_DPI`).
 const PLAIN_DPI: f64 = 96.;
 /// How far the wheel turns for one point that the fingers move, in fifths of the unit Windows
@@ -445,19 +457,39 @@ pub(super) fn is_asleep() -> bool {
 }
 
 /// Whether the lock, the sign-in screen or Windows' question about an administrator is in front.
-/// They're on a desktop of their own, which an ordinary program can't open. If Windows doesn't
-/// say, it counts as locked.
+/// They're on a desktop of their own, which an ordinary program can't open.
+///
+/// Nobody has tried on Windows whether that's how it shows, so this only says no when it's
+/// certain twice over: the desktop that takes what's typed can be opened, and it's the one
+/// people work on, by its name. Anything else counts as locked, also when Windows doesn't say.
+/// If this is wrong, the phone can't start the remote, and never that it works behind the lock.
 pub(super) fn is_locked() -> bool {
+    let mut name = [0_u16; 64];
     // SAFETY: asks for the desktop that takes what's typed right now. What comes back is checked,
-    // and given back if it's there.
-    unsafe {
+    // and given back if it's there. Its name is written into the room it's told about, in bytes,
+    // or not at all if it's longer.
+    let is_named = unsafe {
         let desktop = OpenInputDesktop(0, 0, SWITCH);
         if desktop.is_null() {
             return true;
         }
+        let mut needed = 0;
+        let is_named = GetUserObjectInformationW(
+            desktop,
+            NAME,
+            name.as_mut_ptr().cast(),
+            size_of_val(&name) as u32,
+            &mut needed,
+        ) != 0;
         CloseDesktop(desktop);
-        false
-    }
+        is_named
+    };
+    // The last unit stays zero, whatever was written.
+    !(is_named && is_everyday(&from_wide(&name[..name.len() - 1])))
+}
+
+fn is_everyday(desktop: &str) -> bool {
+    desktop.eq_ignore_ascii_case(EVERYDAY)
 }
 
 /// How soon a second click has to come, as someone chose it in Windows' settings.
@@ -535,6 +567,35 @@ mod tests {
             assert_eq!(media_code(key), code, "{key:?}");
         }
         assert_eq!(MediaKey::ALL.len(), expected.len());
+    }
+
+    #[test]
+    fn only_the_desktop_people_work_on_counts_as_open() {
+        assert!(is_everyday("Default") && is_everyday("default"));
+        for other in ["Winlogon", "Screen-saver", "Disconnect", "", "Default2"] {
+            assert!(!is_everyday(other), "{other}");
+        }
+    }
+
+    /// With something in Windows' place that names the desktop it's told to.
+    #[cfg(not(windows))]
+    #[test]
+    fn anything_but_the_everyday_desktop_counts_as_locked() {
+        use crate::windows::pretend;
+
+        // It can't be opened, as behind the lock.
+        pretend::set_desktop(None);
+        assert!(is_locked());
+        // It can be opened, and isn't the one people work on.
+        for other in ["Winlogon", "Screen-saver", ""] {
+            pretend::set_desktop(Some(other));
+            assert!(is_locked(), "{other}");
+        }
+        // Its name doesn't fit, so Windows writes nothing.
+        pretend::set_desktop(Some(&"Default".repeat(20)));
+        assert!(is_locked());
+        pretend::set_desktop(Some("Default"));
+        assert!(!is_locked());
     }
 
     #[test]
@@ -733,12 +794,12 @@ mod tests {
 
             // Behind the lock nothing new is done.
             pretend::forget_inputs();
-            pretend::set_locked(true);
+            pretend::set_desktop(None);
             let remote = Remote::new(Hand::new(Duration::from_millis(500)), Windows::new());
             assert!(remote.take(&RemoteInput::Move { dx: 10., dy: 5. }));
             assert_eq!(pretend::inputs(), []);
             assert!(is_locked());
-            pretend::set_locked(false);
+            pretend::set_desktop(Some("Default"));
             assert!(!is_locked());
         }
     }

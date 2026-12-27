@@ -16,7 +16,8 @@ use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Builder;
 use std::time::Duration;
@@ -109,6 +110,7 @@ unsafe extern "system" {
         given: *const std::ffi::c_void,
     ) -> Handle;
     fn DefWindowProcW(window: Handle, message: u32, wparam: usize, lparam: isize) -> isize;
+    fn DestroyWindow(window: Handle) -> Bool;
     fn GetMessageW(message: *mut Message, window: Handle, first: u32, last: u32) -> Bool;
     fn TranslateMessage(message: *const Message) -> Bool;
     fn DispatchMessageW(message: *const Message) -> isize;
@@ -151,16 +153,21 @@ unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> Handle;
 }
 
-/// `WM_NULL`, `WM_DESTROY`, `WM_CLOSE`, `WM_SETTINGCHANGE`, `WM_LBUTTONUP` and `WM_RBUTTONUP`.
+/// `WM_NULL`, `WM_DESTROY`, `WM_CLOSE`, `WM_ENDSESSION`, `WM_SETTINGCHANGE`, `WM_LBUTTONUP` and
+/// `WM_RBUTTONUP`.
 const NOTHING: u32 = 0x0000;
 const DESTROYED: u32 = 0x0002;
 const CLOSE: u32 = 0x0010;
+const SESSION_ENDS: u32 = 0x0016;
 const SETTING_CHANGED: u32 = 0x001A;
 const LEFT_UP: u32 = 0x0202;
 const RIGHT_UP: u32 = 0x0205;
 /// What the window is told about the icon: the first number that's an app's own (`WM_APP`), and
 /// one more.
 const FROM_ICON: u32 = 0x8000 + 1;
+/// What the app itself tells the window when the icon is to go. Any program can send the window
+/// this number, so it only counts while the app has said so too (`Tray::leaving`).
+const LEAVE: u32 = 0x8000 + 2;
 /// `NIM_ADD`, `NIM_MODIFY` and `NIM_DELETE`.
 const ADD: u32 = 0;
 const CHANGE: u32 = 1;
@@ -275,7 +282,9 @@ pub struct Tray {
     /// The window that hears about the icon, as a number, because it lives on another thread.
     window: isize,
     menu: Arc<Mutex<Menu>>,
-    /// Hears when the icon is gone.
+    /// The app wants the icon gone. Nothing from outside can say this.
+    leaving: Arc<AtomicBool>,
+    /// Hears when the icon's thread is over, and its window with it.
     ended: Receiver<()>,
 }
 
@@ -290,21 +299,21 @@ impl Tray {
             can_send: false,
             ring: RingLine::Hidden,
         }));
+        let leaving = Arc::new(AtomicBool::new(false));
         let (started, has_started) = channel();
         let (end, ended) = channel();
-        let (shared, tells) = (menu.clone(), choices.clone());
+        let (shared, leaves) = (menu.clone(), leaving.clone());
         Builder::new()
             .name("tray".into())
-            .spawn(move || run(shared, tells, started, end))
+            .spawn(move || run(shared, choices, leaves, started, end))
             .ok()?;
-        // The thread always answers, or goes away without an answer.
-        let (window, has_icon) = has_started.recv().ok()??;
-        if !has_icon {
-            let _ = choices.unbounded_send(Choice::IconIsGone);
-        }
+        // The thread always answers, or goes away without an answer. If there was no taskbar
+        // for the icon, it has said so by now.
+        let window = has_started.recv().ok()??;
         Some(Self {
             window,
             menu,
+            leaving,
             ended,
         })
     }
@@ -346,8 +355,14 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        // SAFETY: only posts a message. If the window is gone already, Windows says no.
-        unsafe { PostMessageW(self.window as Handle, CLOSE, 0, 0) };
+        self.leaving.store(true, Ordering::SeqCst);
+        // If the thread is over, its window is gone, and the number it had may be another
+        // program's window by now. Nothing is sent there.
+        if !matches!(self.ended.try_recv(), Err(TryRecvError::Empty)) {
+            return;
+        }
+        // SAFETY: only posts a message, to a window whose thread was there a moment ago.
+        unsafe { PostMessageW(self.window as Handle, LEAVE, 0, 0) };
         // Otherwise the icon would stay beside the clock until the pointer passes over it.
         let _ = self.ended.recv_timeout(GOES_WITHIN);
     }
@@ -363,6 +378,12 @@ struct Here {
     icon: Cell<Handle>,
     is_light: Cell<bool>,
     is_menu_open: Cell<bool>,
+    /// The icon is beside the clock, as far as Windows said.
+    is_shown: Cell<bool>,
+    /// The app was told that the icon is gone, and not yet that it's back.
+    has_said_gone: Cell<bool>,
+    /// The app wants the icon gone (`Tray::leaving`).
+    leaving: Arc<AtomicBool>,
 }
 
 thread_local! {
@@ -380,17 +401,20 @@ fn here() -> Option<Rc<Here>> {
 fn run(
     menu: Arc<Mutex<Menu>>,
     choices: Choices,
-    started: Sender<Option<(isize, bool)>>,
+    leaving: Arc<AtomicBool>,
+    started: Sender<Option<isize>>,
     ended: Sender<()>,
 ) {
-    let Some(here) = open(menu, choices) else {
+    let Some(here) = open(menu, choices, leaving) else {
         let _ = started.send(None);
         return;
     };
-    let has_icon = here.add();
+    if !here.add() {
+        here.say_gone();
+    }
     let window = here.window;
-    let _ = HERE.try_with(|place| *place.borrow_mut() = Some(here));
-    let _ = started.send(Some((window as isize, has_icon)));
+    let _ = HERE.try_with(|place| *place.borrow_mut() = Some(here.clone()));
+    let _ = started.send(Some(window as isize));
 
     let mut message = Message {
         window: null_mut(),
@@ -408,12 +432,18 @@ fn run(
             DispatchMessageW(&message);
         }
     }
+    // However the window went, the icon goes with it. If the app didn't ask for that, it has
+    // to know: it's running where nobody can reach it.
+    here.remove();
+    if !here.leaving.load(Ordering::SeqCst) {
+        here.say_gone();
+    }
     let _ = HERE.try_with(|place| place.borrow_mut().take());
     let _ = ended.send(());
 }
 
 /// Makes the window that's never shown. `None` if Windows doesn't.
-fn open(menu: Arc<Mutex<Menu>>, choices: Choices) -> Option<Rc<Here>> {
+fn open(menu: Arc<Mutex<Menu>>, choices: Choices, leaving: Arc<AtomicBool>) -> Option<Rc<Here>> {
     let class_name = wide("SyncBridgeTray");
     let taskbar_made = wide("TaskbarCreated");
     // SAFETY: the names end with a zero and live until this returns, and Windows copies what it
@@ -461,6 +491,9 @@ fn open(menu: Arc<Mutex<Menu>>, choices: Choices) -> Option<Rc<Here>> {
             icon: Cell::new(draw(is_light)),
             is_light: Cell::new(is_light),
             is_menu_open: Cell::new(false),
+            is_shown: Cell::new(false),
+            has_said_gone: Cell::new(false),
+            leaving,
         }))
     }
 }
@@ -525,18 +558,27 @@ impl Here {
 
     /// Puts the icon beside the clock. No if there's no taskbar to put it on.
     fn add(&self) -> bool {
-        self.tell(ADD, HAS_MESSAGE | HAS_ICON | HAS_TIP)
+        let is_shown = self.tell(ADD, HAS_MESSAGE | HAS_ICON | HAS_TIP);
+        self.is_shown.set(is_shown);
+        is_shown
+    }
+
+    /// Tells the app that the icon is gone, once, until it's back.
+    fn say_gone(&self) {
+        if !self.has_said_gone.replace(true) {
+            self.choose(Choice::IconIsGone);
+        }
     }
 
     /// Windows says that there's a new taskbar: after it logged someone in, or after it started
     /// the taskbar again. The icon has to be put there again.
     fn taskbar_is_back(&self) {
-        let has_icon = self.add();
-        self.choose(if has_icon {
-            Choice::IconIsBack
+        if self.add() {
+            self.has_said_gone.set(false);
+            self.choose(Choice::IconIsBack);
         } else {
-            Choice::IconIsGone
-        });
+            self.say_gone();
+        }
     }
 
     /// Some setting of Windows changed. If it was the taskbar's look, the icon follows.
@@ -557,10 +599,30 @@ impl Here {
         unsafe { DestroyIcon(old) };
     }
 
+    /// Takes the icon away. It does no harm twice.
     fn remove(&self) {
-        self.tell(REMOVE, 0);
-        // SAFETY: it was made here, and nothing shows it any more.
-        unsafe { DestroyIcon(self.icon.replace(null_mut())) };
+        if self.is_shown.replace(false) {
+            self.tell(REMOVE, 0);
+        }
+        let icon = self.icon.replace(null_mut());
+        if !icon.is_null() {
+            // SAFETY: it was made here, and nothing shows it any more.
+            unsafe { DestroyIcon(icon) };
+        }
+    }
+
+    /// The app wants the icon gone. Only then is the window destroyed, which ends the thread.
+    fn leave(&self) {
+        if self.leaving.load(Ordering::SeqCst) {
+            // SAFETY: it's this thread's own window.
+            unsafe { DestroyWindow(self.window) };
+        }
+    }
+
+    /// Windows is logging the person off or shutting down, and ends this program right after.
+    fn session_ends(&self) {
+        self.remove();
+        self.say_gone();
     }
 
     fn choose(&self, choice: Choice) {
@@ -643,6 +705,11 @@ unsafe extern "system" fn procedure(
     match (message, here()) {
         (FROM_ICON, Some(here)) => here.icon_says(lparam as u32),
         (SETTING_CHANGED, Some(here)) => here.look_again(),
+        // Any program can ask a window to close, and `taskkill` does. The icon is the only way
+        // back to an app without a window, so this one isn't closed for the asking.
+        (CLOSE, _) => {}
+        (LEAVE, Some(here)) => here.leave(),
+        (SESSION_ENDS, Some(here)) if wparam != 0 => here.session_ends(),
         (DESTROYED, here) => {
             if let Some(here) = here {
                 here.remove();
@@ -781,13 +848,14 @@ mod tests {
         assert_eq!(real[3 * 6 + 2] & 0x80, 0);
     }
 
-    /// What the app hears when Windows tells the window something. Something else stands in for
-    /// Windows here, where a pick from the menu can be set beforehand.
+    /// The window as its thread knows it, with something else in Windows' place. `leaving` says
+    /// that the app wants the icon gone.
     #[cfg(not(windows))]
-    fn told(what: u32, menu: Menu, picks: i32) -> Vec<Choice> {
-        use crate::windows::pretend;
-
-        let (choices, mut heard) = unbounded();
+    fn window(
+        menu: Menu,
+        leaving: bool,
+    ) -> (Handle, futures_channel::mpsc::UnboundedReceiver<Choice>) {
+        let (choices, heard) = unbounded();
         let window = 7 as Handle;
         let here = Rc::new(Here {
             window,
@@ -797,14 +865,83 @@ mod tests {
             icon: Cell::new(null_mut()),
             is_light: Cell::new(false),
             is_menu_open: Cell::new(false),
+            is_shown: Cell::new(true),
+            has_said_gone: Cell::new(false),
+            leaving: Arc::new(AtomicBool::new(leaving)),
         });
         HERE.with(|place| *place.borrow_mut() = Some(here));
+        (window, heard)
+    }
+
+    /// What the app hears when Windows tells the window something about its icon. A pick from
+    /// the menu can be set beforehand.
+    #[cfg(not(windows))]
+    fn told(what: u32, menu: Menu, picks: i32) -> Vec<Choice> {
+        use crate::windows::pretend;
+
+        let (window, mut heard) = window(menu, false);
         pretend::pick_from_menu(picks);
         // SAFETY: it's the procedure itself, with a message as Windows would send it.
         let answer = unsafe { procedure(window, FROM_ICON, ID as usize, what as isize) };
         assert_eq!(answer, 0);
         HERE.with(|place| place.borrow_mut().take());
         std::iter::from_fn(|| heard.try_recv().ok()).collect()
+    }
+
+    /// What the app hears when the window is told something else, and whether that destroyed
+    /// the window.
+    #[cfg(not(windows))]
+    fn hears(message: u32, wparam: usize, leaving: bool) -> (Vec<Choice>, bool) {
+        use crate::windows::pretend;
+
+        let (window, mut heard) = window(menu("No phone yet", false, false), leaving);
+        let before = pretend::destroyed();
+        // SAFETY: it's the procedure itself, with a message as Windows would send it.
+        let answer = unsafe { procedure(window, message, wparam, 0) };
+        assert_eq!(answer, 0);
+        HERE.with(|place| place.borrow_mut().take());
+        let heard = std::iter::from_fn(|| heard.try_recv().ok()).collect();
+        (heard, pretend::destroyed() > before)
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn nothing_from_outside_closes_the_window() {
+        // What `taskkill` and any other program can send.
+        assert_eq!(hears(CLOSE, 0, false), (vec![], false));
+        // The app's own word for it, from someone else: it doesn't count without the app.
+        assert_eq!(hears(LEAVE, 0, false), (vec![], false));
+        // The app itself wants the icon gone.
+        assert_eq!(hears(LEAVE, 0, true), (vec![], true));
+        // And while it does, another program's request still isn't what closes it.
+        assert_eq!(hears(CLOSE, 0, true), (vec![], false));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_app_hears_when_windows_ends_the_session() {
+        assert_eq!(
+            hears(SESSION_ENDS, 1, false),
+            (vec![Choice::IconIsGone], false)
+        );
+        // Windows only asked around, and someone said no.
+        assert_eq!(hears(SESSION_ENDS, 0, false), (vec![], false));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_app_hears_once_that_the_icon_is_gone_and_again_when_it_is_back() {
+        let (_, mut heard) = window(menu("No phone yet", false, false), false);
+        let here = here().unwrap();
+        here.say_gone();
+        here.say_gone();
+        // Windows made a new taskbar, and the icon is on it.
+        here.taskbar_is_back();
+        here.say_gone();
+        HERE.with(|place| place.borrow_mut().take());
+        let heard: Vec<Choice> = std::iter::from_fn(|| heard.try_recv().ok()).collect();
+        let expected = [Choice::IconIsGone, Choice::IconIsBack, Choice::IconIsGone];
+        assert_eq!(heard, expected);
     }
 
     #[cfg(not(windows))]
@@ -847,8 +984,26 @@ mod tests {
         tray.set_ring(RingLine::CanRing);
         tray.set_can_offer_link(Some(true));
         assert_eq!(tray.icon_place(), None);
-        // There was a taskbar to put it on.
-        assert!(heard.try_recv().is_err());
+        // What stands in for Windows ends the thread at once, as if something had taken the
+        // window away. The app didn't ask for that, so it hears that the icon is gone.
+        let started = std::time::Instant::now();
+        let heard = loop {
+            match heard.try_recv() {
+                Ok(choice) => break Some(choice),
+                Err(_) if started.elapsed() > Duration::from_secs(5) => break None,
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        assert_eq!(heard, Some(Choice::IconIsGone));
+        // Wait until the thread is over, which is a moment after it said so.
+        while !matches!(tray.ended.try_recv(), Err(TryRecvError::Disconnected))
+            && started.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Its window is gone, so nothing is sent to the number it had.
+        let before = crate::windows::pretend::posted();
         drop(tray);
+        assert_eq!(crate::windows::pretend::posted(), before);
     }
 }

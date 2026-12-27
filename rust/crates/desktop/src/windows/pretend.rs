@@ -45,6 +45,9 @@ thread_local! {
     /// What the desktop that takes what's typed is called. `None` if it can't be opened.
     static DESKTOP: RefCell<Option<String>> = RefCell::new(Some("Default".into()));
     static PICK: Cell<i32> = const { Cell::new(0) };
+    /// How many windows were destroyed, and how many messages were posted.
+    static DESTROYED: Cell<u32> = const { Cell::new(0) };
+    static POSTED: Cell<u32> = const { Cell::new(0) };
     /// The clipboard: how often it has changed, and the kinds of thing on it by their names.
     static COPIED: RefCell<(u32, Vec<String>)> = const { RefCell::new((1, Vec::new())) };
 }
@@ -100,6 +103,15 @@ fn kind_number(name: &str) -> u32 {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     });
     0xC000 | (hash & 0x3FFF)
+}
+
+/// How many windows this thread has destroyed, and how many messages it has posted.
+pub fn destroyed() -> u32 {
+    DESTROYED.get()
+}
+
+pub fn posted() -> u32 {
+    POSTED.get()
 }
 
 /// Which line the next menu answers with. Zero is none.
@@ -365,6 +377,13 @@ pub extern "system" fn DispatchMessageW(_: *const c_void) -> isize {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn PostMessageW(_: Handle, _: u32, _: usize, _: isize) -> Bool {
+    POSTED.set(POSTED.get() + 1);
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DestroyWindow(_: Handle) -> Bool {
+    DESTROYED.set(DESTROYED.get() + 1);
     1
 }
 

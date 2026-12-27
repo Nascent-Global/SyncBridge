@@ -426,6 +426,8 @@ The two small windows do not count as "a window is open".
 
 On Windows the icon is the app's mark in one colour: nearly black on a light taskbar and white on a dark one. It follows when someone changes that. A new icon is behind the arrow beside the clock until someone drags it out, which is Windows' doing. When SyncBridge quits it takes its icon away first, or Windows would leave it there until the pointer passes over it.
 
+Nothing from outside takes the icon away on Windows. Any program can ask a window to close, and `taskkill` does: the icon's window answers no (`WM_CLOSE`), and only goes when the app itself says so. However its thread still ends, also when Windows logs the person off, the app hears `IconIsGone`. Then it does what it does on Linux without a panel: the big window opens if it isn't, and from then on closing that window quits SyncBridge, so it never runs where nobody can reach it. The icon doesn't come back before SyncBridge is started again.
+
 The menu also has "Send files…" while there's a phone. It opens the file picker, and what's picked goes like files from the Finder.
 
 With a phone it has two more lines, which stay in their place and are dimmed when they can't be used:

@@ -295,12 +295,16 @@ pub fn folder() -> io::Result<PathBuf> {
 /// Writes the picture into a folder of its own in `folder`, as "Picture.png" or "Picture.jpg",
 /// and returns where it is. Only this person can read it. It never writes over anything, and
 /// never through a shortcut to somewhere else: if something is there already, that's an error.
+///
+/// On Windows nothing is said about who may read it: the folder is among this person's own
+/// files there (`AppData`), which Windows keeps from everyone else by itself.
 pub fn save_as_file(folder: &Path, number: u64, bytes: &[u8]) -> io::Result<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-
     let folder = folder.join(number.to_string());
     let mut make = std::fs::DirBuilder::new();
-    make.recursive(true).mode(0o700).create(&folder)?;
+    make.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(&folder)?;
     if !is_real(&folder, true) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -310,11 +314,10 @@ pub fn save_as_file(folder: &Path, number: u64, bytes: &[u8]) -> io::Result<Path
     };
     let path = folder.join(name);
     let mut options = std::fs::OpenOptions::new();
-    let mut file = options
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)?;
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path)?;
     file.write_all(bytes)?;
     Ok(path)
 }

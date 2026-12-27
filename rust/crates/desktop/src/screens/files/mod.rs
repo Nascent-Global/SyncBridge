@@ -42,6 +42,7 @@ pub use also::{
 };
 pub use item::{file_art, how_much, saved_in, show_file};
 pub use presence::Whereabouts;
+pub use receive::CANNOT_RECEIVE;
 pub use remote::{Question, READABLE_AFTER, may_it_control};
 pub use send::{NOTHING_KEPT, waiting_text};
 

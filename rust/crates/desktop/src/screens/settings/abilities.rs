@@ -1,5 +1,9 @@
 //! "What you can do": every feature with one sentence about where it is, for someone who looks for
 //! it. A line that has a place in this window leads there.
+//!
+//! The panel under the icon has the same page. There a line leads to the panel's own part, and
+//! the sentences that are about the window say what's true in the panel: where to drop files,
+//! and what the keys do. Dropping on the panel isn't listed a second time there.
 
 use crate::screens::Screen;
 
@@ -35,12 +39,20 @@ const fn elsewhere(name: &'static str, how: &'static str) -> Ability {
 }
 
 /// `in_finder` says that this runs as an app, and only then the Finder knows about it. `has_icon`
-/// says that SyncBridge's icon can be seen, in the menu bar or the system tray.
-pub fn all(in_finder: bool, has_icon: bool, has_phone: bool) -> Vec<Ability> {
+/// says that SyncBridge's icon can be seen, in the menu bar or the system tray. `in_panel` says
+/// that this is read in the panel under that icon, and not in the window.
+pub fn all(in_finder: bool, has_icon: bool, has_phone: bool, in_panel: bool) -> Vec<Ability> {
     let is_mac = cfg!(target_os = "macos");
+    // On a Mac and on Windows a click on the icon opens the panel, and the menu is on a
+    // right-click.
+    let icon_opens_panel = is_mac || cfg!(windows);
     let mut all = vec![there(
         "Send files and folders to the phone",
-        "Drop them on the window, or press “Choose files”",
+        if in_panel {
+            "Drop them on this panel, or press “Choose files”"
+        } else {
+            "Drop them on the window, or press “Choose files”"
+        },
         Screen::Files,
     )];
     if in_finder {
@@ -50,15 +62,15 @@ pub fn all(in_finder: bool, has_icon: bool, has_phone: bool) -> Vec<Ability> {
              drop it on SyncBridge in the Dock",
         ));
     }
-    if has_icon {
+    // In the panel that the icon opens, the line above already says this.
+    if says_how_from_icon(has_icon, in_panel, icon_opens_panel) {
         all.push(elsewhere(
             if is_mac {
                 "Send from the menu bar"
             } else {
                 "Send from the icon’s menu"
             },
-            // On a Mac and on Windows a click opens the panel, and the menu is on a right-click.
-            if is_mac || cfg!(windows) {
+            if icon_opens_panel {
                 "Click SyncBridge’s icon, and drop them on the panel or press “Choose files”"
             } else {
                 "Click SyncBridge’s icon and choose “Send files…”"
@@ -101,9 +113,33 @@ pub fn all(in_finder: bool, has_icon: bool, has_phone: bool) -> Vec<Ability> {
     }
     all.extend([
         elsewhere("Close the window", closing(is_mac, has_icon)),
-        elsewhere("Use the keyboard", keys(is_mac, has_phone)),
+        elsewhere(
+            "Use the keyboard",
+            if in_panel {
+                keys_in_panel(has_phone)
+            } else {
+                keys(is_mac, has_phone)
+            },
+        ),
     ]);
     all
+}
+
+/// Whether sending from the icon gets a line of its own: where there's an icon, and not in the
+/// panel that a click on it opens, which is where someone reads this then.
+fn says_how_from_icon(has_icon: bool, in_panel: bool, icon_opens_panel: bool) -> bool {
+    has_icon && !(in_panel && icon_opens_panel)
+}
+
+/// The keys of the panel under the icon. The row of parts is only there with a phone.
+fn keys_in_panel(has_phone: bool) -> &'static str {
+    if has_phone {
+        "Tab and Enter reach everything. The arrow keys go along Files, Clipboard, Alerts and \
+         Remote. Esc goes back, and then closes the panel"
+    } else {
+        "Tab and Enter reach everything. Esc goes back, and then closes the panel. Once a phone \
+         is connected, the arrow keys go along its four parts"
+    }
 }
 
 /// What closing the window does. It's the same decision as `background::set_can_hide`.
@@ -148,14 +184,14 @@ mod tests {
     #[test]
     fn names_only_what_is_there() {
         let has = |in_finder, has_icon, words: &str| {
-            let all = all(in_finder, has_icon, true);
+            let all = all(in_finder, has_icon, true, false);
             all.iter().any(|one| one.name.contains(words))
         };
         assert!(has(true, true, "Finder") && !has(false, true, "Finder"));
         assert!(has(false, true, "Send from the") && !has(false, false, "Send from the"));
         // Every screen that does something is named.
         for screen in Screen::FEATURES {
-            let is_named = all(true, true, true)
+            let is_named = all(true, true, true, false)
                 .iter()
                 .any(|one| one.at == Some(screen));
             assert_eq!(
@@ -177,7 +213,7 @@ mod tests {
     #[test]
     fn nothing_leads_to_a_screen_that_is_not_there() {
         let leads = |has_phone| {
-            let all = all(true, true, true);
+            let all = all(true, true, true, false);
             all.iter().any(|one| one.leads_to(has_phone).is_some())
         };
         assert!(leads(true) && !leads(false));
@@ -195,7 +231,36 @@ mod tests {
             assert!(!before(true).contains("Once a phone"));
         }
         // The page has the sentence that goes with how things are.
-        let says = |has_phone| all(true, true, has_phone).pop().map(|one| one.how);
+        let says = |has_phone| all(true, true, has_phone, false).pop().map(|one| one.how);
         assert_ne!(says(true), says(false));
+    }
+
+    #[test]
+    fn in_the_panel_nothing_is_said_about_the_window_that_is_not_true_there() {
+        let (window, panel) = (all(true, true, true, false), all(true, true, true, true));
+        let how = |all: &[Ability], name: &str| {
+            let one = all.iter().find(|one| one.name == name);
+            one.map(|one| one.how)
+        };
+        // Files are dropped where someone is.
+        let send = "Send files and folders to the phone";
+        assert!(how(&window, send).unwrap().contains("on the window"));
+        assert!(how(&panel, send).unwrap().contains("on this panel"));
+        // And the keys are the panel's: no key there opens a screen of the window.
+        let keys = how(&panel, "Use the keyboard").unwrap();
+        assert!(keys.contains("Esc goes back") && !keys.contains("open the screens"));
+        assert_ne!(keys_in_panel(true), keys_in_panel(false));
+        assert!(keys_in_panel(false).contains("Once a phone is connected"));
+        // Where a click on the icon opens the panel, the panel doesn't explain how to get to
+        // itself. A plain menu's "Send files…" is another way, and stays.
+        assert!(says_how_from_icon(true, false, true) && says_how_from_icon(true, false, false));
+        assert!(!says_how_from_icon(true, true, true));
+        assert!(says_how_from_icon(true, true, false));
+        assert!(!says_how_from_icon(false, false, true));
+        // Everything else is the same in both, and every part still has its line.
+        for screen in Screen::FEATURES {
+            let named = |all: &[Ability]| all.iter().any(|one| one.at == Some(screen));
+            assert_eq!(named(&window), named(&panel), "{screen:?}");
+        }
     }
 }

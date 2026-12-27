@@ -807,6 +807,8 @@ enum Asks {
     Big,
     Sending,
     Bubble,
+    /// The panel under the icon, so that no window has to open to ask.
+    Panel,
 }
 
 /// Where to ask for a second press: in the window in front, or in the first one that's open.
@@ -827,6 +829,7 @@ fn window_of(asks: Asks, cx: &App) -> Option<AnyWindowHandle> {
         Asks::Big => running.app.read(cx).window(),
         Asks::Sending => running.sending.read(cx).window(),
         Asks::Bubble => running.bubble.read(cx).window(),
+        Asks::Panel => running.panel.read(cx).window(),
     }
 }
 
@@ -835,7 +838,7 @@ fn press_quit(cx: &mut App) {
     if cx.global::<Running>().quitting.is_some() {
         return cx.quit();
     }
-    let mut open = vec![Asks::Big, Asks::Sending, Asks::Bubble];
+    let mut open = vec![Asks::Big, Asks::Sending, Asks::Bubble, Asks::Panel];
     open.retain(|asks| window_of(*asks, cx).is_some());
     let front = cx.active_window().map(|window| window.window_id());
     let is_in_front = |asks: &Asks| window_of(*asks, cx).map(|window| window.window_id()) == front;
@@ -872,10 +875,12 @@ fn hint_at_quitting(asks: Asks, show: bool, cx: &mut App) {
         running.bubble.clone(),
         running.sending.clone(),
     );
+    let panel = running.panel.clone();
     match asks {
         Asks::Big => app.update(cx, |app, cx| app.hint_at_quitting(show, cx)),
         Asks::Sending => sending.update(cx, |sending, cx| sending.hint_at_quitting(show, cx)),
         Asks::Bubble => bubble.update(cx, |bubble, cx| bubble.hint_at_quitting(show, cx)),
+        Asks::Panel => panel.update(cx, |panel, cx| panel.hint_at_quitting(show, cx)),
     }
 }
 

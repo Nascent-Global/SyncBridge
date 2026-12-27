@@ -15,8 +15,9 @@
 //!
 //! The panel under the icon has Settings too, so that the window is never needed for them:
 //! `in_panel` gives it the same lines, made by the same code, for its narrower place. There the
-//! switches come first, the groups have no names, and "What you can do" and "Disconnect" aren't
-//! among them: the first is about the window, and the second is under the phone's name there.
+//! switches come first, the groups have no names, and "Disconnect" isn't among them: it's under
+//! the phone's name there. "What you can do" leads to the panel's own parts (`GoToPart`), and
+//! says what's true in the panel (`abilities.rs`).
 //!
 //! Without a phone, what's about the phone isn't here: its choices, and "Disconnect". The rest is
 //! about this computer, and can be reached before anyone connects a phone (`app.rs`).
@@ -49,6 +50,9 @@ pub struct AskToDisconnect;
 
 /// Someone wants to see another screen.
 pub struct GoTo(pub Screen);
+
+/// The same, asked in the panel under the icon: there it's the panel's part of that screen.
+pub struct GoToPart(pub Screen);
 
 /// Settings, or one of the pages it leads to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +101,7 @@ enum Piece {
 }
 
 /// The pieces of the first page from the top. The window has them in groups. The panel has what
-/// someone flips day to day first, and leaves out what's about the window or elsewhere in it.
+/// someone flips day to day first, and leaves out what's elsewhere in it.
 fn pieces(place: Place, has_phone: bool, has_permissions: bool) -> Vec<Piece> {
     use Piece::*;
     let all = match place {
@@ -120,6 +124,7 @@ fn pieces(place: Place, has_phone: bool, has_permissions: bool) -> Vec<Piece> {
             Saved,
             Updates,
             Version,
+            Abilities,
         ],
     };
     let is_there = |piece: &Piece| match piece {
@@ -162,6 +167,7 @@ pub struct SettingsScreen {
 
 impl EventEmitter<AskToDisconnect> for SettingsScreen {}
 impl EventEmitter<GoTo> for SettingsScreen {}
+impl EventEmitter<GoToPart> for SettingsScreen {}
 
 /// The lines of a page from the top, and which of them the keyboard is in.
 #[derive(Default)]
@@ -300,16 +306,11 @@ impl SettingsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> InPanel {
-        // "What you can do" is about the window, and nothing in the panel leads to it.
-        if self.page == Page::Abilities {
-            self.page = Page::Choices;
-        }
+        let place = Place::Panel;
         let (title, lines) = match self.page {
-            Page::Permissions => (
-                "Permissions",
-                self.permissions(theme, Place::Panel, window, cx),
-            ),
-            _ => ("Settings", self.choices(theme, Place::Panel, window, cx)),
+            Page::Choices => ("Settings", self.choices(theme, place, window, cx)),
+            Page::Permissions => ("Permissions", self.permissions(theme, place, window, cx)),
+            Page::Abilities => ("What you can do", self.abilities(theme, place, window, cx)),
         };
         InPanel {
             title,
@@ -506,10 +507,18 @@ impl SettingsScreen {
         lines
     }
 
-    fn abilities(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Lines {
+    fn abilities(
+        &self,
+        theme: &Theme,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Lines {
         let mut lines = Lines::default();
         let has_phone = self.files.read(cx).has_phone();
-        for ability in abilities::all(is_in_finder(), background::leaves_an_icon(cx), has_phone) {
+        let (in_finder, has_icon) = (is_in_finder(), background::leaves_an_icon(cx));
+        let in_panel = place == Place::Panel;
+        for ability in abilities::all(in_finder, has_icon, has_phone, in_panel) {
             let Some(screen) = ability.leads_to(has_phone) else {
                 lines.add(fit(line(theme, ability.name, Some(ability.how.into()))));
                 continue;
@@ -519,6 +528,8 @@ impl SettingsScreen {
                 cx.listener(move |this, _, _, cx| {
                     if screen == Screen::Settings {
                         this.turn_to(Page::Choices, cx);
+                    } else if in_panel {
+                        cx.emit(GoToPart(screen));
                     } else {
                         cx.emit(GoTo(screen));
                     }
@@ -616,7 +627,7 @@ impl Render for SettingsScreen {
             ),
             Page::Abilities => (
                 page_header(theme, "What you can do", BACK, back),
-                self.abilities(theme, window, cx),
+                self.abilities(theme, Place::Window, window, cx),
             ),
         };
         self.list.keep_in_sight(lines.focused, window);
@@ -676,17 +687,18 @@ mod tests {
                 Permissions,
                 Saved,
                 Updates,
-                Version
+                Version,
+                Abilities
             ]
         );
-        // Everything in the panel is in the window too. What the panel leaves out is about the
-        // window, or is under the phone's name there.
+        // Everything in the panel is in the window too. What the panel leaves out is under the
+        // phone's name there.
         assert!(panel.iter().all(|piece| window.contains(piece)));
         let only_window: Vec<_> = window
             .iter()
             .filter(|piece| !panel.contains(piece))
             .collect();
-        assert_eq!(only_window, [&Abilities, &Disconnect]);
+        assert_eq!(only_window, [&Disconnect]);
 
         // Without a phone, nothing about one. On Linux, no line that leads to Permissions.
         for place in [Place::Window, Place::Panel] {

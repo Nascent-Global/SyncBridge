@@ -76,13 +76,22 @@ impl Empty {
 
     /// The headline, and the line under it.
     fn words(&self) -> (String, String) {
+        self.words_at(self.place())
+    }
+
+    /// The same where there's no note to move: in the panel under the icon.
+    pub fn words_at_rest(&self) -> (String, String) {
+        self.words_at(Place::Between)
+    }
+
+    fn words_at(&self, place: Place) -> (String, String) {
         match &self.says {
             Says::Ready(phone) => {
                 let title = match &self.first_name {
                     Some(name) => format!("Hi {name}, copy here, paste there"),
                     None => "Copy here, paste there".into(),
                 };
-                let caption = match self.place() {
+                let caption = match place {
                     Place::Laptop => "Copy it on your computer".into(),
                     // Android lets an app see what's copied only while it's on the screen.
                     Place::Between => {

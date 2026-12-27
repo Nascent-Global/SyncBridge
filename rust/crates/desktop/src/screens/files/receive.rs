@@ -3,12 +3,17 @@
 use gpui::{Context, Div, SharedString, Window, div, prelude::*, px};
 use syncbridge_core::{Direction, Transfer};
 
-use super::item::{file_art, how_much};
+use super::item::{Listed, file_art, how_much};
 use super::send::{NOTHING_KEPT, side_title, trail};
 use super::{FilesScreen, Question, Whereabouts, may_it_control, may_it_open, readable};
 use crate::screens::problem::{self, During};
 use crate::theme::Theme;
 use crate::ui::{artwork, between, button, link, primary_button};
+
+/// What's said when the link to the phone couldn't be started, above the reason.
+pub const CANNOT_RECEIVE: &str = "Can’t receive right now";
+/// And when something that was added couldn't be sent.
+pub const DID_NOT_WORK: &str = "That didn’t work";
 
 const SLOT: f32 = 132.;
 const PAPER: (f32, f32) = (92., 112.);
@@ -53,7 +58,8 @@ impl FilesScreen {
             .any(|transfer| transfer.is_over());
         let below = self.below_slot(theme, offer.as_ref(), cx);
         let asked = offer.as_ref().map(|offer| offer.id);
-        let (items, focused) = self.items(theme, Direction::FromPhone, asked, window, cx);
+        let listed = Listed::Side(Direction::FromPhone);
+        let (items, focused) = self.items(theme, listed, asked, window, cx);
         self.received_list.keep_in_sight(focused, window);
 
         div()
@@ -191,7 +197,7 @@ impl FilesScreen {
         }
         if let Some(problem) = &self.receive_problem {
             // All of it can be read, because it says what to do.
-            return headline("Can’t receive right now".into())
+            return headline(CANNOT_RECEIVE.into())
                 .child(hint(problem.clone()).text_center())
                 .child(
                     div().mt(px(14.)).child(
@@ -200,19 +206,7 @@ impl FilesScreen {
                     ),
                 );
         }
-        let (title, hint) = if !self.arriving.is_empty() {
-            ("Here it comes".into(), "It’s safe to do something else")
-        } else {
-            let phone = self.phone_name();
-            match self.whereabouts() {
-                Whereabouts::Here => ("Ready to receive".into(), "Files from your phone land here"),
-                Whereabouts::Looking => (format!("Looking for {phone}"), "It connects by itself"),
-                Whereabouts::Away => {
-                    let title = format!("{phone} is away");
-                    (title, NOTHING_KEPT)
-                }
-            }
-        };
+        let (title, hint) = self.receiving_says();
         words(title, hint.into()).child(
             link("open-folder", "Open the folder", theme.accent)
                 .mt(px(8.))
@@ -233,6 +227,20 @@ impl FilesScreen {
                     }
                 })),
         )
+    }
+
+    /// What this side says while nothing is asked and nothing went wrong: what it's doing, or
+    /// how the phone stands. The panel under the icon says the same where it has nothing to list.
+    pub(super) fn receiving_says(&self) -> (String, &'static str) {
+        if !self.arriving.is_empty() {
+            return ("Here it comes".into(), "It’s safe to do something else");
+        }
+        let phone = self.phone_name();
+        match self.whereabouts() {
+            Whereabouts::Here => ("Ready to receive".into(), "Files from your phone land here"),
+            Whereabouts::Looking => (format!("Looking for {phone}"), "It connects by itself"),
+            Whereabouts::Away => (format!("{phone} is away"), NOTHING_KEPT),
+        }
     }
 
     /// The two answers to a question. They belong to this one. When another one follows right after
@@ -262,12 +270,12 @@ impl FilesScreen {
     }
 
     #[cfg(not(debug_assertions))]
-    fn debug_button(&self, _: &Theme, _: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn debug_button(&self, _: &Theme, _: &mut Context<Self>) -> Option<Div> {
         None
     }
 
     #[cfg(debug_assertions)]
-    fn debug_button(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn debug_button(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         self.pretend.as_ref()?;
         Some(
             div().flex_none().p(px(14.)).flex().justify_end().child(

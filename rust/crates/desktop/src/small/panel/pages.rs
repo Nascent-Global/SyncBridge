@@ -83,16 +83,16 @@ impl Panel {
             .child(under)
     }
 
-    /// The lines of a page, in a place this tall that scrolls, and follows the keyboard. `page`
-    /// names the page, so that another one starts at its top.
-    fn scrolling(
+    /// The lines of a page or of a part, in a place this tall that scrolls, and follows the
+    /// keyboard. `page` names it, so that another one starts at its top.
+    pub(super) fn scrolling(
         &mut self,
         page: &'static str,
         lines: Vec<AnyElement>,
         focused: Option<usize>,
         tall: f32,
         window: &Window,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         if self.listed != page {
             self.listed = page;
             self.list = Follows::default();

@@ -4,6 +4,9 @@
 //! the bottom. Without one: the code to scan and the phones nearby (`panel/pairing.rs`). And
 //! Settings are a page inside it (`panel/pages.rs`). `shows` says which of these it is.
 //!
+//! Each part is its screen's whole list, made by that screen for this narrower place, and it
+//! scrolls inside the part (`panel/parts.rs`). So nothing is only in the window.
+//!
 //! It's the bubble that already hangs from the icon, grown. Unlike the bubble it takes the
 //! keyboard, because someone opened it: it closes on Esc and on a click anywhere else, and the
 //! keyboard is then back where it was, because SyncBridge never came to the front for it.
@@ -35,37 +38,35 @@
 
 mod pages;
 mod pairing;
+mod parts;
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, Entity, ExternalPaths, FocusHandle,
     Focusable, KeyDownEvent, MouseDownEvent, Role, SharedString, Subscription, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowId, WindowKind,
-    WindowOptions, canvas, div, point, prelude::*, px, relative, size,
+    WindowOptions, canvas, div, point, prelude::*, px, size,
 };
-use syncbridge_core::{Clip, Direction, Phone, Status, Transfer, format};
+use syncbridge_core::Phone;
 
 use super::bubble::{PADDING, TAIL, count_lines, hangs, plain_window, under};
-use super::{ROW, file_row, how_far, wide};
+use super::{ROW, file_row, wide};
 use crate::alerts::{battery_says, is_low};
-use crate::app::{SyncBridge, before_disconnecting, wake_pointer};
+use crate::app::{PRESS_AGAIN, SyncBridge, before_disconnecting, wake_pointer};
 use crate::background;
 use crate::permissions::Known;
-use crate::remote;
-use crate::screens::permissions::{Says, does_button};
 use crate::screens::{
-    ALERTS_SWITCH, ClipboardScreen, ConnectScreen, FilesScreen, NOTHING_KEPT, NotificationsScreen,
-    Question, READABLE_AFTER, RingButton, Screen, SettingsScreen, TRUST_FIRST, Whereabouts,
-    control_switch, control_title, file_art, how_much, macos_says, may_it_control, may_it_open,
-    readable, saved_in, show_file, system_stands, waiting_text,
+    CANNOT_RECEIVE, ClipboardScreen, ConnectScreen, FilesScreen, GoToPart, NOTHING_KEPT,
+    NotificationsScreen, Question, READABLE_AFTER, RingButton, Screen, SettingsScreen, Whereabouts,
+    how_much, may_it_control, may_it_open, readable,
 };
 use crate::theme::{self, COVER, Theme};
 use crate::tray::{IconPlace, TrayPlace};
 use crate::ui::{
     Follows, artwork, button, danger_button, drawn_battery, focus_of, follow_reduce_motion,
-    follow_tab, follow_window, icon, laptop_showing, on, primary_button, progress_line,
-    ring_inside, round_button, round_word, row_button, stands, switch_in, window_drag_area,
+    follow_tab, follow_window, icon, on, primary_button, ring_inside, row_button, switch_in,
+    window_drag_area,
 };
 
 /// How wide it is under the icon, like the bubble, and as a window of its own.
@@ -86,8 +87,6 @@ const FOOT: f32 = 12. + 1. + 12. + 28.;
 const BODY: f32 = HEAD + ACTIONS + ROW_OF_PARTS + PART;
 /// How much of the row of parts still shows while the phone is away.
 const GHOST: f32 = 0.28;
-/// How many files, copies and alerts a part has room for.
-const MOST: usize = 3;
 /// A click on the icon this soon after a click outside closed the panel was that same click.
 const SAME_CLICK: Duration = Duration::from_millis(300);
 /// How often to look whether the mouse button was let go, and to follow the remote's pointer.
@@ -181,6 +180,11 @@ impl Part {
             Part::Alerts => Screen::Notifications,
             Part::Remote => Screen::Remote,
         }
+    }
+
+    /// The part that's this screen's. Settings have none: they're a page of their own.
+    fn of(screen: Screen) -> Option<Part> {
+        Self::ALL.into_iter().find(|part| part.screen() == screen)
     }
 
     /// Where an arrow key, Home or End leads from here. The row doesn't go round: at its ends
@@ -310,12 +314,33 @@ fn on_escape(shows: Option<Shows>) -> Escape {
     }
 }
 
+/// What stands over the parts while the phone can't be reached: that it's away, and that
+/// nothing is kept for later. If the link to it couldn't even be started, that and why, in the
+/// Files screen's words, because then "Try again" is about that.
+fn cover_says(phone: &str, problem: Option<String>) -> (String, String) {
+    match problem {
+        Some(problem) => (CANNOT_RECEIVE.into(), problem),
+        None => (format!("{phone} is away"), NOTHING_KEPT.into()),
+    }
+}
+
 /// What "Ring my phone" is called for a screen reader while it can't be pressed.
 fn cannot_ring(name: &str, phone: &str, is_away: bool) -> String {
     if is_away {
         format!("{name}. It can’t be pressed while {phone} is away")
     } else {
         format!("{name}. It can’t be pressed right now")
+    }
+}
+
+/// The line above the bottom of the panel, and whether it's about something that went wrong.
+/// Asking for the second press of the quit shortcut comes first, because it only stands for
+/// two seconds. Otherwise what went wrong with remembering the phone, while the app says it.
+fn said_above_foot(asks_to_quit: bool, problem: Option<&str>) -> Option<(String, bool)> {
+    if asks_to_quit {
+        Some((PRESS_AGAIN.into(), false))
+    } else {
+        problem.map(|problem| (problem.to_owned(), true))
     }
 }
 
@@ -438,20 +463,6 @@ fn height_with_phone(question: Option<f32>) -> f32 {
     HEAD + ACTIONS + question.unwrap_or(0.) + ROW_OF_PARTS + PART + FOOT
 }
 
-/// What a file's row says under its name, in the bubble's words, and whether that's something
-/// that went wrong.
-fn about_file(file: &Transfer) -> (String, bool) {
-    match &file.status {
-        Status::Failed { reason } => (reason.clone(), true),
-        Status::Active { .. } => (how_far(file).unwrap_or_default(), false),
-        Status::Finished { .. } if file.direction == Direction::FromPhone => {
-            (saved_in(file), false)
-        }
-        Status::Finished { .. } => ("It arrived".into(), false),
-        Status::Waiting | Status::Asking => (waiting_text(file).unwrap_or_default().into(), false),
-    }
-}
-
 pub struct Panel {
     app: Entity<SyncBridge>,
     files: Entity<FilesScreen>,
@@ -464,6 +475,8 @@ pub struct Panel {
     /// What someone chose to look at, and whether they pressed "Disconnect".
     page: Page,
     is_leaving: bool,
+    /// The quit shortcut was pressed once, and the panel asks for the second press.
+    quit_hint: bool,
     /// From when it was asked to open, also while the window isn't there yet.
     place: Option<PanelPlace>,
     window: Option<AnyWindowHandle>,
@@ -519,6 +532,10 @@ impl Panel {
             cx.observe(&notifications, |_, _, cx| cx.notify()),
             cx.observe(&connect, |_, _, cx| cx.notify()),
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            // A line of "What you can do" was pressed in the panel's Settings.
+            cx.subscribe(&settings, |this, _, go: &GoToPart, cx| {
+                this.go_to_part(go.0, cx);
+            }),
             cx.observe(&known, |_, _, cx| cx.notify()),
         ];
         let stop = |cx: &mut Context<Self>| cx.focus_handle().tab_index(0).tab_stop(true);
@@ -533,6 +550,7 @@ impl Panel {
             part: Part::Files,
             page: Page::Parts,
             is_leaving: false,
+            quit_hint: false,
             place: None,
             window: None,
             height: 0.,
@@ -628,6 +646,7 @@ impl Panel {
         // Someone is looking: without a phone the code is made and phones are looked for, as
         // when the window opens.
         self.app.update(cx, |app, cx| app.panel_opened(true, cx));
+        self.looked_at(cx);
         let hangs = place.is_at_icon();
         let has_tail = matches!(place, PanelPlace::Under(_));
         let options = WindowOptions {
@@ -747,6 +766,7 @@ impl Panel {
         self.closed_by_hand = false;
         self.page = Page::Parts;
         self.is_leaving = false;
+        self.quit_hint = false;
         self.app.update(cx, |app, cx| app.panel_opened(false, cx));
     }
 
@@ -911,6 +931,35 @@ impl Panel {
 
     fn choose(&mut self, part: Part, cx: &mut Context<Self>) {
         self.part = part;
+        self.looked_at(cx);
+        cx.notify();
+    }
+
+    /// "What you can do" leads to one of the parts: that part, and not Settings any more.
+    fn go_to_part(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        if let Some(part) = Part::of(screen) {
+            self.page = Page::Parts;
+            self.choose(part, cx);
+        }
+    }
+
+    /// Someone has the phone's notifications in front of them, so none of them is new any
+    /// more: the number beside Alerts in the window's sidebar goes by that.
+    fn looked_at(&mut self, cx: &mut Context<Self>) {
+        if self.is_open() && self.part == Part::Alerts {
+            self.notifications.update(cx, |list, cx| list.seen(cx));
+        }
+    }
+
+    /// The window that the panel is, while it's open.
+    pub fn window(&self) -> Option<AnyWindowHandle> {
+        self.window
+    }
+
+    /// Asks for a second press of the quit shortcut, or stops asking (`background.rs`). The
+    /// panel asks itself, so that no window has to open for it.
+    pub fn hint_at_quitting(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.quit_hint = show;
         cx.notify();
     }
 
@@ -983,7 +1032,7 @@ impl Render for Panel {
         let theme = theme::of(window);
         let app = self.app.read(cx);
         let (phone, wants_first) = (app.phone.clone(), app.wants_welcome());
-        let said = app.problem_said().map(str::to_owned);
+        let said = said_above_foot(self.quit_hint, app.problem_said());
         let whereabouts = self.files.read(cx).whereabouts();
         let is_number_asked = self.connect.read(cx).is_asking();
         // Nobody is left to disconnect, and a phone that asks is answered before Settings.
@@ -1014,9 +1063,8 @@ impl Render for Panel {
                 let (question, tall) = question.unzip();
                 let inside = div().child(self.head(theme, phone, cx)).children(question);
                 let inside = if shows.offers_parts() {
-                    inside
-                        .child(self.parts(theme, window, cx))
-                        .child(self.chosen_part(theme, window, cx))
+                    let part = self.chosen_part(theme, window, cx);
+                    inside.child(self.parts(theme, window, cx)).child(part)
                 } else {
                     inside.child(self.away(theme, &phone.name, cx))
                 };
@@ -1036,14 +1084,15 @@ impl Render for Panel {
         };
         // What went wrong with remembering the phone, which the window says over its bottom.
         let (said, said_tall) = said
-            .map(|said| {
+            .map(|(said, went_wrong)| {
                 let lines = count_lines(&said, 12., self.room(), window) as f32;
+                let color = if went_wrong { theme.danger } else { theme.text };
                 let said = div()
                     .flex_none()
                     .mt(px(12.))
                     .text_size(px(12.))
                     .line_height(px(16.))
-                    .text_color(theme.danger)
+                    .text_color(color)
                     .child(said);
                 (said, 12. + 16. * lines)
             })
@@ -1303,13 +1352,14 @@ impl Panel {
                         .child(screen.title()),
                 )
         });
-        let is_away = format!("{phone} is away");
+        let problem = self.files.read(cx).receive_problem().map(str::to_owned);
+        let (is_away, means) = cover_says(phone, problem);
         let again = on(theme.grey, theme, primary_button(theme, "Try again"))
             .on_click(cx.listener(|this, _, _, cx| this.look_again(cx)));
         let cover = div()
             .id("away")
             .role(Role::Group)
-            .aria_label(format!("{is_away}. {NOTHING_KEPT}"))
+            .aria_label(format!("{is_away}. {means}"))
             .absolute()
             .top(px(-6.))
             .left(px(-6.))
@@ -1336,9 +1386,11 @@ impl Panel {
             .child(
                 div()
                     .mt(px(2.))
+                    .max_w_full()
+                    .text_center()
                     .text_size(px(12.))
                     .line_height(px(16.))
-                    .child(NOTHING_KEPT),
+                    .child(means),
             )
             .child(div().mt(px(14.)).child(again));
         div()
@@ -1457,21 +1509,6 @@ impl Panel {
             .children(tabs)
     }
 
-    fn chosen_part(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let part = match self.part {
-            Part::Files => self.files_part(theme, cx),
-            Part::Clipboard => self.clipboard_part(theme, window, cx),
-            Part::Alerts => self.alerts_part(theme, window, cx),
-            Part::Remote => self.remote_part(theme, window, cx),
-        };
-        part.flex_none()
-            .h(px(PART))
-            .pt(px(12.))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-    }
-
     /// "Open SyncBridge" opens the big window on what's shown here: the chosen part, Settings,
     /// or without a phone the code. "Settings" is the page inside the panel.
     fn foot(&self, theme: &Theme, shows: Shows, cx: &mut Context<Self>) -> Div {
@@ -1498,487 +1535,6 @@ impl Panel {
             .child(quiet("Settings").on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))))
             // Choosing it is no accident, so that quits right away, as from the menu.
             .child(quiet("Quit").on_click(|_, _, cx| cx.quit()))
-    }
-
-    /// A frame to drop onto, "Choose files" for the same without dragging, and the last three
-    /// that moved.
-    fn files_part(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let files = self.files.read(cx);
-        let can_send = files.whereabouts() != Whereabouts::Away;
-        let is_held = cx.has_active_drag();
-        let words = if is_held {
-            "Let go to send"
-        } else if can_send {
-            "Drop files here"
-        } else {
-            "Can’t send right now"
-        };
-        let edge = if is_held || can_send {
-            theme.accent
-        } else {
-            theme.accent.opacity(0.3)
-        };
-        let choose = (!is_held).then(|| {
-            if can_send {
-                on(theme.raised, theme, button(theme, "Choose files"))
-                    // What's picked goes like files from the icon's menu.
-                    .on_click(|_, _, cx| cx.defer(background::choose_files))
-            } else {
-                cannot_press(theme, "Choose files")
-            }
-        });
-        let frame = div()
-            .flex_none()
-            .h(px(48.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .rounded(px(12.))
-            .border_2()
-            .border_dashed()
-            .border_color(edge)
-            .when(is_held, |frame| frame.bg(theme.accent.opacity(0.12)))
-            .child(
-                div()
-                    .flex_1()
-                    .text_color(if can_send { theme.text } else { theme.muted })
-                    .child(words),
-            )
-            .children(choose);
-        let latest = files.latest(MOST);
-        let rows: Vec<_> = latest
-            .iter()
-            .map(|file| self.moved(theme, file, cx))
-            .collect();
-        div().child(frame).child(
-            div()
-                .mt(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .children(rows),
-        )
-    }
-
-    /// A file that moved or is moving, as the bubble lists one.
-    fn moved(&self, theme: &Theme, file: &Transfer, cx: &mut Context<Self>) -> Div {
-        let id = file.id;
-        let (about, went_wrong) = about_file(file);
-        let is_moving = matches!(file.status, Status::Active { .. });
-        let about = div()
-            .text_size(px(12.))
-            .line_height(px(15.))
-            .text_color(if went_wrong {
-                theme.danger
-            } else {
-                theme.muted
-            })
-            .child(about);
-        // Why it failed also says what to do, so that gets a second line.
-        let about = if went_wrong {
-            about.line_clamp(2)
-        } else {
-            about.truncate()
-        };
-        let end = match &file.status {
-            Status::Finished { .. } if file.direction == Direction::FromPhone => {
-                let path = file.path.clone();
-                Some(
-                    on(theme.raised, theme, button(theme, "Show"))
-                        .id(("show", id))
-                        .px(px(10.))
-                        .on_click(move |_, _, cx| show_file(path.as_deref(), cx))
-                        .into_any_element(),
-                )
-            }
-            Status::Finished { .. } => Some(
-                div()
-                    .id(("arrived", id))
-                    .role(Role::Image)
-                    .aria_label("It arrived")
-                    .w(px(28.))
-                    .flex()
-                    .justify_center()
-                    .child(icon("check", theme.accent).size(px(16.)))
-                    .into_any_element(),
-            ),
-            // What failed on its way to the phone can go once more, as on the Files screen.
-            Status::Failed { .. } if file.direction == Direction::ToPhone => Some(
-                row_button(
-                    ("again", id),
-                    "retry",
-                    format!("Try {} again", file.name),
-                    theme.text,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.files.update(cx, |files, cx| files.try_again(id, cx));
-                }))
-                .into_any_element(),
-            ),
-            Status::Failed { .. } => None,
-            Status::Active { .. } | Status::Waiting | Status::Asking => Some(
-                row_button(("stop", id), "close", "Stop", theme.text)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.files.update(cx, |files, cx| files.remove(id, cx));
-                    }))
-                    .into_any_element(),
-            ),
-        };
-        div()
-            .flex_none()
-            .min_h(px(40.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(artwork(file_art(file), 26., theme.accent))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .line_height(px(16.))
-                            .child(file.name.clone()),
-                    )
-                    .child(about)
-                    .children(is_moving.then(|| progress_line(theme, file.progress()).mt(px(5.)))),
-            )
-            .children(end)
-    }
-
-    /// The switch, and the last three things that were copied, each on one line with the device
-    /// it's from.
-    fn clipboard_part(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let clipboard = self.clipboard.clone();
-        let set = move |on: &bool, _: &mut Window, cx: &mut App| {
-            clipboard.update(cx, |clips, cx| clips.sync(*on, cx));
-        };
-        let clips = self.clipboard.read(cx);
-        let is_on = clips.is_syncing();
-        let latest: Vec<_> = clips
-            .latest_text(MOST)
-            .into_iter()
-            .map(|clip| (clips.opens(&clip), clips.button_of(&clip), clip))
-            .collect();
-        let cards: Vec<_> = latest
-            .into_iter()
-            .map(|(opens, does, clip)| self.copied(theme, &clip, opens, does, cx))
-            .collect();
-        div()
-            .child(switch_line(
-                theme,
-                "Sync the clipboard",
-                is_on,
-                window,
-                cx,
-                set,
-            ))
-            .child(
-                div()
-                    .mt(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .children(cards),
-            )
-    }
-
-    /// A card of Clipboard on one line: the darker one is this computer's.
-    fn copied(
-        &self,
-        theme: &Theme,
-        clip: &Clip,
-        opens: Option<String>,
-        (picture, does, can_press): (&'static str, &'static str, bool),
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let id = clip.id;
-        let is_from_phone = clip.direction == Direction::FromPhone;
-        let (back, from) = if is_from_phone {
-            (theme.from_phone, "From your phone")
-        } else {
-            (theme.from_here, "From this computer")
-        };
-        let open = opens.map(|address| {
-            round_word(theme, ("open", id), "Open", back)
-                .on_click(move |_, _, cx| cx.open_url(&address))
-        });
-        let does = round_button(theme, ("do", id), picture, does, back, can_press).when(
-            can_press,
-            |button| {
-                button.on_click(cx.listener(move |this, _, _, cx| {
-                    this.clipboard.update(cx, |clips, cx| clips.press(id, cx));
-                }))
-            },
-        );
-        // All of it is on the Clipboard screen. Here it's one line.
-        let words: String = clip.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        div()
-            .flex_none()
-            .py(px(7.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(10.))
-            .bg(back)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().line_height(px(16.)).child(words))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(12.))
-                            .line_height(px(15.))
-                            .text_color(theme.muted)
-                            .child(from),
-                    ),
-            )
-            .children(open)
-            .child(does)
-    }
-
-    /// The switch, and the last three notifications, each with the cross that closes it here and
-    /// on the phone.
-    fn alerts_part(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let notifications = self.notifications.clone();
-        let set = move |on: &bool, _: &mut Window, cx: &mut App| {
-            notifications.update(cx, |list, cx| list.show(*on, cx));
-        };
-        let list = self.notifications.read(cx);
-        let is_on = list.shows();
-        let cross = list.cross_stands();
-        let phone = self.files.read(cx).phone_name();
-        let away = list.is_away().then(|| {
-            div()
-                .mt(px(4.))
-                .text_size(px(12.))
-                .line_height(px(15.))
-                .text_color(theme.muted)
-                .child(format!("{phone} is away. Nothing new arrives"))
-        });
-        // The phone shows none of its alerts here yet: the sentence, and the button that asks
-        // its person, as on the Alerts screen. There's room for one row less under it.
-        let silent = list.silent_says().map(|(silent, words, can_ask)| {
-            let ask = can_ask.then(|| {
-                let label = SharedString::from(format!("Ask {phone}"));
-                on(theme.raised, theme, primary_button(theme, label)).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.notifications.update(cx, |list, cx| list.ask(cx));
-                    },
-                ))
-            });
-            let about = words.map(|words| {
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(15.))
-                    .text_color(theme.muted)
-                    .child(words)
-            });
-            div()
-                .flex_none()
-                .mt(px(4.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .line_height(px(16.))
-                        .child(silent)
-                        .children(about),
-                )
-                .children(ask)
-        });
-        let most = if silent.is_some() { MOST - 1 } else { MOST };
-        let now = SystemTime::now();
-        let rows: Vec<_> = list
-            .latest(most)
-            .into_iter()
-            .map(|(id, app, headline, text, at)| {
-                let letter: String = app.chars().take(1).collect();
-                let when = format::ago(at, now).to_lowercase();
-                let when = when.trim_end_matches(" ago").to_string();
-                let cross = cross.clone().map(|(can_press, name)| {
-                    if !can_press {
-                        return div()
-                            .id(("close", id))
-                            .role(Role::Button)
-                            .aria_label(name)
-                            .flex_none()
-                            .size(px(26.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("close", theme.disabled).size(px(14.)))
-                            .into_any_element();
-                    }
-                    row_button(("close", id), "close", name, theme.text)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.notifications
-                                .update(cx, |list, cx| list.press_cross(id, cx));
-                        }))
-                        .into_any_element()
-                });
-                div()
-                    .flex_none()
-                    .min_h(px(40.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .size(px(30.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(theme.control)
-                            .text_color(theme.muted)
-                            .child(letter.to_uppercase()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().truncate().line_height(px(16.)).child(headline))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .line_height(px(15.))
-                                    .text_color(theme.muted)
-                                    .child(text.replace('\n', " ")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(12.))
-                            .line_height(px(15.))
-                            .text_color(theme.muted)
-                            .child(when),
-                    )
-                    .children(cross)
-            })
-            .collect();
-        div()
-            .child(switch_line(theme, ALERTS_SWITCH, is_on, window, cx, set))
-            .children(away)
-            .children(silent)
-            .child(
-                div()
-                    .mt(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .children(rows),
-            )
-    }
-
-    /// The switch, how macOS stands, and this computer's screen with its pointer. While the
-    /// phone is in control, the way to stop it.
-    fn remote_part(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if !remote::WORKS_HERE {
-            return div().child(
-                div()
-                    .line_height(px(16.))
-                    .text_color(theme.muted)
-                    .child(remote::NOT_HERE),
-            );
-        }
-        let files = self.files.read(cx);
-        let is_used = files.is_controlled();
-        let is_away = files.whereabouts() == Whereabouts::Away;
-        let place = files.pointer().unwrap_or((0.5, 0.5));
-        let says = macos_says(&self.files, &self.known, cx);
-
-        // The Remote screen's switch and its line about macOS, on rows that fit here.
-        let row = switch_row(control_title(&files.phone_name()));
-        let focus = focus_of("panel remote", window, cx);
-        let switch = control_switch(theme, row, &self.files, !is_away, &focus, window, cx);
-        let stands = says.filter(|_| !is_used).map(|(says, does)| {
-            let line = div()
-                .flex_none()
-                .mt(px(4.))
-                .flex()
-                .items_center()
-                .gap(px(12.));
-            let (icon_name, stands_how) = system_stands(says);
-            let stands_how = stands(theme, Some(icon_name), stands_how);
-            if says == Says::Allowed {
-                return line.child(stands_how);
-            }
-            let words = div().flex_1().min_w_0().child(stands_how).child(
-                div()
-                    .mt(px(2.))
-                    .text_size(px(12.))
-                    .line_height(px(15.))
-                    .text_color(theme.muted)
-                    .child(TRUST_FIRST),
-            );
-            let does = does
-                .map(|does| does_button(theme, does, "the remote", theme.raised, &self.known, ""));
-            line.child(words).children(does)
-        });
-        let color = if is_used {
-            theme.accent
-        } else {
-            theme.frame_text
-        };
-        let pointer = icon("trackpad", color)
-            .absolute()
-            .left(relative(place.0))
-            .top(relative(place.1))
-            .ml(px(-10.))
-            .mt(px(-10.));
-        let drawing = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(is_away, |drawing| drawing.opacity(0.4))
-            .child(laptop_showing(theme, 132., is_used, Some(pointer)));
-        let stop = is_used.then(|| {
-            div()
-                .flex_none()
-                .mt(px(4.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.))
-                        .line_height(px(15.))
-                        .text_color(theme.muted)
-                        .child("Or press Esc twice"),
-                )
-                .child(
-                    on(
-                        theme.raised,
-                        theme,
-                        primary_button(theme, "Stop the remote"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.files.update(cx, |files, cx| files.stop_remote(cx));
-                    })),
-                )
-        });
-        div()
-            .child(switch)
-            .children(stands)
-            .child(drawing)
-            .children(stop)
     }
 
     /// A question from the phone, on the phone's own card colour, before the row of icons, and
@@ -2484,6 +2040,43 @@ mod tests {
     }
 
     #[test]
+    fn the_cover_says_why_the_phone_cannot_be_reached() {
+        // Away: the app's words for it.
+        let (title, means) = cover_says("Zoë’s phone", None);
+        assert_eq!(title, "Zoë’s phone is away");
+        assert_eq!(means, "Nothing is kept for later");
+        // The link couldn't even be started: what the Files screen says then, with its reason,
+        // because that says what to do, and "Try again" is about that.
+        let problem = "Another program is using SyncBridge’s port. Quit it, then try again";
+        let (title, means) = cover_says("Zoë’s phone", Some(problem.into()));
+        assert_eq!(title, "Can’t receive right now");
+        assert_eq!(means, problem);
+    }
+
+    #[test]
+    fn what_you_can_do_leads_to_the_panels_own_parts() {
+        for part in Part::ALL {
+            assert_eq!(Part::of(part.screen()), Some(part));
+        }
+        // Settings are a page of the panel, and no part.
+        assert_eq!(Part::of(Screen::Settings), None);
+    }
+
+    #[test]
+    fn the_line_above_the_bottom_asks_for_the_second_press_first() {
+        let problem = "Zoë’s phone is still connected";
+        assert_eq!(said_above_foot(false, None), None);
+        assert_eq!(
+            said_above_foot(false, Some(problem)),
+            Some((problem.into(), true))
+        );
+        // It only stands for two seconds, and isn't about something that went wrong.
+        let asks = Some((PRESS_AGAIN.into(), false));
+        assert_eq!(said_above_foot(true, None), asks);
+        assert_eq!(said_above_foot(true, Some(problem)), asks);
+    }
+
+    #[test]
     fn esc_goes_back_before_it_closes() {
         assert_eq!(on_escape(Some(Shows::Leaving)), Escape::Stay);
         assert_eq!(on_escape(Some(Shows::Settings)), Escape::Back);
@@ -2561,41 +2154,5 @@ mod tests {
         assert_eq!(number_height(true, 1., 1.), connecting + 52. + 16.);
         // Waiting for the phone's yes has a line more.
         assert_eq!(number_height(true, 1., 2.), connecting + 52. + 32.);
-    }
-
-    fn file(direction: Direction, status: Status) -> Transfer {
-        Transfer {
-            id: 0,
-            name: "Beach.jpg".into(),
-            size: 3_800_000,
-            files: None,
-            direction,
-            status,
-            path: Some("/Users/zoe/Downloads/SyncBridge/Beach.jpg".into()),
-        }
-    }
-
-    #[test]
-    fn a_file_says_which_way_it_went_in_the_bubbles_words() {
-        use Direction::{FromPhone, ToPhone};
-        let says = |direction, status| about_file(&file(direction, status));
-        let done = || Status::Finished {
-            at: SystemTime::now(),
-        };
-        assert_eq!(says(ToPhone, done()), ("It arrived".into(), false));
-        assert_eq!(
-            says(FromPhone, done()),
-            ("Saved in Downloads/SyncBridge".into(), false)
-        );
-        let moving = Status::Active {
-            bytes_done: 2_400_000,
-            seconds_left: None,
-        };
-        assert_eq!(says(FromPhone, moving), ("2.4 MB of 3.8 MB".into(), false));
-        assert_eq!(says(ToPhone, Status::Waiting), ("Up next".into(), false));
-        let failed = Status::Failed {
-            reason: "Zoë’s phone is away".into(),
-        };
-        assert_eq!(says(ToPhone, failed), ("Zoë’s phone is away".into(), true));
     }
 }

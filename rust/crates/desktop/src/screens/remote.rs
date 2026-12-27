@@ -49,20 +49,6 @@ fn permission(
     Some(about_control(state, has_asked))
 }
 
-/// The same for whoever draws that line somewhere else, with the button that goes with it.
-pub fn macos_says(
-    files: &Entity<FilesScreen>,
-    known: &Entity<Known>,
-    cx: &App,
-) -> Option<(Says, Option<Does>)> {
-    let files = files.read(cx);
-    permission(
-        files.lets_phone_control(),
-        files.is_control_allowed(),
-        known.read(cx).has_asked_for_control(),
-    )
-}
-
 /// What the line says while the phone moves the pointer. With the spot on, it says so.
 fn in_use(has_spot: bool) -> &'static str {
     if has_spot {
@@ -140,12 +126,6 @@ fn macos_stands(says: Says) -> (&'static str, &'static str) {
     }
 }
 
-/// The same for the system this runs on. Windows asks nobody, and says so.
-pub fn system_stands(says: Says) -> (&'static str, &'static str) {
-    let (icon, words, _) = standing(says, cfg!(windows));
-    (icon, words)
-}
-
 /// The icon and the words for how the system stands to it, and what's under them.
 fn standing(says: Says, is_windows: bool) -> (&'static str, &'static str, Option<&'static str>) {
     if is_windows && says == Says::Allowed {
@@ -154,9 +134,6 @@ fn standing(says: Says, is_windows: bool) -> (&'static str, &'static str, Option
     let (icon, words) = macos_stands(says);
     (icon, words, (says != Says::Allowed).then_some(TRUST))
 }
-
-/// What's missing while macOS doesn't allow it, where there's room for one short line.
-pub const TRUST_FIRST: &str = "macOS has to trust SyncBridge first.";
 
 /// How the system stands to it, under the switch, with the button that asks or opens its page.
 /// It's the same line here and in Settings.
@@ -244,34 +221,7 @@ impl RemoteScreen {
 
     /// This computer's screen, with the pointer in it.
     fn drawing(&self, theme: &Theme, is_used: bool, is_faint: bool) -> impl IntoElement + use<> {
-        const POINTER: f32 = 26.;
-        let color = if is_used {
-            theme.accent
-        } else {
-            theme.frame_text
-        };
-        /// The ring around it, as the one around the real pointer: 40 across here, and 3 thick.
-        const SPOT: f32 = 40.;
-        let pointer = icon("trackpad", color)
-            .size(px(POINTER))
-            .absolute()
-            .left(relative(self.pointer.0))
-            .top(relative(self.pointer.1))
-            .ml(px(-POINTER / 2.))
-            .mt(px(-POINTER / 2.));
-        let spot = (is_used && self.has_spot).then(|| {
-            div()
-                .absolute()
-                .left(relative(self.pointer.0))
-                .top(relative(self.pointer.1))
-                .ml(px(-SPOT / 2.))
-                .mt(px(-SPOT / 2.))
-                .size(px(SPOT))
-                .rounded_full()
-                .border(px(3.))
-                .border_color(theme.accent)
-        });
-        let pointer = div().size_full().children(spot).child(pointer);
+        let spot = is_used && self.has_spot;
         div()
             .flex_1()
             .min_h(px(200.))
@@ -279,8 +229,68 @@ impl RemoteScreen {
             .items_center()
             .justify_center()
             .when(is_faint, |drawing| drawing.opacity(0.4))
-            .child(laptop_showing(theme, 280., is_used, Some(pointer)))
+            .child(screen_with_pointer(
+                theme,
+                280.,
+                POINTER,
+                self.pointer,
+                is_used,
+                spot,
+            ))
     }
+}
+
+/// How big the pointer is in the drawing on this screen, and the ring around it when the phone
+/// has the spot on: 40 across and 3 thick, as the one around the real pointer.
+const POINTER: f32 = 26.;
+const SPOT: (f32, f32) = (40., 3.);
+
+/// This computer's screen, `width` wide, with a pointer of `pointer` across where the real one
+/// is, from 0 to 1 each way. Lit while the phone is in control (`is_used`), and with the ring
+/// around the pointer while it has the spot on. It's the same drawing here and in the panel
+/// under the icon, where it's smaller, and the ring with it.
+pub fn screen_with_pointer(
+    theme: &Theme,
+    width: f32,
+    pointer: f32,
+    at: (f32, f32),
+    is_used: bool,
+    has_spot: bool,
+) -> Div {
+    let color = if is_used {
+        theme.accent
+    } else {
+        theme.frame_text
+    };
+    let (across, thick) = ring_for(pointer);
+    let arrow = icon("trackpad", color)
+        .size(px(pointer))
+        .absolute()
+        .left(relative(at.0))
+        .top(relative(at.1))
+        .ml(px(-pointer / 2.))
+        .mt(px(-pointer / 2.));
+    let spot = has_spot.then(|| {
+        div()
+            .absolute()
+            .left(relative(at.0))
+            .top(relative(at.1))
+            .ml(px(-across / 2.))
+            .mt(px(-across / 2.))
+            .size(px(across))
+            .rounded_full()
+            .border(px(thick))
+            .border_color(theme.accent)
+    });
+    let shows = div().size_full().children(spot).child(arrow);
+    laptop_showing(theme, width, is_used, Some(shows))
+}
+
+/// How far across the ring is around a pointer this big, and how thick: in step with the
+/// pointer, and never thinner than 2, or it couldn't be seen.
+fn ring_for(pointer: f32) -> (f32, f32) {
+    let by = pointer / POINTER;
+    (SPOT.0 * by, (SPOT.1 * by).max(2.))
 }
 
 impl Render for RemoteScreen {
@@ -324,6 +334,16 @@ impl Render for RemoteScreen {
 mod tests {
     use super::*;
     use crate::permissions::Permission;
+
+    #[test]
+    fn the_ring_is_in_step_with_the_pointer() {
+        // On the Remote screen: 40 across and 3 thick.
+        assert_eq!(ring_for(POINTER), SPOT);
+        // In the panel the pointer is 20 across, and the ring is still plain to see.
+        let (across, thick) = ring_for(20.);
+        assert!((across - 30.77).abs() < 0.01 && (thick - 2.31).abs() < 0.01);
+        assert_eq!(ring_for(10.).1, 2.);
+    }
 
     #[test]
     fn windows_says_what_it_keeps_out_of_reach() {

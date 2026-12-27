@@ -24,7 +24,7 @@ use syncbridge_core::format;
 use syncbridge_core::net::{Alert, Answer};
 
 use super::permissions::{Does, Says, about_notifications, does_button, like_its_own};
-use super::{Screen, Whereabouts, pane_header};
+use super::{ForPanel, Screen, Whereabouts, nothing_here, pane_header};
 use crate::alerts;
 use crate::permissions::{Known, Permission, State};
 use crate::settings::Settings;
@@ -265,30 +265,6 @@ impl NotificationsScreen {
         }
     }
 
-    /// The newest notifications for the panel under the icon: each row's number, the app, the
-    /// headline, the text and when it came. None while they're switched off here.
-    pub fn latest(&self, most: usize) -> Vec<(u64, String, String, String, SystemTime)> {
-        let listed = self.arrived.all.iter().filter(|_| self.shows);
-        let rows = listed.take(most).map(|arrived| {
-            let (headline, text) = alerts::words(&arrived.alert);
-            let app = arrived.alert.app.clone();
-            (arrived.id, app, headline, text, arrived.at)
-        });
-        rows.collect()
-    }
-
-    /// Whether a row has a cross, and whether it can be pressed right now: `None` for a phone
-    /// that doesn't close what's closed here. What the cross is called comes with it.
-    pub fn cross_stands(&self) -> Option<(bool, String)> {
-        let name = closes_both(self.phone.as_deref().unwrap_or("your phone"));
-        self.phone_closes.then_some((self.is_reached, name))
-    }
-
-    /// The phone is away, as far as this screen was told.
-    pub fn is_away(&self) -> bool {
-        self.is_away
-    }
-
     /// The cross of this row was pressed, here or in the panel under the icon. Only this tells
     /// the phone to close it.
     pub fn press_cross(&mut self, row: u64, cx: &mut Context<Self>) {
@@ -345,24 +321,11 @@ impl NotificationsScreen {
         }
     }
 
-    /// "Ask (phone)": has the phone ask its person whether its alerts may show here.
-    pub fn ask(&mut self, cx: &mut Context<Self>) {
+    fn ask(&mut self, cx: &mut Context<Self>) {
         self.waiting = None;
         self.asking = Asking::Waits;
         cx.emit(AskForAlerts);
         cx.notify();
-    }
-
-    /// For the panel under the icon, while the phone shows none of its alerts here: the
-    /// sentence that says so, what came of asking it, and whether it can be asked right now.
-    /// `None` while there's nothing to ask for.
-    pub fn silent_says(&self) -> Option<(String, Option<String>, bool)> {
-        let is_silent = self.shows && self.phone_shows() == PhoneShows::Nothing;
-        is_silent.then(|| {
-            let phone = self.phone.as_deref().unwrap_or("Your phone");
-            let (words, can_ask) = self.asking.says(phone);
-            (silent(phone), words, can_ask)
-        })
     }
 
     fn not_asking(&mut self) {
@@ -458,15 +421,94 @@ impl NotificationsScreen {
         let set = cx.listener(|this, on: &bool, _, cx| this.show(*on, cx));
         pane_header(theme, Screen::Notifications.title())
             .child(switch(theme, SWITCH, shows, window, cx, set))
-            .when(self.shows && !self.arrived.all.is_empty(), |header| {
+            .when(self.can_clear(), |header| {
                 let clear = icon_button(theme, "trash", "Clear");
-                header.child(clear.on_click(cx.listener(|this, _, _, cx| {
-                    this.arrived.all.clear();
-                    this.crosses.clear();
-                    this.hovered = None;
-                    cx.notify();
-                })))
+                header.child(clear.on_click(cx.listener(|this, _, _, cx| this.clear(cx))))
             })
+    }
+
+    /// Whether there's something for "Clear" to take away.
+    fn can_clear(&self) -> bool {
+        self.shows && !self.arrived.all.is_empty()
+    }
+
+    /// "Clear", here and in the panel under the icon: empties this list, and nothing on the
+    /// phone.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.arrived.all.clear();
+        self.crosses.clear();
+        self.hovered = None;
+        cx.notify();
+    }
+
+    /// The Alerts part of the panel under the icon: what this screen has under its header, for
+    /// a narrower place. The lines about what this computer allows, that the phone is away, and
+    /// that it shows none here, each with its one button, then every notification with its
+    /// cross, and what the list is. With nothing to list, what the screen says then.
+    pub fn for_panel(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ForPanel {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let is_silent = self.phone_shows() == PhoneShows::Nothing;
+        let has_any = !self.arrived.all.is_empty();
+        match in_panel(self.shows, is_silent, has_any) {
+            InPanel::SwitchedOff => {
+                let off = nothing_here(theme, SWITCHED_OFF.into(), String::new());
+                rows.push(off.into_any_element());
+            }
+            // The button that asks the phone is all there is to do.
+            InPanel::Silent => rows.push(self.silent_line(theme, 0., cx).into_any_element()),
+            InPanel::Lines => {
+                let about_macos = self.about_macos(theme, 0., cx);
+                rows.extend(about_macos.map(IntoElement::into_any_element));
+                let phone = self.phone.clone().unwrap_or("Your phone".into());
+                if self.is_away {
+                    let away = strip(theme, 0.).py(px(12.)).child(away_says(&phone));
+                    rows.push(away.into_any_element());
+                }
+                if is_silent {
+                    rows.push(self.silent_line(theme, 0., cx).into_any_element());
+                }
+                if !has_any {
+                    let phone = self.phone.as_deref().unwrap_or("your phone");
+                    let comes = what_comes(phone, self.phone_shows());
+                    let nothing = nothing_here(theme, NOTHING_YET.into(), comes);
+                    rows.push(nothing.into_any_element());
+                }
+            }
+        }
+        let above = rows.len();
+        let mut focused = None;
+        if self.shows && has_any {
+            let ids: Vec<u64> = self.arrived.all.iter().map(|arrived| arrived.id).collect();
+            self.crosses.retain(|row, _| ids.contains(row));
+            for (place, id) in ids.into_iter().enumerate() {
+                let cross = self.cross(theme, id, window, cx);
+                let has_keyboard = |focus: &FocusHandle| focus.is_focused(window);
+                if self.crosses.get(&id).is_some_and(has_keyboard) {
+                    focused = Some(above + place);
+                }
+                let arrived = &self.arrived.all[place];
+                rows.push(row(theme, arrived, cross).into_any_element());
+            }
+            let phone = self.phone.clone().unwrap_or("Your phone".into());
+            let under = div()
+                .flex_none()
+                .pt(px(8.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(theme.muted)
+                .child(under_the_list(&phone, self.phone_closes));
+            rows.push(under.into_any_element());
+        }
+        ForPanel {
+            rows,
+            focused,
+            can_clear: self.can_clear(),
+        }
     }
 
     /// The switch once more, where the sentence about it is.
@@ -476,7 +518,7 @@ impl NotificationsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        const SAYS: &str = "Alerts are switched off on this computer";
+        const SAYS: &str = SWITCHED_OFF;
         let focus = focus_of(SAYS, window, cx);
         let row = div().flex().items_center().gap(px(12.)).child(SAYS);
         let set = cx.listener(|this, on: &bool, _, cx| this.show(*on, cx));
@@ -513,11 +555,17 @@ impl NotificationsScreen {
             )
     }
 
-    /// The same as a line above what came before.
-    fn silent_line(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The same as a line above what came before. `inset` is how far it stands in from the
+    /// sides: see `strip`.
+    fn silent_line(
+        &self,
+        theme: &Theme,
+        inset: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let phone = self.phone.as_deref().unwrap_or("Your phone");
         let (words, button) = self.ask_or_wait(theme, phone, cx);
-        strip(theme)
+        strip(theme, inset)
             .min_h(px(52.))
             .py(px(10.))
             .flex()
@@ -556,7 +604,7 @@ impl NotificationsScreen {
                     .mt(px(12.))
                     .text_size(px(17.))
                     .line_height(px(22.))
-                    .child("Nothing has come yet"),
+                    .child(NOTHING_YET),
             )
             .child(
                 div()
@@ -573,7 +621,7 @@ impl NotificationsScreen {
     }
 
     /// The line above everything else about what macOS allows.
-    fn about_macos(&self, theme: &Theme, cx: &App) -> Option<impl IntoElement + use<>> {
+    fn about_macos(&self, theme: &Theme, inset: f32, cx: &App) -> Option<impl IntoElement + use<>> {
         let known = self.known.read(cx);
         let state = |permission| known.state(permission);
         let (says, does) = missing(
@@ -592,7 +640,7 @@ impl NotificationsScreen {
         };
         let does = does_button(theme, does, "notifications", theme.pane, &self.known, phone);
         Some(
-            strip(theme)
+            strip(theme, inset)
                 .min_h(px(52.))
                 .py(px(10.))
                 .flex()
@@ -612,6 +660,38 @@ fn missing(notifications: State, banners: State, has_asked: bool) -> Option<(Say
     match says {
         Says::Allowed | Says::CannotKnow => None,
         Says::Nothing | Says::NotYet | Says::BannersOff => does.map(|does| (says, does)),
+    }
+}
+
+/// What this screen says while nothing is shown or listed here.
+const SWITCHED_OFF: &str = "Alerts are switched off on this computer";
+/// And while nothing has arrived.
+const NOTHING_YET: &str = "Nothing has come yet";
+
+/// The line above the list while the phone can't be reached.
+fn away_says(phone: &str) -> String {
+    format!("{phone} is away. Nothing new arrives")
+}
+
+/// What the panel under the icon has of this screen, above the notifications themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InPanel {
+    /// Nothing from the phone is shown or listed here, and the words say so.
+    SwitchedOff,
+    /// The phone shows none of its alerts here, and nothing was listed before: the line that
+    /// asks it, alone, where the window has the same in the middle of the screen.
+    Silent,
+    /// The lines the window has above its list, and "Nothing has come yet" without a list.
+    Lines,
+}
+
+fn in_panel(shows: bool, is_silent: bool, has_any: bool) -> InPanel {
+    if !shows {
+        InPanel::SwitchedOff
+    } else if is_silent && !has_any {
+        InPanel::Silent
+    } else {
+        InPanel::Lines
     }
 }
 
@@ -669,11 +749,12 @@ fn middle() -> Div {
         .text_center()
 }
 
-/// A line across the screen, above the list.
-fn strip(theme: &Theme) -> Div {
+/// A line across the screen, above the list, `inset` from its sides: 24 in the window, and
+/// nothing in the panel under the icon, which stands in from its own edge already.
+fn strip(theme: &Theme, inset: f32) -> Div {
     div()
         .flex_none()
-        .px(px(24.))
+        .px(px(inset))
         .border_b_1()
         .border_color(theme.line)
         .line_height(px(16.))
@@ -808,14 +889,14 @@ impl Render for NotificationsScreen {
             return screen.child(self.phone_is_silent(theme, cx));
         }
         let phone = self.phone.clone().unwrap_or("Your phone".into());
-        let away = format!("{phone} is away. Nothing new arrives");
+        let away = away_says(&phone);
         let screen = screen
-            .children(self.about_macos(theme, cx))
+            .children(self.about_macos(theme, 24., cx))
             .when(self.is_away, |screen| {
-                screen.child(strip(theme).py(px(12.)).child(away))
+                screen.child(strip(theme, 24.).py(px(12.)).child(away))
             })
             .when(is_silent, |screen| {
-                screen.child(self.silent_line(theme, cx))
+                screen.child(self.silent_line(theme, 24., cx))
             });
         if self.arrived.all.is_empty() {
             return screen.child(self.nothing_yet(theme));
@@ -860,6 +941,27 @@ impl Render for NotificationsScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_has_what_the_screen_has_under_its_header() {
+        // Switched off here: only the words that say so, whatever the phone does.
+        for is_silent in [false, true] {
+            for has_any in [false, true] {
+                assert_eq!(in_panel(false, is_silent, has_any), InPanel::SwitchedOff);
+            }
+        }
+        // The phone shows none here, and nothing is listed: the line that asks it, alone.
+        assert_eq!(in_panel(true, true, false), InPanel::Silent);
+        // With something listed from before, that line is above the list, as in the window.
+        assert_eq!(in_panel(true, true, true), InPanel::Lines);
+        // Otherwise the lines, and the list or "Nothing has come yet".
+        assert_eq!(in_panel(true, false, false), InPanel::Lines);
+        assert_eq!(in_panel(true, false, true), InPanel::Lines);
+        assert_eq!(
+            away_says("Zoë’s phone"),
+            "Zoë’s phone is away. Nothing new arrives"
+        );
+    }
 
     #[test]
     fn says_what_macos_holds_back_and_nothing_else() {

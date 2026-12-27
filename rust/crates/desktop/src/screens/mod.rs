@@ -27,18 +27,50 @@ pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChan
 #[cfg(test)]
 pub use files::Why;
 pub use files::{
-    AddressAnswered, AlertArrived, AlertGone, AlertsAnswered, ClipArrived, ClipNotSent,
-    ClipReached, FileOffered, FilesScreen, LinkAsked, NOTHING_KEPT, Note, NoteChanged,
+    AddressAnswered, AlertArrived, AlertGone, AlertsAnswered, CANNOT_RECEIVE, ClipArrived,
+    ClipNotSent, ClipReached, FileOffered, FilesScreen, LinkAsked, NOTHING_KEPT, Note, NoteChanged,
     PermissionMissing, PhoneDetails, PhoneForgot, PhoneSeen, PictureArrived, Question,
     READABLE_AFTER, ReachChanged, RemoteAsked, RemoteChanged, Ring, RingButton, RingChanged,
     Whereabouts, WhereaboutsChanged, file_art, host_of, how_much, may_it_control, may_it_open,
     opens_there, readable, saved_in, show_file, waiting_text,
 };
 pub use notifications::{AskForAlerts, CloseAlert, NotificationsScreen, SWITCH as ALERTS_SWITCH};
-pub use remote::{
-    RemoteScreen, TRUST_FIRST, control_switch, control_title, macos_says, system_stands,
-};
-pub use settings::{AskToDisconnect, GoTo, SettingsScreen, short};
+pub use remote::{RemoteScreen, control_line, permission_line, screen_with_pointer};
+pub use settings::{AskToDisconnect, GoTo, GoToPart, SettingsScreen, short};
+
+/// What a screen gives the panel under the icon for its part: the rows of its own list, made
+/// by the code that makes them for the window, for a narrower place. So whatever a row can do
+/// there it can do here, and nothing is decided twice.
+pub struct ForPanel {
+    /// From the top. With nothing to list, what the screen says then is the only row.
+    pub rows: Vec<AnyElement>,
+    /// Which of them the keyboard is in.
+    pub focused: Option<usize>,
+    /// Whether there's something for "Clear" to take away.
+    pub can_clear: bool,
+}
+
+/// What a part of the panel says while it has nothing to list: the words of the window's empty
+/// screen, in the room there is.
+pub fn nothing_here(theme: &Theme, title: String, sentence: String) -> Div {
+    div()
+        .flex_none()
+        .py(px(20.))
+        .px(px(8.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_center()
+        .child(div().text_size(px(15.)).line_height(px(20.)).child(title))
+        .children((!sentence.is_empty()).then(|| {
+            div()
+                .mt(px(4.))
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(theme.muted)
+                .child(sentence)
+        }))
+}
 
 /// How long one screen takes to make room for another, and how far they move for it.
 const SWITCHING: Duration = Duration::from_millis(180);

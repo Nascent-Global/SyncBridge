@@ -25,14 +25,14 @@ use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    ClipboardItem, Context, Entity, EventEmitter, FocusHandle, RenderImage, SvgRenderer, Task,
-    Window, div, img, prelude::*, px,
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, RenderImage,
+    SvgRenderer, Task, Window, div, img, prelude::*, px,
 };
 use syncbridge_core::net::{Answer, Can, MAX_PICTURE, Picture, WebAddress};
 use syncbridge_core::{Clip, Direction, format};
 
 use super::problem::{self, During};
-use super::{Whereabouts, opens_there, pane_header};
+use super::{ForPanel, Whereabouts, nothing_here, opens_there, pane_header};
 use crate::settings::Settings;
 use crate::theme::{self, Theme};
 use crate::ui::{
@@ -804,25 +804,93 @@ impl ClipboardScreen {
             ))
             .when(!self.clips.is_empty(), |header| {
                 let clear = icon_button(theme, "trash", "Clear");
-                header.child(clear.on_click(cx.listener(|this, _, _, cx| {
-                    this.clips.clear();
-                    this.done = None;
-                    this.not_sent = None;
-                    this.tidy();
-                    cx.notify();
-                })))
+                header.child(clear.on_click(cx.listener(|this, _, _, cx| this.clear(cx))))
             })
+    }
+
+    /// "Clear", here and in the panel under the icon: empties the list.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.clips.clear();
+        self.done = None;
+        self.not_sent = None;
+        self.tidy();
+        cx.notify();
+    }
+
+    /// Every card from the top, and which of them the keyboard is in. `is_narrow` is for the
+    /// panel under the icon: see `card`.
+    fn cards(
+        &self,
+        theme: &Theme,
+        is_narrow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Option<usize>) {
+        let mut cards = Vec::new();
+        let mut focused = None;
+        for (index, clip) in self.clips.iter().enumerate() {
+            let focus = focus_of(("card", clip.id), window, cx);
+            if focus.contains_focused(window, cx) {
+                focused = Some(index);
+            }
+            cards.push(
+                self.card(theme, clip, &focus, is_narrow, cx)
+                    .into_any_element(),
+            );
+        }
+        (cards, focused)
+    }
+
+    /// The Clipboard part of the panel under the icon: every card as on this screen, pictures
+    /// too, with the grey card above them while nothing is sent, and under them how long they
+    /// stay. With nothing copied yet, what the empty screen says.
+    pub fn for_panel(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ForPanel {
+        if self.clips.is_empty() {
+            let (title, sentence) = self.empty.read(cx).words_at_rest();
+            return ForPanel {
+                rows: vec![nothing_here(theme, title, sentence).into_any_element()],
+                focused: None,
+                can_clear: false,
+            };
+        }
+        let note = nothing_is_sent(self.phone_name(), self.syncs, self.whereabouts);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        rows.extend(note.map(|note| grey_card(theme, note).into_any_element()));
+        let above = rows.len();
+        let (cards, focused) = self.cards(theme, true, window, cx);
+        rows.extend(cards);
+        let stays = div()
+            .flex_none()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(theme.muted)
+            .child(FORGOTTEN);
+        rows.push(stays.into_any_element());
+        ForPanel {
+            rows,
+            focused: focused.map(|card| card + above),
+            can_clear: true,
+        }
     }
 
     /// One thing that was copied, with the one thing to do with it: copy what the phone sent,
     /// or send what was copied here once more. Sending can't be pressed while the phone is away.
     /// What the phone sent can also be opened if it's a web address, and one that was copied here
     /// can be opened on the phone. A picture has its preview in front.
+    ///
+    /// In the panel under the icon (`is_narrow`) the buttons that are words go under what was
+    /// copied, or they'd leave it no room. They're the same buttons.
     fn card(
         &self,
         theme: &Theme,
         clip: &Clip,
         focus: &FocusHandle,
+        is_narrow: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = clip.id;
@@ -882,15 +950,16 @@ impl ClipboardScreen {
             _ => about_picture(stands, phone)
                 .unwrap_or_else(|| format!("{from}, {}", when.to_lowercase())),
         };
+        // What a picture ends in when it can't go as one is a word, and the rest are round.
+        let as_file = matches!(stands, Stands::TooBig | Stands::PhoneCannot).then(|| {
+            let word = "Send as a file";
+            let button = round_word_plain(theme, ("file", id), word, color, !is_away);
+            button.when(!is_away, |button| {
+                button.on_click(cx.listener(move |this, _, _, cx| this.send_as_file(id, cx)))
+            })
+        });
         let end = match stands {
-            Stands::Going => None,
-            Stands::TooBig | Stands::PhoneCannot => {
-                let word = "Send as a file";
-                let button = round_word_plain(theme, ("file", id), word, color, !is_away);
-                Some(button.when(!is_away, |button| {
-                    button.on_click(cx.listener(move |this, _, _, cx| this.send_as_file(id, cx)))
-                }))
-            }
+            Stands::Going | Stands::TooBig | Stands::PhoneCannot => None,
             Stands::WentAsFile => {
                 let name = "Sent as a file";
                 let button = round_button(theme, ("file", id), "check", name, color, !is_away);
@@ -900,6 +969,16 @@ impl ClipboardScreen {
             }
             Stands::AsText => Some(self.usual_button(theme, clip, cx)),
         };
+        let words: Vec<_> = [open, there, as_file].into_iter().flatten().collect();
+        let (under, beside) = words_go(is_narrow, words);
+        let under = (!under.is_empty()).then(|| {
+            div()
+                .mt(px(8.))
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(under)
+        });
 
         div()
             .flex_none()
@@ -936,10 +1015,10 @@ impl ClipboardScreen {
                             .line_height(px(17.))
                             .text_color(theme.muted)
                             .child(about),
-                    ),
+                    )
+                    .children(under),
             )
-            .children(open)
-            .children(there)
+            .children(beside)
             .children(end)
     }
 
@@ -1029,16 +1108,22 @@ impl ClipboardScreen {
         cx.notify();
     }
 
-    /// The newest text that was copied, for the panel under the icon. Pictures are only in the
-    /// list on this screen.
-    pub fn latest_text(&self, most: usize) -> Vec<Clip> {
-        let text = self.clips.iter().filter(|clip| !clip.text.is_empty());
-        text.take(most).cloned().collect()
-    }
-
     /// The address that "Open" on this clip's card opens, if it has that button.
     pub fn opens(&self, clip: &Clip) -> Option<String> {
         web_address(&clip.text).filter(|_| clip.direction == Direction::FromPhone)
+    }
+}
+
+/// How long what's listed stays, under the list.
+const FORGOTTEN: &str = "What’s copied is forgotten after 3 hours";
+
+/// Where a card's buttons that are words go: under what was copied where the card is narrow,
+/// and beside it otherwise. First what's under, then what's beside.
+fn words_go<T>(is_narrow: bool, words: Vec<T>) -> (Vec<T>, Vec<T>) {
+    if is_narrow {
+        (words, Vec::new())
+    } else {
+        (Vec::new(), words)
     }
 }
 
@@ -1142,16 +1227,9 @@ impl Render for ClipboardScreen {
 
         let note = nothing_is_sent(self.phone_name(), self.syncs, self.whereabouts);
         let above = usize::from(note.is_some());
-        let mut cards = Vec::new();
-        let mut focused = None;
-        for (index, clip) in self.clips.iter().enumerate() {
-            let focus = focus_of(("card", clip.id), window, cx);
-            if focus.contains_focused(window, cx) {
-                focused = Some(above + index);
-            }
-            cards.push(self.card(theme, clip, &focus, cx));
-        }
-        self.list.keep_in_sight(focused, window);
+        let (cards, focused) = self.cards(theme, false, window, cx);
+        self.list
+            .keep_in_sight(focused.map(|card| card + above), window);
         screen
             .child(
                 div()
@@ -1176,7 +1254,7 @@ impl Render for ClipboardScreen {
                     .pb(px(14.))
                     .text_size(px(12.))
                     .text_color(theme.muted)
-                    .child("What’s copied is forgotten after 3 hours"),
+                    .child(FORGOTTEN),
             )
     }
 }
@@ -1184,6 +1262,16 @@ impl Render for ClipboardScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_card_has_its_words_to_press_under_what_was_copied() {
+        let words = vec!["Open", "Open on my phone", "Send as a file"];
+        // In the window they're beside it, in the order they always were.
+        assert_eq!(words_go(false, words.clone()), (vec![], words.clone()));
+        // In the panel under the icon they're under it. None is left out.
+        assert_eq!(words_go(true, words.clone()), (words, vec![]));
+        assert_eq!(words_go::<&str>(true, vec![]), (vec![], vec![]));
+    }
 
     #[test]
     fn says_so_while_nothing_can_be_sent() {

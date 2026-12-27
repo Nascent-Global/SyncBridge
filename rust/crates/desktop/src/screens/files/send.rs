@@ -6,6 +6,8 @@ use gpui::{
 };
 use syncbridge_core::{Direction, Status, Transfer};
 
+use super::item::Listed;
+use super::receive::DID_NOT_WORK;
 use super::{FilesScreen, Whereabouts};
 use crate::theme::{SOFT, TINT, Theme};
 use crate::ui::{artwork, between, control, icon, link, ring, window_drag_area};
@@ -61,7 +63,7 @@ impl FilesScreen {
                 NOTHING_KEPT.into(),
             )
         } else if let Some(problem) = &self.send_problem {
-            ("That didn’t work".into(), problem.clone())
+            (DID_NOT_WORK.into(), problem.clone())
         } else if self.whereabouts() == Whereabouts::Looking {
             // What's dropped now waits for the answer.
             (
@@ -80,7 +82,8 @@ impl FilesScreen {
         let can_clear = self
             .all(Direction::ToPhone)
             .any(|transfer| transfer.is_over());
-        let (items, focused) = self.items(theme, Direction::ToPhone, None, window, cx);
+        let listed = Listed::Side(Direction::ToPhone);
+        let (items, focused) = self.items(theme, listed, None, window, cx);
         self.sent_list.keep_in_sight(focused, window);
 
         div()

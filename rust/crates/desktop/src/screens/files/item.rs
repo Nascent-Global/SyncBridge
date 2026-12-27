@@ -18,25 +18,45 @@ use crate::ui::{artwork, button, focus_of, icon, on, row_button};
 /// How much room there is at least for what's said about a saved file: "Downloads/SyncBridge".
 const WORDS: f32 = 124.;
 
+/// Which files a list has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Listed {
+    /// One side of the Files screen.
+    Side(Direction),
+    /// Both ways in one list, the newest first: in the panel under the icon.
+    Both,
+}
+
+/// Whether a row has the colours of the violet half. Only what goes to the phone, on its own
+/// side of the Files screen. In one list for both ways, every row is on the same ground.
+fn is_on_violet(listed: Listed, direction: Direction) -> bool {
+    listed == Listed::Side(Direction::ToPhone) && direction == Direction::ToPhone
+}
+
 impl FilesScreen {
-    /// The files on one side, without the one that's `asked` about, and which of them the keyboard
+    /// The files of a list, without the one that's `asked` about, and which of them the keyboard
     /// is in.
     pub(super) fn items(
         &self,
         theme: &Theme,
-        direction: Direction,
+        listed: Listed,
         asked: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<usize>) {
         let mut focused = None;
         let mut items = Vec::new();
-        for file in self.all(direction).filter(|file| Some(file.id) != asked) {
+        let is_listed = |file: &&Transfer| match listed {
+            Listed::Side(direction) => file.direction == direction,
+            Listed::Both => true,
+        };
+        let files = self.transfers.iter().filter(is_listed);
+        for file in files.filter(|file| Some(file.id) != asked) {
             let focus = focus_of(("in file", file.id), window, cx);
             if focus.contains_focused(window, cx) {
                 focused = Some(items.len());
             }
-            items.push(self.item(theme, file, &focus, cx));
+            items.push(self.item(theme, file, listed, &focus, cx));
         }
         (items, focused)
     }
@@ -45,19 +65,21 @@ impl FilesScreen {
         &self,
         theme: &Theme,
         transfer: &Transfer,
+        listed: Listed,
         focus: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = transfer.id;
         // Each side has its own colours.
-        let (text, detail_text, base, full) = match transfer.direction {
-            Direction::ToPhone => (
+        let (text, detail_text, base, full) = if is_on_violet(listed, transfer.direction) {
+            (
                 theme.on_accent,
                 theme.on_accent,
                 theme.sent,
                 theme.sent_done,
-            ),
-            Direction::FromPhone => (theme.text, theme.muted, theme.row_hover, theme.row_done),
+            )
+        } else {
+            (theme.text, theme.muted, theme.row_hover, theme.row_done)
         };
         let progress = match transfer.status {
             // Back to calm once it's done.
@@ -268,6 +290,16 @@ mod tests {
             status,
             path: Some("/Users/zoe/Downloads/SyncBridge/Beach.jpg".into()),
         }
+    }
+
+    #[test]
+    fn only_the_violet_half_has_white_rows() {
+        use Direction::{FromPhone, ToPhone};
+        assert!(is_on_violet(Listed::Side(ToPhone), ToPhone));
+        assert!(!is_on_violet(Listed::Side(FromPhone), FromPhone));
+        // In the panel both ways are in one list, on the panel's own ground.
+        assert!(!is_on_violet(Listed::Both, ToPhone));
+        assert!(!is_on_violet(Listed::Both, FromPhone));
     }
 
     #[test]

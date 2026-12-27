@@ -15,8 +15,9 @@ use super::{FilesScreen, PermissionMissing, RemoteAsked, RemoteChanged};
 use crate::remote::{self, Control};
 
 /// How long a question has to be there before a yes counts. Whoever clicks or types right when it
-/// shows up meant something else, like the second click of a double click.
-const READABLE_AFTER: Duration = Duration::from_millis(500);
+/// shows up meant something else, like the second click of a double click. The panel under the
+/// icon takes no press for as long after what it asks has changed.
+pub const READABLE_AFTER: Duration = Duration::from_millis(500);
 
 pub(super) struct Controlled {
     /// Someone switched it on. It belongs to the phone it was switched on for.
@@ -194,6 +195,11 @@ impl FilesScreen {
             link,
             self.is_controlled(),
         )
+    }
+
+    /// Whether the phone's person asked for the remote, and nobody here has said yet.
+    pub(super) fn is_asked_about_remote(&self) -> bool {
+        self.controlled.asked.is_some_and(|asked| !asked.has_yes)
     }
 
     /// Someone answered the question that was there when the button was drawn.

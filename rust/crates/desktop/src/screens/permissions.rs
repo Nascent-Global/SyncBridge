@@ -13,10 +13,18 @@ use crate::ui::{bare_line, button, fit, focus_of, line_with, on, stands, switch_
 
 /// What macOS says when it says nothing.
 const CANNOT_KNOW: &str = "macOS doesn’t tell SyncBridge. Open settings to see";
+/// The switch that starts SyncBridge with the computer. No window opens then, so it doesn't say
+/// "open".
 pub const AT_START: &str = if cfg!(target_os = "macos") {
-    "Open when the Mac starts"
+    "Start with this Mac"
 } else {
-    "Open when the computer starts"
+    "Start with this computer"
+};
+/// What that means, and where SyncBridge is then.
+pub const AT_START_MEANS: &str = if cfg!(target_os = "macos") {
+    "Without a window. It waits under its icon in the menu bar"
+} else {
+    "Without a window. It waits as an icon beside the clock"
 };
 /// Where the local network's switch is. This macOS has no address for the page itself, so its button
 /// only gets as far as Privacy & Security.

@@ -15,12 +15,16 @@ use crate::app::{PhoneStatus, SyncBridge, controls};
 use crate::outside::{Arrivals, Handed, Service};
 use crate::screens::{
     FileOffered, LinkAsked, NoteChanged, PermissionMissing, Question, RemoteAsked, RemoteChanged,
-    Ring, Screen, Whereabouts,
+    Ring, Screen, Whereabouts, show_file,
 };
-use crate::small::{About, Bubble, Sending, Spot, raise_window_called};
+use crate::settings::Settings;
+use crate::small::{
+    About, Asked, Bubble, Hint, OpenedBy, Panel, PanelPlace, Sending, Spot, raise_window_called,
+};
 use crate::startup;
 use crate::tray::{Choice, RingLine, Tray};
 use crate::ui::{follow_reduce_motion, set_tab_keys};
+use syncbridge_core::Direction;
 
 actions!(
     syncbridge,
@@ -80,6 +84,10 @@ struct Running {
     sending: Entity<Sending>,
     /// The spot around the pointer, while the phone shows slides.
     spot: Entity<Spot>,
+    /// The panel under the icon, for what's done day to day without the big window.
+    panel: Entity<Panel>,
+    /// What the icon's menu was last told, so that it's only told what's new.
+    tray_says: Option<TraySays>,
     /// Waiting for a second press of the quit shortcut, which this window asks for. It gives up by
     /// itself.
     quitting: Option<(Asks, Task<()>)>,
@@ -106,6 +114,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     let bubble = cx.new(|cx| Bubble::new(files.clone(), cx));
     let sending = cx.new(|cx| Sending::new(files.clone(), cx));
     let spot = cx.new(|_| Spot::new(files.clone()));
+    let panel = cx.new(|cx| Panel::new(app.clone(), cx));
     cx.subscribe(&files, |_, _: &FileOffered, cx| something_came(cx))
         .detach();
     cx.subscribe(&files, |_, _: &RemoteAsked, cx| something_came(cx))
@@ -116,9 +125,8 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         .detach();
     cx.subscribe(&files, |_, _: &RemoteChanged, cx| remote_changed(cx))
         .detach();
-    // Where the line about it is, with the button that makes macOS ask.
     cx.subscribe(&files, |_, _: &PermissionMissing, cx| {
-        show(Screen::Remote, cx)
+        permission_missing(cx)
     })
     .detach();
 
@@ -148,6 +156,17 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
                 Choice::Open => open_window(cx),
                 Choice::SendFiles => choose_files(cx),
                 Choice::Quit => cx.quit(),
+                Choice::Panel => panel_asked_for(cx),
+                Choice::Settings => show(Screen::Settings, cx),
+                Choice::ShowFile(id) => show_file_from_phone(id, cx),
+                Choice::SyncClipboard(on) => {
+                    let clipboard = cx.global::<Running>().app.read(cx).clipboard.clone();
+                    clipboard.update(cx, |clips, cx| clips.sync(on, cx));
+                }
+                Choice::ShowAlerts(on) => {
+                    let alerts = cx.global::<Running>().app.read(cx).notifications.clone();
+                    alerts.update(cx, |list, cx| list.show(on, cx));
+                }
                 Choice::StopRemote => stop_remote(cx),
                 Choice::Ring => with_files(cx, |files, cx| files.ring(true, cx)),
                 Choice::StopRing => with_files(cx, |files, _| files.stop_ring()),
@@ -174,6 +193,8 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         bubble,
         sending,
         spot,
+        panel,
+        tray_says: None,
         quitting: None,
         can_hide: has_icon,
         menu: CanPick::default(),
@@ -190,6 +211,11 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     draw_menus(cx);
     let running = cx.global::<Running>();
     let (app, sending) = (running.app.clone(), running.sending.clone());
+    // What the icon's menu lists changes with the files and the two switches.
+    let read = app.read(cx);
+    let (files, alerts) = (read.files.clone(), read.notifications.clone());
+    cx.observe(&files, |_, cx| update_tray(cx)).detach();
+    cx.observe(&alerts, |_, cx| update_tray(cx)).detach();
     cx.observe(&app, |_, cx| update_menus(cx)).detach();
     cx.observe(&sending, |_, cx| update_menus(cx)).detach();
     let_go_when_quitting(cx);
@@ -200,8 +226,10 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
             running.bubble.clone(),
             running.sending.clone(),
         );
-        let spot = running.spot.clone();
+        let (spot, panel) = (running.spot.clone(), running.panel.clone());
+        let was_open = is_window_open(cx);
         // Each of them knows whether it was theirs.
+        let was_panel = panel.update(cx, |panel, cx| panel.window_closed(closed, cx));
         app.update(cx, |app, cx| app.window_closed(closed, cx));
         bubble.update(cx, |bubble, _| bubble.window_closed(closed));
         spot.update(cx, |spot, _| spot.window_closed(closed));
@@ -219,6 +247,14 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         if !is_window_open(cx) {
             show_in_dock(false, cx);
         }
+        // A question that was in the panel still waits for its answer, so the bubble asks.
+        if was_panel {
+            cx.defer(panel_closed);
+        }
+        // The big window was closed, and SyncBridge goes on under its icon. That's said once.
+        if was_open && !is_window_open(cx) {
+            cx.defer(|cx| say_once(Hint::StillRunning, cx));
+        }
     })
     .detach();
 
@@ -226,6 +262,15 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     let are_files_coming = came_with_files || Service::started_the_app();
     for paths in came_along.drain(..) {
         send(paths, cx);
+    }
+    // Someone who started it in a terminal reads there where it is.
+    if cfg!(target_os = "linux") && quietly && std::io::IsTerminal::is_terminal(&std::io::stdout())
+    {
+        let app = cx.global::<Running>().app.read(cx);
+        let phone = app.phone.as_ref().map(|phone| phone.name.as_str());
+        for line in in_a_terminal(has_icon, phone) {
+            println!("{line}");
+        }
     }
     // Without an icon, the window is the only way to reach the app.
     if !(are_files_coming || quietly && has_icon) {
@@ -237,11 +282,114 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
             cx.update(|cx| {
                 if !is_window_open(cx) {
                     show_in_dock(false, cx);
+                    // The computer started it, and no window came. That's said once.
+                    if quietly {
+                        say_once(Hint::Started, cx);
+                    }
                 }
             });
         })
         .detach();
     }
+}
+
+/// What someone reads who started SyncBridge without a window in a terminal. `has_icon` says
+/// that the desktop has a place for its icon, and `phone` is the one it's connected with.
+fn in_a_terminal(has_icon: bool, phone: Option<&str>) -> Vec<String> {
+    if !has_icon {
+        return vec![
+            "This desktop has no place for SyncBridge’s icon,".into(),
+            "so its window is open instead.".into(),
+        ];
+    }
+    let mut lines = vec!["SyncBridge is running without a window.".to_owned()];
+    lines.extend(phone.map(|phone| format!("Looking for {phone} on this network.")));
+    lines.push("Its icon is beside the clock. Quit from there, or with Ctrl+C here.".into());
+    lines
+}
+
+/// Says once, from the icon, that SyncBridge is there without its window. Only where a bubble
+/// can hang from the icon, and only if it's really said: then it's remembered, and never comes
+/// again.
+fn say_once(hint: Hint, cx: &mut App) {
+    let settings = Settings::load();
+    let was_said = match hint {
+        Hint::Started => settings.saw_start_hint,
+        Hint::StillRunning => settings.saw_close_hint,
+    };
+    let running = cx.global::<Running>();
+    let (bubble, panel) = (running.bubble.clone(), running.panel.clone());
+    let icon = running.tray.as_ref().and_then(Tray::icon_place);
+    let Some(icon) = icon.filter(|_| says_hint(was_said, panel.read(cx).is_open())) else {
+        return;
+    };
+    if bubble.update(cx, |bubble, cx| bubble.hint(icon, hint, cx)) {
+        let mut settings = settings;
+        match hint {
+            Hint::Started => settings.saw_start_hint = true,
+            Hint::StillRunning => settings.saw_close_hint = true,
+        }
+        // If it can't be saved, it's said once more the next time.
+        let _ = settings.save();
+    }
+}
+
+/// Whether the hint is due: it wasn't said before, and the panel isn't open, which already shows
+/// where SyncBridge is.
+fn says_hint(was_said: bool, is_panel_open: bool) -> bool {
+    !was_said && !is_panel_open
+}
+
+/// Opens the panel at this place, with the keyboard in it. This is what a tray on any system
+/// calls: under the icon on a Mac, a small window of its own where nothing can hang from an
+/// icon. Whatever the bubble said is in the panel too, so the bubble makes room.
+pub fn open_panel(place: PanelPlace, cx: &mut App) {
+    open_panel_for(place, OpenedBy::Person, cx);
+}
+
+fn open_panel_for(place: PanelPlace, by: OpenedBy, cx: &mut App) {
+    let running = cx.global::<Running>();
+    let (bubble, panel) = (running.bubble.clone(), running.panel.clone());
+    bubble.update(cx, |bubble, cx| bubble.make_room(cx));
+    panel.update(cx, |panel, cx| panel.open(place, by, cx));
+}
+
+/// The icon was clicked, or "Open the panel" was chosen in a plain menu. Under the icon the
+/// panel opens, or closes if it's open. Where nobody says where the icon is, it's a small window
+/// of its own, which may be behind others: that one never closes for this, it comes forward.
+fn panel_asked_for(cx: &mut App) {
+    let running = cx.global::<Running>();
+    let panel = running.panel.clone();
+    let icon = running.tray.as_ref().and_then(Tray::icon_place);
+    let place = icon.map_or(PanelPlace::Window, PanelPlace::Under);
+    match panel.read(cx).when_asked_for() {
+        Asked::Open | Asked::ComeForward => open_panel(place, cx),
+        Asked::Close => panel.update(cx, |panel, cx| panel.close(cx)),
+        Asked::Nothing => {}
+    }
+}
+
+/// macOS doesn't let the phone control this computer yet. The line that says so, with the
+/// button that makes macOS ask, is on Remote: in the panel if that's what someone is using, and
+/// in the big window otherwise. Nobody is sent from the one to the other.
+fn permission_missing(cx: &mut App) {
+    if is_panel_open(cx) {
+        let panel = cx.global::<Running>().panel.clone();
+        panel.update(cx, |panel, cx| panel.show_remote(cx));
+    } else {
+        show(Screen::Remote, cx);
+    }
+}
+
+fn is_panel_open(cx: &App) -> bool {
+    cx.global::<Running>().panel.read(cx).is_open()
+}
+
+/// "Latest files" in a plain menu: shows the file with this number in its folder.
+fn show_file_from_phone(id: u64, cx: &mut App) {
+    let files = cx.global::<Running>().app.read(cx).files.read(cx);
+    let path = files.transfer(id).and_then(|file| file.path.clone());
+    show_file(path.as_deref(), cx);
 }
 
 fn stop_remote(cx: &mut App) {
@@ -315,7 +463,11 @@ fn where_it_shows(is_in_front: bool, has_icon: bool, is_asking: bool) -> Option<
 /// or it's already sending because nobody has to be asked.
 fn something_came(cx: &mut App) {
     let running = cx.global::<Running>();
-    let (app, bubble) = (running.app.clone(), running.bubble.clone());
+    let (app, bubble, panel) = (
+        running.app.clone(),
+        running.bubble.clone(),
+        running.panel.clone(),
+    );
     let icon = running.tray.as_ref().and_then(Tray::icon_place);
 
     let is_in_front = is_showing_files(cx);
@@ -326,6 +478,14 @@ fn something_came(cx: &mut App) {
         return;
     }
     let is_asking = files.question().is_some();
+    // The open panel has the question above its row of icons, and the file in its list. As a
+    // window of its own it may be behind others, where nobody sees the question.
+    if is_panel_open(cx) {
+        if is_asking {
+            panel.update(cx, |panel, cx| panel.question_came(cx));
+        }
+        return;
+    }
     match where_it_shows(is_in_front, icon.is_some(), is_asking) {
         Some(Shows::InBubble) => {
             if let Some(icon) = icon {
@@ -335,6 +495,32 @@ fn something_came(cx: &mut App) {
         Some(Shows::InWindow) => ask_in_window(cx),
         None => {}
     }
+}
+
+/// The panel was closed with a question still in it. Under the icon the bubble asks it, as it
+/// does whenever the panel is closed. Where there's no bubble, nothing opens: someone closed the
+/// panel, and it stays closed. The question waits in it and on the Files screen, until they open
+/// one of them or the phone asks something new.
+fn panel_closed(cx: &mut App) {
+    let running = cx.global::<Running>();
+    let (app, bubble) = (running.app.clone(), running.bubble.clone());
+    let icon = running.tray.as_ref().and_then(Tray::icon_place);
+    let is_in_front = is_showing_files(cx);
+    let files = app.read(cx).files.read(cx);
+    let waits = files.offer().is_some() || files.asked_address().is_some();
+    // While the phone has the pointer, that's asked about once it lets go: see `remote_changed`.
+    let is_asking = files.question().is_some() && !(files.is_controlled() && waits);
+    let shows = after_panel_closed(is_in_front, icon.is_some(), is_asking);
+    if let (Some(Shows::InBubble), Some(icon)) = (shows, icon) {
+        bubble.update(cx, |bubble, cx| bubble.show(icon, About::Phone, cx));
+    }
+}
+
+/// Where a question that was in the panel shows once the panel is closed. Never in a window
+/// that opens by itself.
+fn after_panel_closed(is_in_front: bool, has_icon: bool, is_asking: bool) -> Option<Shows> {
+    let shows = where_it_shows(is_in_front, has_icon, is_asking);
+    shows.filter(|shows| is_asking && *shows == Shows::InBubble)
 }
 
 /// The phone let go of this computer, so what waited for that is asked now. Or it took over,
@@ -355,7 +541,8 @@ fn note_changed(cx: &mut App) {
     let running = cx.global::<Running>();
     let (app, bubble) = (running.app.clone(), running.bubble.clone());
     let icon = running.tray.as_ref().and_then(Tray::icon_place);
-    let has_note = app.read(cx).files.read(cx).note().is_some();
+    // The open panel hangs in the same place, and says how the phone stands itself.
+    let has_note = app.read(cx).files.read(cx).note().is_some() && !is_panel_open(cx);
     if let Some(icon) = icon.filter(|_| has_note) {
         bubble.update(cx, |bubble, cx| bubble.show(icon, About::Note, cx));
     }
@@ -380,6 +567,11 @@ pub fn ask_in_window(cx: &mut App) {
     let Some(question) = question else {
         return;
     };
+    // Where nothing hangs from an icon, the panel is a small window, and that's where a question
+    // goes. It doesn't take the keyboard for it.
+    if !cfg!(target_os = "macos") && leaves_an_icon(cx) && !is_window_open(cx) {
+        return open_panel_for(PanelPlace::Window, OpenedBy::Question, cx);
+    }
     app.update(cx, |app, cx| app.open(Screen::Files, cx));
     match question {
         // It shows up in front, and whoever is typing goes on typing where they were.
@@ -399,7 +591,7 @@ fn send(paths: Vec<PathBuf>, cx: &mut App) {
 
 /// "Send files…" in the icon's menu. What's picked goes the same way as files from the Finder, so the
 /// small window shows how it's going. The big one stays as it is.
-fn choose_files(cx: &mut App) {
+pub fn choose_files(cx: &mut App) {
     // The menu belongs to an app that isn't in front, and its picker would be behind the others.
     cx.activate(true);
     let choice = cx.prompt_for_paths(PathPromptOptions {
@@ -568,7 +760,7 @@ pub fn connect_a_phone(cx: &mut App) {
 
 /// Shows a screen in the big window, which opens if it isn't. If the screen can't be opened now, the
 /// window shows why: the question, or the code to connect a phone with.
-fn show(screen: Screen, cx: &mut App) {
+pub fn show(screen: Screen, cx: &mut App) {
     if can_open_now(screen, cx) {
         let app = cx.global::<Running>().app.clone();
         app.update(cx, |app, cx| app.open(screen, cx));
@@ -722,34 +914,73 @@ fn make_window(takes_focus: bool, cx: &mut App) {
     .detach();
 }
 
+/// Everything the icon and its menu are told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TraySays {
+    status: String,
+    is_controlled: bool,
+    has_phone: bool,
+    ring: RingLine,
+    /// `None` without a phone.
+    offers_link: Option<bool>,
+    /// The newest files that came from the phone: each one's number and name.
+    latest: Vec<(u64, String)>,
+    syncs: bool,
+    shows_alerts: bool,
+}
+
 fn update_tray(cx: &mut App) {
     let running = cx.global::<Running>();
-    if let Some(tray) = &running.tray {
-        let app = running.app.read(cx);
-        let files = app.files.read(cx);
-        let is_controlled = files.is_controlled();
-        tray.set_controlled(is_controlled);
+    let Some(tray) = &running.tray else {
+        return;
+    };
+    let app = running.app.read(cx);
+    let files = app.files.read(cx);
+    let is_controlled = files.is_controlled();
+    let has_phone = app.phone.is_some();
+    let ring = files.ring_state();
+    let opens_links = files.is_connected() && files.phone_can().open_links;
+    // What's copied is only looked at while it's synced.
+    let syncs = app.clipboard.read(cx).is_syncing();
+    let status = match &app.phone {
+        Some(phone) => status(
+            &phone.name,
+            files.whereabouts(),
+            is_controlled,
+            ring == Ring::Ringing,
+            app.about_phone(phone, cx),
+        ),
+        None => without_phone(app.left.as_deref()),
+    };
+    let saved = files.latest(LATEST).into_iter();
+    let saved = saved.filter(|file| file.direction == Direction::FromPhone && file.path.is_some());
+    let says = TraySays {
+        status,
+        is_controlled,
         // Without one there's nobody to send anything to.
-        let has_phone = app.phone.is_some();
-        tray.set_can_send(has_phone);
-        let ring = files.ring_state();
-        tray.set_ring(ring_line(has_phone, ring, files.can_ring()));
-        let opens_links = files.is_connected() && files.phone_can().open_links;
-        // What's copied is only looked at while it's synced.
-        let offers = opens_links && app.clipboard.read(cx).is_syncing();
-        tray.set_can_offer_link(has_phone.then_some(offers));
-        tray.set_status(&match &app.phone {
-            Some(phone) => status(
-                &phone.name,
-                files.whereabouts(),
-                is_controlled,
-                ring == Ring::Ringing,
-                app.about_phone(phone, cx),
-            ),
-            None => without_phone(app.left.as_deref()),
-        });
+        has_phone,
+        ring: ring_line(has_phone, ring, files.can_ring()),
+        offers_link: has_phone.then_some(opens_links && syncs),
+        latest: saved.map(|file| (file.id, file.name)).collect(),
+        syncs,
+        shows_alerts: app.notifications.read(cx).shows(),
+    };
+    // This runs whenever a file moves on, and the menu only has to hear what's new.
+    if running.tray_says.as_ref() == Some(&says) {
+        return;
     }
+    tray.set_controlled(says.is_controlled);
+    tray.set_can_send(says.has_phone);
+    tray.set_ring(says.ring);
+    tray.set_can_offer_link(says.offers_link);
+    tray.set_latest(&says.latest);
+    tray.set_switches(says.syncs, says.shows_alerts);
+    tray.set_status(&says.status);
+    cx.global_mut::<Running>().tray_says = Some(says);
 }
+
+/// How many of the newest files the menu looks through for ones to show.
+const LATEST: usize = 8;
 
 /// What the tray says about a connected phone. `about` is what the sidebar says.
 fn status(
@@ -835,6 +1066,38 @@ mod tests {
     }
 
     #[test]
+    fn says_in_a_terminal_where_it_is() {
+        assert_eq!(
+            in_a_terminal(true, Some("Zoë’s phone")),
+            [
+                "SyncBridge is running without a window.",
+                "Looking for Zoë’s phone on this network.",
+                "Its icon is beside the clock. Quit from there, or with Ctrl+C here.",
+            ]
+        );
+        // Without a phone there's none to look for.
+        assert_eq!(in_a_terminal(true, None).len(), 2);
+        // Where there's no tray, the window opens, and the terminal says why.
+        for phone in [Some("Zoë’s phone"), None] {
+            assert_eq!(
+                in_a_terminal(false, phone),
+                [
+                    "This desktop has no place for SyncBridge’s icon,",
+                    "so its window is open instead.",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn the_hint_from_the_icon_is_said_once() {
+        assert!(says_hint(false, false));
+        assert!(!says_hint(true, false));
+        // With the panel open, where SyncBridge is can be seen already.
+        assert!(!says_hint(false, true));
+    }
+
+    #[test]
     fn the_menu_keeps_its_line_about_ringing_in_its_place() {
         use crate::screens::Why;
 
@@ -874,5 +1137,19 @@ mod tests {
         // Without an icon there's no bubble.
         assert_eq!(where_it_shows(false, false, true), Some(Shows::InWindow));
         assert_eq!(where_it_shows(false, false, false), None);
+    }
+
+    #[test]
+    fn a_closed_panel_stays_closed_with_a_question_in_it() {
+        // Under the icon the bubble takes the question over.
+        assert_eq!(after_panel_closed(false, true, true), Some(Shows::InBubble));
+        // Where there's no bubble, as on Linux, nothing opens by itself: the panel would be
+        // back the moment it was closed.
+        assert_eq!(after_panel_closed(false, false, true), None);
+        // The Files screen is in front and has the question, or there's none.
+        for has_icon in [true, false] {
+            assert_eq!(after_panel_closed(true, has_icon, true), None);
+            assert_eq!(after_panel_closed(false, has_icon, false), None);
+        }
     }
 }

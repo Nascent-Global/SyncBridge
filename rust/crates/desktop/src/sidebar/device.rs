@@ -1,10 +1,12 @@
 use gpui::{Context, div, prelude::*, px};
 
-use crate::alerts::is_low;
+use crate::alerts::{battery_says, is_low};
 use crate::app::SyncBridge;
-use crate::screens::{CARD, Ring, Whereabouts};
+use crate::screens::{CARD, RingButton, Whereabouts};
 use crate::theme::Theme;
-use crate::ui::{between, card_to_phone, danger_button, on, primary_button, sidebar_button};
+use crate::ui::{
+    between, card_to_phone, danger_button, drawn_battery, on, primary_button, sidebar_button,
+};
 
 /// How tall the phone's part of the sidebar is. "Ring my phone" has a line to itself, for a
 /// phone that rings.
@@ -42,32 +44,26 @@ impl SyncBridge {
 
         let files = self.files.read(cx);
         let is_here = files.whereabouts() == Whereabouts::Here;
-        let (ring, can_ring) = (files.ring_state(), files.can_ring());
         // While it rings, or just couldn't, that's what there is to say about the phone.
-        let about_ring = match ring {
-            Ring::Ringing => Some("Ringing"),
-            Ring::Cannot(_) => Some("Couldn’t ring it"),
-            Ring::Rest | Ring::Starting => None,
-        };
+        let about_ring = files.ring_state().says();
         let battery = self.phone_battery.filter(|_| about_ring.is_none());
         // Red when it's low, with the number and the small battery saying the same.
         let state_color = match battery {
             Some(battery) if is_low(battery) => theme.danger,
             _ => theme.frame_text,
         };
-        let ring_button = has_ring.then(|| match ring {
-            Ring::Ringing => on(theme.frame, theme, primary_button(theme, "Stop ringing"))
-                .mt(px(8.))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.files.update(cx, |files, _| files.stop_ring());
-                })),
-            _ => sidebar_button(theme, "Ring my phone", can_ring)
-                .mt(px(8.))
-                .when(can_ring, |button| {
-                    button.on_click(cx.listener(|this, _, _, cx| {
-                        this.files.update(cx, |files, cx| files.ring(false, cx));
-                    }))
-                }),
+        let ring_button = has_ring.then(|| {
+            let is = files.ring_button();
+            let button = match is {
+                RingButton::Stop => on(theme.frame, theme, primary_button(theme, is.name())),
+                RingButton::Ring { can_press } => sidebar_button(theme, is.name(), can_press),
+            };
+            button.mt(px(8.)).when(is.can_press(), |button| {
+                button.on_click(cx.listener(|this, _, _, cx| {
+                    this.files
+                        .update(cx, |files, cx| files.press_ring_button(cx));
+                }))
+            })
         });
         let drawing = card_to_phone(theme, CARD, 1.).opacity(between(1., DIMMED, away));
         area.child(drawing.when(!is_there, |phone| phone.invisible()))
@@ -97,13 +93,7 @@ impl SyncBridge {
                     .text_color(state_color)
                     .children(about_ring)
                     .children(battery.map(|(percent, _)| drawn_battery(state_color, percent)))
-                    .children(battery.map(|(percent, is_charging)| {
-                        if is_charging {
-                            format!("{percent}%, charging")
-                        } else {
-                            format!("{percent}%")
-                        }
-                    })),
+                    .children(battery.map(battery_says)),
             )
             .children(ring_button)
             .child(
@@ -112,25 +102,4 @@ impl SyncBridge {
                     .on_click(cx.listener(|this, _, _, cx| this.ask_to_disconnect(true, cx))),
             )
     }
-}
-
-/// A small battery, filled as far as the phone's is.
-fn drawn_battery(color: gpui::Hsla, percent: u8) -> impl IntoElement + use<> {
-    const INSIDE: f32 = 14.;
-
-    div()
-        .flex_none()
-        .w(px(INSIDE + 4.))
-        .h(px(10.))
-        .p(px(1.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(color)
-        .child(
-            div()
-                .h_full()
-                .w(px(INSIDE * f32::from(percent.min(100)) / 100.))
-                .rounded(px(1.))
-                .bg(color),
-        )
 }

@@ -20,7 +20,7 @@ pub use control::{
     round_word_plain, row_button,
 };
 pub use drag_area::window_drag_area;
-pub use drawings::{card_to_phone, laptop_drawing, laptop_showing, phone_drawing};
+pub use drawings::{card_to_phone, drawn_battery, laptop_drawing, laptop_showing, phone_drawing};
 pub use icon::{artwork, icon};
 pub use keyboard::{
     NextControl, PreviousControl, follow_tab, follow_window, set_tab_keys, stay_inside,

@@ -37,6 +37,25 @@ impl FilesScreen {
         self.offer().or_else(|| self.arriving()).or_else(newest)
     }
 
+    /// The newest files that moved or are moving, in either direction, for the panel under the
+    /// icon. One that the phone only offers isn't among them: that's a question.
+    pub fn latest(&self, most: usize) -> Vec<Transfer> {
+        let offer = self.offer().map(|offer| offer.id);
+        let listed = self.transfers.iter();
+        let listed = listed.filter(|transfer| Some(transfer.id) != offer);
+        listed.take(most).cloned().collect()
+    }
+
+    /// How many questions there are besides the one that's shown: files that are offered, the
+    /// remote, and a web address.
+    pub fn more_questions(&self) -> usize {
+        let files = self.all(Direction::FromPhone);
+        let files = files.filter(|transfer| transfer.status == Status::Asking);
+        let others = [self.is_asked_about_remote(), self.asked_address().is_some()];
+        let others = others.into_iter().filter(|is_asked| *is_asked).count();
+        besides_the_one_shown(files.count() + others, self.question().is_some())
+    }
+
     pub fn has_phone(&self) -> bool {
         self.phone.is_some()
     }
@@ -65,5 +84,25 @@ impl FilesScreen {
     /// Why the last thing that was added couldn't be sent, if it couldn't.
     pub fn send_problem(&self) -> Option<&str> {
         self.send_problem.as_deref()
+    }
+}
+
+/// How many questions wait behind the one that's shown. While the phone is in control none is
+/// shown, and all of them wait.
+fn besides_the_one_shown(all: usize, is_one_shown: bool) -> usize {
+    all.saturating_sub(usize::from(is_one_shown))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_the_questions_behind_the_one_that_shows() {
+        assert_eq!(besides_the_one_shown(0, false), 0);
+        assert_eq!(besides_the_one_shown(1, true), 0);
+        assert_eq!(besides_the_one_shown(3, true), 2);
+        // The phone is in control, so none is shown.
+        assert_eq!(besides_the_one_shown(2, false), 2);
     }
 }

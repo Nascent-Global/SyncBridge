@@ -31,6 +31,18 @@ fn main() {
     // The system adds this when it starts the app by itself.
     let quietly = std::env::args_os().any(|argument| argument == startup::QUIETLY);
 
+    // Over a remote shell, or anywhere else without a desktop, nothing could be shown or asked.
+    #[cfg(target_os = "linux")]
+    {
+        let is_named = |place: &str| std::env::var_os(place).is_some_and(|name| !name.is_empty());
+        if !startup::has_desktop(is_named("WAYLAND_DISPLAY"), is_named("DISPLAY")) {
+            for line in startup::NO_DESKTOP {
+                eprintln!("{line}");
+            }
+            std::process::exit(1);
+        }
+    }
+
     let app = gpui_platform::application().with_assets(Assets);
     // Out of the Dock at first: the icon is only there while the window is open, and opening the
     // window puts it there (`background::open_window`). GPUI calls an app without one headless,

@@ -67,6 +67,15 @@ pub fn is_low((percent, is_charging): (u8, bool)) -> bool {
     percent <= LOW && !is_charging
 }
 
+/// How full the phone's battery is, in words, beside the small battery that shows the same.
+pub fn battery_says((percent, is_charging): (u8, bool)) -> String {
+    if is_charging {
+        format!("{percent}%, charging")
+    } else {
+        format!("{percent}%")
+    }
+}
+
 /// Knows whether the phone's low battery was said already. It's said once each time the battery
 /// gets low, and not again before it was above 15%. Charging alone doesn't count as that:
 /// someone who unplugs it at 12% knows.

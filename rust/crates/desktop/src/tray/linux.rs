@@ -1,5 +1,5 @@
 use ksni::blocking::{Handle, TrayMethods};
-use ksni::menu::StandardItem;
+use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, MenuItem, OfflineReason, ToolTip};
 
 use super::{Choice, Choices, IconPlace, RingLine};
@@ -20,6 +20,9 @@ impl Tray {
             status: String::new(),
             can_send: false,
             ring: RingLine::Hidden,
+            latest: Vec::new(),
+            syncs: false,
+            shows_alerts: false,
             choices,
         };
         item.assume_sni_available(true).spawn().ok().map(Self)
@@ -45,6 +48,18 @@ impl Tray {
         self.0.update(|item| item.ring = ring);
     }
 
+    /// The newest files from the phone, for "Latest files": each one's number and name.
+    pub fn set_latest(&self, latest: &[(u64, String)]) {
+        let latest = latest.to_vec();
+        self.0.update(|item| item.latest = latest);
+    }
+
+    /// How "Sync the clipboard" and "Show alerts on this computer" stand, for their ticks.
+    pub fn set_switches(&self, syncs: bool, shows_alerts: bool) {
+        self.0
+            .update(|item| (item.syncs, item.shows_alerts) = (syncs, shows_alerts));
+    }
+
     /// A panel's menu can't look at the clipboard when it opens, so it has no line for a copied
     /// web address. On Linux that's offered from its card on the Clipboard screen.
     pub fn set_can_offer_link(&self, _: Option<bool>) {}
@@ -66,6 +81,10 @@ struct Item {
     /// There's a phone to send files to.
     can_send: bool,
     ring: RingLine,
+    /// The newest files from the phone: each one's number and name.
+    latest: Vec<(u64, String)>,
+    syncs: bool,
+    shows_alerts: bool,
     choices: Choices,
 }
 
@@ -78,6 +97,17 @@ impl Item {
         StandardItem {
             label: label.into(),
             activate: Box::new(move |item: &mut Self| item.choose(choice.clone())),
+            ..Default::default()
+        }
+        .into()
+    }
+
+    /// A line with a tick, which stands for a switch. Picking it flips the switch.
+    fn tick(label: &str, is_on: bool, flip: fn(bool) -> Choice) -> MenuItem<Self> {
+        CheckmarkItem {
+            label: label.into(),
+            checked: is_on,
+            activate: Box::new(move |item: &mut Self| item.choose(flip(!is_on))),
             ..Default::default()
         }
         .into()
@@ -122,9 +152,10 @@ impl ksni::Tray for Item {
         }
     }
 
-    /// A click on the icon itself.
+    /// A click on the icon itself, where the desktop passes that on: the panel, as a small
+    /// window of its own.
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.choose(Choice::Open);
+        self.choose(Choice::Panel);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -133,21 +164,44 @@ impl ksni::Tray for Item {
             enabled: false,
             ..Default::default()
         };
+        // An underscore would mark a shortcut, and two are shown as one.
+        let plain = |name: &str| name.replace('_', "__");
         let mut menu = vec![status.into()];
-        if self.ring == RingLine::Ringing {
-            menu.push(Self::entry("Stop ringing", Choice::StopRing));
+        match self.ring {
+            RingLine::Ringing => menu.push(Self::entry("Stop ringing", Choice::StopRing)),
+            RingLine::CanRing => menu.push(Self::entry("Ring my phone", Choice::Ring)),
+            RingLine::Dimmed => menu.push(Self::dimmed("Ring my phone")),
+            RingLine::Hidden => {}
         }
         if self.can_send {
             menu.push(Self::entry("Send files…", Choice::SendFiles));
-        }
-        match self.ring {
-            RingLine::CanRing => menu.push(Self::entry("Ring my phone", Choice::Ring)),
-            RingLine::Dimmed => menu.push(Self::dimmed("Ring my phone")),
-            RingLine::Hidden | RingLine::Ringing => {}
+            // Choosing one shows it in its folder.
+            if !self.latest.is_empty() {
+                let files = self.latest.iter();
+                let files =
+                    files.map(|(id, name)| Self::entry(&plain(name), Choice::ShowFile(*id)));
+                let latest = SubMenu {
+                    label: "Latest files".into(),
+                    submenu: files.collect(),
+                    ..Default::default()
+                };
+                menu.push(latest.into());
+            }
+            menu.extend([
+                MenuItem::Separator,
+                Self::tick("Sync the clipboard", self.syncs, Choice::SyncClipboard),
+                Self::tick(
+                    "Show alerts on this computer",
+                    self.shows_alerts,
+                    Choice::ShowAlerts,
+                ),
+            ]);
         }
         menu.extend([
             MenuItem::Separator,
+            Self::entry("Open the panel", Choice::Panel),
             Self::entry("Open SyncBridge", Choice::Open),
+            Self::entry("Settings", Choice::Settings),
             MenuItem::Separator,
             Self::entry("Quit SyncBridge", Choice::Quit),
         ]);

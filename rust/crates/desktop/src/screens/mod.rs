@@ -29,12 +29,15 @@ pub use files::Why;
 pub use files::{
     AddressAnswered, AlertArrived, AlertGone, AlertsAnswered, ClipArrived, ClipNotSent,
     ClipReached, FileOffered, FilesScreen, LinkAsked, Note, NoteChanged, PermissionMissing,
-    PhoneDetails, PhoneForgot, PhoneSeen, PictureArrived, Question, ReachChanged, RemoteAsked,
-    RemoteChanged, Ring, RingChanged, Whereabouts, WhereaboutsChanged, file_art, host_of, how_much,
-    may_it_control, may_it_open, opens_there, readable, saved_in, show_file, waiting_text,
+    PhoneDetails, PhoneForgot, PhoneSeen, PictureArrived, Question, READABLE_AFTER, ReachChanged,
+    RemoteAsked, RemoteChanged, Ring, RingButton, RingChanged, Whereabouts, WhereaboutsChanged,
+    file_art, host_of, how_much, may_it_control, may_it_open, opens_there, readable, saved_in,
+    show_file, waiting_text,
 };
-pub use notifications::{AskForAlerts, CloseAlert, NotificationsScreen};
-pub use remote::RemoteScreen;
+pub use notifications::{AskForAlerts, CloseAlert, NotificationsScreen, SWITCH as ALERTS_SWITCH};
+pub use remote::{
+    RemoteScreen, TRUST_FIRST, control_switch, control_title, macos_says, macos_stands,
+};
 pub use settings::{AskToDisconnect, GoTo, SettingsScreen, short};
 
 /// How long one screen takes to make room for another, and how far they move for it.

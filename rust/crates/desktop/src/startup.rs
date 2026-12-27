@@ -11,6 +11,21 @@ use std::path::{Path, PathBuf};
 /// The system adds this when it starts the app, and then no window opens.
 pub const QUIETLY: &str = "--in-background";
 
+/// What someone reads who starts SyncBridge where there's no desktop at all, as over a remote
+/// shell. It can't ask about a file with nobody to see the question, so it says so and stops.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub const NO_DESKTOP: [&str; 2] = [
+    "SyncBridge needs a desktop to run on, and found none.",
+    "Start it from your desktop session.",
+];
+
+/// Whether there's a desktop to put a window or an icon on: Linux names the one that's running
+/// in one of two places, and `wayland` and `x11` say whether each is filled in.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn has_desktop(wayland: bool, x11: bool) -> bool {
+    wayland || x11
+}
+
 /// Whether the system opens SyncBridge by itself. An entry for a program that isn't there any more
 /// opens nothing.
 pub fn is_on() -> bool {
@@ -44,11 +59,19 @@ pub fn set(on: bool) -> io::Result<()> {
 
 /// Where this program is right now.
 fn this_program() -> io::Result<String> {
+    let cannot = || io::Error::other("SyncBridge is in a folder whose name can’t be written down");
     let program = std::env::current_exe()?;
+    let program = program.into_os_string().into_string();
     program
-        .into_os_string()
-        .into_string()
-        .map_err(|_| io::Error::other("SyncBridge is in a folder whose name can’t be written down"))
+        .ok()
+        .filter(|program| can_be_written(program))
+        .ok_or_else(cannot)
+}
+
+/// Whether the place of a program can go into an entry. A line break in it, or anything else that
+/// isn't a letter to read, would be a line of its own there, and the system would take it for one.
+fn can_be_written(program: &str) -> bool {
+    !program.chars().any(char::is_control)
 }
 
 /// Whether the entry is there, and so is the program in it. An entry that someone wrote in a way
@@ -63,6 +86,9 @@ fn works(entry: &Path) -> bool {
 /// Writes `program` into the entry, if the one in it is gone. Never makes an entry.
 fn correct(entry: &Path, program: &str) -> io::Result<()> {
     let text = fs::read_to_string(entry)?;
+    if !can_be_written(program) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     if program_in(&text).is_some_and(|program| is_gone(&program)) {
         // Unlike `fs::write`, this fails if the entry was taken away just now.
         let mut entry = fs::OpenOptions::new()
@@ -90,6 +116,9 @@ fn program_in(text: &str) -> Option<PathBuf> {
 }
 
 fn write(entry: &Path, program: &str) -> io::Result<()> {
+    if !can_be_written(program) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     if let Some(folder) = entry.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -238,6 +267,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn without_a_desktop_it_says_so_and_stops() {
+        assert!(has_desktop(true, false) && has_desktop(false, true) && has_desktop(true, true));
+        assert!(!has_desktop(false, false));
+        assert_eq!(
+            NO_DESKTOP,
+            [
+                "SyncBridge needs a desktop to run on, and found none.",
+                "Start it from your desktop session.",
+            ]
+        );
+    }
+
+    #[test]
     fn the_launch_agent_starts_this_program_quietly() {
         let text = launch_agent("/Applications/Tom & <Jerry>/SyncBridge.app/Contents/MacOS/app");
         let program = "<string>/Applications/Tom &amp; &lt;Jerry&gt;/SyncBridge.app/Contents/MacOS/app</string>";
@@ -258,6 +300,41 @@ mod tests {
         let text = autostart_entry(r#"/a"b/$c/100%/d\e"#);
         let line = r#"Exec="/a\\"b/\\$c/100%%/d\\\\e" --in-background"#;
         assert!(text.contains(line), "{text}");
+    }
+
+    #[test]
+    fn a_place_with_a_line_break_in_it_is_never_written() {
+        assert!(can_be_written("/opt/sync bridge/zoë’s/syncbridge-desktop"));
+        let breaks = [
+            "/opt/a\nExec=/bin/other",
+            "/opt/a\rb",
+            "/opt/a\tb",
+            "/opt/a\0b",
+            "/opt/a\u{1b}[b",
+            "/opt/a\u{85}b",
+        ];
+        let folder = std::env::temp_dir().join(format!("syncbridge-break-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let entry = folder.join("entry");
+        for program in breaks {
+            assert!(!can_be_written(program), "{program:?}");
+            // Neither a new entry nor one that's there gets it.
+            assert!(write(&entry, program).is_err(), "{program:?}");
+            assert!(!entry.exists());
+        }
+        fs::write(&entry, autostart_entry("/gone/from/here")).unwrap();
+        let before = fs::read_to_string(&entry).unwrap();
+        assert!(correct(&entry, breaks[0]).is_err());
+        assert_eq!(fs::read_to_string(&entry).unwrap(), before);
+        // What is written has the one line that starts something.
+        let starts = |text: &str| {
+            text.lines()
+                .filter(|line| line.starts_with("Exec="))
+                .count()
+        };
+        assert_eq!(starts(&autostart_entry("/opt/sync bridge/app")), 1);
+        fs::remove_file(&entry).unwrap();
+        fs::remove_dir(&folder).unwrap();
     }
 
     #[test]

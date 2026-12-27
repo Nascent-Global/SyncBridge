@@ -848,8 +848,7 @@ impl ClipboardScreen {
         });
 
         // "Open" for what the phone sent, "Open on my phone" for what was copied here.
-        let address = web_address(&clip.text).filter(|_| is_from_phone);
-        let open = address.map(|address| {
+        let open = self.opens(clip).map(|address| {
             round_word(theme, ("open", id), "Open", color)
                 .on_click(move |_, _, cx| cx.open_url(&address))
         });
@@ -953,63 +952,93 @@ impl ClipboardScreen {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let id = clip.id;
-        let text = clip.text.clone();
+        let (picture, does, can_press) = self.button_of(clip);
+        let color = if clip.direction == Direction::FromPhone {
+            theme.from_phone
+        } else {
+            theme.from_here
+        };
+        round_button(theme, ("do", id), picture, does, color, can_press).when(can_press, |button| {
+            button.on_click(cx.listener(move |this, _, _, cx| this.press(id, cx)))
+        })
+    }
+
+    /// What the button at the end of this clip's card shows and is called, and whether it can
+    /// be pressed. It's the same button on the Clipboard screen and in the panel under the icon.
+    pub fn button_of(&self, clip: &Clip) -> (&'static str, &'static str, bool) {
         let is_from_phone = clip.direction == Direction::FromPhone;
-        let (picture, does) = match (is_from_phone, self.done == Some(id)) {
+        let (picture, does) = match (is_from_phone, self.done == Some(clip.id)) {
             (true, true) => ("check", "Copied"),
             (false, true) => ("check", "It arrived"),
             (true, false) => ("copy", "Copy"),
             (false, false) => ("send", "Send again"),
         };
-        let color = if is_from_phone {
-            theme.from_phone
-        } else {
-            theme.from_here
-        };
         let can_press = is_from_phone || self.whereabouts != Whereabouts::Away;
-        round_button(theme, ("do", id), picture, does, color, can_press).when(can_press, |button| {
-            button.on_click(cx.listener(move |this, _, _, cx| {
-                let shot = this.pictures.get_mut(&id);
-                match (is_from_phone, shot) {
-                    (true, None) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                        // Or it would go straight back to the phone.
-                        if let Some(watch) = &mut this.watch {
-                            watch.wrote(&text);
-                        }
-                        this.done = Some(id);
-                    }
-                    (true, Some(shot)) => {
-                        let Some(copy) = picture::for_clipboard(shot.holds.bytes()) else {
-                            return;
-                        };
-                        if let Some(watch) = &mut this.watch {
-                            watch.wrote_picture(&copy);
-                        }
-                        cx.write_to_clipboard(ClipboardItem::new_image(&copy));
-                        this.done = Some(id);
-                    }
-                    // The same way as when it was copied: it moves to the top if it left.
-                    // `reached`, `not_sent` or `missed` says how it went.
-                    (false, None) => {
-                        this.pressed = Some(text.clone());
-                        cx.emit(ClipCopied(text.clone()));
-                    }
-                    // A picture stays where it is. `picture_went` says how it went.
-                    (false, Some(shot)) => {
-                        let Holds::Fits(picture) = &shot.holds else {
-                            return;
-                        };
-                        let picture = picture.clone();
-                        this.pressed_picture = Some(id);
-                        this.done = None;
-                        this.not_sent = None;
-                        cx.emit(PictureCopied { clip: id, picture });
-                    }
+        (picture, does, can_press)
+    }
+
+    /// That button was pressed: what the phone sent is copied here, and what was copied here
+    /// goes to the phone once more.
+    pub fn press(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(clip) = self.clips.iter().find(|clip| clip.id == id) else {
+            return;
+        };
+        let text = clip.text.clone();
+        let is_from_phone = clip.direction == Direction::FromPhone;
+        if !self.button_of(clip).2 {
+            return;
+        }
+        let shot = self.pictures.get_mut(&id);
+        match (is_from_phone, shot) {
+            (true, None) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                // Or it would go straight back to the phone.
+                if let Some(watch) = &mut self.watch {
+                    watch.wrote(&text);
                 }
-                cx.notify();
-            }))
-        })
+                self.done = Some(id);
+            }
+            (true, Some(shot)) => {
+                let Some(copy) = picture::for_clipboard(shot.holds.bytes()) else {
+                    return;
+                };
+                if let Some(watch) = &mut self.watch {
+                    watch.wrote_picture(&copy);
+                }
+                cx.write_to_clipboard(ClipboardItem::new_image(&copy));
+                self.done = Some(id);
+            }
+            // The same way as when it was copied: it moves to the top if it left.
+            // `reached`, `not_sent` or `missed` says how it went.
+            (false, None) => {
+                self.pressed = Some(text.clone());
+                cx.emit(ClipCopied(text));
+            }
+            // A picture stays where it is. `picture_went` says how it went.
+            (false, Some(shot)) => {
+                let Holds::Fits(picture) = &shot.holds else {
+                    return;
+                };
+                let picture = picture.clone();
+                self.pressed_picture = Some(id);
+                self.done = None;
+                self.not_sent = None;
+                cx.emit(PictureCopied { clip: id, picture });
+            }
+        }
+        cx.notify();
+    }
+
+    /// The newest text that was copied, for the panel under the icon. Pictures are only in the
+    /// list on this screen.
+    pub fn latest_text(&self, most: usize) -> Vec<Clip> {
+        let text = self.clips.iter().filter(|clip| !clip.text.is_empty());
+        text.take(most).cloned().collect()
+    }
+
+    /// The address that "Open" on this clip's card opens, if it has that button.
+    pub fn opens(&self, clip: &Clip) -> Option<String> {
+        web_address(&clip.text).filter(|_| clip.direction == Direction::FromPhone)
     }
 }
 

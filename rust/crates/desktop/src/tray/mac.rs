@@ -68,6 +68,7 @@ impl Tray {
         ring.setHidden(true);
         menu.addItem(&NSMenuItem::separatorItem(main));
         add(ns_string!("Open SyncBridge"), Some(sel!(open:)));
+        add(ns_string!("Settings…"), Some(sel!(settings:)));
         menu.addItem(&NSMenuItem::separatorItem(main));
         add(ns_string!("Quit SyncBridge"), Some(sel!(quit:)));
 
@@ -76,9 +77,21 @@ impl Tray {
         // target lives as long as the tray does.
         let _: () = unsafe { msg_send![&*menu, setDelegate: &*target] };
 
+        // A click on the icon opens the panel, and the menu is for a right-click. So the icon
+        // doesn't have the menu: it tells the target that it was clicked, and the target shows
+        // the menu itself when that's what the click asked for.
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        item.setMenu(Some(&menu));
+        let _ = target.ivars().menu.set(menu);
+        let _ = target.ivars().item.set(item.clone());
         if let Some(button) = item.button(main) {
+            // SAFETY: the target has `clicked:` and lives as long as the tray. `sendActionOn:`
+            // takes the kinds of event to tell about, here either button let go, and returns
+            // what it was before.
+            unsafe {
+                let _: () = msg_send![&*button, setTarget: &*target];
+                let _: () = msg_send![&*button, setAction: sel!(clicked:)];
+                let _: isize = msg_send![&*button, sendActionOn: EITHER_BUTTON_UP];
+            }
             let data = NSData::with_bytes(include_bytes!("../../assets/tray.png"));
             let image = NSImage::initWithData(NSImage::alloc(), &data)?;
             image.setSize(NSSize::new(18., 18.));
@@ -97,10 +110,21 @@ impl Tray {
         })
     }
 
-    /// The first line of the menu.
+    /// The first line of the menu, which is also what a screen reader says about the icon.
     pub fn set_status(&self, status: &str) {
         self.status.setTitle(&NSString::from_str(status));
+        let name = NSString::from_str(&format!("SyncBridge, {status}"));
+        if let Some(button) = MainThreadMarker::new().and_then(|main| self.item.button(main)) {
+            // SAFETY: every view takes a string for what it's called.
+            let _: () = unsafe { msg_send![&*button, setAccessibilityLabel: &*name] };
+        }
     }
+
+    /// The newest files from the phone, and how the two switches stand. Only a panel's plain
+    /// menu on Linux has lines for those: here they're in the panel under the icon.
+    pub fn set_latest(&self, _: &[(u64, String)]) {}
+
+    pub fn set_switches(&self, _: bool, _: bool) {}
 
     /// Whether the menu has a way to stop the phone.
     pub fn set_controlled(&self, is_controlled: bool) {
@@ -182,9 +206,26 @@ impl Drop for Tray {
     }
 }
 
+/// `NSEventMaskLeftMouseUp` and `NSEventMaskRightMouseUp`.
+const EITHER_BUTTON_UP: usize = (1 << 2) | (1 << 4);
+/// `NSEventTypeRightMouseDown` and `NSEventTypeRightMouseUp`.
+const RIGHT_BUTTON: [usize; 2] = [3, 4];
+/// `NSEventModifierFlagControl`.
+const CONTROL: usize = 1 << 18;
+
+/// Whether a click on the icon asks for the plain menu: a right-click, or a click with Control
+/// held, which is the same thing on a Mac. Anything else opens the panel, also Space or Return
+/// when the keyboard is on the icon. `kind` is what kind of event the click was, if there's one.
+fn wants_menu(kind: Option<usize>, held: usize) -> bool {
+    kind.is_some_and(|kind| RIGHT_BUTTON.contains(&kind) || held & CONTROL != 0)
+}
+
 /// What the menu's target keeps.
 struct Kept {
     choices: Choices,
+    /// The plain menu, and the icon that it's shown from on a right-click.
+    menu: OnceCell<Retained<NSMenu>>,
+    item: OnceCell<Retained<NSStatusItem>>,
     /// The line about a copied web address.
     link: OnceCell<Retained<NSMenuItem>>,
     /// The phone is here and opens web addresses.
@@ -234,9 +275,25 @@ define_class!(
             }
         }
 
+        #[unsafe(method(settings:))]
+        fn settings(&self, _: Option<&AnyObject>) {
+            self.choose(Choice::Settings);
+        }
+
         #[unsafe(method(quit:))]
         fn quit(&self, _: Option<&AnyObject>) {
             self.choose(Choice::Quit);
+        }
+
+        /// The icon was clicked, or pressed with the keyboard.
+        #[unsafe(method(clicked:))]
+        fn clicked(&self, _: Option<&AnyObject>) {
+            let (kind, held) = current_click();
+            if wants_menu(kind, held) {
+                self.show_menu();
+            } else {
+                self.choose(Choice::Panel);
+            }
         }
 
         /// macOS calls this right before it shows the menu. Only now is the clipboard looked at,
@@ -264,6 +321,8 @@ impl Target {
     fn new(main: MainThreadMarker, choices: Choices) -> Retained<Self> {
         let this = Self::alloc(main).set_ivars(Kept {
             choices,
+            menu: OnceCell::new(),
+            item: OnceCell::new(),
             link: OnceCell::new(),
             can_offer: Cell::new(false),
             address: RefCell::new(None),
@@ -274,6 +333,41 @@ impl Target {
 
     fn choose(&self, choice: Choice) {
         let _ = self.ivars().choices.unbounded_send(choice);
+    }
+
+    /// Shows the plain menu from the icon, the way macOS shows an icon's own: for as long as
+    /// this takes the icon has the menu, and a click on it opens that.
+    fn show_menu(&self) {
+        let kept = self.ivars();
+        let (Some(menu), Some(item)) = (kept.menu.get(), kept.item.get()) else {
+            return;
+        };
+        let Some(button) = MainThreadMarker::new().and_then(|main| item.button(main)) else {
+            return;
+        };
+        item.setMenu(Some(menu));
+        // SAFETY: `performClick:` takes whoever asks, or nothing. It returns when the menu is
+        // closed again.
+        let _: () = unsafe { msg_send![&*button, performClick: None::<&AnyObject>] };
+        item.setMenu(None);
+    }
+}
+
+/// What kind of event is being handled right now, and which of Shift, Control and the others
+/// were held with it.
+fn current_click() -> (Option<usize>, usize) {
+    // SAFETY: `sharedApplication` always returns the app. `currentEvent` returns an event or
+    // nothing, and `type` and `modifierFlags` take nothing and return numbers.
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![objc2::class!(NSApplication), sharedApplication];
+        let event: Option<Retained<AnyObject>> = msg_send![&*app, currentEvent];
+        match event {
+            Some(event) => (
+                Some(msg_send![&*event, type]),
+                msg_send![&*event, modifierFlags],
+            ),
+            None => (None, 0),
+        }
     }
 }
 
@@ -306,6 +400,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_click_opens_the_panel_and_a_right_click_the_menu() {
+        // `NSEventTypeLeftMouseUp` is 2, and a key going down is 10.
+        assert!(!wants_menu(Some(2), 0));
+        assert!(wants_menu(Some(4), 0) && wants_menu(Some(3), 0));
+        // Control with a click is a right-click on a Mac.
+        assert!(wants_menu(Some(2), CONTROL));
+        assert!(!wants_menu(Some(2), 1 << 17));
+        // Space or Return with the keyboard on the icon, and whatever has no event at all.
+        assert!(!wants_menu(Some(10), 0) && !wants_menu(None, 0));
+    }
+
+    #[test]
     fn the_menu_only_looks_at_what_is_copied_while_it_could_be_offered() {
         assert!(may_look(true, || false));
         // A password manager's copy is left alone.
@@ -329,6 +435,26 @@ mod tests {
         let menu = AnyClass::get(c"NSMenu").unwrap();
         menu.verify_sel::<(&AnyObject,), ()>(sel!(setDelegate:))
             .unwrap();
+        // What the icon is told, and what a click is asked.
+        let button = AnyClass::get(c"NSStatusBarButton").unwrap();
+        button
+            .verify_sel::<(&AnyObject,), ()>(sel!(setTarget:))
+            .unwrap();
+        button
+            .verify_sel::<(objc2::runtime::Sel,), ()>(sel!(setAction:))
+            .unwrap();
+        button
+            .verify_sel::<(usize,), isize>(sel!(sendActionOn:))
+            .unwrap();
+        button
+            .verify_sel::<(Option<&AnyObject>,), ()>(sel!(performClick:))
+            .unwrap();
+        button
+            .verify_sel::<(&NSString,), ()>(sel!(setAccessibilityLabel:))
+            .unwrap();
+        let event = AnyClass::get(c"NSEvent").unwrap();
+        event.verify_sel::<(), usize>(sel!(type)).unwrap();
+        event.verify_sel::<(), usize>(sel!(modifierFlags)).unwrap();
     }
 
     /// Only asks, and only if this computer has a screen right now.

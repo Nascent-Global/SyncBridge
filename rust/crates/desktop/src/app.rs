@@ -73,6 +73,8 @@ pub struct SyncBridge {
     low_battery: LowBattery,
     /// The big window, while it's open.
     window: Option<AnyWindowHandle>,
+    /// Whether the panel under the icon is open. Then someone is looking too, without the window.
+    panel_is_open: bool,
     /// The connected phone. Without one, there's only the screen to connect it.
     pub phone: Option<Phone>,
     /// Also after disconnecting, so that its name can fade out.
@@ -319,6 +321,7 @@ impl SyncBridge {
             phone_battery: None,
             low_battery: LowBattery::default(),
             window: None,
+            panel_is_open: false,
             phone: None,
             last_phone: None,
             left: None,
@@ -381,8 +384,8 @@ impl SyncBridge {
         self.window
     }
 
-    /// A window closed. If it was the big one, nobody is looking, so there's no need to search
-    /// for phones.
+    /// A window closed. If it was the big one and the panel isn't open either, nobody is
+    /// looking, so there's no need to search for phones.
     pub fn window_closed(&mut self, closed: WindowId, cx: &mut Context<Self>) {
         if self.window.map(|window| window.window_id()) != Some(closed) {
             return;
@@ -391,10 +394,36 @@ impl SyncBridge {
         self.quit_hint.jump(false);
         self.question.jump(false);
         self.welcome.jump(false);
-        self.known.update(cx, |known, _| known.stop_looking());
         self.connected.jump(self.phone.is_some());
-        self.connect.update(cx, |connect, cx| connect.stop(cx));
+        self.nobody_looks_or_not(cx);
         cx.notify();
+    }
+
+    /// The panel under the icon opened, or closed. While it's open it does what the window does
+    /// for whoever looks at it: without a phone it shows the code and looks for phones, and with
+    /// one it shows at once how the phone and the permissions stand.
+    pub fn panel_opened(&mut self, is_open: bool, cx: &mut Context<Self>) {
+        self.panel_is_open = is_open;
+        if !is_open {
+            return self.nobody_looks_or_not(cx);
+        }
+        self.known.update(cx, |known, cx| known.keep_looking(cx));
+        self.connect.update(cx, |connect, cx| connect.start(cx));
+        self.files.update(cx, |files, cx| files.expect_phone(cx));
+    }
+
+    /// Whether someone has the window or the panel open.
+    fn is_looked_at(&self) -> bool {
+        looks(self.window.is_some(), self.panel_is_open)
+    }
+
+    /// Once neither the window nor the panel is open, this computer stops looking for phones
+    /// and can't be found by them, and nothing asks the system how the permissions stand.
+    fn nobody_looks_or_not(&mut self, cx: &mut Context<Self>) {
+        if !self.is_looked_at() {
+            self.known.update(cx, |known, _| known.stop_looking());
+            self.connect.update(cx, |connect, cx| connect.stop(cx));
+        }
     }
 
     /// Asks for a second press of the quit shortcut, or stops asking (`background.rs`).
@@ -492,8 +521,21 @@ impl SyncBridge {
         .detach();
     }
 
+    /// Whether Permissions are due to come up by themselves: a first phone was just connected,
+    /// and nobody has said "Done" yet. The panel under the icon shows them then, like the window.
+    pub fn wants_welcome(&self) -> bool {
+        self.wants_welcome
+    }
+
+    /// A few words about something that went wrong with remembering the phone, while they're
+    /// said. The window has them over its bottom, and the panel has no other way to hear them.
+    pub fn problem_said(&self) -> Option<&str> {
+        let is_said = self.said_shown.is_on() && !self.is_saying_who_controls;
+        is_said.then_some(self.said.as_str())
+    }
+
     /// "Done". It's in Settings from now on.
-    fn welcomed(&mut self, cx: &mut Context<Self>) {
+    pub fn welcomed(&mut self, cx: &mut Context<Self>) {
         self.wants_welcome = false;
         self.welcome.set(false);
         let mut settings = Settings::load();
@@ -684,7 +726,8 @@ impl SyncBridge {
         self.is_covered()
     }
 
-    fn disconnect(&mut self, cx: &mut Context<Self>) {
+    /// Someone said "Disconnect" to the question, in the window or in the panel under the icon.
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.ask_to_disconnect(false, cx);
         self.open(Screen::Files, cx);
         self.connect
@@ -702,10 +745,10 @@ impl SyncBridge {
             self.ask_to_disconnect(false, cx);
         }
         self.open(Screen::Files, cx);
-        let has_window = self.window.is_some();
+        let is_looked_at = self.is_looked_at();
         self.connect.update(cx, |connect, cx| {
             connect.forgotten(cx);
-            if has_window {
+            if is_looked_at {
                 connect.start(cx);
             }
         });
@@ -908,8 +951,7 @@ impl SyncBridge {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let name = self.last_phone.as_ref().map(|phone| phone.name.clone());
-        let name = name.unwrap_or("this phone".into());
-        let title = format!("Disconnect {name}?");
+        let (title, means) = before_disconnecting(&name.unwrap_or("this phone".into()));
         let answers = div()
             .mt(px(20.))
             .flex()
@@ -940,10 +982,7 @@ impl SyncBridge {
                         .mt(px(4.))
                         .line_height(px(16.))
                         .text_color(theme.muted)
-                        .child(format!(
-                            "{name} is told if it’s here now. If it’s away, disconnect there too. \
-                             Files you’ve received stay where they are."
-                        )),
+                        .child(means),
                 )
                 .child(answers),
         )
@@ -1047,6 +1086,22 @@ fn question_card(theme: &Theme, progress: f32, width: f32) -> Div {
         .shadow_xl()
 }
 
+/// The question before a phone is disconnected, and what disconnecting means, wherever it's
+/// asked: over the window, and in the panel under the icon.
+pub fn before_disconnecting(name: &str) -> (String, String) {
+    let means = format!(
+        "{name} is told if it’s here now. If it’s away, disconnect there too. Files you’ve \
+         received stay where they are."
+    );
+    (format!("Disconnect {name}?"), means)
+}
+
+/// Whether someone is looking at the app: its window is open, or the panel under its icon. Only
+/// then does this computer look for phones, and can it be found by them.
+fn looks(has_window: bool, panel_is_open: bool) -> bool {
+    has_window || panel_is_open
+}
+
 /// What everyone is told while the phone controls this computer.
 pub fn controls(phone: &str) -> String {
     format!("{phone} is controlling this computer")
@@ -1094,6 +1149,25 @@ pub mod tests {
 
     use super::*;
     use crate::testing::in_app;
+
+    #[test]
+    fn phones_are_only_looked_for_while_someone_looks() {
+        // The window is open, or the panel under the icon, or both.
+        assert!(looks(true, false) && looks(false, true) && looks(true, true));
+        // Neither: this computer doesn't search, and can't be found.
+        assert!(!looks(false, false));
+    }
+
+    #[test]
+    fn the_question_before_disconnecting_says_the_same_everywhere() {
+        let (title, means) = before_disconnecting("Zoë’s phone");
+        assert_eq!(title, "Disconnect Zoë’s phone?");
+        assert_eq!(
+            means,
+            "Zoë’s phone is told if it’s here now. If it’s away, disconnect there too. Files \
+             you’ve received stay where they are."
+        );
+    }
 
     fn device(letters: &str) -> Device {
         Device {

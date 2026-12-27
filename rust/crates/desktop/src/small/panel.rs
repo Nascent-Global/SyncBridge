@@ -1,20 +1,29 @@
-//! The panel under the menu bar icon: what people need day to day, without the big window. The
-//! phone on top with "Ring my phone", a row of four icons for Files, Clipboard, Alerts and Remote,
-//! the chosen part, and "Open SyncBridge", "Settings" and "Quit" at the bottom.
+//! The panel under the menu bar icon: everything the app does, without the big window. With a
+//! phone: the phone on top with "Ring my phone" and "Disconnect", a row of four icons for Files,
+//! Clipboard, Alerts and Remote, the chosen part, and "Open SyncBridge", "Settings" and "Quit" at
+//! the bottom. Without one: the code to scan and the phones nearby (`panel/pairing.rs`). And
+//! Settings are a page inside it (`panel/pages.rs`). `shows` says which of these it is.
 //!
 //! It's the bubble that already hangs from the icon, grown. Unlike the bubble it takes the
 //! keyboard, because someone opened it: it closes on Esc and on a click anywhere else, and the
 //! keyboard is then back where it was, because SyncBridge never came to the front for it.
 //!
-//! Nothing here decides anything about files, copies, alerts or the remote. Every control calls
-//! what the big window's same control calls, on the same screens, which live outside any window.
-//! So the two can't come apart.
+//! Nothing here decides anything about files, copies, alerts, the remote, pairing or the
+//! choices. Every control calls what the big window's same control calls, on the same screens,
+//! which live outside any window. So the two can't come apart.
+//!
+//! While the phone is away, the row and the part are greyed and aren't there for the pointer,
+//! the keyboard or a screen reader: words over them say that it's away, with "Try again". What
+//! doesn't need the phone stays: "Disconnect", "Open SyncBridge", "Settings" and "Quit".
+//!
+//! "Disconnect" only asks. The question takes the place of the row and the part, with the
+//! keyboard on "Stay connected", and Esc means that too.
 //!
 //! A question from the phone sits above the row of icons while the panel is open. While it's
 //! closed, the bubble asks as before. A question pushes down what's under it, and takes it back
-//! up when it leaves. So whenever that changes, the whole panel takes no press for half a second:
-//! see `takes_presses`. Nothing looks different for it. What's under the pointer still lights up,
-//! and half a second is too short to dim anything for.
+//! up when it leaves. So whenever that changes, or the page does, the whole panel takes no press
+//! for half a second: see `takes_presses`. Nothing looks different for it. What's under the
+//! pointer still lights up, and half a second is too short to dim anything for.
 //!
 //! On Windows the icon is beside the clock at the bottom, so the same panel opens upwards from
 //! it, as what Windows calls a flyout: no tail, corners of 8, 12 from the edges, and the same
@@ -23,6 +32,9 @@
 //! Where nothing can hang from an icon, as on Linux, the same panel is a small window of its own,
 //! with a bar that the app draws. That one stays until it's closed, and a question that's in it
 //! then waits there and on the Files screen: closing it is someone's answer for now.
+
+mod pages;
+mod pairing;
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -37,23 +49,23 @@ use syncbridge_core::{Clip, Direction, Phone, Status, Transfer, format};
 use super::bubble::{PADDING, TAIL, count_lines, hangs, plain_window, under};
 use super::{ROW, file_row, how_far, wide};
 use crate::alerts::{battery_says, is_low};
-use crate::app::{SyncBridge, wake_pointer};
+use crate::app::{SyncBridge, before_disconnecting, wake_pointer};
 use crate::background;
 use crate::permissions::Known;
 use crate::remote;
 use crate::screens::permissions::{Says, does_button};
 use crate::screens::{
-    ALERTS_SWITCH, ClipboardScreen, FilesScreen, NotificationsScreen, Question, READABLE_AFTER,
-    RingButton, Screen, TRUST_FIRST, Whereabouts, control_switch, control_title, file_art,
-    how_much, macos_says, may_it_control, may_it_open, readable, saved_in, show_file,
-    system_stands, waiting_text,
+    ALERTS_SWITCH, ClipboardScreen, ConnectScreen, FilesScreen, NOTHING_KEPT, NotificationsScreen,
+    Question, READABLE_AFTER, RingButton, Screen, SettingsScreen, TRUST_FIRST, Whereabouts,
+    control_switch, control_title, file_art, how_much, macos_says, may_it_control, may_it_open,
+    readable, saved_in, show_file, system_stands, waiting_text,
 };
-use crate::theme::{self, Theme};
+use crate::theme::{self, COVER, Theme};
 use crate::tray::{IconPlace, TrayPlace};
 use crate::ui::{
-    artwork, button, drawn_battery, focus_of, follow_reduce_motion, follow_tab, follow_window,
-    icon, laptop_showing, on, primary_button, progress_line, ring_inside, round_button, round_word,
-    row_button, stands, switch_in, window_drag_area,
+    Follows, artwork, button, danger_button, drawn_battery, focus_of, follow_reduce_motion,
+    follow_tab, follow_window, icon, laptop_showing, on, primary_button, progress_line,
+    ring_inside, round_button, round_word, row_button, stands, switch_in, window_drag_area,
 };
 
 /// How wide it is under the icon, like the bubble, and as a window of its own.
@@ -64,11 +76,16 @@ const BAR: f32 = 36. + 1.;
 /// The phone on top, the row of icons, the chosen part, and what's at the bottom, each with the
 /// room above it. Every part is as high as the others, so nothing moves when the part changes.
 const HEAD: f32 = 44.;
+/// What's done with the phone itself, under its name: "Ring my phone" and "Disconnect".
+const ACTIONS: f32 = 12. + 32.;
 const ROW_OF_PARTS: f32 = 12. + 48.;
 const PART: f32 = 232.;
 const FOOT: f32 = 12. + 1. + 12. + 28.;
-/// Without a phone: the button that leads to the code, with the room above it.
-const CONNECT: f32 = 14. + 32.;
+/// A page of Settings is as tall as everything above the bottom is with a phone, so the bottom
+/// stays where it is when someone goes there and back.
+const BODY: f32 = HEAD + ACTIONS + ROW_OF_PARTS + PART;
+/// How much of the row of parts still shows while the phone is away.
+const GHOST: f32 = 0.28;
 /// How many files, copies and alerts a part has room for.
 const MOST: usize = 3;
 /// A click on the icon this soon after a click outside closed the panel was that same click.
@@ -180,6 +197,128 @@ impl Part {
     }
 }
 
+/// What someone chose to look at. What the panel shows also depends on the phone: see `shows`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    /// The phone and its parts, or the code without a phone.
+    Parts,
+    Settings,
+}
+
+/// What the panel shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    /// No phone: the code to scan, and the phones nearby.
+    Code,
+    /// No phone, and one is being connected: the number to compare.
+    Number,
+    /// The phone, the row of parts, and the chosen part.
+    Parts,
+    /// The same with the row and the part out of reach, because the phone is away.
+    Away,
+    /// "Disconnect (phone)?"
+    Leaving,
+    /// Settings, or the page of permissions that they lead to.
+    Settings,
+    /// What this computer has to allow, once, right after a first phone was connected.
+    FirstPermissions,
+}
+
+impl Shows {
+    /// Whether the row of parts and the chosen part are there to be used: for the pointer, the
+    /// keyboard and a screen reader alike. While the phone is away there's only a picture of
+    /// the row, which is none of these.
+    fn offers_parts(self) -> bool {
+        self == Shows::Parts
+    }
+}
+
+/// Which page it is. `page` is what someone chose, `is_number_asked` says that a phone is being
+/// connected by comparing a number, `is_leaving` that someone pressed "Disconnect", and
+/// `wants_first` that a first phone was just connected and nobody has seen Permissions yet.
+fn shows(
+    page: Page,
+    has_phone: bool,
+    is_number_asked: bool,
+    whereabouts: Whereabouts,
+    is_leaving: bool,
+    wants_first: bool,
+) -> Shows {
+    if !has_phone {
+        return match (is_number_asked, page) {
+            // A phone that asks can only be answered there, so that comes before Settings.
+            (true, _) => Shows::Number,
+            (false, Page::Settings) => Shows::Settings,
+            (false, Page::Parts) => Shows::Code,
+        };
+    }
+    if is_leaving {
+        return Shows::Leaving;
+    }
+    if wants_first {
+        return Shows::FirstPermissions;
+    }
+    match (page, whereabouts) {
+        (Page::Settings, _) => Shows::Settings,
+        (Page::Parts, Whereabouts::Away) => Shows::Away,
+        // While it's still being looked for, nothing is taken away yet: it takes seconds.
+        (Page::Parts, Whereabouts::Here | Whereabouts::Looking) => Shows::Parts,
+    }
+}
+
+/// Where the keyboard is put when the page changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keyboard {
+    /// The answer that changes nothing, so Enter does no harm.
+    StayConnected,
+    /// The button under the phone's name that asked.
+    Disconnect,
+}
+
+/// `None` leaves the keyboard where it is. If what had it is gone, the panel itself has it
+/// (`ui::follow_window`), and never an answer: not to the phone's question, not to the number,
+/// and not "Disconnect".
+fn keyboard_after(before: Option<Shows>, now: Shows) -> Option<Keyboard> {
+    match (before, now) {
+        (Some(Shows::Leaving), Shows::Leaving) => None,
+        (_, Shows::Leaving) => Some(Keyboard::StayConnected),
+        // "Stay connected", or Esc.
+        (Some(Shows::Leaving), Shows::Parts | Shows::Away) => Some(Keyboard::Disconnect),
+        _ => None,
+    }
+}
+
+/// What Esc does. Only on the phone's parts, the code or the number is there nothing to go
+/// back from, so there it closes the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Escape {
+    Close,
+    /// "Stay connected".
+    Stay,
+    /// A page back.
+    Back,
+    /// "Done".
+    Done,
+}
+
+fn on_escape(shows: Option<Shows>) -> Escape {
+    match shows {
+        Some(Shows::Leaving) => Escape::Stay,
+        Some(Shows::Settings) => Escape::Back,
+        Some(Shows::FirstPermissions) => Escape::Done,
+        _ => Escape::Close,
+    }
+}
+
+/// What "Ring my phone" is called for a screen reader while it can't be pressed.
+fn cannot_ring(name: &str, phone: &str, is_away: bool) -> String {
+    if is_away {
+        format!("{name}. It can’t be pressed while {phone} is away")
+    } else {
+        format!("{name}. It can’t be pressed right now")
+    }
+}
+
 /// What happens when the panel loses the keyboard, which is how a click anywhere else shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lost {
@@ -245,6 +384,18 @@ fn has_moved(before: Option<Shape>, now: Shape) -> bool {
     }
 }
 
+/// The page, and the number that's compared on it, as they were last drawn.
+type Showed = (Shows, Option<String>);
+
+/// Whether the page changed under the pointer, or the number that's asked about. When it's
+/// drawn for the first time only a number counts, which someone has to read before answering.
+fn has_turned(before: Option<&Showed>, now: &Showed) -> bool {
+    match before {
+        Some(before) => before != now,
+        None => now.0 == Shows::Number,
+    }
+}
+
 /// Whether a press counts, this long after what's in the panel last moved. A question that
 /// comes, leaves, makes room for the next one or grows by a line moves everything under it, so
 /// a press right then was meant for what was there before: the second click of a double click
@@ -281,14 +432,10 @@ fn more_wait(more: usize) -> Option<String> {
     }
 }
 
-/// How tall everything in the panel is, without what's around it. `question` is how tall the
-/// question is, if there's one.
-fn height_inside(has_phone: bool, question: Option<f32>) -> f32 {
-    if has_phone {
-        HEAD + question.unwrap_or(0.) + ROW_OF_PARTS + PART + FOOT
-    } else {
-        HEAD + CONNECT + FOOT
-    }
+/// How tall everything in the panel is with a phone, without what's around it. `question` is
+/// how tall the phone's question is, if there's one.
+fn height_with_phone(question: Option<f32>) -> f32 {
+    HEAD + ACTIONS + question.unwrap_or(0.) + ROW_OF_PARTS + PART + FOOT
 }
 
 /// What a file's row says under its name, in the bubble's words, and whether that's something
@@ -310,8 +457,13 @@ pub struct Panel {
     files: Entity<FilesScreen>,
     clipboard: Entity<ClipboardScreen>,
     notifications: Entity<NotificationsScreen>,
+    connect: Entity<ConnectScreen>,
+    settings: Entity<SettingsScreen>,
     known: Entity<Known>,
     part: Part,
+    /// What someone chose to look at, and whether they pressed "Disconnect".
+    page: Page,
+    is_leaving: bool,
     /// From when it was asked to open, also while the window isn't there yet.
     place: Option<PanelPlace>,
     window: Option<AnyWindowHandle>,
@@ -329,6 +481,7 @@ pub struct Panel {
     following: Option<Task<()>>,
     /// How it was last drawn, and when that last changed: see `takes_presses`.
     shape: Option<Shape>,
+    showed: Option<Showed>,
     moved: Option<Instant>,
     /// The window of SyncBridge that had the keyboard when the panel opened, and whether
     /// someone closed the panel by hand.
@@ -337,6 +490,12 @@ pub struct Panel {
     /// The window's own, and the row of icons, which is one stop for Tab.
     focus: FocusHandle,
     row: FocusHandle,
+    /// "Disconnect" under the phone's name, and "Stay connected" in the question it asks.
+    leaves: FocusHandle,
+    stays: FocusHandle,
+    /// The lines of a page of Settings, which scroll, and the page they were last drawn for.
+    list: Follows,
+    listed: &'static str,
     _watching: Vec<Subscription>,
 }
 
@@ -351,21 +510,29 @@ impl Panel {
         let read = app.read(cx);
         let (files, clipboard) = (read.files.clone(), read.clipboard.clone());
         let (notifications, known) = (read.notifications.clone(), read.known());
+        let (connect, settings) = (read.connect.clone(), read.settings.clone());
         // It shows what the screens know, so it's drawn again whenever one of them changes.
         let watching = vec![
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.observe(&files, |this, _, cx| this.follow(cx)),
             cx.observe(&clipboard, |_, _, cx| cx.notify()),
             cx.observe(&notifications, |_, _, cx| cx.notify()),
+            cx.observe(&connect, |_, _, cx| cx.notify()),
+            cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe(&known, |_, _, cx| cx.notify()),
         ];
+        let stop = |cx: &mut Context<Self>| cx.focus_handle().tab_index(0).tab_stop(true);
         Self {
             app,
             files,
             clipboard,
             notifications,
+            connect,
+            settings,
             known,
             part: Part::Files,
+            page: Page::Parts,
+            is_leaving: false,
             place: None,
             window: None,
             height: 0.,
@@ -375,11 +542,16 @@ impl Panel {
             releasing: None,
             following: None,
             shape: None,
+            showed: None,
             moved: None,
             came_from: None,
             closed_by_hand: false,
             focus: cx.focus_handle(),
             row: cx.focus_handle(),
+            leaves: stop(cx),
+            stays: stop(cx),
+            list: Follows::default(),
+            listed: "",
             _watching: watching,
         }
     }
@@ -426,7 +598,7 @@ impl Panel {
             (PanelPlace::Above(_), None) => PanelPlace::Window,
             (place, _) => place,
         };
-        self.height = self.height_around(place, height_inside(true, None));
+        self.height = self.height_around(place, height_with_phone(None));
         let (bounds, display, kind) = match place {
             PanelPlace::Above(_) => {
                 let Some((bounds, screen)) = on_windows else {
@@ -453,6 +625,9 @@ impl Panel {
             }
         };
         self.place = Some(place);
+        // Someone is looking: without a phone the code is made and phones are looked for, as
+        // when the window opens.
+        self.app.update(cx, |app, cx| app.panel_opened(true, cx));
         let hangs = place.is_at_icon();
         let has_tail = matches!(place, PanelPlace::Under(_));
         let options = WindowOptions {
@@ -497,7 +672,7 @@ impl Panel {
         });
         cx.spawn(async move |this, cx| {
             if opening.await.is_err() {
-                let _ = this.update(cx, |this, _| this.forget());
+                let _ = this.update(cx, |this, cx| this.forget(cx));
                 cx.update(background::open_window);
             }
         })
@@ -538,7 +713,7 @@ impl Panel {
         let was_this = self.window.map(|window| window.window_id()) == Some(closed);
         if was_this {
             let back = keyboard_goes_to(self.closed_by_hand, self.came_from);
-            self.forget();
+            self.forget(cx);
             // If that window is gone too, there's nothing to give it back to.
             if let Some(back) = back {
                 let _ = back.update(cx, |_, window, _| window.activate_window());
@@ -551,23 +726,120 @@ impl Panel {
     /// go, with the Files screen's own guard for a yes.
     fn answer(&mut self, to: Question, accept: bool, cx: &mut Context<Self>) {
         let is_asked = self.shape.is_some_and(|(asked, _)| asked == Some(to));
-        if may_answer(is_asked, self.moved.map(|moved| moved.elapsed())) {
+        if may_answer(is_asked, self.since_moved()) {
             self.files
                 .update(cx, |files, cx| files.answer(to, accept, cx));
         }
     }
 
     /// Nothing is left of the last time it was open: the next time starts from the beginning,
-    /// also for a question that was in it.
-    fn forget(&mut self) {
+    /// also for a question that was in it, and with the phone and not with Settings. Nobody is
+    /// looking any more, so unless the window is open, this computer stops looking for phones.
+    fn forget(&mut self, cx: &mut Context<Self>) {
         self.place = None;
         self.window = None;
         self.releasing = None;
         self.following = None;
         self.shape = None;
+        self.showed = None;
         self.moved = None;
         self.came_from = None;
         self.closed_by_hand = false;
+        self.page = Page::Parts;
+        self.is_leaving = false;
+        self.app.update(cx, |app, cx| app.panel_opened(false, cx));
+    }
+
+    /// How long ago what's in the panel last moved under the pointer.
+    fn since_moved(&self) -> Option<Duration> {
+        self.moved.map(|moved| moved.elapsed())
+    }
+
+    /// Whether this is the page that's drawn right now, and has stood still long enough for
+    /// an answer on it to count. The keyboard gets here too.
+    fn may_answer_on(&self, page: Shows) -> bool {
+        let is_shown = self
+            .showed
+            .as_ref()
+            .is_some_and(|(shows, _)| *shows == page);
+        may_answer(is_shown, self.since_moved())
+    }
+
+    /// "Disconnect" under the phone's name only asks, and "Stay connected" takes that back.
+    fn leave(&mut self, asks: bool, cx: &mut Context<Self>) {
+        self.is_leaving = asks;
+        cx.notify();
+    }
+
+    /// "Disconnect" in the question. It goes the way the window's goes.
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        if self.may_answer_on(Shows::Leaving) {
+            self.is_leaving = false;
+            self.app.update(cx, |app, cx| app.disconnect(cx));
+            cx.notify();
+        }
+    }
+
+    /// "Try again", while the phone is away.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, cx| files.look_again(cx));
+    }
+
+    /// An answer about the number, or "Cancel" before there's one. `seen` is the number that
+    /// was there when the button was drawn. It goes where the window's answers go, which only
+    /// take it for the number that's asked about by then.
+    fn answer_number(&mut self, agrees: bool, seen: Option<String>, cx: &mut Context<Self>) {
+        let is_asked = self.showed.as_ref() == Some(&(Shows::Number, seen.clone()));
+        if !may_answer(is_asked, self.since_moved()) {
+            return;
+        }
+        self.connect
+            .update(cx, |connect, cx| match (agrees, &seen) {
+                (true, Some(number)) => connect.agree(number, cx),
+                // There's nothing to agree to yet.
+                (true, None) => {}
+                (false, _) => connect.refuse(seen.as_deref(), cx),
+            });
+    }
+
+    /// "Settings" at the bottom: the page inside the panel, from its top.
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Settings;
+        self.settings.update(cx, |settings, cx| settings.opened(cx));
+        cx.notify();
+    }
+
+    /// The way back: from Permissions to Settings, and from Settings to the phone.
+    fn back(&mut self, cx: &mut Context<Self>) {
+        let was_inside = self.settings.update(cx, |settings, cx| settings.back(cx));
+        if !was_inside {
+            self.page = Page::Parts;
+        }
+        cx.notify();
+    }
+
+    /// "Done" under the permissions that came up after the first pairing. It's the window's.
+    fn done_with_permissions(&mut self, cx: &mut Context<Self>) {
+        self.app.update(cx, |app, cx| app.welcomed(cx));
+        cx.notify();
+    }
+
+    fn escape(&mut self, cx: &mut Context<Self>) {
+        match on_escape(self.showed.as_ref().map(|(shows, _)| *shows)) {
+            Escape::Close => self.close_by_hand(cx),
+            Escape::Stay => self.leave(false, cx),
+            Escape::Back => self.back(cx),
+            Escape::Done => self.done_with_permissions(cx),
+        }
+    }
+
+    /// How much room there is across for what's in it.
+    fn room(&self) -> f32 {
+        let width = match self.place {
+            Some(PanelPlace::Window) => OWN_WIDTH,
+            _ => WIDTH,
+        };
+        width - 2. - PADDING * 2.
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -665,7 +937,7 @@ impl Panel {
         // GPUI counts a screen in points, and Windows in pixels.
         let pixels = tray.whole[2].saturating_sub(tray.whole[0]) as f32;
         self.scale = pixels / (screen.bounds().size.width / px(1.));
-        let height = self.height_around(PanelPlace::Above(tray), height_inside(true, None));
+        let height = self.height_around(PanelPlace::Above(tray), height_with_phone(None));
         let [left, top, _, _] = above(tray, self.scale, WIDTH, height)?;
         let corner = point(px(left as f32 / self.scale), px(top as f32 / self.scale));
         Some((
@@ -709,30 +981,88 @@ impl Panel {
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
-        let phone = self.app.read(cx).phone.clone();
-        let (inside, height, asked) = match &phone {
-            Some(phone) => {
-                let question = self.question(theme, window, cx);
-                let asked = self
-                    .files
-                    .read(cx)
-                    .question()
-                    .filter(|_| question.is_some());
-                let (question, tall) = question.unzip();
-                let inside = div()
-                    .child(self.head(theme, phone, cx))
-                    .children(question)
-                    .child(self.parts(theme, window, cx))
-                    .child(self.chosen_part(theme, window, cx));
-                (inside, height_inside(true, tall), asked)
+        let app = self.app.read(cx);
+        let (phone, wants_first) = (app.phone.clone(), app.wants_welcome());
+        let said = app.problem_said().map(str::to_owned);
+        let whereabouts = self.files.read(cx).whereabouts();
+        let is_number_asked = self.connect.read(cx).is_asking();
+        // Nobody is left to disconnect, and a phone that asks is answered before Settings.
+        self.is_leaving &= phone.is_some();
+        if phone.is_none() && is_number_asked {
+            self.page = Page::Parts;
+        }
+        let shows = shows(
+            self.page,
+            phone.is_some(),
+            is_number_asked,
+            whereabouts,
+            self.is_leaving,
+            wants_first,
+        );
+        let (mut asked, mut number) = (None, None);
+        let (inside, height) = match (shows, &phone) {
+            (Shows::Leaving, Some(phone)) => {
+                let head = self.head(theme, phone, cx);
+                let (question, tall) = self.leaving(theme, &phone.name, window, cx);
+                let inside = div().child(head).child(question);
+                (inside, HEAD + ACTIONS + tall + FOOT)
             }
-            None => (self.no_phone(theme, cx), height_inside(false, None), None),
+            (Shows::Parts | Shows::Away, Some(phone)) => {
+                let question = self.question(theme, window, cx);
+                let files = self.files.read(cx);
+                asked = files.question().filter(|_| question.is_some());
+                let (question, tall) = question.unzip();
+                let inside = div().child(self.head(theme, phone, cx)).children(question);
+                let inside = if shows.offers_parts() {
+                    inside
+                        .child(self.parts(theme, window, cx))
+                        .child(self.chosen_part(theme, window, cx))
+                } else {
+                    inside.child(self.away(theme, &phone.name, cx))
+                };
+                (inside, height_with_phone(tall))
+            }
+            (Shows::Settings, _) => (self.settings_page(theme, window, cx), BODY + FOOT),
+            (Shows::FirstPermissions, _) => {
+                let page = self.first_permissions(theme, window, cx);
+                (div().child(page), BODY + FOOT)
+            }
+            // Without a phone: the code, or the number.
+            _ => {
+                let (page, tall, seen) = self.pairing(theme, window, cx);
+                number = seen;
+                (div().child(page), tall + FOOT)
+            }
         };
-        let inside = inside.child(self.foot(theme, cx));
-        if has_moved(self.shape, (asked, height)) {
+        // What went wrong with remembering the phone, which the window says over its bottom.
+        let (said, said_tall) = said
+            .map(|said| {
+                let lines = count_lines(&said, 12., self.room(), window) as f32;
+                let said = div()
+                    .flex_none()
+                    .mt(px(12.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(theme.danger)
+                    .child(said);
+                (said, 12. + 16. * lines)
+            })
+            .unzip();
+        let height = height + said_tall.unwrap_or(0.);
+        let inside = inside.children(said).child(self.foot(theme, shows, cx));
+
+        let now = (shows, number);
+        let before = self.showed.as_ref().map(|(shows, _)| *shows);
+        if has_moved(self.shape, (asked, height)) || has_turned(self.showed.as_ref(), &now) {
             self.moved = Some(Instant::now());
         }
+        match keyboard_after(before, shows) {
+            Some(Keyboard::StayConnected) => window.focus(&self.stays, cx),
+            Some(Keyboard::Disconnect) => window.focus(&self.leaves, cx),
+            None => {}
+        }
         self.shape = Some((asked, height));
+        self.showed = Some(now);
         // It's the first to hear of a mouse button going down, before anything in the panel.
         let moved = self.moved;
         let guard = canvas(
@@ -760,13 +1090,18 @@ impl Render for Panel {
             .text_color(theme.text)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    this.close_by_hand(cx);
+                    this.escape(cx);
                 }
             }))
             .child(guard)
             // Files can be dropped anywhere on it, and go like files dropped on the big window.
+            // Not while the parts are out of reach, or there's no phone to send them to.
             .on_drag_move(wake_pointer)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                let offers_parts = |(shows, _): &Showed| shows.offers_parts();
+                if !this.showed.as_ref().is_some_and(offers_parts) {
+                    return;
+                }
                 this.part = Part::Files;
                 let paths = paths.paths().to_vec();
                 this.files.update(cx, |files, cx| files.add(&paths, cx));
@@ -842,14 +1177,23 @@ impl Panel {
             .child(inside.p(px(PADDING)))
     }
 
-    /// Which phone, and how things stand with it, in the sidebar's words. "Ring my phone" is
-    /// with the phone, as in the big window.
+    /// Which phone, and how things stand with it, in the sidebar's words. Under that, what's
+    /// done with the phone itself: "Ring my phone" and "Disconnect", as in the big window.
+    /// "Disconnect" only asks, and it's there while the phone is away too: a phone that's gone
+    /// for good could never be taken off otherwise.
     fn head(&self, theme: &Theme, phone: &Phone, cx: &mut Context<Self>) -> Div {
         let app = self.app.read(cx);
         let files = self.files.read(cx);
-        let (name, battery) = (app.about_phone(phone, cx), app.phone_battery);
+        let battery = app.phone_battery;
         let whereabouts = files.whereabouts();
         let is_here = whereabouts == Whereabouts::Here;
+        let is_away = whereabouts == Whereabouts::Away;
+        // While it's away, the words over the parts say so, and here it's the name and a word.
+        let name = if is_away {
+            phone.name.clone()
+        } else {
+            app.about_phone(phone, cx)
+        };
         let (about_ring, ring_button) = (files.ring_state().says(), files.ring_button());
         let has_ring = app.has_ring_button(cx);
         let is_used = files.is_controlled();
@@ -868,7 +1212,7 @@ impl Panel {
         // What there is to say about the phone, the most pressing first.
         let line = match (whereabouts, about_ring) {
             (Whereabouts::Looking, _) => line.child("It connects by itself"),
-            (Whereabouts::Away, _) => line.child("Nothing is kept for later"),
+            (Whereabouts::Away, _) => line.child("Away"),
             (_, Some(about_ring)) => line.child(about_ring),
             _ if is_used => line
                 .text_color(theme.accent)
@@ -892,16 +1236,21 @@ impl Panel {
                 RingButton::Ring { can_press: true } => {
                     on(theme.raised, theme, button(theme, name))
                 }
-                RingButton::Ring { can_press: false } => return cannot_press(theme, name),
+                RingButton::Ring { can_press: false } => {
+                    let says = cannot_ring(name, &phone.name, is_away);
+                    return wide(cannot_press(theme, name)).aria_label(says);
+                }
             };
-            looks.on_click(cx.listener(|this, _, _, cx| {
+            wide(looks).on_click(cx.listener(|this, _, _, cx| {
                 this.files
                     .update(cx, |files, cx| files.press_ring_button(cx));
             }))
         });
+        let leave = wide(on(theme.raised, theme, danger_button(theme, "Disconnect")))
+            .track_focus(&self.leaves)
+            .on_click(cx.listener(|this, _, _, cx| this.leave(true, cx)));
 
-        div()
-            .flex_none()
+        let about = div()
             .h(px(HEAD))
             .flex()
             .items_center()
@@ -919,64 +1268,135 @@ impl Panel {
                             .text_color(if is_here { theme.text } else { theme.muted })
                             .child(name),
                     )
-                    .child(
-                        div()
-                            .mt(px(2.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(line)
-                            .children(ring_button),
-                    ),
-            )
+                    .child(div().mt(px(2.)).flex().items_center().child(line)),
+            );
+        div().flex_none().child(about).child(
+            div()
+                .mt(px(ACTIONS - 32.))
+                .flex()
+                .gap(px(8.))
+                .children(ring_button)
+                .child(leave),
+        )
     }
 
-    /// Without a phone there's nothing behind the four parts, so they aren't there. One button
-    /// leads to the window with the code.
-    fn no_phone(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let outline = div()
-            .flex_none()
-            .w(px(24.))
-            .h(px(44.))
-            .rounded(px(8.))
-            .border_2()
-            .border_dashed()
-            .border_color(theme.frame_text)
-            .opacity(0.6);
-        let words = div()
-            .flex_1()
-            .min_w_0()
+    /// The row and the part while the phone is away: a faint picture of the row, which nothing
+    /// can press, reach with Tab or read out, and over it what happened and what to do. It
+    /// lifts by itself when the phone is back.
+    fn away(&self, theme: &Theme, phone: &str, cx: &mut Context<Self>) -> Div {
+        let ghost = Part::ALL.map(|part| {
+            let screen = part.screen();
+            div()
+                .flex_1()
+                .h(px(48.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(2.))
+                .child(icon(screen.icon(), theme.muted))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(15.))
+                        .text_color(theme.muted)
+                        .child(screen.title()),
+                )
+        });
+        let is_away = format!("{phone} is away");
+        let again = on(theme.grey, theme, primary_button(theme, "Try again"))
+            .on_click(cx.listener(|this, _, _, cx| this.look_again(cx)));
+        let cover = div()
+            .id("away")
+            .role(Role::Group)
+            .aria_label(format!("{is_away}. {NOTHING_KEPT}"))
+            .absolute()
+            .top(px(-6.))
+            .left(px(-6.))
+            .right(px(-6.))
+            .bottom(px(-6.))
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .rounded(px(12.))
+            .bg(theme.grey.opacity(COVER))
+            .text_color(theme.grey_text)
+            // Nothing behind it is there to be pressed, and nothing should pass through it.
+            .occlude()
             .child(
                 div()
+                    .max_w_full()
+                    .text_center()
                     .text_size(px(15.))
                     .line_height(px(20.))
-                    .child("No phone yet"),
+                    .child(is_away),
             )
             .child(
                 div()
                     .mt(px(2.))
                     .text_size(px(12.))
                     .line_height(px(16.))
-                    .text_color(theme.muted)
-                    .child("Connecting one takes the code, and the window shows it."),
-            );
-        let connect = wide(on(
+                    .child(NOTHING_KEPT),
+            )
+            .child(div().mt(px(14.)).child(again));
+        div()
+            .relative()
+            .flex_none()
+            .mt(px(ROW_OF_PARTS - 48.))
+            .h(px(48. + PART))
+            .child(div().flex().gap(px(4.)).opacity(GHOST).children(ghost))
+            .child(cover)
+    }
+
+    /// "Disconnect (phone)?", in the place of the row and the part, and how tall it is. The
+    /// words are the window's. "Stay connected" is the main answer and has the keyboard.
+    fn leaving(
+        &self,
+        theme: &Theme,
+        phone: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (gpui::Stateful<Div>, f32) {
+        let (title, means) = before_disconnecting(phone);
+        let lines = |words: &str, size: f32| count_lines(words, size, self.room(), window) as f32;
+        let tall = 14. + 20. * lines(&title, 15.) + 4. + 16. * lines(&means, 13.) + 16. + 32.;
+        let stay = wide(on(
             theme.raised,
             theme,
-            primary_button(theme, "Connect a phone"),
+            primary_button(theme, "Stay connected"),
         ))
-        .on_click(cx.listener(|this, _, _, cx| this.go_to(None, cx)));
-        div()
+        .track_focus(&self.stays)
+        .on_click(cx.listener(|this, _, _, cx| this.leave(false, cx)));
+        // Not the same button as the one under the phone's name, though it says the same.
+        let leave = wide(on(theme.raised, theme, danger_button(theme, "Disconnect")))
+            .id("disconnect for good")
+            .bg(theme.danger_raised)
+            .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx)));
+        let question = div()
+            .id("leaving")
+            .role(Role::AlertDialog)
+            .aria_label(title.clone())
+            .flex_none()
+            .mt(px(14.))
+            .child(div().text_size(px(15.)).line_height(px(20.)).child(title))
             .child(
                 div()
-                    .h(px(HEAD))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(outline)
-                    .child(words),
+                    .mt(px(4.))
+                    .line_height(px(16.))
+                    .text_color(theme.muted)
+                    .child(means),
             )
-            .child(div().mt(px(CONNECT - 32.)).flex().child(connect))
+            .child(
+                div()
+                    .mt(px(16.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(stay)
+                    .child(leave),
+            );
+        (question, tall)
     }
 
     /// The row that switches between the parts: the sidebar's four, with its icons and names.
@@ -1052,9 +1472,14 @@ impl Panel {
             .overflow_hidden()
     }
 
-    /// "Open SyncBridge" opens the big window on the part that's chosen.
-    fn foot(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let screen = self.part.screen();
+    /// "Open SyncBridge" opens the big window on what's shown here: the chosen part, Settings,
+    /// or without a phone the code. "Settings" is the page inside the panel.
+    fn foot(&self, theme: &Theme, shows: Shows, cx: &mut Context<Self>) -> Div {
+        let screen = match shows {
+            Shows::Code | Shows::Number => None,
+            Shows::Settings | Shows::FirstPermissions => Some(Screen::Settings),
+            Shows::Parts | Shows::Away | Shows::Leaving => Some(self.part.screen()),
+        };
         let quiet = |label: &'static str| on(theme.raised, theme, button(theme, label));
         div()
             .flex_none()
@@ -1068,11 +1493,9 @@ impl Panel {
                 quiet("Open SyncBridge")
                     .flex_1()
                     .justify_center()
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_to(Some(screen), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_to(screen, cx))),
             )
-            .child(quiet("Settings").on_click(cx.listener(|this, _, _, cx| {
-                this.go_to(Some(Screen::Settings), cx);
-            })))
+            .child(quiet("Settings").on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))))
             // Choosing it is no accident, so that quits right away, as from the menu.
             .child(quiet("Quit").on_click(|_, _, cx| cx.quit()))
     }
@@ -1180,6 +1603,19 @@ impl Panel {
                     .justify_center()
                     .child(icon("check", theme.accent).size(px(16.)))
                     .into_any_element(),
+            ),
+            // What failed on its way to the phone can go once more, as on the Files screen.
+            Status::Failed { .. } if file.direction == Direction::ToPhone => Some(
+                row_button(
+                    ("again", id),
+                    "retry",
+                    format!("Try {} again", file.name),
+                    theme.text,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.files.update(cx, |files, cx| files.try_again(id, cx));
+                }))
+                .into_any_element(),
             ),
             Status::Failed { .. } => None,
             Status::Active { .. } | Status::Waiting | Status::Asking => Some(
@@ -1327,9 +1763,44 @@ impl Panel {
                 .text_color(theme.muted)
                 .child(format!("{phone} is away. Nothing new arrives"))
         });
+        // The phone shows none of its alerts here yet: the sentence, and the button that asks
+        // its person, as on the Alerts screen. There's room for one row less under it.
+        let silent = list.silent_says().map(|(silent, words, can_ask)| {
+            let ask = can_ask.then(|| {
+                let label = SharedString::from(format!("Ask {phone}"));
+                on(theme.raised, theme, primary_button(theme, label)).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.notifications.update(cx, |list, cx| list.ask(cx));
+                    },
+                ))
+            });
+            let about = words.map(|words| {
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(15.))
+                    .text_color(theme.muted)
+                    .child(words)
+            });
+            div()
+                .flex_none()
+                .mt(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .line_height(px(16.))
+                        .child(silent)
+                        .children(about),
+                )
+                .children(ask)
+        });
+        let most = if silent.is_some() { MOST - 1 } else { MOST };
         let now = SystemTime::now();
         let rows: Vec<_> = list
-            .latest(MOST)
+            .latest(most)
             .into_iter()
             .map(|(id, app, headline, text, at)| {
                 let letter: String = app.chars().take(1).collect();
@@ -1402,6 +1873,7 @@ impl Panel {
         div()
             .child(switch_line(theme, ALERTS_SWITCH, is_on, window, cx, set))
             .children(away)
+            .children(silent)
             .child(
                 div()
                     .mt(px(8.))
@@ -1522,11 +1994,7 @@ impl Panel {
         let to = files.question()?;
         let phone = files.phone_name();
         // The card has 12 around what's in it, inside the panel's own 14.
-        let width = match self.place {
-            Some(PanelPlace::Window) => OWN_WIDTH,
-            _ => WIDTH,
-        };
-        let room = width - 2. - PADDING * 2. - 24. - 30. - 10.;
+        let room = self.room() - 24. - 30. - 10.;
         let lines = |words: &str, size: f32| count_lines(words, size, room, window) as f32;
         let asked = |drawing: &'static str, asks: String, under: Option<String>| {
             let under_tall = under
@@ -1793,7 +2261,7 @@ mod tests {
     #[test]
     fn nothing_can_be_pressed_right_after_what_is_asked_changed() {
         let millis = Duration::from_millis;
-        let plain = height_inside(true, None);
+        let plain = height_with_phone(None);
         let (file, remote) = (Some(Question::File(7)), Some(Question::Remote));
 
         // A question came and pushed the row of icons down under the pointer.
@@ -1808,11 +2276,10 @@ mod tests {
         ));
         // The same one grew by the line that says another waits.
         assert!(has_moved(Some((file, plain + 116.)), (file, plain + 139.)));
-        // The phone is gone, and the bottom came up.
-        assert!(has_moved(
-            Some((None, plain)),
-            (None, height_inside(false, None))
-        ));
+        // The phone is gone, and the code is there with the bottom somewhere else.
+        let code = pairing::code_height(1., pairing::Under::Looking, 0, false) + FOOT;
+        assert!(code != plain);
+        assert!(has_moved(Some((None, plain)), (None, code)));
         // Nothing moved: another part was chosen, a file went on, a copy arrived.
         assert!(!has_moved(Some((None, plain)), (None, plain)));
         assert!(!has_moved(Some((file, plain + 116.)), (file, plain + 116.)));
@@ -1889,13 +2356,211 @@ mod tests {
 
     #[test]
     fn nothing_moves_when_the_part_changes_and_a_question_makes_room() {
-        // The row, the part and the bottom are always as tall, whatever is chosen.
-        let plain = height_inside(true, None);
-        assert_eq!(plain, 44. + 60. + 232. + 53.);
-        assert_eq!(height_inside(true, Some(116.)), plain + 116.);
-        // Without a phone there are no parts: the phone's place, one button, and the bottom.
-        assert_eq!(height_inside(false, None), 44. + 46. + 53.);
-        assert_eq!(height_inside(false, Some(116.)), height_inside(false, None));
+        // The phone with its two buttons, the row, the part and the bottom are always as tall,
+        // whatever is chosen.
+        let plain = height_with_phone(None);
+        assert_eq!(plain, 44. + 44. + 60. + 232. + 53.);
+        assert_eq!(height_with_phone(Some(116.)), plain + 116.);
+        // A page of Settings is as tall, so the bottom stays where it is on the way there and
+        // back. So are the parts while the phone is away, with the words over them.
+        assert_eq!(BODY + FOOT, plain);
+    }
+
+    #[test]
+    fn every_state_has_its_page() {
+        use Whereabouts::{Away, Here, Looking};
+        let with_phone = |page, whereabouts| shows(page, true, false, whereabouts, false, false);
+
+        // No phone: the code, and the number once a phone is being connected.
+        for whereabouts in [Here, Looking, Away] {
+            let alone = |page, asks| shows(page, false, asks, whereabouts, false, false);
+            assert_eq!(alone(Page::Parts, false), Shows::Code);
+            assert_eq!(alone(Page::Parts, true), Shows::Number);
+            // Settings are about this computer too. A phone that asks comes before them,
+            // because that can only be answered there.
+            assert_eq!(alone(Page::Settings, false), Shows::Settings);
+            assert_eq!(alone(Page::Settings, true), Shows::Number);
+            // Nobody is there to disconnect, whatever was pressed before.
+            let pressed = shows(Page::Parts, false, false, whereabouts, true, true);
+            assert_eq!(pressed, Shows::Code);
+        }
+
+        // The phone is here, or still being looked for: nothing is taken away for that.
+        assert_eq!(with_phone(Page::Parts, Here), Shows::Parts);
+        assert_eq!(with_phone(Page::Parts, Looking), Shows::Parts);
+        // It's away: the parts are out of reach.
+        assert_eq!(with_phone(Page::Parts, Away), Shows::Away);
+        // Settings don't need the phone.
+        for whereabouts in [Here, Looking, Away] {
+            assert_eq!(with_phone(Page::Settings, whereabouts), Shows::Settings);
+        }
+
+        // "Disconnect" was pressed: the question, also while the phone is away, when it's the
+        // only way to take a phone off that's gone for good.
+        for whereabouts in [Here, Looking, Away] {
+            for page in [Page::Parts, Page::Settings] {
+                for wants_first in [false, true] {
+                    let asks = shows(page, true, false, whereabouts, true, wants_first);
+                    assert_eq!(asks, Shows::Leaving);
+                }
+            }
+        }
+
+        // A first phone was just connected: what this computer has to allow, once.
+        for whereabouts in [Here, Looking, Away] {
+            for page in [Page::Parts, Page::Settings] {
+                let first = shows(page, true, false, whereabouts, false, true);
+                assert_eq!(first, Shows::FirstPermissions);
+            }
+        }
+    }
+
+    #[test]
+    fn the_parts_take_nothing_while_the_phone_is_away() {
+        // Only with the phone here are the row and the part there for the pointer, the keyboard
+        // and a screen reader. Away, there's a picture of the row, and files dropped on the
+        // panel go nowhere.
+        assert!(Shows::Parts.offers_parts());
+        let others = [
+            Shows::Away,
+            Shows::Leaving,
+            Shows::Code,
+            Shows::Number,
+            Shows::Settings,
+            Shows::FirstPermissions,
+        ];
+        for shows in others {
+            assert!(!shows.offers_parts(), "{shows:?}");
+        }
+        // And "Ring my phone" says why it can't be pressed.
+        assert_eq!(
+            cannot_ring("Ring my phone", "Zoë’s phone", true),
+            "Ring my phone. It can’t be pressed while Zoë’s phone is away"
+        );
+        assert_eq!(
+            cannot_ring("Ring my phone", "Zoë’s phone", false),
+            "Ring my phone. It can’t be pressed right now"
+        );
+    }
+
+    #[test]
+    fn the_keyboard_goes_to_the_answer_that_changes_nothing() {
+        let all = [
+            Shows::Code,
+            Shows::Number,
+            Shows::Parts,
+            Shows::Away,
+            Shows::Leaving,
+            Shows::Settings,
+            Shows::FirstPermissions,
+        ];
+        // "Disconnect" was pressed: "Stay connected" has the keyboard, wherever it was pressed.
+        for before in [Shows::Parts, Shows::Away] {
+            assert_eq!(
+                keyboard_after(Some(before), Shows::Leaving),
+                Some(Keyboard::StayConnected)
+            );
+        }
+        // While the question stands, it stays where someone put it.
+        assert_eq!(keyboard_after(Some(Shows::Leaving), Shows::Leaving), None);
+        // "Stay connected", or Esc: back on the button that asked.
+        for after in [Shows::Parts, Shows::Away] {
+            assert_eq!(
+                keyboard_after(Some(Shows::Leaving), after),
+                Some(Keyboard::Disconnect)
+            );
+        }
+        // "Disconnect": the code comes, and nothing on it has the keyboard.
+        assert_eq!(keyboard_after(Some(Shows::Leaving), Shows::Code), None);
+        // A number to compare never gets the keyboard by itself, and neither does the page of
+        // permissions, the cover while the phone is away, or anything it opens on.
+        for before in all.map(Some).into_iter().chain([None]) {
+            for now in all {
+                if now != Shows::Leaving && before != Some(Shows::Leaving) {
+                    assert_eq!(keyboard_after(before, now), None, "{before:?} {now:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn esc_goes_back_before_it_closes() {
+        assert_eq!(on_escape(Some(Shows::Leaving)), Escape::Stay);
+        assert_eq!(on_escape(Some(Shows::Settings)), Escape::Back);
+        assert_eq!(on_escape(Some(Shows::FirstPermissions)), Escape::Done);
+        // Never "No" to a number, and never an answer to the phone: there it closes the panel,
+        // and the question waits.
+        for shows in [Shows::Code, Shows::Number, Shows::Parts, Shows::Away] {
+            assert_eq!(on_escape(Some(shows)), Escape::Close, "{shows:?}");
+        }
+        assert_eq!(on_escape(None), Escape::Close);
+    }
+
+    #[test]
+    fn nothing_can_be_pressed_right_after_the_page_changed() {
+        let page = |shows: Shows, number: Option<&str>| (shows, number.map(str::to_owned));
+        let turned = |before: &Showed, now: &Showed| has_turned(Some(before), now);
+        let (code, parts) = (page(Shows::Code, None), page(Shows::Parts, None));
+        let asks = page(Shows::Number, Some("123 456"));
+
+        // A phone asks, and its answers come up where "Copy link" and "Connect" were.
+        assert!(turned(&code, &asks));
+        // Still connecting, and then the number is there: "Cancel" turns into "No".
+        assert!(turned(&page(Shows::Number, None), &asks));
+        // Another number, which nobody has compared yet.
+        assert!(turned(&asks, &page(Shows::Number, Some("654 321"))));
+        // "Disconnect" under the phone's name was pressed, and the question came up under it:
+        // a double click doesn't answer it.
+        assert!(turned(&parts, &page(Shows::Leaving, None)));
+        // The phone went away, or came back, and what's under the pointer is something else.
+        assert!(turned(&parts, &page(Shows::Away, None)));
+        assert!(turned(&page(Shows::Away, None), &parts));
+        // Paired: the phone's parts are where the answers were.
+        assert!(turned(&asks, &parts));
+        // Nothing changed.
+        assert!(!turned(&asks, &asks.clone()) && !turned(&parts, &parts.clone()));
+        // It opened. Only a number may already be asked about then.
+        assert!(!has_turned(None, &code) && !has_turned(None, &parts));
+        assert!(has_turned(None, &asks));
+    }
+
+    #[test]
+    fn the_page_without_a_phone_is_as_tall_as_what_is_on_it() {
+        use pairing::{Under, code_height, number_height, under};
+        // What's under the code: the way to the settings before anything else.
+        assert_eq!(under(true, true), Under::OpenSettings);
+        assert_eq!(under(true, false), Under::OpenSettings);
+        assert_eq!(under(false, true), Under::Looking);
+        // No network, or too many asked: the sentence says it, and nothing is looked for.
+        assert_eq!(under(false, false), Under::Nothing);
+
+        // In a build that isn't for trying things out, without the button of those that are.
+        let pretend = if cfg!(debug_assertions) { 38. } else { 0. };
+        let looking = code_height(1., Under::Looking, 0, false);
+        assert_eq!(
+            looking,
+            20. + 2. + 16. + 12. + 192. + 10. + 28. + 28. + pretend
+        );
+        // Each phone nearby is a row, and the words for those there's no room for a line.
+        assert_eq!(
+            code_height(1., Under::Looking, 2, false),
+            looking + 2. * 48.
+        );
+        assert_eq!(
+            code_height(1., Under::Looking, 3, true),
+            looking + 3. * 48. + 21.
+        );
+        // A longer sentence, and the button to the settings in place of the search.
+        let blocked = code_height(3., Under::OpenSettings, 0, false);
+        assert_eq!(blocked, looking + 2. * 16. - 28. + 40.);
+        assert_eq!(code_height(1., Under::Nothing, 0, false), looking - 28.);
+
+        // Connecting: the phone, one line, and "Cancel". Then the number comes.
+        let connecting = number_height(false, 1., 0.);
+        assert_eq!(connecting, 44. + 12. + 20. + 2. + 16. + 32.);
+        assert_eq!(number_height(true, 1., 1.), connecting + 52. + 16.);
+        // Waiting for the phone's yes has a line more.
+        assert_eq!(number_height(true, 1., 2.), connecting + 52. + 32.);
     }
 
     fn file(direction: Direction, status: Status) -> Transfer {

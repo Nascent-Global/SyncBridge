@@ -92,7 +92,8 @@ impl ConnectScreen {
         }
     }
 
-    pub(super) fn copy_link(&mut self, cx: &mut Context<Self>) {
+    /// Puts the link that's in the code on the clipboard, and says so for a moment.
+    pub fn copy_link(&mut self, cx: &mut Context<Self>) {
         if let Some(drawing) = &mut self.drawing {
             cx.write_to_clipboard(ClipboardItem::new_string(drawing.link.to_string()));
             drawing.copied = Some(cx.spawn(async move |this, cx| {
@@ -110,9 +111,14 @@ impl ConnectScreen {
 
     /// The code itself, without the card behind it. A new one fades in.
     pub fn qr(&self) -> Option<impl IntoElement + use<>> {
+        self.code(QR)
+    }
+
+    /// The same, this big.
+    pub fn code(&self, size: f32) -> Option<impl IntoElement + use<>> {
         let drawing = self.drawing.as_ref()?;
         let fade = Animation::new(Duration::from_millis(500)).with_easing(ease_out_quint());
-        let qr = drawing.qr.draw(QR);
+        let qr = drawing.qr.draw(size);
         let clear = if drawing.is_dead { 0.25 } else { 1. };
         Some(
             qr.with_animation(drawing.link.clone(), fade, move |qr, progress| {

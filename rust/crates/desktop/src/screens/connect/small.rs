@@ -1,0 +1,88 @@
+//! What the panel under the icon asks of this screen, so that a phone can be connected from there
+//! without the big window. The panel draws it in its own shape. What it says is said here, from
+//! what the screen itself goes by, and every button there calls what the screen's own button
+//! calls: `ask`, `agree`, `refuse` and `copy_link`.
+
+use gpui::Window;
+use syncbridge_core::net::Found;
+
+use super::nearby::{MOST, more};
+use super::{ConnectScreen, SCAN, Step, caption, has_a_page};
+
+/// How connecting a phone stands right now.
+pub struct Pairing {
+    /// What the screen says: the title, and up to two lines under it.
+    pub title: String,
+    pub caption: String,
+    pub what_to_do: String,
+    /// While a phone is asked, or asks: how far that is.
+    pub step: Option<Step>,
+    /// The number to compare, once there's one. It's also what an answer is about.
+    pub number: Option<String>,
+    /// Whether phones are being looked for at this moment.
+    pub is_looking: bool,
+    /// The network can't be searched, and there's a page of settings where that's allowed.
+    pub opens_settings: bool,
+    /// There's a link to copy. True while it says that it was copied.
+    pub link: Option<bool>,
+    /// The phones nearby that there's room for, and how many more there are, in words.
+    pub found: Vec<Found>,
+    pub more: Option<String>,
+}
+
+impl ConnectScreen {
+    /// `is_blocked` is what Permissions knows about the local network.
+    pub fn pairing(&self, is_blocked: bool) -> Pairing {
+        let asking = self.asking.as_ref();
+        let [title, caption, what_to_do] = match asking {
+            Some(asking) => asking.words(),
+            None => {
+                let problem = self.problem.as_deref();
+                let caption = caption(self.has_network, is_blocked, self.is_paused, problem);
+                [SCAN.into(), caption.into(), String::new()]
+            }
+        };
+        let has_code = self.showing.is_some();
+        let drawing = self.drawing.as_ref().filter(|_| has_code);
+        Pairing {
+            title,
+            caption,
+            what_to_do,
+            step: asking.map(|asking| asking.step()),
+            number: asking.and_then(|asking| asking.number.clone()),
+            is_looking: self.is_looking(is_blocked),
+            opens_settings: opens_settings(asking.is_some(), is_blocked, has_a_page()),
+            link: drawing.map(|drawing| drawing.copied.is_some()),
+            found: self.found.iter().take(MOST).cloned().collect(),
+            more: more(self.found.len()),
+        }
+    }
+
+    /// How clear the words are that say a yes was taken: they fade in, also under "Reduce
+    /// motion".
+    pub fn taken(&self, window: &Window) -> f32 {
+        self.taken.fade(window)
+    }
+}
+
+/// Whether the button that opens the system's settings is there: while the network can't be
+/// searched, on a system that has a page for it, and nobody is being connected.
+fn opens_settings(is_asking: bool, is_blocked: bool, has_a_page: bool) -> bool {
+    !is_asking && is_blocked && has_a_page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_way_to_the_settings_is_there_when_it_helps() {
+        // Not allowed to use the local network, on a Mac.
+        assert!(opens_settings(false, true, true));
+        // Linux has no page for it, and the sentence says so.
+        assert!(!opens_settings(false, true, false));
+        assert!(!opens_settings(false, false, true));
+        // A phone is being connected through the code after all: its answers come first.
+        assert!(!opens_settings(true, true, true));
+    }
+}

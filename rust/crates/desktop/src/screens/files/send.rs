@@ -11,7 +11,7 @@ use crate::theme::{SOFT, TINT, Theme};
 use crate::ui::{artwork, between, control, icon, link, ring, window_drag_area};
 
 /// What both sides say about a phone that's away.
-pub(super) const NOTHING_KEPT: &str = "Nothing is kept for later";
+pub const NOTHING_KEPT: &str = "Nothing is kept for later";
 /// Nothing else in the window says that the Finder can send too.
 const FROM_FINDER: &str = "Or right-click a file in the Finder, then Send to phone";
 

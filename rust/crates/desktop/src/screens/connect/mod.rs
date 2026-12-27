@@ -3,6 +3,7 @@
 mod code;
 mod nearby;
 mod radar;
+mod small;
 
 use std::io;
 use std::net::IpAddr;
@@ -23,6 +24,7 @@ use crate::permissions::Known;
 use crate::theme;
 use crate::ui::{Motion, icon, link, window_drag_area};
 use code::{Drawing, Showing};
+pub use small::Pairing;
 
 /// How often to look for news from the background.
 const CHECK_EVERY: Duration = Duration::from_millis(150);
@@ -48,6 +50,9 @@ const TAKING: Duration = Duration::from_millis(180);
 
 /// Also what the greyed code says, for whoever scans it anyway.
 const NO_NETWORK: &str = "This computer isn’t on a network";
+
+/// What there is to do without a phone, wherever the code is shown.
+pub const SCAN: &str = "Scan to connect your phone";
 
 /// The white card behind the QR code. It becomes the phone, so the window draws it.
 pub const CARD: f32 = 224.;
@@ -138,7 +143,7 @@ struct Asking {
 
 /// How far that is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+pub enum Step {
     /// There's no number yet.
     Connecting,
     /// Someone here has to compare the numbers.
@@ -200,8 +205,8 @@ impl ConnectScreen {
         };
         Self {
             title: match first_name {
-                Some(name) => format!("Scan to connect your phone, {name}"),
-                None => "Scan to connect your phone".into(),
+                Some(name) => format!("{SCAN}, {name}"),
+                None => SCAN.into(),
             },
             search: None,
             found: Vec::new(),
@@ -221,7 +226,8 @@ impl ConnectScreen {
         }
     }
 
-    /// Shows a code and starts searching. Called when the window opens.
+    /// Shows a code and starts searching. Called when the window opens, and when the panel under
+    /// the icon does: only while someone is looking at one of them.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         if self.phone.is_some() || self.search.is_some() {
             return;
@@ -241,7 +247,8 @@ impl ConnectScreen {
         cx.notify();
     }
 
-    /// Stops everything. Called when the window closes, or when a phone is connected.
+    /// Stops everything. Called when the window and the panel are both closed, or when a phone is
+    /// connected.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.search = None;
         self.checking = None;
@@ -452,7 +459,8 @@ impl ConnectScreen {
         cx.emit(PhoneChanged::Connected);
     }
 
-    fn ask(&mut self, phone: &Found, cx: &mut Context<Self>) {
+    /// Someone pressed "Connect" beside a phone nearby.
+    pub fn ask(&mut self, phone: &Found, cx: &mut Context<Self>) {
         self.end_asking(true, cx);
         self.problem = None;
         let session = me().and_then(|me| Session::ask(me, phone.clone(), list()?));
@@ -568,7 +576,7 @@ impl ConnectScreen {
     /// Connects a phone that doesn't exist, to try the interface without one. Nothing is saved, so
     /// it's gone after a restart.
     #[cfg(debug_assertions)]
-    fn connect_pretend_phone(&mut self, cx: &mut Context<Self>) {
+    pub fn connect_pretend_phone(&mut self, cx: &mut Context<Self>) {
         match crate::pretend::device() {
             Ok(phone) => {
                 self.stop(cx);
@@ -712,7 +720,7 @@ impl Render for ConnectScreen {
 }
 
 /// Goes around for as long as something is waited for. Under "Reduce motion" it stands still.
-fn waiting_mark(theme: &theme::Theme) -> impl IntoElement + use<> {
+pub fn waiting_mark(theme: &theme::Theme) -> impl IntoElement + use<> {
     const AROUND: Duration = Duration::from_millis(1000);
     let turn = TimedTransformation::rotation(AROUND, Transformation::default());
     icon("circle-notch", theme.accent)

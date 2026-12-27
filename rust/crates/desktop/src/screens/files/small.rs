@@ -25,6 +25,12 @@ impl FilesScreen {
         }
     }
 
+    /// Looks for the phone once more, right now: "Try again", where the phone is away. It's what
+    /// "Try again" on the Files screen does.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.start_link(cx);
+    }
+
     /// `None` once it was taken off the list.
     pub fn transfer(&self, id: u64) -> Option<&Transfer> {
         self.transfers.iter().find(|transfer| transfer.id == id)

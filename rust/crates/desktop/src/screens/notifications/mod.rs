@@ -345,11 +345,24 @@ impl NotificationsScreen {
         }
     }
 
-    fn ask(&mut self, cx: &mut Context<Self>) {
+    /// "Ask (phone)": has the phone ask its person whether its alerts may show here.
+    pub fn ask(&mut self, cx: &mut Context<Self>) {
         self.waiting = None;
         self.asking = Asking::Waits;
         cx.emit(AskForAlerts);
         cx.notify();
+    }
+
+    /// For the panel under the icon, while the phone shows none of its alerts here: the
+    /// sentence that says so, what came of asking it, and whether it can be asked right now.
+    /// `None` while there's nothing to ask for.
+    pub fn silent_says(&self) -> Option<(String, Option<String>, bool)> {
+        let is_silent = self.shows && self.phone_shows() == PhoneShows::Nothing;
+        is_silent.then(|| {
+            let phone = self.phone.as_deref().unwrap_or("Your phone");
+            let (words, can_ask) = self.asking.says(phone);
+            (silent(phone), words, can_ask)
+        })
     }
 
     fn not_asking(&mut self) {

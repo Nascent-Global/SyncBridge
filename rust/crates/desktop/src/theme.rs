@@ -27,6 +27,9 @@ pub const TINT: f32 = 0.1;
 pub const TINT_PRESSED: f32 = 0.16;
 /// How clear the smaller words on the violet half are.
 pub const SOFT: f32 = 0.85;
+/// How much of what's behind it the grey cover hides, which is over the parts of the panel
+/// under the icon while the phone is away.
+pub const COVER: f32 = 0.78;
 
 pub struct Theme {
     pub frame: Hsla,
@@ -836,6 +839,18 @@ mod tests {
                 PARTS,
             ),
             ("the grey card", t.grey_text, vec![t.grey], WORDS),
+            (
+                "the cover over the panel while the phone is away",
+                t.grey_text,
+                vec![t.raised, t.grey.opacity(COVER)],
+                WORDS,
+            ),
+            (
+                "the ring of Try again on that cover",
+                t.accent,
+                vec![t.raised, t.grey.opacity(COVER)],
+                PARTS,
+            ),
             (
                 "Send as a file, and Open on my phone",
                 t.text,

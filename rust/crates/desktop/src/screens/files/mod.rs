@@ -43,7 +43,7 @@ pub use also::{
 pub use item::{file_art, how_much, saved_in, show_file};
 pub use presence::Whereabouts;
 pub use remote::{Question, READABLE_AFTER, may_it_control};
-pub use send::waiting_text;
+pub use send::{NOTHING_KEPT, waiting_text};
 
 /// How far the edge leans to each side of its middle.
 const LEAN: f32 = 34.;

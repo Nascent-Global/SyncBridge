@@ -13,7 +13,7 @@ use crate::theme::Theme;
 use crate::ui::{artwork, button, on, pressed_button, primary_button};
 
 /// More than this don't fit next to each other.
-const MOST: usize = 3;
+pub(super) const MOST: usize = 3;
 
 impl ConnectScreen {
     /// The row below the text. Always the same height, so nothing above it moves.
@@ -85,7 +85,7 @@ impl ConnectScreen {
 }
 
 /// How many phones there's no room for. The code works for them too.
-fn more(found: usize) -> Option<String> {
+pub(super) fn more(found: usize) -> Option<String> {
     let more = found.checked_sub(MOST).filter(|more| *more > 0)?;
     Some(format!("and {more} more"))
 }

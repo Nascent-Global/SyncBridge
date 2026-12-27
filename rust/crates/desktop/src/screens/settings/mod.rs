@@ -13,6 +13,11 @@
 //! Both are this computer's, whichever phone is connected, and a choice shows at once in every
 //! window (`theme.rs`). Classic has no colours to choose, so the line for them isn't there.
 //!
+//! The panel under the icon has Settings too, so that the window is never needed for them:
+//! `in_panel` gives it the same lines, made by the same code, for its narrower place. There the
+//! switches come first, the groups have no names, and "What you can do" and "Disconnect" aren't
+//! among them: the first is about the window, and the second is under the phone's name there.
+//!
 //! Without a phone, what's about the phone isn't here: its choices, and "Disconnect". The rest is
 //! about this computer, and can be reached before anyone connects a phone (`app.rs`).
 
@@ -34,8 +39,8 @@ use crate::background;
 use crate::permissions::Known;
 use crate::theme::{self, Colour, Look, Theme};
 use crate::ui::{
-    Follows, button, choices, colour_choice, danger_button, fit, focus_of, group, line, list,
-    switch_in, way_to,
+    Follows, button, choices, colour_choice, danger_button, fit, focus_of, group, line, line_with,
+    list, on, switch_in, way_to,
 };
 use crate::updates::{self, Check, Press, Version};
 
@@ -51,6 +56,89 @@ enum Page {
     Choices,
     Permissions,
     Abilities,
+}
+
+/// Where Settings are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Window,
+    /// The panel under the icon, which is much narrower and has no room for a sidebar.
+    Panel,
+}
+
+impl Place {
+    /// The colour that the lines are on there.
+    fn behind(self, theme: &Theme) -> gpui::Hsla {
+        match self {
+            Place::Window => theme.pane,
+            Place::Panel => theme.raised,
+        }
+    }
+}
+
+/// What the first page is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    /// "Start with this Mac".
+    Start,
+    /// The line that leads to Permissions.
+    Permissions,
+    /// "Theme" and "Colour".
+    Looks,
+    /// The four choices about the phone.
+    WithPhone,
+    /// Where files are saved.
+    Saved,
+    Version,
+    Updates,
+    /// The line that leads to "What you can do".
+    Abilities,
+    Disconnect,
+}
+
+/// The pieces of the first page from the top. The window has them in groups. The panel has what
+/// someone flips day to day first, and leaves out what's about the window or elsewhere in it.
+fn pieces(place: Place, has_phone: bool, has_permissions: bool) -> Vec<Piece> {
+    use Piece::*;
+    let all = match place {
+        Place::Window => vec![
+            Start,
+            Permissions,
+            Looks,
+            WithPhone,
+            Saved,
+            Version,
+            Updates,
+            Abilities,
+            Disconnect,
+        ],
+        Place::Panel => vec![
+            Start,
+            WithPhone,
+            Looks,
+            Permissions,
+            Saved,
+            Updates,
+            Version,
+        ],
+    };
+    let is_there = |piece: &Piece| match piece {
+        WithPhone | Disconnect => has_phone,
+        // Nothing has to be allowed on Linux.
+        Permissions => has_permissions,
+        _ => true,
+    };
+    all.into_iter().filter(is_there).collect()
+}
+
+/// One page of Settings as the panel under the icon shows it.
+pub struct InPanel {
+    pub title: &'static str,
+    /// It's a page that Settings leads to, so the way back leads to Settings.
+    pub is_inside: bool,
+    pub lines: Vec<AnyElement>,
+    /// Which of the lines the keyboard is in.
+    pub focused: Option<usize>,
 }
 
 pub struct SettingsScreen {
@@ -205,73 +293,139 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    fn choices(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Lines {
+    /// The page for the panel under the icon, which draws it in its own, narrower place.
+    pub fn in_panel(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> InPanel {
+        // "What you can do" is about the window, and nothing in the panel leads to it.
+        if self.page == Page::Abilities {
+            self.page = Page::Choices;
+        }
+        let (title, lines) = match self.page {
+            Page::Permissions => (
+                "Permissions",
+                self.permissions(theme, Place::Panel, window, cx),
+            ),
+            _ => ("Settings", self.choices(theme, Place::Panel, window, cx)),
+        };
+        InPanel {
+            title,
+            is_inside: self.page != Page::Choices,
+            lines: lines.all,
+            focused: lines.focused,
+        }
+    }
+
+    /// One page back, towards Settings itself. False if that's where it is.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_inside = self.page != Page::Choices;
+        self.turn_to(Page::Choices, cx);
+        was_inside
+    }
+
+    fn choices(
+        &self,
+        theme: &Theme,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Lines {
         let has_phone = self.files.read(cx).has_phone();
+        // Only the window has room for the names of the groups.
+        let names_groups = place == Place::Window;
+        let behind = place.behind(theme);
         let mut lines = Lines::default();
+        let name = |lines: &mut Lines, name: SharedString| {
+            if names_groups {
+                lines.add(fit(group(theme, name)));
+            }
+        };
 
-        lines.add(fit(group(theme, "This computer")));
-        let sentence = permissions::AT_START_MEANS;
-        for (row, focus) in
-            permissions::at_start(theme, &self.known, sentence, theme.pane, window, cx)
-        {
-            lines.add_with(row, &focus, window, cx);
-        }
-        // Nothing has to be allowed on Linux.
-        if permissions::has_page() {
-            let focus = focus_of("to permissions", window, cx);
-            let count = permissions::how_many(self.known.read(cx));
-            let way = way_to(theme, "permissions", "Permissions", count.map(Into::into))
-                .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Permissions, cx)));
-            lines.add_with(
-                fit(div()).track_focus(&focus).child(way),
-                &focus,
-                window,
-                cx,
-            );
-        }
-
-        looks(theme, &mut lines, window, cx);
-
-        if has_phone {
-            self.with_phone(theme, &mut lines, window, cx);
-        }
-        if let Ok(folder) = folders::received() {
-            lines.add(fit(group(theme, "Files")));
-            let focus = focus_of("where files are", window, cx);
-            let row = fit(line(theme, format!("Saved in {}", short(&folder)), None))
-                .track_focus(&focus)
-                .child(
-                    button(theme, "Show").on_click(cx.listener(move |_, _, _, cx| {
-                        // It's only made when the first file arrives.
-                        let _ = std::fs::create_dir_all(&folder);
-                        show_file(Some(&folder), cx);
-                    })),
-                );
-            lines.add_with(row, &focus, window, cx);
-        }
-
-        lines.add(fit(group(theme, "About")));
-        let version = concat!("SyncBridge ", env!("CARGO_PKG_VERSION"));
-        let shows_as = format!("This computer shows as {}", self.computer);
-        lines.add(fit(line(theme, version, Some(shows_as.into()))));
-        let updates = self.updates_line(theme, window, cx);
-        lines.add_with(updates, &self.updates_line, window, cx);
-        let focus = focus_of("to abilities", window, cx);
-        let way = way_to(theme, "abilities", "What you can do", None)
-            .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Abilities, cx)));
-        lines.add_with(
-            fit(div()).track_focus(&focus).child(way),
-            &focus,
-            window,
-            cx,
-        );
-
-        if has_phone {
-            let focus = focus_of("disconnecting", window, cx);
-            let disconnect = danger_button(theme, "Disconnect")
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(AskToDisconnect)));
-            let row = fit(div()).mt(px(16.)).flex().child(disconnect);
-            lines.add_with(row.track_focus(&focus), &focus, window, cx);
+        for piece in pieces(place, has_phone, permissions::has_page()) {
+            match piece {
+                Piece::Start => {
+                    name(&mut lines, "This computer".into());
+                    let sentence = permissions::AT_START_MEANS;
+                    let rows =
+                        permissions::at_start(theme, &self.known, sentence, behind, window, cx);
+                    for (row, focus) in rows {
+                        lines.add_with(row, &focus, window, cx);
+                    }
+                }
+                Piece::Permissions => {
+                    let focus = focus_of("to permissions", window, cx);
+                    let count = permissions::how_many(self.known.read(cx));
+                    let way = way_to(theme, "permissions", "Permissions", count.map(Into::into))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.turn_to(Page::Permissions, cx)),
+                        );
+                    lines.add_with(
+                        fit(div()).track_focus(&focus).child(way),
+                        &focus,
+                        window,
+                        cx,
+                    );
+                }
+                Piece::Looks => {
+                    name(&mut lines, "How it looks".into());
+                    looks(theme, place, &mut lines, window, cx);
+                }
+                Piece::WithPhone => {
+                    let phone = self.files.read(cx).phone_name();
+                    name(&mut lines, format!("With {phone}").into());
+                    self.with_phone(theme, &mut lines, window, cx);
+                }
+                Piece::Saved => {
+                    let Ok(folder) = folders::received() else {
+                        continue;
+                    };
+                    name(&mut lines, "Files".into());
+                    let focus = focus_of("where files are", window, cx);
+                    let saved_in = format!("Saved in {}", short(&folder));
+                    let show = on(behind, theme, button(theme, "Show")).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            // It's only made when the first file arrives.
+                            let _ = std::fs::create_dir_all(&folder);
+                            show_file(Some(&folder), cx);
+                        },
+                    ));
+                    let row = fit(line(theme, saved_in, None))
+                        .track_focus(&focus)
+                        .child(show);
+                    lines.add_with(row, &focus, window, cx);
+                }
+                Piece::Version => {
+                    name(&mut lines, "About".into());
+                    let version = concat!("SyncBridge ", env!("CARGO_PKG_VERSION"));
+                    let shows_as = format!("This computer shows as {}", self.computer);
+                    lines.add(fit(line(theme, version, Some(shows_as.into()))));
+                }
+                Piece::Updates => {
+                    let updates = self.updates_line(theme, window, cx);
+                    lines.add_with(updates, &self.updates_line, window, cx);
+                }
+                Piece::Abilities => {
+                    let focus = focus_of("to abilities", window, cx);
+                    let way = way_to(theme, "abilities", "What you can do", None)
+                        .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Abilities, cx)));
+                    lines.add_with(
+                        fit(div()).track_focus(&focus).child(way),
+                        &focus,
+                        window,
+                        cx,
+                    );
+                }
+                Piece::Disconnect => {
+                    let focus = focus_of("disconnecting", window, cx);
+                    let disconnect = danger_button(theme, "Disconnect")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(AskToDisconnect)));
+                    let row = fit(div()).mt(px(16.)).flex().child(disconnect);
+                    lines.add_with(row.track_focus(&focus), &focus, window, cx);
+                }
+            }
         }
         lines
     }
@@ -286,7 +440,6 @@ impl SettingsScreen {
     ) {
         type Set = fn(&mut SettingsScreen, bool, &mut Context<SettingsScreen>);
         let phone = self.files.read(cx).phone_name();
-        lines.add(fit(group(theme, format!("With {phone}"))));
         let choice = |title: &'static str,
                       detail: SharedString,
                       on,
@@ -336,9 +489,16 @@ impl SettingsScreen {
         lines.add_with(row, &focus, window, cx);
     }
 
-    fn permissions(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Lines {
+    fn permissions(
+        &self,
+        theme: &Theme,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Lines {
         let phone = self.files.read(cx).phone_in_text();
-        let rows = permissions::lines(theme, &self.known, &phone, theme.pane, window, cx);
+        let behind = place.behind(theme);
+        let rows = permissions::lines(theme, &self.known, &phone, behind, window, cx);
         let mut lines = Lines::default();
         for (row, focus) in rows {
             lines.add_with(row, &focus, window, cx);
@@ -378,18 +538,21 @@ impl SettingsScreen {
 /// How wide the choices of "How it looks" are in Material, where they fill their place.
 const CHOICES: f32 = 340.;
 
-/// "How it looks": the look, and under Material the colours it's in.
-fn looks(theme: &Theme, lines: &mut Lines, window: &mut Window, cx: &mut gpui::App) {
-    lines.add(fit(group(theme, "How it looks")));
+/// "Theme", and under Material "Colour": the look, and the colours it's in.
+fn looks(theme: &Theme, place: Place, lines: &mut Lines, window: &mut Window, cx: &mut gpui::App) {
     let (look, colour) = theme::chosen();
-    // In Material each has the same room at the end of its line. In Classic it's as wide as its
-    // words, like the buttons there.
-    let place = |choice: gpui::Stateful<gpui::Div>| {
-        if theme.is_material() {
-            div().w(px(CHOICES)).child(choice)
-        } else {
-            div().flex_none().child(choice)
+    // In the window the choice is at the end of its line: in Material with the same room for
+    // each, in Classic as wide as its words, like the buttons there. The panel is too narrow
+    // for that, so there the choice is under its name.
+    let row = |name: &'static str, choice: gpui::Stateful<gpui::Div>| match place {
+        Place::Panel => {
+            let under = div().mt(px(8.)).flex().child(choice.flex_1());
+            fit(line_with(theme, name, None, Some(under)))
         }
+        Place::Window if theme.is_material() => {
+            fit(line(theme, name, None)).child(div().w(px(CHOICES)).child(choice))
+        }
+        Place::Window => fit(line(theme, name, None)).child(div().flex_none().child(choice)),
     };
 
     let focus = focus_of("the look", window, cx);
@@ -399,23 +562,22 @@ fn looks(theme: &Theme, lines: &mut Lines, window: &mut Window, cx: &mut gpui::A
         "Theme",
         &names,
         look as usize,
-        theme.pane,
+        place.behind(theme),
         |place, _, cx| theme::choose_look(Look::ALL[*place], cx),
     );
-    let row = fit(line(theme, "Theme", None))
-        .track_focus(&focus)
-        .child(place(choice));
-    lines.add_with(row, &focus, window, cx);
+    lines.add_with(row("Theme", choice).track_focus(&focus), &focus, window, cx);
 
     if let Some(roles) = theme.material {
         let focus = focus_of("the colours", window, cx);
         let choice = colour_choice(theme, roles, colour, |place, _, cx| {
             theme::choose_colour(Colour::ALL[*place], cx);
         });
-        let row = fit(line(theme, "Colour", None))
-            .track_focus(&focus)
-            .child(place(choice));
-        lines.add_with(row, &focus, window, cx);
+        lines.add_with(
+            row("Colour", choice).track_focus(&focus),
+            &focus,
+            window,
+            cx,
+        );
     }
 }
 
@@ -446,11 +608,11 @@ impl Render for SettingsScreen {
                     });
                     page_header(theme, "Settings", "Back to connecting your phone", leave)
                 },
-                self.choices(theme, window, cx),
+                self.choices(theme, Place::Window, window, cx),
             ),
             Page::Permissions => (
                 page_header(theme, "Permissions", BACK, back),
-                self.permissions(theme, window, cx),
+                self.permissions(theme, Place::Window, window, cx),
             ),
             Page::Abilities => (
                 page_header(theme, "What you can do", BACK, back),
@@ -484,6 +646,56 @@ pub fn short(folder: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_has_the_same_choices_in_its_own_order() {
+        use Piece::*;
+        let window = pieces(Place::Window, true, true);
+        let panel = pieces(Place::Panel, true, true);
+        assert_eq!(
+            window,
+            [
+                Start,
+                Permissions,
+                Looks,
+                WithPhone,
+                Saved,
+                Version,
+                Updates,
+                Abilities,
+                Disconnect
+            ]
+        );
+        // What's flipped day to day comes first, as it was drawn.
+        assert_eq!(
+            panel,
+            [
+                Start,
+                WithPhone,
+                Looks,
+                Permissions,
+                Saved,
+                Updates,
+                Version
+            ]
+        );
+        // Everything in the panel is in the window too. What the panel leaves out is about the
+        // window, or is under the phone's name there.
+        assert!(panel.iter().all(|piece| window.contains(piece)));
+        let only_window: Vec<_> = window
+            .iter()
+            .filter(|piece| !panel.contains(piece))
+            .collect();
+        assert_eq!(only_window, [&Abilities, &Disconnect]);
+
+        // Without a phone, nothing about one. On Linux, no line that leads to Permissions.
+        for place in [Place::Window, Place::Panel] {
+            let alone = pieces(place, false, true);
+            assert!(!alone.contains(&WithPhone) && !alone.contains(&Disconnect));
+            assert!(alone.contains(&Looks) && alone.contains(&Start) && alone.contains(&Updates));
+            assert!(!pieces(place, true, false).contains(&Permissions));
+        }
+    }
 
     #[test]
     fn shortens_the_folder() {

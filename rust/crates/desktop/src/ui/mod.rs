@@ -31,6 +31,6 @@ pub use keyboard::{
 pub use line::{bare_line, fit, group, line, line_with, list, stands, way_to};
 pub use motion::{Glide, Motion, Spring, between, during, follow_reduce_motion};
 pub use progress_line::progress_line;
-pub use qr::Qr;
+pub use qr::{Qr, behind as behind_code};
 pub use switch::{switch, switch_in, switch_out_of_reach};
 pub use title_bar::{room, title_bar};

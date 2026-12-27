@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, Stateful, div, prelude::*, px};
 
 use super::control::{control, ring_inside};
 use super::icon;
-use crate::theme::Theme;
+use crate::theme::{PRESSED, Theme};
 
 /// A list doesn't get wider than this. In a wide window it stays in the middle.
 const WIDEST: f32 = 640.;
@@ -70,10 +70,17 @@ pub fn way_to(
     title: &'static str,
     detail: Option<SharedString>,
 ) -> Stateful<Div> {
+    // In Material a pressed line is tinted with the colour of its words, like a hovered one, only
+    // stronger. A button's pressed colour is too close to the small words there.
+    let pressed = if theme.is_material() {
+        theme.text.opacity(PRESSED)
+    } else {
+        theme.track
+    };
     control(id, title)
         .rounded(px(8.))
         .hover(|way| way.bg(theme.row_hover))
-        .active(|way| way.bg(theme.track))
+        .active(|way| way.bg(pressed))
         .focus_visible(|way| way.shadow(ring_inside(theme.accent)))
         .child(line(theme, title, detail).child(icon("caret", theme.muted).size(px(16.))))
 }

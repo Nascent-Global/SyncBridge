@@ -13,6 +13,7 @@ use gpui::{
 
 use crate::app::{PhoneStatus, SyncBridge, controls};
 use crate::outside::{Arrivals, Handed, Service};
+use crate::screens::connect;
 use crate::screens::{
     FileOffered, LinkAsked, NoteChanged, PermissionMissing, Question, RemoteAsked, RemoteChanged,
     Ring, Screen, Whereabouts, show_file,
@@ -22,6 +23,7 @@ use crate::small::{
     About, Asked, Bubble, Hint, OpenedBy, Panel, PanelPlace, Sending, Spot, raise_window_called,
 };
 use crate::startup;
+use crate::theme;
 use crate::tray::{Choice, IconPlace, RingLine, Tray, TrayPlace};
 use crate::ui::{follow_reduce_motion, set_tab_keys};
 use syncbridge_core::Direction;
@@ -107,6 +109,8 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     // The name on notifications. Linux and Windows need it: GPUI does nothing with it on a Mac,
     // where the app bundle says who's talking.
     cx.set_app_identity("com.nascent.syncbridge", "SyncBridge");
+    // Before anything is drawn, and before anything else keeps a choice or pairs a phone.
+    theme::start(connect::was_paired());
     startup::catch_up();
     follow_reduce_motion(cx);
     let app = cx.new(SyncBridge::new);

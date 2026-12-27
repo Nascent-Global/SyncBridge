@@ -6,6 +6,8 @@ use std::{fs, io};
 use syncbridge_core::folders;
 use syncbridge_core::net::Fingerprint;
 
+use crate::theme::{Colour, Look};
+
 /// How many phones are remembered. Only one is connected at a time, so this is for a household whose
 /// phones take turns, or someone's old and new one. It isn't more, because each is a yes that's
 /// still good.
@@ -58,6 +60,11 @@ pub struct Settings {
     /// still running after its window was closed.
     pub saw_start_hint: bool,
     pub saw_close_hint: bool,
+    /// Which look the app is drawn in. It's this computer's choice, and no phone's. `None` in a
+    /// file from before there was a choice, and without a file: then `theme::start` decides.
+    pub look: Option<Look>,
+    /// The colours of the Material look. They're remembered while the look is Classic too.
+    pub colour: Colour,
 }
 
 impl Default for Settings {
@@ -70,6 +77,8 @@ impl Default for Settings {
             saw_permissions: false,
             saw_start_hint: false,
             saw_close_hint: false,
+            look: None,
+            colour: Colour::SoftViolet,
         }
     }
 }
@@ -84,6 +93,11 @@ impl Settings {
 
     pub fn save(&self) -> io::Result<()> {
         self.save_to(&file()?)
+    }
+
+    /// Whether any choices were ever kept on this computer.
+    pub fn are_kept() -> bool {
+        file().is_ok_and(|file| file.exists())
     }
 
     /// What this phone was allowed before. One that isn't known has what every phone starts with.
@@ -151,6 +165,11 @@ impl Settings {
                 Some(("saw-permissions", "no")) => settings.saw_permissions = false,
                 Some(("saw-start-hint", answer)) => settings.saw_start_hint = answer == "yes",
                 Some(("saw-close-hint", answer)) => settings.saw_close_hint = answer == "yes",
+                // A word that isn't known leaves what was there.
+                Some(("theme", look)) => settings.look = Look::from_word(look).or(settings.look),
+                Some(("colour", colour)) => {
+                    settings.colour = Colour::from_word(colour).unwrap_or(settings.colour);
+                }
                 _ => {}
             }
         }
@@ -164,15 +183,19 @@ impl Settings {
     fn write(&self) -> String {
         let answer = |on: bool| if on { "yes" } else { "no" };
         let phones: String = self.phones.iter().map(write_phone).collect();
+        // Nothing is written for a look that nobody decided on yet.
+        let look = self.look.map(|look| format!("theme {}\n", look.word()));
         format!(
             "sync-clipboard {}\nshow-alerts {}\nasked-for-control {}\nsaw-permissions {}\n\
-             saw-start-hint {}\nsaw-close-hint {}\n{phones}",
+             saw-start-hint {}\nsaw-close-hint {}\n{}colour {}\n{phones}",
             answer(self.sync_clipboard),
             answer(self.show_alerts),
             answer(self.asked_for_control),
             answer(self.saw_permissions),
             answer(self.saw_start_hint),
             answer(self.saw_close_hint),
+            look.unwrap_or_default(),
+            self.colour.word(),
         )
     }
 }
@@ -321,6 +344,8 @@ mod tests {
             saw_permissions: true,
             saw_start_hint: true,
             saw_close_hint: false,
+            look: Some(Look::Material),
+            colour: Colour::Plum,
         };
         off.allow(phone(1), BOTH);
         off.allow(phone(2), TAKES);
@@ -330,6 +355,38 @@ mod tests {
         assert_eq!(Settings::load_from(&file), Settings::default());
 
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn remembers_the_look_and_its_colours() {
+        for look in [None, Some(Look::Classic), Some(Look::Material)] {
+            for colour in Colour::ALL {
+                let settings = Settings {
+                    look,
+                    colour,
+                    ..Settings::default()
+                };
+                assert_eq!(Settings::read(&settings.write()), settings);
+            }
+        }
+        // A file from before there was a choice still loads, and says nothing about the look,
+        // so that `theme::start` can tell it was never chosen.
+        let old = "sync-clipboard no\nshow-alerts yes\nasked-for-control yes\nsaw-permissions yes\n\
+                   saw-start-hint no\nsaw-close-hint yes\n";
+        let read = Settings::read(old);
+        assert_eq!((read.look, read.colour), (None, Colour::SoftViolet));
+        assert!(!read.sync_clipboard && read.saw_permissions && read.saw_close_hint);
+        // And writing it again for something else decides nothing about the look.
+        assert!(!read.write().contains("theme"));
+
+        // Words nobody knows change nothing, wherever they stand.
+        let read = Settings::read("theme material\ncolour indigo\ntheme glass\ncolour teal\n");
+        assert_eq!(
+            (read.look, read.colour),
+            (Some(Look::Material), Colour::Indigo)
+        );
+        let read = Settings::read("theme\ncolour\ntheme \ncolour  plum\n");
+        assert_eq!((read.look, read.colour), (None, Colour::SoftViolet));
     }
 
     #[test]

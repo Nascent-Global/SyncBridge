@@ -6,6 +6,9 @@ mod alerts;
 mod app;
 mod assets;
 mod background;
+// Material has more roles than the app has places for so far.
+#[allow(dead_code)]
+mod material;
 mod outside;
 mod permissions;
 #[cfg(debug_assertions)]

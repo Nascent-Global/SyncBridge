@@ -750,6 +750,11 @@ fn list() -> io::Result<PathBuf> {
     Ok(folders::data()?.join("paired"))
 }
 
+/// Whether a phone was ever paired with this computer: the list is there, whoever is on it now.
+pub fn was_paired() -> bool {
+    list().is_ok_and(|list| list.exists())
+}
+
 /// Remembers this phone and no other.
 fn remember(phone: Option<Device>) -> io::Result<()> {
     remember_in(&list()?, phone)

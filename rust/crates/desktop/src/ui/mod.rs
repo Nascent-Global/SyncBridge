@@ -1,6 +1,7 @@
 //! Small building blocks shared by every part of the window.
 
 mod button;
+mod choice;
 mod control;
 mod drag_area;
 mod drawings;
@@ -16,6 +17,7 @@ mod title_bar;
 pub use button::{
     button, danger_button, icon_button, on, pressed_button, primary_button, sidebar_button,
 };
+pub use choice::{choices, colour_choice};
 pub use control::{
     Follows, control, focus_of, link, ring, ring_inside, round_button, round_word,
     round_word_plain, row_button,

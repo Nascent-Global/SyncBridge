@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use super::icon;
-use crate::theme::{TINT, TINT_PRESSED, Theme};
+use crate::theme::{self, Theme};
 
 /// Something to press, called `name`. It has no look yet, not even the ring for the keyboard.
 /// Only the keyboard moves the focus, so Enter never presses what was last clicked.
@@ -51,6 +51,7 @@ pub(super) fn painted(
 
 /// A small word to press, in the colour of what it's about.
 pub fn link(id: &'static str, label: &'static str, color: Hsla) -> Stateful<Div> {
+    let [hovered, pressed] = theme::tints();
     control(id, label)
         .flex_none()
         .px(px(9.))
@@ -58,8 +59,8 @@ pub fn link(id: &'static str, label: &'static str, color: Hsla) -> Stateful<Div>
         .rounded_full()
         .text_size(px(12.))
         .text_color(color)
-        .hover(|link| link.bg(color.opacity(TINT)))
-        .active(|link| link.bg(color.opacity(TINT_PRESSED)))
+        .hover(|link| link.bg(color.opacity(hovered)))
+        .active(|link| link.bg(color.opacity(pressed)))
         .focus_visible(|link| link.shadow(ring_inside(color)))
         .child(label)
 }
@@ -71,6 +72,7 @@ pub fn row_button(
     name: impl Into<SharedString>,
     color: Hsla,
 ) -> Stateful<Div> {
+    let [hovered, pressed] = theme::tints();
     control(id, name)
         .flex_none()
         .size(px(26.))
@@ -78,8 +80,8 @@ pub fn row_button(
         .items_center()
         .justify_center()
         .rounded_full()
-        .hover(|button| button.bg(color.opacity(TINT)))
-        .active(|button| button.bg(color.opacity(TINT_PRESSED)))
+        .hover(|button| button.bg(color.opacity(hovered)))
+        .active(|button| button.bg(color.opacity(pressed)))
         .focus_visible(|button| button.shadow(ring_inside(color)))
         .child(icon(icon_name, color).size(px(14.)))
 }

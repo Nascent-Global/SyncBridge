@@ -35,9 +35,19 @@ pub fn pressed_button(theme: &Theme, label: &'static str) -> Stateful<Div> {
 }
 
 /// For what can't be taken back: a cross and red words, on the same fill as an ordinary button.
+/// In Material it's the outlined button, with nothing behind its words: red can't be read well
+/// enough on a button's fill in every set of colours, and an outline keeps it a button.
 pub fn danger_button(theme: &Theme, label: &'static str) -> Stateful<Div> {
-    let looks = [theme.control, theme.danger_hover, theme.danger_pressed];
+    let rest = if theme.is_material() {
+        theme.danger_raised
+    } else {
+        theme.control
+    };
+    let looks = [rest, theme.danger_hover, theme.danger_pressed];
     base(theme, painted(control(label, label), looks))
+        .when(theme.is_material(), |button| {
+            button.border_1().border_color(theme.off)
+        })
         .gap(px(8.))
         .text_color(theme.danger)
         .child(icon("close", theme.danger).size(px(16.)))

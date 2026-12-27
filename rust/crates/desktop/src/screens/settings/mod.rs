@@ -9,6 +9,10 @@
 //! "Check for updates" is under "About". What it asks and how is in `updates.rs`. It asks when
 //! its button is pressed and at no other time, and what it found stays until Settings is left.
 //!
+//! "How it looks" has the two looks to choose from, and under Material its four sets of colours.
+//! Both are this computer's, whichever phone is connected, and a choice shows at once in every
+//! window (`theme.rs`). Classic has no colours to choose, so the line for them isn't there.
+//!
 //! Without a phone, what's about the phone isn't here: its choices, and "Disconnect". The rest is
 //! about this computer, and can be reached before anyone connects a phone (`app.rs`).
 
@@ -28,9 +32,10 @@ use super::{
 };
 use crate::background;
 use crate::permissions::Known;
-use crate::theme::{self, Theme};
+use crate::theme::{self, Colour, Look, Theme};
 use crate::ui::{
-    Follows, button, danger_button, fit, focus_of, group, line, list, switch_in, way_to,
+    Follows, button, choices, colour_choice, danger_button, fit, focus_of, group, line, list,
+    switch_in, way_to,
 };
 use crate::updates::{self, Check, Press, Version};
 
@@ -225,6 +230,8 @@ impl SettingsScreen {
             );
         }
 
+        looks(theme, &mut lines, window, cx);
+
         if has_phone {
             self.with_phone(theme, &mut lines, window, cx);
         }
@@ -365,6 +372,50 @@ impl SettingsScreen {
             );
         }
         lines
+    }
+}
+
+/// How wide the choices of "How it looks" are in Material, where they fill their place.
+const CHOICES: f32 = 340.;
+
+/// "How it looks": the look, and under Material the colours it's in.
+fn looks(theme: &Theme, lines: &mut Lines, window: &mut Window, cx: &mut gpui::App) {
+    lines.add(fit(group(theme, "How it looks")));
+    let (look, colour) = theme::chosen();
+    // In Material each has the same room at the end of its line. In Classic it's as wide as its
+    // words, like the buttons there.
+    let place = |choice: gpui::Stateful<gpui::Div>| {
+        if theme.is_material() {
+            div().w(px(CHOICES)).child(choice)
+        } else {
+            div().flex_none().child(choice)
+        }
+    };
+
+    let focus = focus_of("the look", window, cx);
+    let names = Look::ALL.map(Look::name);
+    let choice = choices(
+        theme,
+        "Theme",
+        &names,
+        look as usize,
+        theme.pane,
+        |place, _, cx| theme::choose_look(Look::ALL[*place], cx),
+    );
+    let row = fit(line(theme, "Theme", None))
+        .track_focus(&focus)
+        .child(place(choice));
+    lines.add_with(row, &focus, window, cx);
+
+    if let Some(roles) = theme.material {
+        let focus = focus_of("the colours", window, cx);
+        let choice = colour_choice(theme, roles, colour, |place, _, cx| {
+            theme::choose_colour(Colour::ALL[*place], cx);
+        });
+        let row = fit(line(theme, "Colour", None))
+            .track_focus(&focus)
+            .child(place(choice));
+        lines.add_with(row, &focus, window, cx);
     }
 }
 

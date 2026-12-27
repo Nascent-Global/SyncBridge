@@ -74,7 +74,8 @@ fn is_missing(program: &Path) -> bool {
 /// then how to start. Windows allows no quote in the name of a file, so one that has it is
 /// refused: it couldn't be written so that only the program is run.
 fn command(program: &str) -> io::Result<String> {
-    if program.is_empty() || program.contains('"') {
+    let breaks_out = |letter: char| letter == '"' || letter.is_control();
+    if program.is_empty() || program.chars().any(breaks_out) {
         return Err(io::Error::other(
             "SyncBridge is in a folder whose name can’t be written down",
         ));
@@ -106,6 +107,8 @@ mod tests {
         );
         // Nothing can be slipped in behind the program's name.
         assert!(command(r#"C:\a" --evil "b.exe"#).is_err());
+        // Nor a line of its own.
+        assert!(command("C:\\a\nb.exe").is_err());
         assert!(command("").is_err());
     }
 

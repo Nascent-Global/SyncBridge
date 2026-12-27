@@ -399,14 +399,17 @@ fun LinkQuestion(address: String, paired: String?, onAnswer: (Boolean) -> Unit) 
   changeColour = LocalLook.current.text,
 ) {
   val look = LocalLook.current
+  // In Material it has a card's corners, and the soft button's own colour for what lies on it.
+  val material = isMaterial
+  val ink = if (material) MaterialTheme.colorScheme.onSecondaryContainer else look.text
   Row(
-    Modifier.padding(top = 18.dp).fillMaxWidth().background(look.soft, RoundedCornerShape(22.dp)).padding(16.dp, 12.dp),
+    Modifier.padding(top = 18.dp).fillMaxWidth().background(look.soft, RoundedCornerShape(if (material) 20.dp else 22.dp)).padding(16.dp, 12.dp),
     Arrangement.spacedBy(14.dp),
     Alignment.CenterVertically,
   ) {
-    Icon(Drawings.Laptop, null, Modifier.size(32.dp), look.accent)
+    Icon(Drawings.Laptop, null, Modifier.size(32.dp), if (material) ink else look.accent)
     Column(Modifier.weight(1f)) {
-      Text(address, style = MaterialTheme.typography.labelLarge)
+      Text(address, color = ink, style = if (material) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge)
       Text(stringResource(R.string.link_address), color = look.quiet, style = MaterialTheme.typography.bodySmall)
     }
   }

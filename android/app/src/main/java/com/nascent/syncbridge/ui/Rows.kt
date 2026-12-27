@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -121,6 +123,31 @@ fun ComputerChip(
     RoundButton(Icons.Settings, stringResource(R.string.to_settings, bridge.computer?.name.orEmpty()), 48.dp, Color.Transparent, look.text, iconSize = 24.dp, onClick = onSettings)
   }
   if (hasRowBelow) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), Arrangement.End) { more?.invoke(this) }
+}
+
+/** The bar on top of a page in the Material theme: the way back, and the page's name, which a screen reader reads as its heading. */
+@Composable
+fun BackBar(title: String, onBack: () -> Unit) {
+  Row(Modifier.padding(horizontal = 4.dp).heightIn(min = 64.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+    MaterialIconButton(Icons.Back, stringResource(R.string.back), ink = MaterialTheme.colorScheme.onSurface, onClick = onBack)
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+  }
+}
+
+/**
+ * Who is asking, on top of a sheet in the Material theme: the computer in its small shape, its
+ * name, and under it in a few [words] what it wants or how things stand. The shape is the plain
+ * square while the computer [isAway].
+ */
+@Composable
+fun WhoAsks(name: String, words: String?, modifier: Modifier = Modifier, isAway: Boolean = false, saying: Modifier = Modifier) {
+  Row(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    SmallComputer(40.dp, isAway)
+    Column(Modifier.weight(1f)) {
+      Text(name, maxLines = if (isTextLarge(1.6f)) 2 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+      if (words != null) Text(words, saying, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+    }
+  }
 }
 
 /**

@@ -31,19 +31,44 @@ import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.settings.openAlertAccess
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Sheet
+import com.nascent.syncbridge.ui.WhoAsks
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 
 /**
  * The computer would like this phone's alerts. It's the sheet that a file's question uses. When the
  * phone doesn't allow it yet, it says what comes after "Allow", because that opens Android's page.
  */
 @Composable
-fun AlertsQuestion(bridge: Bridge, modifier: Modifier = Modifier, colour: Color = LocalLook.current.front, onAnswer: (Boolean) -> Unit) {
+fun AlertsQuestion(
+  bridge: Bridge,
+  modifier: Modifier = Modifier,
+  colour: Color = LocalLook.current.front,
+  /** What putting the sheet away does, where that's possible. In Material it then has a handle to drag it away by. */
+  onDismiss: (() -> Unit)? = null,
+  onAnswer: (Boolean) -> Unit,
+) {
   val look = LocalLook.current
   val name = bridge.computer?.name ?: bridge.computer.inWords()
   // Kept, so that the words stay while the sheet leaves.
   val why = remember { if (bridge.canReadAlerts) R.string.alerts_teach else R.string.perm_read_why }
+  if (isMaterial) {
+    val scheme = MaterialTheme.colorScheme
+    return Sheet(modifier, onDismiss = onDismiss) {
+      WhoAsks(name, null, Modifier.padding(bottom = 16.dp))
+      Text(
+        stringResource(R.string.alerts_asked, name),
+        Modifier.fillMaxWidth().semantics {
+          heading()
+          liveRegion = LiveRegionMode.Polite
+        },
+        style = MaterialTheme.typography.titleLarge,
+      )
+      Text(stringResource(why, name), Modifier.fillMaxWidth().padding(top = 4.dp), color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+      OfferAnswers("alerts", scheme.secondaryContainer, 56.dp, Modifier.padding(top = 24.dp), R.string.allow, scheme.onSecondaryContainer, onAnswer)
+    }
+  }
   Sheet(modifier, colour) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
       Box(Modifier.size(44.dp).background(look.soft, CircleShape), Alignment.Center) {
@@ -62,7 +87,7 @@ fun AlertsQuestion(bridge: Bridge, modifier: Modifier = Modifier, colour: Color 
         Text(stringResource(why, name), Modifier.padding(top = 4.dp), color = look.quiet, style = MaterialTheme.typography.bodySmall)
       }
     }
-    OfferAnswers("alerts", look.soft, 60.dp, Modifier.padding(top = 16.dp), R.string.allow, onAnswer)
+    OfferAnswers("alerts", look.soft, 60.dp, Modifier.padding(top = 16.dp), R.string.allow, onAnswer = onAnswer)
   }
 }
 

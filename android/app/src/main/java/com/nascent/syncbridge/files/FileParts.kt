@@ -108,14 +108,22 @@ fun Paper(drawing: ImageVector, modifier: Modifier, back: Color, tint: Color) {
  * other. [about] is which question it is. A yes only counts once that one was in sight for a moment,
  * because a tap that was already on its way was meant for what was there before. The button looks
  * and feels like always meanwhile, as the ones under the pairing number do. A no always counts.
+ * [quiet] is the ground of "No thanks", and [quietText] its words when they aren't the page's.
  */
 @Composable
-fun OfferAnswers(about: Any, quiet: Color, height: Dp, modifier: Modifier = Modifier, yesWords: Int = R.string.take_it, onAnswer: (Boolean) -> Unit) {
+fun OfferAnswers(
+  about: Any,
+  quiet: Color,
+  height: Dp,
+  modifier: Modifier = Modifier,
+  yesWords: Int = R.string.take_it,
+  quietText: Color = LocalLook.current.text,
+  onAnswer: (Boolean) -> Unit,
+) {
   InPlainSight()
   val isInSight = rememberInSight(about)
-  val look = LocalLook.current
   val no = @Composable { room: Modifier ->
-    PillButton(stringResource(R.string.no_thanks), room, quiet, look.text, height, side = 8.dp) { onAnswer(false) }
+    PillButton(stringResource(R.string.no_thanks), room, quiet, quietText, height, side = 8.dp) { onAnswer(false) }
   }
   val yes = @Composable { room: Modifier ->
     PillButton(stringResource(yesWords), room, height = height, side = 8.dp) { if (isInSight()) onAnswer(true) }

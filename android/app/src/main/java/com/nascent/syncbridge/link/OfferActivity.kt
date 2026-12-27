@@ -42,8 +42,10 @@ import com.nascent.syncbridge.files.sizeFrom
 import com.nascent.syncbridge.ring.RingScreen
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Sheet
+import com.nascent.syncbridge.ui.WhoAsks
 import com.nascent.syncbridge.ui.show
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 import com.nascent.syncbridge.ui.theme.chosenIsDark
 
@@ -107,8 +109,15 @@ class OfferActivity : ComponentActivity() {
 
 /** The oldest thing the computer is offering, with "No thanks" and "Take it", and then its questions about a web address and about alerts. While it rings, that comes first and has the whole screen. It closes once nothing is left to answer. */
 @Composable
-fun OfferSheet(bridge: Bridge, onClose: () -> Unit) {
+fun OfferSheet(
+  bridge: Bridge,
+  /** Whether the sheet can be put away without an answer. Where it can't, [onClose] does nothing, and Material's sheet has no handle. */
+  canPutAway: Boolean = true,
+  onClose: () -> Unit,
+) {
   val look = LocalLook.current
+  // Putting it away is the answer that changes nothing: the question stays in the notification.
+  val putAway = onClose.takeIf { canPutAway }
   val offer = bridge.transfers.lastOrNull { it.status == Status.Offered }
   val link = bridge.linkAsked
   val isOver = offer == null && link == null && !bridge.alertsAsked && !bridge.isRinging
@@ -120,11 +129,22 @@ fun OfferSheet(bridge: Bridge, onClose: () -> Unit) {
   // Tapping beside the sheet puts it away. The question stays in the notification.
   Box(Modifier.fillMaxSize().clickable(null, null, onClick = onClose), Alignment.BottomCenter) {
     if (offer == null && link != null) {
-      OpenQuestion(bridge, link, Modifier.clickable(null, null) {}) { context.answerLink(bridge, link, it) }
+      OpenQuestion(bridge, link, Modifier.clickable(null, null) {}, onDismiss = putAway) { context.answerLink(bridge, link, it) }
       return@Box
     }
     if (offer == null) {
-      AlertsQuestion(bridge, Modifier.clickable(null, null) {}) { context.answerAlerts(bridge, it, isApart = true) }
+      AlertsQuestion(bridge, Modifier.clickable(null, null) {}, onDismiss = putAway) { context.answerAlerts(bridge, it, isApart = true) }
+      return@Box
+    }
+    if (isMaterial) {
+      val scheme = MaterialTheme.colorScheme
+      // The computer and what it wants, the whole name of the file, how much it is, and the two answers.
+      Sheet(Modifier.clickable(null, null) {}, onDismiss = putAway) {
+        WhoAsks(bridge.computer?.name.orEmpty(), stringResource(R.string.offer_wants), Modifier.padding(bottom = 16.dp))
+        Text(readable(offer.name), Modifier.fillMaxWidth(), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
+        Text(sizeFrom(offer, bridge.computer), Modifier.fillMaxWidth().padding(top = 4.dp), color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        OfferAnswers(offer.id, scheme.secondaryContainer, 56.dp, Modifier.padding(top = 24.dp), quietText = scheme.onSecondaryContainer) { bridge.answerOffer(offer.id, it) }
+      }
       return@Box
     }
     Sheet(Modifier.clickable(null, null) {}) {

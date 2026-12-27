@@ -35,10 +35,13 @@ import com.nascent.syncbridge.link.hostIn
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.PillButton
+import com.nascent.syncbridge.ui.SoftSquare
 import com.nascent.syncbridge.ui.Sheet
 import com.nascent.syncbridge.ui.SoftButton
+import com.nascent.syncbridge.ui.WhoAsks
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlinx.coroutines.delay
 
 /** How long the sheet stays once it opened there, so it can be seen that it did. */
@@ -73,23 +76,25 @@ fun OpenSheet(bridge: EngineBridge, address: String, onClose: () -> Unit) {
     }
   }
   Box(Modifier.fillMaxSize().clickable(null, null, onClick = onClose), Alignment.BottomCenter) {
-    Sheet(Modifier.clickable(null, null) {}) {
-      Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).background(look.soft, CircleShape), Alignment.Center) {
-          Icon(Drawings.Laptop, null, Modifier.size(26.dp), look.accent)
-        }
-        Column(Modifier.weight(1f)) {
-          Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-          Text(
-            when {
-              isOver -> stringResource(R.string.open_there_opened, name)
-              refusal != null || bridge.reach != Reach.Here -> bridge.reach.inWords()
-              else -> stringResource(R.string.remote_asked, name)
-            },
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            color = look.quiet,
-            style = MaterialTheme.typography.bodySmall,
-          )
+    val material = isMaterial
+    // Dragging it down puts it away too, in Material. The question isn't taken back by that.
+    Sheet(Modifier.clickable(null, null) {}, onDismiss = onClose) {
+      val says = when {
+        isOver -> stringResource(R.string.open_there_opened, name)
+        refusal != null || bridge.reach != Reach.Here -> bridge.reach.inWords()
+        else -> stringResource(R.string.remote_asked, name)
+      }
+      if (material) {
+        WhoAsks(name, says, Modifier.padding(bottom = 16.dp), isAway = bridge.reach == Reach.Away, saying = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+      } else {
+        Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+          Box(Modifier.size(44.dp).background(look.soft, CircleShape), Alignment.Center) {
+            Icon(Drawings.Laptop, null, Modifier.size(26.dp), look.accent)
+          }
+          Column(Modifier.weight(1f)) {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            Text(says, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = look.quiet, style = MaterialTheme.typography.bodySmall)
+          }
         }
       }
       if (refusal != null) {
@@ -98,13 +103,18 @@ fun OpenSheet(bridge: EngineBridge, address: String, onClose: () -> Unit) {
           Text(stringResource(refusal.detail, name), Modifier.padding(top = 4.dp), color = look.quiet, style = MaterialTheme.typography.bodyLarge)
         }
       } else {
-        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-          Icon(Drawings.Link, null, Modifier.size(32.dp), look.accent)
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(if (material) 12.dp else 14.dp), Alignment.CenterVertically) {
+          if (material) {
+            // The link in a soft square, as a file has its kind.
+            SoftSquare(Drawings.Link)
+          } else {
+            Icon(Drawings.Link, null, Modifier.size(32.dp), look.accent)
+          }
           Column(Modifier.weight(1f)) {
-            Text(hostIn(address), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+            Text(hostIn(address), fontWeight = if (material) FontWeight.Normal else FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
             Text(address, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
           }
-          if (isOver) Icon(Icons.Check, null, Modifier.size(20.dp), look.accent)
+          if (isOver) Icon(Icons.Check, null, Modifier.size(if (material) 22.dp else 20.dp), look.accent)
         }
       }
       if (!isOver) {

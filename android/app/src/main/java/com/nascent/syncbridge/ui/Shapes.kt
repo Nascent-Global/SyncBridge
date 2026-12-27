@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,8 +29,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -176,5 +179,17 @@ fun SmallComputer(size: Dp, isAway: Boolean, modifier: Modifier = Modifier) {
   val lit by animateFloatAsState(if (isAway) 0f else 1f, Motion.light, label = "lit")
   Shaped(if (isAway) Form.Square else Form.Cookie9, if (isAway) scheme.surfaceContainerHighest else scheme.primaryContainer, modifier.size(size)) {
     FlatLaptop(size * .58f, body = body, screen = screen, lit = lit)
+  }
+}
+
+/**
+ * A small drawing in Material's soft square, 44 across: the kind of a file, or what a line is
+ * about. It has the soft button's colours, or the grey of what this phone sent when it [isGrey].
+ */
+@Composable
+fun SoftSquare(drawing: ImageVector, modifier: Modifier = Modifier, isGrey: Boolean = false) {
+  val scheme = MaterialTheme.colorScheme
+  Shaped(Form.Cookie4, if (isGrey) scheme.surfaceContainerHighest else scheme.secondaryContainer, modifier.size(44.dp)) {
+    Icon(drawing, null, Modifier.size(24.dp), if (isGrey) scheme.onSurface else scheme.onSecondaryContainer)
   }
 }

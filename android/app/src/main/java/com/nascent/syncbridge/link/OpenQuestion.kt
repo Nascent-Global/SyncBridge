@@ -32,8 +32,10 @@ import com.nascent.syncbridge.R
 import com.nascent.syncbridge.files.OfferAnswers
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Sheet
+import com.nascent.syncbridge.ui.WhoAsks
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 
 /** What's said about an address that isn't simply a page out there. */
 @get:StringRes
@@ -50,9 +52,37 @@ internal val Beware.words
  * letters. If it's long, the sheet scrolls.
  */
 @Composable
-fun OpenQuestion(bridge: Bridge, link: LinkAsked, modifier: Modifier = Modifier, colour: Color = LocalLook.current.front, onAnswer: (Boolean) -> Unit) {
+fun OpenQuestion(
+  bridge: Bridge,
+  link: LinkAsked,
+  modifier: Modifier = Modifier,
+  colour: Color = LocalLook.current.front,
+  /** What putting the sheet away does, where that's possible. In Material it then has a handle to drag it away by. */
+  onDismiss: (() -> Unit)? = null,
+  onAnswer: (Boolean) -> Unit,
+) {
   val look = LocalLook.current
   val name = bridge.computer?.name ?: bridge.computer.inWords()
+  if (isMaterial) {
+    val scheme = MaterialTheme.colorScheme
+    // The computer on top, then the question with the whole host in it, then the whole address as it is.
+    return Sheet(modifier, onDismiss = onDismiss) {
+      WhoAsks(name, null, Modifier.padding(bottom = 16.dp))
+      Text(
+        stringResource(R.string.open_question, hostIn(link.address), name),
+        Modifier.fillMaxWidth().semantics {
+          heading()
+          liveRegion = LiveRegionMode.Polite
+        },
+        style = MaterialTheme.typography.titleLarge,
+      )
+      Text(link.address, Modifier.fillMaxWidth().padding(top = 4.dp), color = scheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+      for (what in beware(link.address)) {
+        Text(stringResource(what.words), Modifier.fillMaxWidth().padding(top = 6.dp), style = MaterialTheme.typography.labelLarge)
+      }
+      OfferAnswers(link.id, scheme.secondaryContainer, 56.dp, Modifier.padding(top = 24.dp), R.string.open, scheme.onSecondaryContainer, onAnswer)
+    }
+  }
   Sheet(modifier, colour) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
       Box(Modifier.size(44.dp).background(look.soft, CircleShape), Alignment.Center) {
@@ -74,7 +104,7 @@ fun OpenQuestion(bridge: Bridge, link: LinkAsked, modifier: Modifier = Modifier,
         }
       }
     }
-    OfferAnswers(link.id, look.soft, 60.dp, Modifier.padding(top = 16.dp), R.string.open, onAnswer)
+    OfferAnswers(link.id, look.soft, 60.dp, Modifier.padding(top = 16.dp), R.string.open, onAnswer = onAnswer)
   }
 }
 

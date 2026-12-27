@@ -67,6 +67,9 @@ object Motion {
   /** One of Material's shapes turns into another, without overshooting. Takes about 0.4 seconds. With nothing moving, the one fades into the other. */
   val morph: FiniteAnimationSpec<Float> get() = if (isStill) fade else spring(dampingRatio = 1f, stiffness = 280f)
 
+  /** A shape changes slowly, back and forth, for as long as something goes on. Takes about 1.5 seconds. */
+  val sway: FiniteAnimationSpec<Float> get() = if (isStill) fade else spring(dampingRatio = 1f, stiffness = 14f)
+
   /** A small part of Material changes its size: the pill behind a tab that's chosen. Takes about 0.2 seconds. */
   val swell: FiniteAnimationSpec<Float> get() = moving(damping = 1f, stiffness = 1000f)
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
+import com.nascent.syncbridge.ui.Cell
 import com.nascent.syncbridge.ui.Drawings
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.Label
@@ -54,6 +56,7 @@ import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Sheet
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 
 /**
  * The last line on the Permissions page: the folder that new screenshots are offered from. It isn't
@@ -74,7 +77,10 @@ internal fun FolderLine(onChoose: () -> Unit) {
     if (before != null && before != state && state is Chosen.There) Touch.PastThePoint.play(view)
   }
   val name = stringResource(R.string.shots_folder)
-  Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+  // In Material it's a place in a group, like every line on this page.
+  val all: @Composable (@Composable ColumnScope.() -> Unit) -> Unit =
+    if (isMaterial) { inside -> Cell(content = inside) } else { inside -> Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), content = inside) }
+  all {
     Text(name, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
     Label(stringResource(R.string.shots_why), Modifier.padding(top = 2.dp))
     AnimatedContent(
@@ -115,7 +121,9 @@ internal fun FolderLine(onChoose: () -> Unit) {
 private fun Quiet(words: String, about: String, onClick: () -> Unit) {
   val look = LocalLook.current
   val label = stringResource(R.string.perm_label, words, about)
-  PillButton(words, Modifier.semantics { contentDescription = label }, look.soft, look.text, height = 48.dp, side = 20.dp, onClick = onClick)
+  // Material's soft button has its own colour for words.
+  val ink = if (isMaterial) MaterialTheme.colorScheme.onSecondaryContainer else look.text
+  PillButton(words, Modifier.semantics { contentDescription = label }, look.soft, ink, height = 48.dp, side = 20.dp, onClick = onClick)
 }
 
 /**
@@ -133,7 +141,7 @@ internal fun BeforePicker(isAsking: Boolean, onDone: () -> Unit) {
       if (asks) {
         Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null, onClick = onDone))
         Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
-          Where {
+          Where(onLeave = onDone) {
             onDone()
             // Every phone has one. If this one doesn't, the line goes on saying that nothing was chosen.
             runCatching { picker.launch(folder.likely) }
@@ -145,13 +153,14 @@ internal fun BeforePicker(isAsking: Boolean, onDone: () -> Unit) {
 }
 
 @Composable
-private fun Where(onContinue: () -> Unit) {
+private fun Where(onLeave: () -> Unit, onContinue: () -> Unit) {
   val look = LocalLook.current
-  Sheet(colour = look.raised) {
+  // Leaving without choosing changes nothing, so in Material the sheet can be dragged away for that.
+  Sheet(colour = look.raised, onDismiss = onLeave) {
     Text(stringResource(R.string.shots_where), Modifier.fillMaxWidth().semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
     Text(stringResource(R.string.shots_where_detail), Modifier.fillMaxWidth().padding(top = 8.dp), color = look.quiet, style = MaterialTheme.typography.bodyLarge)
     FlowRow(
-      Modifier.padding(top = 16.dp).fillMaxWidth().background(look.soft, RoundedCornerShape(16.dp)).padding(16.dp, 14.dp).semantics(mergeDescendants = true) {},
+      Modifier.padding(top = 16.dp).fillMaxWidth().background(look.soft, RoundedCornerShape(if (isMaterial) 20.dp else 16.dp)).padding(16.dp, 14.dp).semantics(mergeDescendants = true) {},
       Arrangement.spacedBy(8.dp),
       Arrangement.spacedBy(8.dp),
       Alignment.CenterVertically,

@@ -340,7 +340,10 @@ class MainActivity : ComponentActivity() {
           CoversTheRest()
           Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { answerAlerts(bridge, yes = false) })
           Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
-            AlertsQuestion(bridge, colour = LocalLook.current.raised) { yes -> if (!yes || isInSight) answerAlerts(bridge, yes) }
+            // Dragging it away is a no, like beside it and back.
+            AlertsQuestion(bridge, colour = LocalLook.current.raised, onDismiss = { answerAlerts(bridge, yes = false) }) { yes ->
+              if (!yes || isInSight) answerAlerts(bridge, yes)
+            }
           }
         }
       }
@@ -362,7 +365,9 @@ class MainActivity : ComponentActivity() {
           CoversTheRest()
           Box(Modifier.fillMaxSize().background(LocalLook.current.shade).clickable(null, null) { answerLink(bridge, link, yes = false) })
           Box(Modifier.align(Alignment.BottomCenter).animateEnterExit(Motion.rise, Motion.sink)) {
-            OpenQuestion(bridge, link, colour = LocalLook.current.raised) { yes -> answerLink(bridge, link, yes) }
+            OpenQuestion(bridge, link, colour = LocalLook.current.raised, onDismiss = { answerLink(bridge, link, yes = false) }) { yes ->
+              answerLink(bridge, link, yes)
+            }
           }
         }
       }
@@ -383,7 +388,8 @@ class MainActivity : ComponentActivity() {
   @Composable
   private fun FileQuestion(bridge: Bridge) {
     if (bridge.transfers.none { it.status == Status.Offered }) return
-    Box(Modifier.fillMaxSize().background(LocalLook.current.shade)) { OfferSheet(bridge) {} }
+    // It stays until it's answered, so there's no way to put it away.
+    Box(Modifier.fillMaxSize().background(LocalLook.current.shade)) { OfferSheet(bridge, canPutAway = false) {} }
   }
 
   /** Says that another computer couldn't be connected, over whatever the app is showing. Without a computer, `Stage` says so. */

@@ -251,8 +251,8 @@ private fun SmallRound(
   }
 }
 
-/** The forms Material's icon button has: plain, on a soft ground, filled because it's yours to press, or with a line around it. */
-enum class IconForm { Standard, Tonal, Filled, Outlined }
+/** The forms Material's icon button has here: plain, filled because it's yours to press, or with a line around it. */
+enum class IconForm { Standard, Filled, Outlined }
 
 /**
  * Material's icon button in one of its forms. [ink] is the icon's colour, when it isn't the form's
@@ -273,7 +273,6 @@ fun MaterialIconButton(
   val scheme = MaterialTheme.colorScheme
   val (ground, own) = when (form) {
     IconForm.Standard, IconForm.Outlined -> Color.Transparent to scheme.onSurfaceVariant
-    IconForm.Tonal -> scheme.secondaryContainer to scheme.onSecondaryContainer
     IconForm.Filled -> scheme.primary to scheme.onPrimary
   }
   val outline = if (form == IconForm.Outlined) BorderStroke(1.dp, scheme.outline) else null

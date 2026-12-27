@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,8 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -47,12 +44,12 @@ import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.PointerSpeed
 import com.nascent.syncbridge.link.Reach
+import com.nascent.syncbridge.ui.BackBar
 import com.nascent.syncbridge.ui.Cell
 import com.nascent.syncbridge.ui.Group
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.Label
 import com.nascent.syncbridge.ui.Line
-import com.nascent.syncbridge.ui.MaterialIconButton
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.Segments
 import com.nascent.syncbridge.ui.SmallComputer
@@ -91,10 +88,7 @@ internal fun MaterialSettings(
   val name = bridge.computer?.name.orEmpty()
   val named = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp).semantics { heading() }
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
-    Row(Modifier.padding(horizontal = 4.dp).heightIn(min = 64.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-      MaterialIconButton(Icons.Back, stringResource(R.string.back), ink = scheme.onSurface, onClick = onBack)
-      Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge)
-    }
+    BackBar(stringResource(R.string.settings), onBack)
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 32.dp)) {
       Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 20.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         SmallComputer(64.dp, reach == Reach.Away)

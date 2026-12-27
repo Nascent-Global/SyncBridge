@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -283,10 +284,12 @@ private fun HoldToPoint(isHeld: Boolean, onHold: (Boolean) -> Unit) {
   if (isMaterial) {
     // Round at rest, on a tile's ground. Held, it's filled and turns scalloped, so the hand's tick and the eye agree.
     val scheme = MaterialTheme.colorScheme
+    // With large text it's larger, so its words stay inside of it.
+    val larger = LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
     Shaped(
       pointForm(isHeld, Motion.isStill),
       if (isHeld) scheme.primary else scheme.surfaceContainerHigh,
-      Modifier.padding(horizontal = 8.dp).size(116.dp).then(held),
+      Modifier.padding(horizontal = 8.dp).size(116.dp * larger).then(held),
       how = Motion.fade,
     ) {
       val on = if (isHeld) scheme.onPrimary else scheme.onSurface
@@ -295,7 +298,7 @@ private fun HoldToPoint(isHeld: Boolean, onHold: (Boolean) -> Unit) {
         Box(Modifier.size(28.dp).border(2.dp, dot, CircleShape).padding(7.dp).background(dot, CircleShape))
         Text(
           stringResource(if (isHeld) R.string.point_held else R.string.point_hold),
-          Modifier.widthIn(max = 76.dp),
+          Modifier.widthIn(max = 76.dp * larger),
           color = on,
           textAlign = TextAlign.Center,
           style = MaterialTheme.typography.labelLarge.copy(lineHeight = 16.sp),

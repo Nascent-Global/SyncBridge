@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,15 +47,19 @@ import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.shots.BeforePicker
 import com.nascent.syncbridge.shots.FolderLine
+import com.nascent.syncbridge.ui.Cell
+import com.nascent.syncbridge.ui.Group
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Label
+import com.nascent.syncbridge.ui.BackBar
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 
 /**
  * Everything the phone may have to allow, in groups by what it's for. Each line has one sentence of
@@ -64,16 +69,27 @@ import com.nascent.syncbridge.ui.theme.LocalLook
 @Composable
 fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) = Box {
   var asksForFolder by remember { mutableStateOf(false) }
-  Column(Modifier.fillMaxSize().statusBarsPadding()) {
-    Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-      RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, LocalLook.current.text, onClick = onBack)
-      Text(stringResource(R.string.settings), style = MaterialTheme.typography.labelLarge)
+  if (isMaterial) {
+    // The page's name is in the bar on top. Each group is one container, and the folder has one of its own.
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+      BackBar(stringResource(R.string.permissions), onBack)
+      Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 32.dp)) {
+        Groups(permissions, name, permissions.lines)
+        Group(Modifier.padding(top = 20.dp)) { FolderLine { asksForFolder = true } }
+      }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
-      Text(stringResource(R.string.permissions), Modifier.padding(top = 10.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-      Groups(permissions, name, permissions.lines)
-      Hairline()
-      FolderLine { asksForFolder = true }
+  } else {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+      Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, LocalLook.current.text, onClick = onBack)
+        Text(stringResource(R.string.settings), style = MaterialTheme.typography.labelLarge)
+      }
+      Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
+        Text(stringResource(R.string.permissions), Modifier.padding(top = 10.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        Groups(permissions, name, permissions.lines)
+        Hairline()
+        FolderLine { asksForFolder = true }
+      }
     }
   }
   BeforePicker(asksForFolder) { asksForFolder = false }
@@ -85,11 +101,14 @@ fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) 
  */
 @Composable
 fun AfterPairing(permissions: Permissions, name: String, onDone: () -> Unit) {
+  // Material's groups reach nearer to the sides, and their names and the heading stand in from them.
+  val material = isMaterial
   Column(Modifier.fillMaxSize().background(LocalLook.current.front).statusBarsPadding().navigationBarsPadding()) {
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
-      Text(stringResource(R.string.permissions), Modifier.padding(top = 24.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = if (material) 16.dp else 24.dp)) {
+      val inset = if (material) 8.dp else 0.dp
+      Text(stringResource(R.string.permissions), Modifier.padding(start = inset, end = inset, top = 24.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
       Groups(permissions, name, permissions.afterPairing)
-      Label(stringResource(R.string.perm_later), Modifier.padding(top = 16.dp, bottom = 16.dp))
+      Label(stringResource(R.string.perm_later), Modifier.padding(start = inset * 2, end = inset * 2, top = 16.dp, bottom = 16.dp))
     }
     PillButton(stringResource(R.string.done), Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth(), onClick = onDone)
   }
@@ -106,11 +125,18 @@ private fun Groups(permissions: Permissions, name: String, lines: List<Permissio
     if ((allowed - before).isNotEmpty()) Touch.PastThePoint.play(view)
     before = allowed
   }
+  val material = isMaterial
   for ((purpose, group) in lines.groupBy { it.need.purpose }) {
-    Label(stringResource(purpose.title, name), Modifier.padding(top = 24.dp).semantics { heading() }, isName = true)
-    for (line in group) {
-      One(line, permissions, name)
-      if (line != group.last()) Hairline()
+    val named = if (material) Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp) else Modifier.padding(top = 24.dp)
+    Label(stringResource(purpose.title, name), named.semantics { heading() }, isName = true)
+    if (material) {
+      // One container for the group. Its lines are apart by themselves, so no line is drawn between them.
+      Group { for (line in group) One(line, permissions, name) }
+    } else {
+      for (line in group) {
+        One(line, permissions, name)
+        if (line != group.last()) Hairline()
+      }
     }
   }
 }
@@ -119,7 +145,9 @@ private fun Groups(permissions: Permissions, name: String, lines: List<Permissio
 @Composable
 private fun One(line: Permission, permissions: Permissions, name: String) {
   val need = line.need
-  Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+  val all: @Composable (@Composable ColumnScope.() -> Unit) -> Unit =
+    if (isMaterial) { inside -> Cell(content = inside) } else { inside -> Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), content = inside) }
+  all {
     Text(stringResource(need.title), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
     Label(permissions.why(need, name), Modifier.padding(top = 2.dp))
     // Android's page about the app doesn't lead there, so its two names are said.

@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Bridge
@@ -140,6 +142,8 @@ private fun MaterialCrossing(modifier: Modifier = Modifier) {
     along.animateTo(1f, Motion.travel)
     hasCrossed = true
   }
+  // Out of the phone and towards the computer, whichever side each is on.
+  val way = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
   Row(
     modifier.widthIn(max = 312.dp).fillMaxWidth().height(200.dp).background(scheme.surfaceContainer, CircleShape).clearAndSetSemantics {},
     Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
@@ -150,7 +154,7 @@ private fun MaterialCrossing(modifier: Modifier = Modifier) {
       Modifier
         .graphicsLayer {
           // It comes out of the phone.
-          translationX = -48.dp.toPx() * (1 - along.value)
+          translationX = -48.dp.toPx() * (1 - along.value) * way
           alpha = along.value.coerceIn(0f, 1f)
         }
         .background(scheme.tertiaryContainer, CircleShape)

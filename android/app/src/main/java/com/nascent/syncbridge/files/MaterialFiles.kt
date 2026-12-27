@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -59,6 +61,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.Bridge
@@ -72,6 +75,7 @@ import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.Shaped
+import com.nascent.syncbridge.ui.SoftSquare
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.WavyLine
 import kotlin.math.cos
@@ -214,7 +218,8 @@ internal fun MaterialPapers(lift: Animatable<Float, AnimationVector1D>, onSend: 
     }
   }
   Box(Modifier.fillMaxWidth().padding(bottom = 16.dp), Alignment.TopCenter) {
-    Box(
+    // The papers are a drawing, and lie the same way round in every language, so their lower ends are behind the button in all of them.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Box(
       Modifier
         .size(DECK_WIDTH.dp, DECK_HEIGHT.dp)
         .pointerInput(Unit) {
@@ -261,7 +266,7 @@ internal fun MaterialPapers(lift: Animatable<Float, AnimationVector1D>, onSend: 
           alpha = seen.value
         },
       )
-    }
+    } }
     // Material's extended floating button. Its upper edge is always where the papers go behind it.
     Row(
       Modifier
@@ -369,9 +374,7 @@ internal fun MaterialFile(file: Transfer, bridge: Bridge, isUp: Boolean, trouble
     Alignment.CenterVertically,
   ) {
     // What this phone sent is grey, what came from the computer has the soft colour.
-    Shaped(Form.Cookie4, if (isUp) scheme.surfaceContainerHighest else scheme.secondaryContainer, Modifier.size(44.dp)) {
-      Icon(drawingFor(file), null, Modifier.size(24.dp), if (isUp) scheme.onSurface else scheme.onSecondaryContainer)
-    }
+    SoftSquare(drawingFor(file), isGrey = isUp)
     Column(Modifier.weight(1f)) {
       Text(readable(file.name), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyLarge)
       if (isBad || trouble != null) {

@@ -51,7 +51,7 @@ import com.nascent.syncbridge.ui.GroupItem
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.InPlainSight
-import com.nascent.syncbridge.ui.MaterialIconButton
+import com.nascent.syncbridge.ui.BackBar
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.SwitchLine
@@ -90,10 +90,7 @@ fun AppsScreen(onBack: () -> Unit) {
   val side = if (material) 16.dp else 24.dp
   Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
     if (material) {
-      Row(Modifier.padding(horizontal = 4.dp).heightIn(min = 64.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-        MaterialIconButton(Icons.Back, stringResource(R.string.back), ink = MaterialTheme.colorScheme.onSurface, onClick = onBack)
-        Text(stringResource(R.string.alerts_apps), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-      }
+      BackBar(stringResource(R.string.alerts_apps), onBack)
     } else {
       Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, look.text, onClick = onBack)

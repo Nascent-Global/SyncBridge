@@ -89,6 +89,7 @@ import com.nascent.syncbridge.ui.OFF
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Shaped
 import com.nascent.syncbridge.ui.SoftButton
+import com.nascent.syncbridge.ui.SoftSquare
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.rememberInSight
 import com.nascent.syncbridge.ui.theme.nightLook
@@ -301,9 +302,8 @@ internal fun MaterialNothingHere() = Below(Scene.NothingHere, SCAN_ROOM) {
 
 @Composable
 private fun ToCheck(icon: ImageVector, text: String) {
-  val scheme = MaterialTheme.colorScheme
   Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-    Shaped(Form.Cookie4, scheme.secondaryContainer, Modifier.size(44.dp)) { Icon(icon, null, Modifier.size(24.dp), scheme.onSecondaryContainer) }
+    SoftSquare(icon)
     Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
   }
 }

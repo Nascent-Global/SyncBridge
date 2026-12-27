@@ -598,13 +598,13 @@ Windows has its own way for four of these, which is said in each line.
 | The Dock rule | Only a Mac has a Dock |
 | The bubble under the tray icon | Only macOS says where the icon is |
 | "Send to phone", "Open With", dropping on the Dock icon, the Share menu | They come from the app bundle's `Info.plist`, a Service and a share extension |
-| Not reading the clipboard to see if it changed | Uses the pasteboard's change count |
+| Not reading the clipboard to see if it changed | Uses the pasteboard's change count. Windows has a count too. Linux has none |
 | Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer. Windows is asked about its "Animation effects". Linux isn't asked |
 | The remote, and asking about permissions | Uses CoreGraphics, and macOS's own permissions. Windows has `SendInput` and nothing to ask |
 | Media keys, the volume and the spot | Use AppKit, CoreAudio and AppKit's own window. See [The remote](#media-keys-the-volume-and-the-spot). Windows presses the media keys too, and has no volume and no spot |
 | "Open (site) on my phone" in the icon's menu | Only AppKit says when a menu is about to open |
 | A copied TIFF goes as a picture | AppKit turns it into a PNG |
-| Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks |
+| Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks. Windows has marks of its own. Linux has none |
 | Every "Open settings" | Opens a page of System Settings. On Windows, a page of its Settings |
 | A transparent title bar on the big window | On Windows the app draws the whole bar itself. On Linux the desktop draws the title bar |
 
@@ -642,6 +642,7 @@ What exists for Windows:
 - `remote/windows.rs`, the remote. See [The remote](#the-remote).
 - The two lines of Permissions. See [Permissions](#permissions).
 - "Animation effects" in Windows' settings, under Accessibility, is followed like "Reduce motion" on a Mac (`ui/motion.rs`).
+- The clipboard is only opened when Windows says that it changed (`GetClipboardSequenceNumber`), and never when what's on it is marked as private (`windows/clipboard.rs`). Windows has three such marks, which its own clipboard history goes by: `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` and `CanUploadToCloudClipboard`. The last two carry a yes or a no. Reading it would mean opening the clipboard, so a clip that has either isn't sent, whatever it says.
 - Notifications are what Windows calls toasts, and opening a folder, a file or a web address goes through the shell with the item as one argument. GPUI does both (`show_system_notification`, `open_url`, `reveal_path`, `open_with_system`), so nothing is written for them here.
 - A release build opens no black window for text beside the app (`windows_subsystem` in `main.rs`).
 
@@ -659,7 +660,6 @@ What isn't there on Windows, and what the app says instead:
 | A picture from the phone onto the clipboard | Not promised (`this_computer_can`), so the phone doesn't send one. GPUI puts a picture there in the way browsers and newer programs paste from, and not as the plain bitmap that Paint and many others want. Nobody has seen where it can be pasted. Pictures copied here still go to the phone when they're a PNG or JPEG, and "Send as a file" works |
 | "Open (site) on my phone" in the icon's menu | Not there, as on Linux: nothing here reads the clipboard when the menu opens. It's offered from the card on the Clipboard screen |
 | The window coming in front without taking the keyboard | It doesn't. `raise_window_called` does nothing, as on Linux |
-| Skipping what a password manager copied | Not done, as on Linux: the text is compared every half second |
 | An icon for the program, in the taskbar and on notifications | The program has none built in: that needs a resource compiler in the build. Windows shows its plain one |
 | The model and the chip on the phone's Home | Not said |
 | The tests that start the app (`testing.rs`) | They only know how to run before `main` on a Mac and on Linux |

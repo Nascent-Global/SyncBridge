@@ -1,5 +1,5 @@
-//! What SyncBridge asks Windows itself, where GPUI has nothing for it: the registry, and what
-//! this computer says about itself. The icon beside the clock is `tray/windows.rs`, and moving
+//! What SyncBridge asks Windows itself, where GPUI has nothing for it: the registry, what this
+//! computer says about itself, and what the clipboard says about what's on it. The icon beside the clock is `tray/windows.rs`, and moving
 //! the pointer is `remote/windows.rs`.
 //!
 //! Windows' functions are declared by hand, as they are in its headers, so no library is added.
@@ -13,6 +13,7 @@
 // Only Windows uses what's in here. The tests elsewhere don't reach all of it.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+pub mod clipboard;
 #[cfg(all(test, not(windows)))]
 pub mod pretend;
 pub mod registry;

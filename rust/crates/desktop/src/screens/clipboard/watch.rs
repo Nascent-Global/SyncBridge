@@ -37,7 +37,8 @@ enum Mark {
 
 /// Remembers what the clipboard held, so that only what's copied afterwards counts.
 pub struct Watch {
-    /// How often the clipboard had changed when it was last looked at. Only macOS counts that.
+    /// How often the clipboard had changed when it was last looked at. macOS and Windows count
+    /// that, and Linux doesn't.
     count: Option<isize>,
     /// What it held then, if it was read.
     held: Option<Mark>,
@@ -106,7 +107,13 @@ fn change_count() -> Option<isize> {
     Some(unsafe { objc2::msg_send![pasteboard, changeCount] })
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows counts them too, and asking doesn't open the clipboard.
+#[cfg(windows)]
+fn change_count() -> Option<isize> {
+    crate::windows::clipboard::change_count()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn change_count() -> Option<isize> {
     None
 }
@@ -137,7 +144,14 @@ pub fn is_secret() -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// On Windows they mark it in the ways that Windows' own clipboard history goes by.
+#[cfg(windows)]
+fn is_secret() -> bool {
+    crate::windows::clipboard::is_private()
+}
+
+/// Linux has no such mark that every desktop knows.
+#[cfg(not(any(target_os = "macos", windows)))]
 fn is_secret() -> bool {
     false
 }

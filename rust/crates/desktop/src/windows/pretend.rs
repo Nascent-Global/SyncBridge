@@ -45,6 +45,8 @@ thread_local! {
     /// What the desktop that takes what's typed is called. `None` if it can't be opened.
     static DESKTOP: RefCell<Option<String>> = RefCell::new(Some("Default".into()));
     static PICK: Cell<i32> = const { Cell::new(0) };
+    /// The clipboard: how often it has changed, and the kinds of thing on it by their names.
+    static COPIED: RefCell<(u32, Vec<String>)> = const { RefCell::new((1, Vec::new())) };
 }
 
 /// Two screens side by side, the second a little lower: left, top, right and bottom of each.
@@ -80,6 +82,24 @@ pub fn set_dpi(dpi: u32) {
 /// opened, as behind the lock.
 pub fn set_desktop(name: Option<&str>) {
     DESKTOP.set(name.map(str::to_owned));
+}
+
+/// Something was copied: the clipboard has changed `count` times now, and holds these kinds of
+/// thing, by their names.
+pub fn copy(count: u32, kinds: &[&str]) {
+    COPIED.set((
+        count,
+        kinds.iter().map(|kind| kind.to_lowercase()).collect(),
+    ));
+}
+
+/// The number that a kind of thing on the clipboard has, which is the same for the same name in
+/// every thread, as it is in every program on Windows.
+fn kind_number(name: &str) -> u32 {
+    let hash = name.bytes().fold(0x811C_9DC5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    0xC000 | (hash & 0x3FFF)
 }
 
 /// Which line the next menu answers with. Zero is none.
@@ -540,6 +560,23 @@ pub unsafe extern "system" fn GetUserObjectInformationW(
 #[unsafe(no_mangle)]
 pub extern "system" fn CloseDesktop(_: Handle) -> Bool {
     1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetClipboardSequenceNumber() -> u32 {
+    COPIED.with_borrow(|copied| copied.0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn RegisterClipboardFormatW(name: *const u16) -> u32 {
+    kind_number(&unsafe { text(name) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn IsClipboardFormatAvailable(kind: u32) -> Bool {
+    let is_there =
+        COPIED.with_borrow(|copied| copied.1.iter().any(|name| kind_number(name) == kind));
+    Bool::from(is_there)
 }
 
 /// Windows shows its animations, which is the one thing that's asked here.

@@ -138,8 +138,14 @@ fn mouse_is_down() -> bool {
     down != 0
 }
 
-/// Nothing hangs from an icon elsewhere, so nobody asks.
-#[cfg(not(target_os = "macos"))]
+/// On Windows the panel opens from the icon too, and asks the same.
+#[cfg(windows)]
+fn mouse_is_down() -> bool {
+    crate::windows::flyout::mouse_is_down()
+}
+
+/// Nothing hangs from an icon on Linux, so nobody asks.
+#[cfg(not(any(target_os = "macos", windows)))]
 fn mouse_is_down() -> bool {
     false
 }
@@ -170,7 +176,12 @@ fn pointer_is_over(width: f32) -> bool {
     is_over.get()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn pointer_is_over(width: f32) -> bool {
+    crate::windows::flyout::pointer_is_over(width)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn pointer_is_over(_: f32) -> bool {
     false
 }

@@ -36,7 +36,7 @@ pub use files::{
 };
 pub use notifications::{AskForAlerts, CloseAlert, NotificationsScreen, SWITCH as ALERTS_SWITCH};
 pub use remote::{
-    RemoteScreen, TRUST_FIRST, control_switch, control_title, macos_says, macos_stands,
+    RemoteScreen, TRUST_FIRST, control_switch, control_title, macos_says, system_stands,
 };
 pub use settings::{AskToDisconnect, GoTo, SettingsScreen, short};
 

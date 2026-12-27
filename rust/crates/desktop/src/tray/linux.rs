@@ -2,7 +2,7 @@ use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, MenuItem, OfflineReason, ToolTip};
 
-use super::{Choice, Choices, IconPlace, RingLine};
+use super::{Choice, Choices, IconPlace, RingLine, TrayPlace};
 
 /// The size of `tray-linux.argb`.
 const SIZE: i32 = 48;
@@ -67,6 +67,16 @@ impl Tray {
     /// Panels don't say where they put the icon, so there's no bubble under it on Linux.
     pub fn icon_place(&self) -> Option<IconPlace> {
         None
+    }
+
+    /// Nor a panel above it.
+    pub fn above_place(&self) -> Option<TrayPlace> {
+        None
+    }
+
+    /// A panel's icon has no way to say something by itself.
+    pub fn say(&self, _: &str, _: &str) -> bool {
+        false
     }
 }
 

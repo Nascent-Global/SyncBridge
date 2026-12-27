@@ -16,6 +16,10 @@
 //! see `takes_presses`. Nothing looks different for it. What's under the pointer still lights up,
 //! and half a second is too short to dim anything for.
 //!
+//! On Windows the icon is beside the clock at the bottom, so the same panel opens upwards from
+//! it, as what Windows calls a flyout: no tail, corners of 8, 12 from the edges, and the same
+//! rules for the keyboard and for a click anywhere else. It grows upwards when a question comes.
+//!
 //! Where nothing can hang from an icon, as on Linux, the same panel is a small window of its own,
 //! with a bar that the app draws. That one stays until it's closed, and a question that's in it
 //! then waits there and on the Files screen: closing it is someone's answer for now.
@@ -41,11 +45,11 @@ use crate::screens::permissions::{Says, does_button};
 use crate::screens::{
     ALERTS_SWITCH, ClipboardScreen, FilesScreen, NotificationsScreen, Question, READABLE_AFTER,
     RingButton, Screen, TRUST_FIRST, Whereabouts, control_switch, control_title, file_art,
-    how_much, macos_says, macos_stands, may_it_control, may_it_open, readable, saved_in, show_file,
-    waiting_text,
+    how_much, macos_says, may_it_control, may_it_open, readable, saved_in, show_file,
+    system_stands, waiting_text,
 };
 use crate::theme::{self, Theme};
-use crate::tray::IconPlace;
+use crate::tray::{IconPlace, TrayPlace};
 use crate::ui::{
     artwork, button, drawn_battery, focus_of, follow_reduce_motion, follow_tab, follow_window,
     icon, laptop_showing, on, primary_button, progress_line, ring_inside, round_button, round_word,
@@ -87,8 +91,57 @@ pub enum OpenedBy {
 pub enum PanelPlace {
     /// Hanging from the icon in the menu bar, with its tail at the icon.
     Under(IconPlace),
+    /// Upwards from the icon beside the clock on Windows, without a tail.
+    Above(TrayPlace),
     /// A small window of its own, wherever the desktop puts it.
     Window,
+}
+
+impl PanelPlace {
+    /// Whether it belongs to the icon: it closes on a click anywhere else, and a click on the
+    /// icon closes it too. A window of its own stays.
+    fn is_at_icon(self) -> bool {
+        !matches!(self, PanelPlace::Window)
+    }
+}
+
+/// How far the panel on Windows stays from the taskbar and from the edge of the screen.
+const FROM_TASKBAR: f32 = 12.;
+
+/// Where the panel goes on Windows, as left, top, right and bottom in pixels of the whole
+/// desktop: `width` and `height` points big, on a screen where a point is `scale` pixels. It's
+/// against the taskbar, in line with the icon, and never off the part of the screen that the
+/// taskbar leaves free. Where nothing says on which side the taskbar is, as when it hides
+/// itself, it counts as the bottom, where Windows puts it.
+fn above(tray: TrayPlace, scale: f32, width: f32, height: f32) -> Option<[i32; 4]> {
+    if !(scale.is_finite() && scale > 0.) {
+        return None;
+    }
+    let pixels = |points: f32| (points * scale).round() as i32;
+    let (wide, tall, away) = (pixels(width), pixels(height), pixels(FROM_TASKBAR));
+    let [left, top, right, bottom] = tray.free;
+    let (left, top, right, bottom) = (left + away, top + away, right - away, bottom - away);
+    // In line with the icon, as far as there's room.
+    let along = |icon_from: i32, icon_to: i32, size: i32, from: i32, to: i32| {
+        let middle = icon_from.saturating_add(icon_to) / 2;
+        (middle - size / 2).min(to - size).max(from)
+    };
+    let [whole_left, whole_top, whole_right, _] = tray.whole;
+    let (x, y) = if tray.free[1] > whole_top {
+        // The taskbar is at the top.
+        (along(tray.icon[0], tray.icon[2], wide, left, right), top)
+    } else if tray.free[0] > whole_left {
+        (left, along(tray.icon[1], tray.icon[3], tall, top, bottom))
+    } else if tray.free[2] < whole_right {
+        (
+            right - wide,
+            along(tray.icon[1], tray.icon[3], tall, top, bottom),
+        )
+    } else {
+        let x = along(tray.icon[0], tray.icon[2], wide, left, right);
+        (x, (bottom - tall).max(top))
+    };
+    Some([x, y, x + wide, y + tall])
 }
 
 /// The four parts, in the order of the sidebar.
@@ -266,6 +319,8 @@ pub struct Panel {
     height: f32,
     /// Where the tail points, from the left of the window.
     tail: f32,
+    /// On Windows: how many pixels a point is on the screen that the panel is on.
+    scale: f32,
     /// When a click outside last closed it.
     closed: Option<Instant>,
     /// Waiting for the mouse button to be let go, after it went down somewhere else.
@@ -315,6 +370,7 @@ impl Panel {
             window: None,
             height: 0.,
             tail: 0.,
+            scale: 1.,
             closed: None,
             releasing: None,
             following: None,
@@ -336,9 +392,7 @@ impl Panel {
     /// doesn't open it when that same click just closed it: the click took the keyboard away
     /// first, which is a click somewhere else.
     pub fn when_asked_for(&self) -> Asked {
-        let hangs = self
-            .place
-            .map(|place| matches!(place, PanelPlace::Under(_)));
+        let hangs = self.place.map(PanelPlace::is_at_icon);
         when_asked_for(hangs, self.closed.map(|closed| closed.elapsed()))
     }
 
@@ -361,8 +415,25 @@ impl Panel {
         self.closed_by_hand = false;
         let takes_keyboard = by == OpenedBy::Person;
         follow_reduce_motion(cx);
+        // On Windows it opens above the icon, on the screen that the icon is on. If that
+        // screen is gone, or nothing sensible comes of what Windows said, it's a window of
+        // its own instead.
+        let on_windows = match place {
+            PanelPlace::Above(tray) => self.above_tray(tray, cx),
+            _ => None,
+        };
+        let place = match (place, on_windows) {
+            (PanelPlace::Above(_), None) => PanelPlace::Window,
+            (place, _) => place,
+        };
         self.height = self.height_around(place, height_inside(true, None));
         let (bounds, display, kind) = match place {
+            PanelPlace::Above(_) => {
+                let Some((bounds, screen)) = on_windows else {
+                    return;
+                };
+                (bounds, Some(screen), WindowKind::PopUp)
+            }
             PanelPlace::Under(icon) => {
                 let mut screens = cx.displays().into_iter();
                 let on_it = screens.find(|screen| u64::from(screen.id()) == u64::from(icon.screen));
@@ -382,7 +453,8 @@ impl Panel {
             }
         };
         self.place = Some(place);
-        let hangs = matches!(place, PanelPlace::Under(_));
+        let hangs = place.is_at_icon();
+        let has_tail = matches!(place, PanelPlace::Under(_));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
@@ -403,7 +475,7 @@ impl Panel {
         };
         let panel = cx.entity();
         let opening = cx.open_window(options, move |window, cx| {
-            if hangs {
+            if has_tail {
                 plain_window();
             }
             panel.update(cx, |panel, cx| {
@@ -514,7 +586,7 @@ impl Panel {
 
     /// Something else has the keyboard now.
     fn lost_keyboard(&mut self, cx: &mut Context<Self>) {
-        let hangs = matches!(self.place, Some(PanelPlace::Under(_)));
+        let hangs = self.place.is_some_and(PanelPlace::is_at_icon);
         match after_losing_keyboard(hangs, super::mouse_is_down()) {
             Lost::Stay => {}
             Lost::Close => self.close_from_outside(cx),
@@ -575,8 +647,31 @@ impl Panel {
         let around = inside + PADDING * 2. + 2.;
         match place {
             PanelPlace::Under(_) => TAIL.1 + around,
+            PanelPlace::Above(_) => around,
             PanelPlace::Window => BAR + around,
         }
+    }
+
+    /// Where the panel opens on Windows, and on which screen: above the icon, as tall as it's
+    /// drawn right now. `None` if the icon's screen is gone, or nothing sensible comes of what
+    /// Windows said about it.
+    fn above_tray(
+        &mut self,
+        tray: TrayPlace,
+        cx: &mut Context<Self>,
+    ) -> Option<(Bounds<gpui::Pixels>, gpui::DisplayId)> {
+        let mut screens = cx.displays().into_iter();
+        let screen = screens.find(|screen| u64::from(screen.id()) == tray.screen)?;
+        // GPUI counts a screen in points, and Windows in pixels.
+        let pixels = tray.whole[2].saturating_sub(tray.whole[0]) as f32;
+        self.scale = pixels / (screen.bounds().size.width / px(1.));
+        let height = self.height_around(PanelPlace::Above(tray), height_inside(true, None));
+        let [left, top, _, _] = above(tray, self.scale, WIDTH, height)?;
+        let corner = point(px(left as f32 / self.scale), px(top as f32 / self.scale));
+        Some((
+            Bounds::new(corner, size(px(WIDTH), px(height))),
+            screen.id(),
+        ))
     }
 
     fn fit(&mut self, inside: f32, window: &mut Window) {
@@ -585,9 +680,17 @@ impl Panel {
         if height != self.height {
             self.height = height;
             let width = match place {
-                PanelPlace::Under(_) => WIDTH,
+                PanelPlace::Under(_) | PanelPlace::Above(_) => WIDTH,
                 PanelPlace::Window => OWN_WIDTH,
             };
+            // Above the icon it keeps its bottom, which GPUI can't do: Windows is asked
+            // itself. If that doesn't work, it grows downwards like the others.
+            if let PanelPlace::Above(tray) = place
+                && let Some(to) = above(tray, self.scale, width, height)
+                && move_window(width, to)
+            {
+                return;
+            }
             // It keeps its top, so it stays under the icon.
             window.resize(size(px(width), px(height)));
         }
@@ -648,6 +751,7 @@ impl Render for Panel {
         self.fit(height, window);
         let around = height + PADDING * 2. + 2.;
         let is_hanging = matches!(self.place, Some(PanelPlace::Under(_)) | None);
+        let is_above = matches!(self.place, Some(PanelPlace::Above(_)));
 
         follow_tab(div(), &self.focus)
             .id("panel")
@@ -669,13 +773,40 @@ impl Render for Panel {
                 cx.notify();
             }))
             .map(|panel| {
-                if is_hanging {
+                if is_above {
+                    panel.child(flyout(theme, inside))
+                } else if is_hanging {
                     panel.child(hangs(theme, inside, around, self.tail))
                 } else {
                     panel.child(self.own_window(theme, inside, cx))
                 }
             })
     }
+}
+
+/// Puts the app's window that's this wide somewhere else on Windows. False elsewhere, and where
+/// Windows doesn't do it.
+#[cfg(windows)]
+fn move_window(width: f32, to: [i32; 4]) -> bool {
+    crate::windows::flyout::put(width, to)
+}
+
+#[cfg(not(windows))]
+fn move_window(_: f32, _: [i32; 4]) -> bool {
+    false
+}
+
+/// The panel above the icon on Windows: the same card, without a tail, with the corners that
+/// Windows gives what opens from its taskbar.
+fn flyout(theme: &Theme, inside: Div) -> Div {
+    div()
+        .size_full()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.line)
+        .bg(theme.raised)
+        .overflow_hidden()
+        .child(inside.p(px(PADDING)))
 }
 
 impl Panel {
@@ -1284,7 +1415,7 @@ impl Panel {
     /// The switch, how macOS stands, and this computer's screen with its pointer. While the
     /// phone is in control, the way to stop it.
     fn remote_part(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        if !cfg!(target_os = "macos") {
+        if !remote::WORKS_HERE {
             return div().child(
                 div()
                     .line_height(px(16.))
@@ -1309,7 +1440,7 @@ impl Panel {
                 .flex()
                 .items_center()
                 .gap(px(12.));
-            let (icon_name, stands_how) = macos_stands(says);
+            let (icon_name, stands_how) = system_stands(says);
             let stands_how = stands(theme, Some(icon_name), stands_how);
             if says == Says::Allowed {
                 return line.child(stands_how);
@@ -1535,6 +1666,84 @@ fn switch_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A screen 1920 by 1080 with the taskbar at its bottom, 48 high, and the icon beside the
+    /// clock.
+    const TRAY: TrayPlace = TrayPlace {
+        screen: 0x7000,
+        icon: [1800, 1040, 1824, 1064],
+        whole: [0, 0, 1920, 1080],
+        free: [0, 0, 1920, 1032],
+    };
+
+    #[test]
+    fn on_windows_the_panel_opens_upwards_from_the_icon() {
+        // In the corner, 12 from the taskbar and from the edge of the screen.
+        assert_eq!(above(TRAY, 1., 320., 600.), Some([1588, 420, 1908, 1020]));
+        // A question makes it taller: its bottom stays, and its top goes up.
+        assert_eq!(above(TRAY, 1., 320., 700.), Some([1588, 320, 1908, 1020]));
+        // An icon further from the edge has the panel in line with it.
+        let further = TrayPlace {
+            icon: [900, 1040, 924, 1064],
+            ..TRAY
+        };
+        assert_eq!(above(further, 1., 320., 600.), Some([752, 420, 1072, 1020]));
+        // Everything enlarged by half: more pixels for the same points.
+        assert_eq!(above(TRAY, 1.5, 320., 600.), Some([1422, 114, 1902, 1014]));
+        // Taller than there's room for: its top stays on the screen.
+        assert_eq!(above(TRAY, 1., 320., 2000.).map(|place| place[1]), Some(12));
+    }
+
+    #[test]
+    fn the_panel_stays_on_the_icon_s_screen_wherever_the_taskbar_is() {
+        let with_free = |free| TrayPlace { free, ..TRAY };
+        // At the top, at the left and at the right.
+        let top = with_free([0, 48, 1920, 1080]);
+        assert_eq!(above(top, 1., 320., 600.), Some([1588, 60, 1908, 660]));
+        let left = TrayPlace {
+            icon: [12, 1000, 36, 1024],
+            ..with_free([48, 0, 1920, 1080])
+        };
+        assert_eq!(above(left, 1., 320., 600.), Some([60, 468, 380, 1068]));
+        let right = TrayPlace {
+            icon: [1884, 1000, 1908, 1024],
+            ..with_free([0, 0, 1872, 1080])
+        };
+        assert_eq!(above(right, 1., 320., 600.), Some([1540, 468, 1860, 1068]));
+        // A taskbar that hides itself leaves the whole screen free: the bottom, as Windows has it.
+        let hidden = with_free([0, 0, 1920, 1080]);
+        assert_eq!(above(hidden, 1., 320., 600.), Some([1588, 468, 1908, 1068]));
+        // A second screen to the left of the first, where Windows counts below nothing.
+        let second = TrayPlace {
+            screen: 0x7001,
+            icon: [-200, 1040, -176, 1064],
+            whole: [-1920, 0, 0, 1080],
+            free: [-1920, 0, 0, 1032],
+        };
+        assert_eq!(above(second, 1., 320., 600.), Some([-348, 420, -28, 1020]));
+        // For every one of them the panel is inside what the taskbar leaves free.
+        for tray in [TRAY, top, left, right, hidden, second] {
+            let [x, y, to_x, to_y] = above(tray, 1., 320., 600.).unwrap();
+            let [free_x, free_y, free_to_x, free_to_y] = tray.free;
+            assert!(free_x <= x && to_x <= free_to_x, "{tray:?}");
+            assert!(free_y <= y && to_y <= free_to_y, "{tray:?}");
+        }
+        // Nothing sensible about how big a point is.
+        assert_eq!(above(TRAY, 0., 320., 600.), None);
+        assert_eq!(above(TRAY, f32::NAN, 320., 600.), None);
+    }
+
+    #[test]
+    fn a_panel_at_the_icon_closes_for_a_click_elsewhere_and_a_window_stays() {
+        let icon = IconPlace {
+            screen: 1,
+            middle: 1217.,
+            bottom: 33.,
+        };
+        assert!(PanelPlace::Under(icon).is_at_icon());
+        assert!(PanelPlace::Above(TRAY).is_at_icon());
+        assert!(!PanelPlace::Window.is_at_icon());
+    }
 
     #[test]
     fn the_arrows_walk_the_row_and_stop_at_its_ends() {

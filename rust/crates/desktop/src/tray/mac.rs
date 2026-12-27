@@ -12,7 +12,7 @@ use objc2_foundation::{NSData, NSObject, NSRect, NSSize, NSString, ns_string};
 
 use syncbridge_core::net::WebAddress;
 
-use super::{Choice, Choices, IconPlace, RingLine, link_line};
+use super::{Choice, Choices, IconPlace, RingLine, TrayPlace, link_line};
 use crate::screens::{copy_is_secret, host_of};
 
 /// The icon disappears when this is dropped.
@@ -153,6 +153,16 @@ impl Tray {
         if let Some(link) = target.link.get() {
             link.setHidden(can_offer.is_none());
         }
+    }
+
+    /// Only Windows has a panel that opens upwards from its icon.
+    pub fn above_place(&self) -> Option<TrayPlace> {
+        None
+    }
+
+    /// On a Mac the bubble under the icon says where SyncBridge is, and not the icon itself.
+    pub fn say(&self, _: &str, _: &str) -> bool {
+        false
     }
 
     /// Where the icon is right now. `None` if macOS isn't showing it, as when the menu bar is too

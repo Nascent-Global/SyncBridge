@@ -133,7 +133,7 @@ const OUT_OF_REACH: &str =
     "It can’t reach a window that runs as administrator, or the sign-in screen.";
 
 /// How macOS stands to it, as the icon and the words of that line.
-pub fn macos_stands(says: Says) -> (&'static str, &'static str) {
+fn macos_stands(says: Says) -> (&'static str, &'static str) {
     match says {
         Says::Allowed => ("check", "Allowed"),
         _ => ("close", "Not allowed on this Mac yet"),

@@ -14,6 +14,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod clipboard;
+pub mod flyout;
 #[cfg(all(test, not(windows)))]
 pub mod pretend;
 pub mod registry;

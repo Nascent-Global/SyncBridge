@@ -22,7 +22,7 @@ use crate::small::{
     About, Asked, Bubble, Hint, OpenedBy, Panel, PanelPlace, Sending, Spot, raise_window_called,
 };
 use crate::startup;
-use crate::tray::{Choice, RingLine, Tray};
+use crate::tray::{Choice, IconPlace, RingLine, Tray, TrayPlace};
 use crate::ui::{follow_reduce_motion, set_tab_keys};
 use syncbridge_core::Direction;
 
@@ -308,9 +308,10 @@ fn in_a_terminal(has_icon: bool, phone: Option<&str>) -> Vec<String> {
     lines
 }
 
-/// Says once, from the icon, that SyncBridge is there without its window. Only where a bubble
-/// can hang from the icon, and only if it's really said: then it's remembered, and never comes
-/// again.
+/// Says once, from the icon, that SyncBridge is there without its window. Only where the icon
+/// can say it, in a bubble under it or by itself, and only if it's really said: then it's
+/// remembered, and never comes again. Windows may hold back what its icon says while someone
+/// doesn't want to be disturbed, and doesn't tell: there it counts as said once it's handed over.
 fn say_once(hint: Hint, cx: &mut App) {
     let settings = Settings::load();
     let was_said = match hint {
@@ -319,11 +320,19 @@ fn say_once(hint: Hint, cx: &mut App) {
     };
     let running = cx.global::<Running>();
     let (bubble, panel) = (running.bubble.clone(), running.panel.clone());
+    let is_due = says_hint(was_said, panel.read(cx).is_open());
     let icon = running.tray.as_ref().and_then(Tray::icon_place);
-    let Some(icon) = icon.filter(|_| says_hint(was_said, panel.read(cx).is_open())) else {
-        return;
+    // On a Mac the bubble under the icon says it. On Windows nothing hangs under the icon,
+    // and the icon says it itself, the way Windows lets an icon speak.
+    let was_said_now = match icon.filter(|_| is_due) {
+        Some(icon) => bubble.update(cx, |bubble, cx| bubble.hint(icon, hint, cx)),
+        None => {
+            let (title, words) = hint.words();
+            let tray = running.tray.as_ref().filter(|_| is_due && running.can_hide);
+            tray.is_some_and(|tray| tray.say(title, words))
+        }
     };
-    if bubble.update(cx, |bubble, cx| bubble.hint(icon, hint, cx)) {
+    if was_said_now {
         let mut settings = settings;
         match hint {
             Hint::Started => settings.saw_start_hint = true,
@@ -360,12 +369,25 @@ fn open_panel_for(place: PanelPlace, by: OpenedBy, cx: &mut App) {
 fn panel_asked_for(cx: &mut App) {
     let running = cx.global::<Running>();
     let panel = running.panel.clone();
-    let icon = running.tray.as_ref().and_then(Tray::icon_place);
-    let place = icon.map_or(PanelPlace::Window, PanelPlace::Under);
+    let tray = running.tray.as_ref();
+    let place = panel_place(
+        tray.and_then(Tray::icon_place),
+        tray.and_then(Tray::above_place),
+    );
     match panel.read(cx).when_asked_for() {
         Asked::Open | Asked::ComeForward => open_panel(place, cx),
         Asked::Close => panel.update(cx, |panel, cx| panel.close(cx)),
         Asked::Nothing => {}
+    }
+}
+
+/// Where the panel opens: under the icon on a Mac, upwards from it on Windows, and as a window
+/// of its own where the system doesn't say where the icon is.
+fn panel_place(under: Option<IconPlace>, above: Option<TrayPlace>) -> PanelPlace {
+    match (under, above) {
+        (Some(icon), _) => PanelPlace::Under(icon),
+        (None, Some(tray)) => PanelPlace::Above(tray),
+        (None, None) => PanelPlace::Window,
     }
 }
 
@@ -1132,6 +1154,26 @@ mod tests {
             "Zoë’s phone disconnected"
         );
         assert_eq!(without_phone(None), "No phone yet");
+    }
+
+    #[test]
+    fn the_panel_opens_where_the_system_says_the_icon_is() {
+        let under = IconPlace {
+            screen: 1,
+            middle: 1217.,
+            bottom: 33.,
+        };
+        let above = TrayPlace {
+            screen: 0x7000,
+            icon: [1800, 1040, 1824, 1064],
+            whole: [0, 0, 1920, 1080],
+            free: [0, 0, 1920, 1032],
+        };
+        // A Mac says where its icon hangs, and Windows where its icon sits.
+        assert_eq!(panel_place(Some(under), None), PanelPlace::Under(under));
+        assert_eq!(panel_place(None, Some(above)), PanelPlace::Above(above));
+        // Linux never says, and Windows doesn't for an icon that it keeps behind the arrow.
+        assert_eq!(panel_place(None, None), PanelPlace::Window);
     }
 
     #[test]

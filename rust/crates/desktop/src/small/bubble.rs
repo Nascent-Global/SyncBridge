@@ -844,6 +844,12 @@ pub enum Hint {
 }
 
 impl Hint {
+    /// The headline and the sentence under it, for where something else than the bubble says
+    /// it: on Windows the icon itself does.
+    pub fn words(self) -> (&'static str, &'static str) {
+        (self.title(), UNDER_ITS_ICON)
+    }
+
     fn title(self) -> &'static str {
         match self {
             Hint::Started if cfg!(target_os = "macos") => "SyncBridge started with your Mac",

@@ -48,6 +48,11 @@ thread_local! {
     /// How many windows were destroyed, and how many messages were posted.
     static DESTROYED: Cell<u32> = const { Cell::new(0) };
     static POSTED: Cell<u32> = const { Cell::new(0) };
+    /// Where the icon beside the clock is, if Windows says, and what it last said.
+    static ICON_AT: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
+    static SAID: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    /// Where this thread's windows are.
+    static WINDOWS: RefCell<Vec<[i32; 4]>> = const { RefCell::new(Vec::new()) };
     /// The clipboard: how often it has changed, and the kinds of thing on it by their names.
     static COPIED: RefCell<(u32, Vec<String>)> = const { RefCell::new((1, Vec::new())) };
 }
@@ -103,6 +108,33 @@ fn kind_number(name: &str) -> u32 {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     });
     0xC000 | (hash & 0x3FFF)
+}
+
+/// Where the icon beside the clock is. `None` if Windows doesn't say, as for one behind the arrow.
+pub fn set_icon(place: Option<[i32; 4]>) {
+    ICON_AT.set(place);
+}
+
+/// The headline and the sentence that the icon last said.
+pub fn said() -> Option<(String, String)> {
+    SAID.with_borrow(Clone::clone)
+}
+
+/// This thread's windows, by where each one is.
+pub fn set_windows(places: &[[i32; 4]]) {
+    WINDOWS.set(places.to_vec());
+}
+
+pub fn windows() -> Vec<[i32; 4]> {
+    WINDOWS.with_borrow(Clone::clone)
+}
+
+/// The screen that a place is on: the one with its middle on it.
+fn screen_of([left, top, right, bottom]: [i32; 4]) -> Option<usize> {
+    let (x, y) = ((left + right) / 2, (top + bottom) / 2);
+    SCREENS.iter().position(|screen| {
+        (screen[0]..screen[2]).contains(&x) && (screen[1]..screen[3]).contains(&y)
+    })
 }
 
 /// How many windows this thread has destroyed, and how many messages it has posted.
@@ -457,10 +489,138 @@ pub extern "system" fn DestroyIcon(_: Handle) -> Bool {
     1
 }
 
-/// Only if it's told the right size, as Windows wants it for 64 bits.
+/// Only if it's told the right size, as Windows wants it for 64 bits. What the icon is to say
+/// is kept: the sentence starts 304 bytes in and its headline 820, and the flags are at 20.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Shell_NotifyIconW(_: u32, data: *const u32) -> Bool {
-    Bool::from(unsafe { data.read_unaligned() } == 976)
+    unsafe {
+        if data.read_unaligned() != 976 {
+            return 0;
+        }
+        let bytes = data.cast::<u8>();
+        if bytes.add(20).cast::<u32>().read_unaligned() & 0x10 != 0 {
+            let read = |at: usize, room: usize| {
+                let units = std::slice::from_raw_parts(bytes.add(at).cast::<u16>(), room);
+                let end = units.iter().position(|unit| *unit == 0).unwrap_or(room);
+                String::from_utf16_lossy(&units[..end])
+            };
+            SAID.set(Some((read(820, 64), read(304, 256))));
+        }
+    }
+    1
+}
+
+/// Where the icon is. Only if it's told the right size, and only while Windows says.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Shell_NotifyIconGetRect(
+    icon: *const u32,
+    place: *mut [i32; 4],
+) -> i32 {
+    const FAILED: i32 = 0x8000_4005_u32 as i32;
+    match ICON_AT.get() {
+        Some(at) if unsafe { icon.read_unaligned() } == 40 => {
+            unsafe { *place = at };
+            0
+        }
+        _ => FAILED,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn MonitorFromRect(place: *const [i32; 4], _: u32) -> Handle {
+    match screen_of(unsafe { *place }) {
+        Some(screen) => handle(0x7000 + screen),
+        None => handle(0),
+    }
+}
+
+/// The screen, and the same without a taskbar of 48 pixels at its bottom. Only if it's told the
+/// right size.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetMonitorInfoW(screen: Handle, about: *mut i32) -> Bool {
+    let Some(whole) = (screen as usize)
+        .checked_sub(0x7000)
+        .and_then(|screen| SCREENS.get(screen))
+    else {
+        return 0;
+    };
+    unsafe {
+        if about.read_unaligned() != 40 {
+            return 0;
+        }
+        for (at, edge) in whole.iter().enumerate() {
+            about.add(1 + at).write_unaligned(*edge);
+            about.add(5 + at).write_unaligned(*edge);
+        }
+        about.add(8).write_unaligned(whole[3] - 48);
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetCurrentThreadId() -> u32 {
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn EnumThreadWindows(
+    _: u32,
+    each: Option<unsafe extern "system" fn(Handle, isize) -> Bool>,
+    handed_in: isize,
+) -> Bool {
+    let Some(each) = each else {
+        return 0;
+    };
+    for window in 0..WINDOWS.with_borrow(Vec::len) {
+        if unsafe { each(handle(0x100 + window), handed_in) } == 0 {
+            break;
+        }
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn IsWindowVisible(_: Handle) -> Bool {
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn GetWindowRect(window: Handle, place: *mut [i32; 4]) -> Bool {
+    let at = (window as usize).checked_sub(0x100);
+    match at.and_then(|at| WINDOWS.with_borrow(|windows| windows.get(at).copied())) {
+        Some(at) => {
+            unsafe { *place = at };
+            1
+        }
+        None => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn GetDpiForWindow(_: Handle) -> u32 {
+    DPI.get()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn SetWindowPos(
+    window: Handle,
+    _: Handle,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    _: u32,
+) -> Bool {
+    let Some(at) = (window as usize).checked_sub(0x100) else {
+        return 0;
+    };
+    WINDOWS.with_borrow_mut(|windows| match windows.get_mut(at) {
+        Some(place) => {
+            *place = [x, y, x + width, y + height];
+            1
+        }
+        None => 0,
+    })
 }
 
 /// Keeps what it's handed. Only if each one is said to be as big as Windows makes it.

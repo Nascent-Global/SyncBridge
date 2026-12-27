@@ -1,5 +1,5 @@
-//! The icon beside the clock on Windows. A click on it opens the big window, and a click with the
-//! right button opens its menu, with the same lines as on the other systems.
+//! The icon beside the clock on Windows. A click on it opens the panel, upwards from the icon,
+//! and a click with the right button opens its menu, with the same lines as on a Mac.
 //!
 //! Windows tells a window what happens to the icon. So there's a window that's never shown, on a
 //! thread of its own that does nothing else, and what someone picks goes to the app through the
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Builder;
 use std::time::Duration;
 
-use super::{Choice, Choices, IconPlace, RingLine};
+use super::{Choice, Choices, IconPlace, RingLine, TrayPlace};
 use crate::windows::registry::Key;
 use crate::windows::{Bool, Handle, wide, wide_into};
 
@@ -143,9 +143,40 @@ unsafe extern "system" {
     fn DestroyIcon(icon: Handle) -> Bool;
 }
 
+/// `NOTIFYICONIDENTIFIER` from `shellapi.h`, as it is for 64 bits: which icon is meant.
+#[repr(C)]
+struct WhichIcon {
+    /// How big this is, which Windows wants to be told.
+    size: u32,
+    window: Handle,
+    id: u32,
+    guid: [u32; 4],
+}
+
+/// `MONITORINFO` from `winuser.h`: a screen, and the part of it that the taskbar leaves free.
+#[repr(C)]
+struct ScreenInfo {
+    /// How big this is, which Windows wants to be told.
+    size: u32,
+    whole: [i32; 4],
+    free: [i32; 4],
+    flags: u32,
+}
+
 #[cfg_attr(windows, link(name = "shell32"))]
 unsafe extern "system" {
     fn Shell_NotifyIconW(what: u32, data: *const IconData) -> Bool;
+    /// Where an icon is, as left, top, right and bottom in pixels of the whole desktop. What
+    /// comes back is zero when it worked.
+    fn Shell_NotifyIconGetRect(icon: *const WhichIcon, place: *mut [i32; 4]) -> i32;
+}
+
+#[cfg_attr(windows, link(name = "user32"))]
+unsafe extern "system" {
+    /// The screen that has most of a rectangle on it. With zero for `otherwise`, nothing if
+    /// it's on none.
+    fn MonitorFromRect(place: *const [i32; 4], otherwise: u32) -> Handle;
+    fn GetMonitorInfoW(screen: Handle, about: *mut ScreenInfo) -> Bool;
 }
 
 #[cfg_attr(windows, link(name = "kernel32"))]
@@ -168,6 +199,8 @@ const FROM_ICON: u32 = 0x8000 + 1;
 /// What the app itself tells the window when the icon is to go. Any program can send the window
 /// this number, so it only counts while the app has said so too (`Tray::leaving`).
 const LEAVE: u32 = 0x8000 + 2;
+/// The app has something for the icon to say (`Tray::say`).
+const SAY: u32 = 0x8000 + 3;
 /// `NIM_ADD`, `NIM_MODIFY` and `NIM_DELETE`.
 const ADD: u32 = 0;
 const CHANGE: u32 = 1;
@@ -176,6 +209,8 @@ const REMOVE: u32 = 2;
 const HAS_MESSAGE: u32 = 1;
 const HAS_ICON: u32 = 2;
 const HAS_TIP: u32 = 4;
+/// `NIF_INFO`: the icon says something, in what Windows calls a notification.
+const HAS_WORDS: u32 = 0x10;
 /// `MF_STRING`, `MF_GRAYED` and `MF_SEPARATOR`.
 const WORDS: u32 = 0x0000;
 const GREY: u32 = 0x0001;
@@ -209,6 +244,8 @@ struct Menu {
     is_controlled: bool,
     can_send: bool,
     ring: RingLine,
+    /// What the icon is to say next: a headline, and a sentence under it.
+    says: Option<(String, String)>,
 }
 
 /// One line of the menu.
@@ -241,10 +278,25 @@ fn lines(menu: &Menu) -> Vec<Line> {
     lines.extend([
         Line::Rule,
         Line::Does("Open SyncBridge", Choice::Open),
+        Line::Does("Settings…", Choice::Settings),
         Line::Rule,
         Line::Does("Quit SyncBridge", Choice::Quit),
     ]);
     lines
+}
+
+/// Where the icon is, if what Windows said makes sense: each of the three is a rectangle with
+/// something in it.
+fn place(screen: u64, icon: [i32; 4], whole: [i32; 4], free: [i32; 4]) -> Option<TrayPlace> {
+    let is_something = |[left, top, right, bottom]: [i32; 4]| left < right && top < bottom;
+    let makes_sense =
+        screen != 0 && is_something(icon) && is_something(whole) && is_something(free);
+    makes_sense.then_some(TrayPlace {
+        screen,
+        icon,
+        whole,
+        free,
+    })
 }
 
 /// Words as a menu shows them. In a menu "&" underlines the letter after it, and two are shown as
@@ -298,6 +350,7 @@ impl Tray {
             is_controlled: false,
             can_send: false,
             ring: RingLine::Hidden,
+            says: None,
         }));
         let leaving = Arc::new(AtomicBool::new(false));
         let (started, has_started) = channel();
@@ -347,9 +400,59 @@ impl Tray {
     /// Clipboard screen.
     pub fn set_can_offer_link(&self, _: Option<bool>) {}
 
-    /// Nothing hangs under the icon on Windows yet, so nobody needs to know where it is.
+    /// The newest files from the phone, and how the two switches stand. Only a panel's plain
+    /// menu on Linux has lines for those: here they're in the panel above the icon.
+    pub fn set_latest(&self, _: &[(u64, String)]) {}
+
+    pub fn set_switches(&self, _: bool, _: bool) {}
+
+    /// Nothing hangs under the icon on Windows: the taskbar is at the bottom. See `above_place`.
     pub fn icon_place(&self) -> Option<IconPlace> {
         None
+    }
+
+    /// Where the icon is right now, for the panel that opens upwards from it. `None` if Windows
+    /// doesn't say, as it may for an icon that it keeps behind the arrow beside the clock.
+    pub fn above_place(&self) -> Option<TrayPlace> {
+        let which = WhichIcon {
+            size: size_of::<WhichIcon>() as u32,
+            window: self.window as Handle,
+            id: ID,
+            guid: [0; 4],
+        };
+        let mut icon = [0; 4];
+        let mut about = ScreenInfo {
+            size: size_of::<ScreenInfo>() as u32,
+            whole: [0; 4],
+            free: [0; 4],
+            flags: 0,
+        };
+        // SAFETY: each structure says how big it is, and there's room for what Windows writes.
+        // The icon is named by the window it tells and its number, and if there's no such icon
+        // any more, Windows says so. The screen is checked before it's asked about.
+        let screen = unsafe {
+            if Shell_NotifyIconGetRect(&which, &mut icon) != 0 {
+                return None;
+            }
+            let screen = MonitorFromRect(&icon, 0);
+            if screen.is_null() || GetMonitorInfoW(screen, &mut about) == 0 {
+                return None;
+            }
+            screen
+        };
+        place(screen as usize as u64, icon, about.whole, about.free)
+    }
+
+    /// Has the icon say something, the way Windows lets an icon speak: as one of its
+    /// notifications. False if there's no icon to say it. Windows may hold it back while
+    /// someone doesn't want to be disturbed, and doesn't say so.
+    pub fn say(&self, title: &str, words: &str) -> bool {
+        if !matches!(self.ended.try_recv(), Err(TryRecvError::Empty)) {
+            return false;
+        }
+        self.change(|menu| menu.says = Some((title.to_string(), words.to_string())));
+        // SAFETY: only posts a message, to a window whose thread was there a moment ago.
+        unsafe { PostMessageW(self.window as Handle, SAY, 0, 0) != 0 }
     }
 }
 
@@ -550,6 +653,21 @@ impl Here {
         }
     }
 
+    /// Says what the app handed over, if the icon is there to say it.
+    fn say(&self) {
+        let mut menu = self.menu.lock().unwrap_or_else(PoisonError::into_inner);
+        let says = menu.says.take();
+        drop(menu);
+        let Some((title, words)) = says.filter(|_| self.is_shown.get()) else {
+            return;
+        };
+        let mut data = self.data(HAS_WORDS);
+        data.info_title = wide_into(&title);
+        data.info = wide_into(&words);
+        // SAFETY: the structure says how big it is, and Windows only reads it.
+        unsafe { Shell_NotifyIconW(CHANGE, &data) };
+    }
+
     fn tell(&self, what: u32, flags: u32) -> bool {
         let data = self.data(flags);
         // SAFETY: the structure says how big it is, and Windows only reads it.
@@ -634,7 +752,14 @@ impl Here {
     /// menu, which has "Open SyncBridge".
     fn icon_says(&self, what: u32) {
         match what {
-            LEFT_UP => self.choose(Choice::Open),
+            LEFT_UP => {
+                // The panel that opens for this gets the keyboard, and Windows only gives that
+                // to a program that's in front. The click was on this window's icon, so it may
+                // come to the front for it.
+                // SAFETY: it's this thread's own window.
+                unsafe { SetForegroundWindow(self.window) };
+                self.choose(Choice::Panel);
+            }
             RIGHT_UP => self.show_menu(),
             _ => {}
         }
@@ -709,6 +834,7 @@ unsafe extern "system" fn procedure(
         // back to an app without a window, so this one isn't closed for the asking.
         (CLOSE, _) => {}
         (LEAVE, Some(here)) => here.leave(),
+        (SAY, Some(here)) => here.say(),
         (SESSION_ENDS, Some(here)) if wparam != 0 => here.session_ends(),
         (DESTROYED, here) => {
             if let Some(here) = here {
@@ -738,6 +864,7 @@ mod tests {
             is_controlled,
             can_send,
             ring: RingLine::Hidden,
+            says: None,
         }
     }
 
@@ -755,6 +882,10 @@ mod tests {
         assert_eq!(size_of::<Message>(), 48);
         assert_eq!(size_of::<WindowClass>(), 72);
         assert_eq!(size_of::<Point>(), 8);
+        assert_eq!(size_of::<WhichIcon>(), 40);
+        assert_eq!(std::mem::offset_of!(WhichIcon, id), 16);
+        assert_eq!(size_of::<ScreenInfo>(), 40);
+        assert_eq!(std::mem::offset_of!(ScreenInfo, free), 20);
         // Where the fields are that are filled in here.
         assert_eq!(std::mem::offset_of!(IconData, window), 8);
         assert_eq!(std::mem::offset_of!(IconData, message), 24);
@@ -770,6 +901,7 @@ mod tests {
         let rest = [
             Rule,
             Does("Open SyncBridge", Choice::Open),
+            Does("Settings…", Choice::Settings),
             Rule,
             Does("Quit SyncBridge", Choice::Quit),
         ];
@@ -904,6 +1036,81 @@ mod tests {
         (heard, pretend::destroyed() > before)
     }
 
+    #[test]
+    fn only_a_place_that_makes_sense_is_one() {
+        let (icon, whole, free) = (
+            [1800, 1040, 1824, 1064],
+            [0, 0, 1920, 1080],
+            [0, 0, 1920, 1032],
+        );
+        let found = place(0x7000, icon, whole, free);
+        assert_eq!(
+            found.map(|place| (place.screen, place.icon)),
+            Some((0x7000, icon))
+        );
+        // No screen, an icon with nothing to it, a screen with nothing left free.
+        assert_eq!(place(0, icon, whole, free), None);
+        assert_eq!(place(0x7000, [5, 5, 5, 9], whole, free), None);
+        assert_eq!(place(0x7000, icon, whole, [0, 0, 0, 0]), None);
+    }
+
+    /// With something in Windows' place that has two screens, each with a taskbar of 48 pixels
+    /// at its bottom, and that says where the icon is when it's told to.
+    #[cfg(not(windows))]
+    #[test]
+    fn asks_windows_where_the_icon_is() {
+        use crate::windows::pretend;
+
+        let tray = Tray {
+            window: 7,
+            menu: Arc::new(Mutex::new(menu("No phone yet", false, false))),
+            leaving: Arc::new(AtomicBool::new(false)),
+            ended: channel().1,
+        };
+        // Windows doesn't say, as for an icon behind the arrow.
+        pretend::set_icon(None);
+        assert_eq!(tray.above_place(), None);
+        // Beside the clock of the second screen.
+        pretend::set_icon(Some([3700, 1340, 3724, 1364]));
+        let expected = TrayPlace {
+            screen: 0x7001,
+            icon: [3700, 1340, 3724, 1364],
+            whole: [1920, 300, 3840, 1380],
+            free: [1920, 300, 3840, 1332],
+        };
+        assert_eq!(tray.above_place(), Some(expected));
+        // On no screen at all.
+        pretend::set_icon(Some([9000, 9000, 9024, 9024]));
+        assert_eq!(tray.above_place(), None);
+        pretend::set_icon(None);
+        // Its thread is over, so there's no icon to say anything, and nothing is posted.
+        assert!(!tray.say("SyncBridge is still running", "It’s here"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_icon_says_what_the_app_hands_it_once() {
+        use crate::windows::pretend;
+
+        let mut says = menu("No phone yet", false, false);
+        says.says = Some((
+            "SyncBridge is still running".into(),
+            "Click this icon".into(),
+        ));
+        let (window, _heard) = window(says, false);
+        // SAFETY: it's the procedure itself, with the app's own message.
+        assert_eq!(unsafe { procedure(window, SAY, 0, 0) }, 0);
+        let said = pretend::said();
+        let expected = (
+            "SyncBridge is still running".to_owned(),
+            "Click this icon".to_owned(),
+        );
+        assert_eq!(said, Some(expected));
+        // It was said, and isn't kept to be said again.
+        assert!(here().unwrap().menu.lock().unwrap().says.is_none());
+        HERE.with(|place| place.borrow_mut().take());
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn nothing_from_outside_closes_the_window() {
@@ -950,17 +1157,19 @@ mod tests {
         use Choice::MenuOpened;
 
         let with_phone = || menu("Zoë’s phone is here", false, true);
-        assert_eq!(told(LEFT_UP, with_phone(), 0), [Choice::Open]);
+        // A plain click is for the panel.
+        assert_eq!(told(LEFT_UP, with_phone(), 0), [Choice::Panel]);
         // The menu was opened, and closed without a pick.
         assert_eq!(told(RIGHT_UP, with_phone(), 0), [MenuOpened]);
         // Its lines count from one, without the grey one and the rules.
         let picked = |menu, line| told(RIGHT_UP, menu, line)[1..].to_vec();
         assert_eq!(picked(with_phone(), 1), [Choice::SendFiles]);
         assert_eq!(picked(with_phone(), 2), [Choice::Open]);
-        assert_eq!(picked(with_phone(), 3), [Choice::Quit]);
-        assert_eq!(picked(with_phone(), 4), []);
+        assert_eq!(picked(with_phone(), 3), [Choice::Settings]);
+        assert_eq!(picked(with_phone(), 4), [Choice::Quit]);
+        assert_eq!(picked(with_phone(), 5), []);
         assert_eq!(
-            picked(menu("No phone yet", false, false), 2),
+            picked(menu("No phone yet", false, false), 3),
             [Choice::Quit]
         );
         let controlled = menu("Zoë’s phone is controlling this computer", true, true);

@@ -34,6 +34,19 @@ pub struct IconPlace {
     pub bottom: f32,
 }
 
+/// Where the icon is beside the clock on Windows, for the panel that opens upwards from it. A
+/// rectangle is its left, top, right and bottom, in pixels of the whole desktop, as Windows
+/// counts them. Only Windows says this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrayPlace {
+    /// Which screen it's on, by Windows' number for it, which is also how GPUI knows the screen.
+    pub screen: u64,
+    pub icon: [i32; 4],
+    /// The screen it's on, and the part of that which the taskbar leaves free.
+    pub whole: [i32; 4],
+    pub free: [i32; 4],
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     /// The icon itself was clicked: the panel opens, or closes if it's open. On Linux that's

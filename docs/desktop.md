@@ -175,7 +175,7 @@ A row says what became of the file (`item.rs`): "Up next", how far it is, "It ar
 `screens/files/also.rs` is what else goes over that link:
 
 - what the phone said it can do (`phone_can`), which is kept while it's away, so that what's for it stays in its place, dimmed;
-- what this computer can do (`this_computer_can`), told to every new link with `Link::set_can`: it opens web addresses on both systems, and takes pictures, presses media keys and draws the spot only on a Mac;
+- what this computer can do (`this_computer_can`), told to every new link with `Link::set_can`: it opens web addresses on every system, presses media keys on a Mac and on Windows, and takes pictures and draws the spot only on a Mac;
 - how loud this computer plays, asked four times a second and told to the link when it changed (`listen_to_volume`), but only while the phone may use the remote: it's connected, the switch is on and macOS allows it. Otherwise the system isn't asked and the phone is told nothing;
 - pictures (`send_picture`, `PictureArrived`), web addresses in both directions (`offer_address`, `address_event`, `answer_address`), closing a notification (`close_alert`) and the ring (`ring`, `stop_ring`, `ring_state`);
 - what the bubble says after a choice from the icon's menu (`note`).
@@ -377,10 +377,11 @@ On Linux the line in Settings can't be switched on, and says that the remote doe
 - There's nothing to allow. The line under the switch says "Windows has nothing to allow for this", and that it can't reach a window that runs as administrator, or the sign-in screen.
 - Places are counted in points, as on a Mac: pixels divided by how much Windows enlarges its main screen.
 - The fingers move a page in a browser as far as they went: Windows counts the wheel in notches of 120, and browsers move 100 points for one.
-- The lock, the sign-in screen and Windows' question about an administrator are on a desktop of their own. While that's in front nothing is done, and the remote ends as it does behind a Mac's lock.
+- The lock, the sign-in screen and Windows' question about an administrator are on a desktop of their own. While that's in front nothing is done, and the remote ends as it does behind a Mac's lock. `is_locked` only says that it's open when it's certain twice over: the desktop that takes what's typed can be opened, and it's called "Default", which is the one people work on. Anything else counts as locked. Nobody has tried this on Windows. If it's wrong, the phone can't start the remote there, and never that it works behind the lock.
 - Esc twice is looked for the same way. While a window that runs as administrator is in front, Windows says that no key is down, so there only the tray's "Stop the remote" and the switch stop it.
 - Enter and Backspace count together with a key that someone holds on the real keyboard. A Mac's don't.
-- Not built: media keys (`media_code` has Windows' numbers for them, and nothing sends them yet), the volume, and the spot around the pointer.
+- The keys for what's playing, louder, softer and mute are keys like any other to Windows, and are pressed the same way (`media_code`).
+- Not built: setting the volume, and the spot around the pointer. The phone is told neither (`this_computer_can`, and no `Link::set_volume`), so it offers no slider and no spot.
 
 ## Running in the background
 
@@ -418,7 +419,7 @@ The two small windows do not count as "a window is open".
 | | macOS (`tray/mac.rs`) | Linux (`tray/linux.rs`) | Windows (`tray/windows.rs`) |
 |---|---|---|---|
 | Made with | AppKit's status item, through `objc2` | The `ksni` crate | `Shell_NotifyIconW`, declared by hand, with a window that's never shown, on a thread of its own |
-| Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same | The same, on a click with the right button. A plain click opens the big window. |
+| Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same | The same, on a click with the right button. A plain click opens the big window. "Ring my phone" and "Stop ringing" are there as on Linux, and no line for a copied web address |
 | Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No | No. Nothing hangs under it yet |
 | Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open | Yes, when Windows starts its taskbar again, or starts it after SyncBridge. The app is told the same way |
 
@@ -600,7 +601,7 @@ Windows has its own way for four of these, which is said in each line.
 | Not reading the clipboard to see if it changed | Uses the pasteboard's change count |
 | Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer. Windows is asked about its "Animation effects". Linux isn't asked |
 | The remote, and asking about permissions | Uses CoreGraphics, and macOS's own permissions. Windows has `SendInput` and nothing to ask |
-| Media keys, the volume and the spot | Use AppKit, CoreAudio and AppKit's own window. See [The remote](#media-keys-the-volume-and-the-spot). |
+| Media keys, the volume and the spot | Use AppKit, CoreAudio and AppKit's own window. See [The remote](#media-keys-the-volume-and-the-spot). Windows presses the media keys too, and has no volume and no spot |
 | "Open (site) on my phone" in the icon's menu | Only AppKit says when a menu is about to open |
 | A copied TIFF goes as a picture | AppKit turns it into a PNG |
 | Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks |
@@ -654,7 +655,9 @@ What isn't there on Windows, and what the app says instead:
 | The Share menu | Windows only lists apps that are packaged for the Store |
 | Picking folders with "Choose files" and "Send files…" | Windows' picker offers files or folders, never both, and so does Linux's. There the app asks for files (`can_select_mixed_files_and_dirs`), and a folder is dropped on the window |
 | Handing over to a SyncBridge that's already running | Not built. Starting the program a second time makes a second icon, and its link can't listen |
-| Media keys, the volume and the spot in the remote | Not built. Whoever tells the phone what this computer can do (`Link::set_can`) has to leave them out on Windows |
+| The volume and the spot in the remote | Not built. The phone isn't told that this computer has them, so it doesn't offer them |
+| A picture from the phone onto the clipboard | Not promised (`this_computer_can`), so the phone doesn't send one. GPUI puts a picture there in the way browsers and newer programs paste from, and not as the plain bitmap that Paint and many others want. Nobody has seen where it can be pasted. Pictures copied here still go to the phone when they're a PNG or JPEG, and "Send as a file" works |
+| "Open (site) on my phone" in the icon's menu | Not there, as on Linux: nothing here reads the clipboard when the menu opens. It's offered from the card on the Clipboard screen |
 | The window coming in front without taking the keyboard | It doesn't. `raise_window_called` does nothing, as on Linux |
 | Skipping what a password manager copied | Not done, as on Linux: the text is compared every half second |
 | An icon for the program, in the taskbar and on notifications | The program has none built in: that needs a resource compiler in the build. Windows shows its plain one |

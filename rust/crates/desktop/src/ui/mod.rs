@@ -17,7 +17,7 @@ mod title_bar;
 
 pub use button::{
     button, button_with_icon, danger_button, icon_button, on, pressed_button, primary_button,
-    sidebar_button, text_button,
+    primary_button_with_icon, sidebar_button, text_button,
 };
 pub use choice::{choices, colour_choice};
 pub use control::{
@@ -30,9 +30,12 @@ pub use icon::{artwork, icon};
 pub use keyboard::{
     NextControl, PreviousControl, follow_tab, follow_window, set_tab_keys, stay_inside,
 };
-pub use line::{bare_line, fit, group, line, line_with, list, stands, way_to};
+pub use line::{
+    bare_line, compact_line, compact_way_to, fit, group, line, line_with, list, stands, way_to,
+};
 pub use material::{
-    RowKind, Shape, Type, flat_handset, flat_laptop, in_groups, shaped, turning, wavy_line,
+    RowKind, Shape, Type, flat_handset, in_groups, shaped, spinning, turning, two_devices,
+    wavy_line,
 };
 pub use motion::{Glide, Motion, Spring, between, during, follow_reduce_motion};
 pub use progress_line::progress_line;

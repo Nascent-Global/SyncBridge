@@ -155,6 +155,8 @@ fn material_toggle(
         .id("track")
         .relative()
         .flex_none()
+        // The knob is placed from the inside of the track's edge, which is 2 wide.
+        .flex()
         .w(px(52.))
         .h(px(32.))
         .rounded_full()

@@ -429,6 +429,10 @@ impl ConnectScreen {
             cx.notify();
         }
 
+        // In Material the phone's shape turns when there's a number to compare.
+        let has_number = |asking: &Asking| asking.number.is_some();
+        self.shape.set(self.asking.as_ref().is_some_and(has_number));
+
         let showing = self
             .showing
             .iter()

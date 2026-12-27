@@ -14,7 +14,8 @@ use crate::alerts;
 use crate::permissions::{Known, Permission, State};
 use crate::theme::Theme;
 use crate::ui::{
-    bare_line, button, fit, focus_of, line_with, on, primary_button, stands, switch_in,
+    bare_line, button, compact_line, fit, focus_of, line_with, on, primary_button, stands,
+    switch_in,
 };
 
 /// What the system says when it says nothing.
@@ -363,7 +364,7 @@ pub fn lines(
     rows.extend(at_start(
         theme,
         known,
-        starts_with(is_windows),
+        Some(starts_with(is_windows)),
         behind,
         window,
         cx,
@@ -372,18 +373,22 @@ pub fn lines(
 }
 
 /// Opening with the computer: a switch, which shows what was chosen here. If someone took that away
-/// in System Settings, a second line says so, with the button that goes there.
+/// in System Settings, a second line says so, with the button that goes there. Without a
+/// `sentence` it's the short line that Material's panel under the icon has.
 pub fn at_start(
     theme: &Theme,
     known: &Entity<Known>,
-    sentence: &'static str,
+    sentence: Option<&'static str>,
     behind: Hsla,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<Row> {
     let focus = focus_of(AT_START, window, cx);
     let is_on = known.read(cx).opens_at_start();
-    let row = fit(line_with(theme, AT_START, Some(sentence.into()), None));
+    let row = match sentence {
+        Some(sentence) => fit(line_with(theme, AT_START, Some(sentence.into()), None)),
+        None => fit(compact_line(AT_START)),
+    };
     let flipped = known.clone();
     let set = move |on: &bool, _: &mut Window, cx: &mut App| {
         flipped.update(cx, |known, cx| known.open_at_start(*on, cx));

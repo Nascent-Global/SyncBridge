@@ -23,8 +23,8 @@ use crate::screens::{
 use crate::theme::{self, Theme};
 use crate::tray::IconPlace;
 use crate::ui::{
-    artwork, button, follow_reduce_motion, follow_tab, follow_window, on, primary_button,
-    row_button,
+    Shape, artwork, button, follow_reduce_motion, follow_tab, follow_window, on, primary_button,
+    row_button, shaped,
 };
 
 pub(super) const WIDTH: f32 = 320.;
@@ -44,6 +44,11 @@ const NAME_LINES: usize = 2;
 /// The point at the top, which shows what the bubble belongs to.
 pub(super) const TAIL: (f32, f32) = (18., 8.);
 const ROUND: f32 = 16.;
+/// In Material, what hangs from the icon has rounder corners.
+const ROUND_IN_MATERIAL: f32 = 24.;
+/// A small round button in a row here. These windows are as tall as what's measured to be in
+/// them, so it keeps this size in both looks.
+const SMALL: f32 = 26.;
 pub(super) const PADDING: f32 = 14.;
 /// How close it comes to the sides of the screen.
 const FROM_EDGE: f32 = 12.;
@@ -297,7 +302,8 @@ impl Bubble {
         };
 
         follow_reduce_motion(cx);
-        let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
+        let wide = screen.bounds().size.width / px(1.);
+        let (left, tail) = under_with(icon.middle, wide, corners_now());
         self.height = TAIL.1 + height;
         self.tail = tail;
         self.is_open = true;
@@ -584,15 +590,20 @@ impl Bubble {
         let lines = count_lines(title, 14., room, window) as f32;
         let under = count_lines(UNDER_ITS_ICON, 12., room, window) as f32;
         let words = ROW.max(LINE * lines + 16. * under);
-        // The app's own mark, white on its violet.
-        let mark = div()
-            .flex_none()
-            .size(px(30.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .bg(theme.fill)
+        // The app's own mark, white on its violet. In Material it's on a soft square.
+        let tile = if theme.is_material() {
+            shaped(Shape::Square, 30., theme.fill)
+        } else {
+            div()
+                .flex_none()
+                .size(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(theme.fill)
+        };
+        let mark = tile
             .child(
                 svg()
                     .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke="black" stroke-width="13"><path d="M78 26H44L30 40L50 60M22 74H56L70 60L50 40"/></svg>"#)
@@ -673,6 +684,7 @@ impl Bubble {
             .when(has_cross, |row| {
                 row.child(
                     row_button("dismiss", "close", "Close", theme.text)
+                        .size(px(SMALL))
                         .on_click(cx.listener(|this, _, _, cx| this.done(cx))),
                 )
             });
@@ -777,6 +789,7 @@ impl Render for Bubble {
                 card.child(
                     row.child(
                         row_button("stop", "close", "Stop", theme.text)
+                            .size(px(SMALL))
                             .on_click(cx.listener(move |this, _, _, cx| this.stop(id, cx))),
                     ),
                 )
@@ -785,6 +798,7 @@ impl Render for Bubble {
                 // A little narrower, or the line beside it wouldn't fit.
                 button(theme, "Show")
                     .w(px(SHOW))
+                    .h(px(28.))
                     .px(px(10.))
                     .justify_center()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -796,6 +810,7 @@ impl Render for Bubble {
             Says::Failed => card.child(
                 row.child(
                     row_button("dismiss", "close", "Close", theme.text)
+                        .size(px(SMALL))
                         .on_click(cx.listener(|this, _, _, cx| this.done(cx))),
                 ),
             ),
@@ -809,10 +824,15 @@ impl Render for Bubble {
 /// the top, `tail` from the left. The panel under the icon has the same shape.
 pub(super) fn hangs(theme: &Theme, inside: Div, height: f32, tail: f32) -> Div {
     // The line around it keeps it apart from a white window behind it.
+    let round = if theme.is_material() {
+        ROUND_IN_MATERIAL
+    } else {
+        ROUND
+    };
     let card = inside
         .h(px(height))
         .p(px(PADDING))
-        .rounded(px(ROUND))
+        .rounded(px(round))
         .border_1()
         .border_color(theme.line)
         .bg(theme.raised);
@@ -905,12 +925,27 @@ pub(super) fn plain_window() {}
 /// Where the bubble goes on a screen that's `screen` wide, for an icon whose middle is at
 /// `icon`: its left edge, and where its tail points, from that edge. The bubble hangs in the
 /// middle under the icon, unless that would push it off the screen.
+#[cfg(test)]
 pub(super) fn under(icon: f32, screen: f32) -> (f32, f32) {
+    under_with(icon, screen, ROUND)
+}
+
+/// How round the corners are of what hangs from the icon, in the look that's chosen. Whoever
+/// opens it has no window to ask yet.
+pub(super) fn corners_now() -> f32 {
+    match theme::chosen().0 {
+        theme::Look::Classic => ROUND,
+        theme::Look::Material => ROUND_IN_MATERIAL,
+    }
+}
+
+/// The same for what has corners this round: the tail stays clear of them.
+pub(super) fn under_with(icon: f32, screen: f32, round: f32) -> (f32, f32) {
     let left = (icon - WIDTH / 2.)
         .min(screen - WIDTH - FROM_EDGE)
         .max(FROM_EDGE);
     // Not into the round corners.
-    let reach = ROUND + TAIL.0 / 2.;
+    let reach = round + TAIL.0 / 2.;
     (left, (icon - left).clamp(reach, WIDTH - reach))
 }
 
@@ -1040,6 +1075,10 @@ mod tests {
         // The tail stays clear of the corners.
         assert_eq!(under(1505., 1512.), (1180., 295.));
         assert_eq!(under(5., 1512.), (12., 25.));
+        // In Material the corners are rounder, and the tail stays clear of those too.
+        assert_eq!(under_with(700., 1512., ROUND_IN_MATERIAL), (540., 160.));
+        assert_eq!(under_with(1505., 1512., ROUND_IN_MATERIAL), (1180., 287.));
+        assert_eq!(under_with(5., 1512., ROUND_IN_MATERIAL), (12., 33.));
     }
 
     #[test]

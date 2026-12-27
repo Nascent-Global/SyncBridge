@@ -86,6 +86,39 @@ pub fn line_with(
     )
 }
 
+/// One line in Material's small places, like the panel under the icon: what it is, with room
+/// at its end for a switch or a button. 44 high, and no sentence under it.
+pub fn compact_line(title: impl Into<SharedString>) -> Div {
+    Type::BodyMedium
+        .on(div())
+        .min_h(px(44.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(div().flex_1().min_w_0().child(title.into()))
+}
+
+/// The same as a line that leads somewhere, with what's said about it at its end.
+pub fn compact_way_to(
+    theme: &Theme,
+    id: &'static str,
+    title: &'static str,
+    about: Option<SharedString>,
+) -> Stateful<Div> {
+    control(id, title)
+        .mx(px(-8.))
+        .px(px(8.))
+        .rounded(px(12.))
+        .hover(|way| way.bg(theme.row_hover))
+        .active(|way| way.bg(theme.text.opacity(PRESSED)))
+        .focus_visible(|way| way.shadow(ring_inside(theme.accent)))
+        .child(
+            compact_line(title)
+                .children(about.map(|about| div().text_color(theme.muted).child(about)))
+                .child(icon("caret", theme.muted).size(px(18.))),
+        )
+}
+
 /// A line that leads somewhere.
 pub fn way_to(
     theme: &Theme,

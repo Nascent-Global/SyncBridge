@@ -14,8 +14,8 @@ use gpui::{AnyWindowHandle, App, Div, Hsla, Stateful, div, prelude::*, px};
 use syncbridge_core::{Status, Transfer, format};
 
 use crate::screens::file_art;
-use crate::theme::Theme;
-use crate::ui::{artwork, progress_line};
+use crate::theme::{Theme, role};
+use crate::ui::{Shape, artwork, progress_line, shaped};
 
 pub use bubble::{About, Bubble, Hint};
 pub use panel::{Asked, OpenedBy, Panel, PanelPlace};
@@ -41,12 +41,30 @@ fn file_row(
     } else {
         name.truncate()
     };
+    // In Material the file's kind is in a soft square, and the line that fills is the thick
+    // one. Both keep the room the row has always had, because these windows are as tall as
+    // what's measured to be in them.
+    let (kind, above_line) = match theme.material {
+        Some(roles) => {
+            let drawn = role(roles.on_secondary_container);
+            let kind = shaped(Shape::Cookie4, ROW, theme.control).child(artwork(
+                file_art(file),
+                20.,
+                drawn,
+            ));
+            (kind.into_any_element(), 2.)
+        }
+        None => (
+            artwork(file_art(file), 30., theme.accent).into_any_element(),
+            6.,
+        ),
+    };
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(artwork(file_art(file), 30., theme.accent))
+        .child(kind)
         .child(
             div()
                 .flex_1()
@@ -58,7 +76,9 @@ fn file_row(
                         .text_size(px(12.))
                         .text_color(detail_color(theme, file)),
                 )
-                .children(progress.map(|progress| progress_line(theme, progress).mt(px(6.)))),
+                .children(
+                    progress.map(|progress| progress_line(theme, progress).mt(px(above_line))),
+                ),
         )
 }
 

@@ -33,8 +33,8 @@ use crate::permissions::{Known, Permission, State};
 use crate::settings::Settings;
 use crate::theme::{self, Theme, role};
 use crate::ui::{
-    RowKind, Type, artwork, button, flat_handset, flat_laptop, focus_of, icon, icon_button,
-    in_groups, laptop_drawing, phone_drawing, primary_button, row_button, switch, switch_in,
+    RowKind, Type, artwork, button, focus_of, icon, icon_button, in_groups, laptop_drawing,
+    phone_drawing, primary_button, row_button, switch, switch_in, two_devices,
 };
 
 /// What the switch is called, here and in Settings.
@@ -612,6 +612,19 @@ impl NotificationsScreen {
 
     fn nothing_yet(&self, theme: &Theme) -> impl IntoElement + use<> {
         let phone = self.phone.as_deref().unwrap_or("your phone");
+        if let Some(roles) = theme.material {
+            // Material's drawing of where they come from, and its sizes for the words.
+            return middle()
+                .child(across_flat(theme, roles))
+                .child(Type::HeadlineSmall.of(NOTHING_YET).mt(px(16.)))
+                .child(
+                    Type::BodyMedium
+                        .of(what_comes(phone, self.phone_shows()))
+                        .mt(px(8.))
+                        .max_w(px(440.))
+                        .text_color(theme.muted),
+                );
+        }
         middle()
             .child(icon("notifications", theme.accent).size(px(34.)))
             .child(
@@ -737,8 +750,8 @@ fn silent(phone: &str) -> String {
     format!("{phone} isn’t showing its alerts here yet")
 }
 
-/// The same in Material: the phone, a notification on its way, and the computer, flat, in a
-/// long round shape.
+/// The same in Material: the phone, a notification on its way, and the computer, flat, on a
+/// long round ground.
 fn across_flat(theme: &Theme, roles: &Roles) -> Div {
     let ink = role(roles.on_tertiary_container);
     let note = div()
@@ -759,20 +772,7 @@ fn across_flat(theme: &Theme, roles: &Roles) -> Div {
                 .rounded_full()
                 .bg(ink.opacity(0.4)),
         );
-    let body = role(roles.on_primary_container);
-    div()
-        .flex_none()
-        .w(px(340.))
-        .h(px(160.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(12.))
-        .rounded_full()
-        .bg(theme.frame)
-        .child(flat_handset(76., body, theme.accent))
-        .child(note)
-        .child(flat_laptop(110., body, theme.accent, Some(theme.on_accent)))
+    two_devices(theme, note, true, true)
 }
 
 /// The computer and the phone with a notification between them, like the empty Clipboard.

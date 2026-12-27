@@ -624,6 +624,12 @@ impl SyncBridge {
         cx.notify();
     }
 
+    /// How far the phone's shape has turned into the one it has while it's away, from 0 to 1,
+    /// for whoever else draws the phone in Material. Asks for another frame while it turns.
+    pub fn phone_turned(&self, window: &Window, cx: &App) -> f32 {
+        self.turned.follow(window, cx)
+    }
+
     /// How each permission stands, for whoever else shows it.
     pub fn known(&self) -> Entity<Known> {
         self.known.clone()

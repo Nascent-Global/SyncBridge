@@ -11,8 +11,8 @@ use gpui::{
     canvas, div, prelude::*, px,
 };
 
-use crate::theme::{self, Theme};
-use crate::ui::{artwork, laptop_drawing, phone_drawing};
+use crate::theme::{self, Theme, role};
+use crate::ui::{Type, artwork, laptop_drawing, phone_drawing, two_devices};
 
 const STAGE: (f32, f32) = (460., 230.);
 const LAPTOP: f32 = 210.;
@@ -205,6 +205,35 @@ impl Empty {
 impl Render for Empty {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
+        if let Some(roles) = theme.material {
+            // In Material the two devices stand flat on their ground with a note between
+            // them, and nothing follows the pointer. They're lit while what's copied is sent.
+            let (title, caption) = self.words_at_rest();
+            let note = div()
+                .flex_none()
+                .w(px(34.))
+                .h(px(26.))
+                .rounded(px(8.))
+                .bg(role(roles.tertiary_container));
+            return div()
+                .size_full()
+                .px(px(24.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .child(two_devices(theme, note, false, !self.stays()))
+                .child(Type::HeadlineSmall.of(title).mt(px(16.)))
+                .child(
+                    Type::BodyMedium
+                        .of(caption)
+                        .mt(px(8.))
+                        .max_w(px(440.))
+                        .text_color(theme.muted),
+                )
+                .into_any_element();
+        }
         let (title, caption) = self.words();
         let bounds = self.bounds.clone();
 
@@ -224,6 +253,7 @@ impl Render for Empty {
             .child(self.stage(theme, cx.reduce_motion()))
             .child(div().mt(px(20.)).text_size(px(20.)).child(title))
             .child(div().mt(px(4.)).text_color(theme.muted).child(caption))
+            .into_any_element()
     }
 }
 

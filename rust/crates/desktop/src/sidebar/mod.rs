@@ -6,7 +6,7 @@ mod material;
 mod nav;
 
 pub use header::header;
-pub use material::TURNING;
+pub use material::{TURNING, shape_of_phone};
 
 use gpui::{Context, div, prelude::*, px};
 

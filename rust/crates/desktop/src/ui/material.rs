@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use super::motion::motion_is_reduced;
-use crate::theme::Theme;
+use crate::theme::{Theme, role};
 
 /// Material's type scale, in the system's font. Four of them carry almost everything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +194,33 @@ fn behind(outline: Vec<(f32, f32)>, size: f32, color: Hsla) -> Div {
         .child(drawn)
 }
 
+/// How long a shape takes to turn round once while something is looked for.
+const ROUND_ONCE: f32 = 4.;
+
+/// How far a shape has turned by now, in radians. It stands still under "Reduce motion".
+fn turned_by(seconds: f32, is_still: bool) -> f32 {
+    if is_still {
+        0.
+    } else {
+        TAU * (seconds / ROUND_ONCE).fract()
+    }
+}
+
+/// A shape that turns round for as long as it's drawn: the sign that something is being looked
+/// for. Whoever draws it only does so while that's true, so nothing moves at rest.
+pub fn spinning(shape: Shape, size: f32, color: Hsla, window: &Window) -> Div {
+    let is_still = motion_is_reduced();
+    if !is_still {
+        window.request_animation_frame();
+    }
+    let by = turned_by(BEGAN.elapsed().as_secs_f32(), is_still);
+    let (sin, cos) = by.sin_cos();
+    let turned = at_rest(shape)
+        .iter()
+        .map(|(x, y)| (x * cos - y * sin, x * sin + y * cos));
+    behind(turned.collect(), size, color)
+}
+
 /// The phone, flat: its body, its screen and the bar at the top of it. Here the screen is the
 /// live colour, and away it's a quiet one.
 pub fn flat_handset(height: f32, body: Hsla, screen: Hsla) -> Div {
@@ -274,6 +301,38 @@ pub fn flat_laptop(width: f32, body: Hsla, screen: Hsla, sign: Option<Hsla>) -> 
                 .rounded_full()
                 .bg(body),
         )
+}
+
+/// The two devices side by side on a long round ground, with something on its way between
+/// them: what Material's empty screens show. `phone_first` puts the phone at the left, for
+/// what comes from the phone. `is_lit` is false while nothing passes between them.
+pub fn two_devices(theme: &Theme, between: Div, phone_first: bool, is_lit: bool) -> Div {
+    let Some(roles) = theme.material else {
+        return div();
+    };
+    let body = role(roles.on_primary_container);
+    let (screen, sign) = if is_lit {
+        (theme.accent, Some(theme.on_accent))
+    } else {
+        (theme.line, None)
+    };
+    let phone = flat_handset(76., body, screen);
+    let computer = flat_laptop(110., body, screen, sign);
+    let ground = div()
+        .flex_none()
+        .w(px(340.))
+        .h(px(160.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .rounded_full()
+        .bg(theme.frame);
+    if phone_first {
+        ground.child(phone).child(between).child(computer)
+    } else {
+        ground.child(computer).child(between).child(phone)
+    }
 }
 
 /// What a line in a list is, for the containers that Material puts rows in.
@@ -556,6 +615,19 @@ mod tests {
         // Past its ends it stays what it is.
         assert_eq!(at(-1.), at(0.));
         assert_eq!(at(2.), at(1.));
+    }
+
+    #[test]
+    fn the_sign_of_looking_turns_and_stands_still_when_asked() {
+        assert_eq!(turned_by(0., false), 0.);
+        assert!(close(turned_by(ROUND_ONCE / 4., false), FRAC_PI_2));
+        // Once round it's where it started, and goes on.
+        assert!(close(turned_by(ROUND_ONCE, false), 0.));
+        assert!(close(turned_by(ROUND_ONCE * 1.5, false), PI));
+        // Under "Reduce motion" it never turns.
+        for seconds in [0., 1., 2.5, 100.] {
+            assert_eq!(turned_by(seconds, true), 0.);
+        }
     }
 
     #[test]

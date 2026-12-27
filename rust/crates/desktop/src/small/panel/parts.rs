@@ -19,14 +19,26 @@ use crate::ui::{RowKind, button, icon_button, in_groups, on, primary_button};
 /// The room for what's in a part, under the room above it.
 const INSIDE: f32 = PART - 12.;
 /// The frame to drop files on, the line with a switch, and the room between that and the list.
+/// In Material both are taller: its buttons are, and "Clear" is one there.
 const FRAME: f32 = 48.;
 const SWITCH: f32 = 32.;
+const FRAME_IN_MATERIAL: f32 = 56.;
+const SWITCH_IN_MATERIAL: f32 = 40.;
 const GAP: f32 = 8.;
 /// This computer's screen in Remote, and the pointer in it.
 const SCREEN: f32 = 132.;
 const POINTER: f32 = 20.;
 /// "Stop the remote", with the room above it.
 const STOP: f32 = 4. + 32.;
+
+/// How tall the line with a part's switch is: as tall as "Clear" beside it.
+fn switch_tall(theme: &Theme) -> f32 {
+    if theme.is_material() {
+        SWITCH_IN_MATERIAL
+    } else {
+        SWITCH
+    }
+}
 
 /// How tall the list of a part is under what's on top of it, which is this tall.
 fn list_under(top: f32) -> f32 {
@@ -67,8 +79,13 @@ impl Panel {
     ) -> Div {
         let name = self.part.screen().title();
         let clear = list.can_clear.then(|| {
-            icon_button(theme, "trash", "Clear")
-                .on_click(cx.listener(move |this, _, _, cx| clear(this, cx)))
+            // In Material "Clear" is a word, as on the screens.
+            let button = if theme.is_material() {
+                on(theme.raised, theme, button(theme, "Clear"))
+            } else {
+                icon_button(theme, "trash", "Clear")
+            };
+            button.on_click(cx.listener(move |this, _, _, cx| clear(this, cx)))
         });
         let rows = self
             .scrolling(name, list.rows, list.focused, list_under(tall), window)
@@ -78,6 +95,8 @@ impl Panel {
             .child(
                 div()
                     .flex_none()
+                    // As tall with "Clear" as without it, so the list never moves.
+                    .h(px(tall))
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -103,20 +122,31 @@ impl Panel {
         } else {
             "Drop files here"
         };
+        // In Material it's the filled button: sending is the thing to do here.
         let choose = (!is_held).then(|| {
-            on(theme.raised, theme, button(theme, "Choose files"))
+            let button = if theme.is_material() {
+                primary_button(theme, "Choose files")
+            } else {
+                button(theme, "Choose files")
+            };
+            on(theme.raised, theme, button)
                 // What's picked goes like files from the icon's menu.
                 .on_click(|_, _, cx| cx.defer(background::choose_files))
         });
+        let (tall, round) = if theme.is_material() {
+            (FRAME_IN_MATERIAL, 16.)
+        } else {
+            (FRAME, 12.)
+        };
         let frame = div()
             .id("drop here")
-            .h(px(FRAME))
-            .pl(px(12.))
+            .h(px(tall))
+            .pl(px(if theme.is_material() { 16. } else { 12. }))
             .pr(px(8.))
             .flex()
             .items_center()
             .gap(px(12.))
-            .rounded(px(12.))
+            .rounded(px(round))
             .border_2()
             .border_dashed()
             .border_color(theme.accent)
@@ -126,7 +156,7 @@ impl Panel {
         let clear = |this: &mut Panel, cx: &mut Context<Panel>| {
             this.files.update(cx, |files, cx| files.clear_all(cx));
         };
-        self.part(theme, (frame, FRAME), list, clear, window, cx)
+        self.part(theme, (frame, tall), list, clear, window, cx)
     }
 
     /// The switch, and everything that was copied, as the Clipboard screen lists it.
@@ -146,7 +176,7 @@ impl Panel {
         let clear = |this: &mut Panel, cx: &mut Context<Panel>| {
             this.clipboard.update(cx, |clips, cx| clips.clear(cx));
         };
-        self.part(theme, (switch, SWITCH), list, clear, window, cx)
+        self.part(theme, (switch, switch_tall(theme)), list, clear, window, cx)
     }
 
     /// The switch, and what the Alerts screen has under its own: the lines about what this
@@ -167,7 +197,7 @@ impl Panel {
         let clear = |this: &mut Panel, cx: &mut Context<Panel>| {
             this.notifications.update(cx, |list, cx| list.clear(cx));
         };
-        self.part(theme, (switch, SWITCH), list, clear, window, cx)
+        self.part(theme, (switch, switch_tall(theme)), list, clear, window, cx)
     }
 
     /// What the Remote screen has: its switch with what that means, how the system stands to
@@ -185,7 +215,7 @@ impl Panel {
         let has_spot = is_used && files.shows_spot();
         let at = files.pointer().unwrap_or((0.5, 0.5));
 
-        let (switch, on_switch) = control_line(theme, &self.files, true, window, cx);
+        let (switch, on_switch) = control_line(theme, &self.files, true, false, window, cx);
         let mut lines = vec![(switch, RowKind::Row)];
         let mut stops = vec![on_switch];
         if let Some((_, (line, on_line))) =
@@ -262,6 +292,10 @@ mod tests {
         }
         assert_eq!(list_under(FRAME), 164.);
         assert_eq!(list_under(SWITCH), 180.);
+        // Material's taller frame and line leave the list a little less.
+        for top in [FRAME_IN_MATERIAL, SWITCH_IN_MATERIAL] {
+            assert_eq!(top + GAP + list_under(top), INSIDE);
+        }
         // Remote has no line on top. While the phone is in control, the way to stop it is
         // under the list, and never scrolls out of sight.
         assert_eq!(remote_list(false), INSIDE);

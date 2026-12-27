@@ -7,6 +7,9 @@
 //! Each part is its screen's whole list, made by that screen for this narrower place, and it
 //! scrolls inside the part (`panel/parts.rs`). So nothing is only in the window.
 //!
+//! In Material the same pages are drawn with Material's parts (`panel/material.rs`), and are a
+//! little taller where its buttons are: `Sizes` has what differs. What a page does is here, once.
+//!
 //! It's the bubble that already hangs from the icon, grown. Unlike the bubble it takes the
 //! keyboard, because someone opened it: it closes on Esc and on a click anywhere else, and the
 //! keyboard is then back where it was, because SyncBridge never came to the front for it.
@@ -36,6 +39,7 @@
 //! with a bar that the app draws. That one stays until it's closed, and a question that's in it
 //! then waits there and on the Files screen: closing it is someone's answer for now.
 
+mod material;
 mod pages;
 mod pairing;
 mod parts;
@@ -50,7 +54,7 @@ use gpui::{
 };
 use syncbridge_core::Phone;
 
-use super::bubble::{PADDING, TAIL, count_lines, hangs, plain_window, under};
+use super::bubble::{PADDING, TAIL, corners_now, count_lines, hangs, plain_window, under_with};
 use super::{ROW, file_row, wide};
 use crate::alerts::{battery_says, is_low};
 use crate::app::{PRESS_AGAIN, SyncBridge, before_disconnecting, wake_pointer};
@@ -63,6 +67,7 @@ use crate::screens::{
 };
 use crate::theme::{self, COVER, Theme};
 use crate::tray::{IconPlace, TrayPlace};
+use crate::ui::Type;
 use crate::ui::{
     Follows, artwork, button, danger_button, drawn_battery, focus_of, follow_reduce_motion,
     follow_tab, follow_window, icon, on, primary_button, ring_inside, row_button, switch_in,
@@ -82,11 +87,95 @@ const ACTIONS: f32 = 12. + 32.;
 const ROW_OF_PARTS: f32 = 12. + 48.;
 const PART: f32 = 232.;
 const FOOT: f32 = 12. + 1. + 12. + 28.;
-/// A page of Settings is as tall as everything above the bottom is with a phone, so the bottom
-/// stays where it is when someone goes there and back.
-const BODY: f32 = HEAD + ACTIONS + ROW_OF_PARTS + PART;
 /// How much of the row of parts still shows while the phone is away.
 const GHOST: f32 = 0.28;
+
+/// How tall the pieces of the panel are that aren't the same in both looks: Material's
+/// buttons are taller, its row of parts has its pills, and it has no line above the bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sizes {
+    /// "Ring my phone" and "Disconnect", with the room above them.
+    actions: f32,
+    /// The row of parts with the room above it, and that room.
+    row_of_parts: f32,
+    above_parts: f32,
+    /// The bottom row with the room above it.
+    foot: f32,
+    /// A button.
+    button: f32,
+}
+
+impl Sizes {
+    const CLASSIC: Self = Self {
+        actions: ACTIONS,
+        row_of_parts: ROW_OF_PARTS,
+        above_parts: ROW_OF_PARTS - 48.,
+        foot: FOOT,
+        button: 32.,
+    };
+    const MATERIAL: Self = Self {
+        actions: 12. + 40.,
+        row_of_parts: 14. + 32. + 4. + 16.,
+        above_parts: 14.,
+        foot: 12. + 40.,
+        button: 40.,
+    };
+
+    fn of(theme: &Theme) -> Self {
+        if theme.is_material() {
+            Self::MATERIAL
+        } else {
+            Self::CLASSIC
+        }
+    }
+
+    /// Everything above the bottom row with a phone. A page of Settings is as tall, so the
+    /// bottom stays where it is when someone goes there and back.
+    fn body(self) -> f32 {
+        HEAD + self.actions + self.row_of_parts + PART
+    }
+
+    /// Everything in the panel with a phone. `question` is how tall the phone's question is.
+    fn with_phone(self, question: Option<f32>) -> f32 {
+        self.body() + question.unwrap_or(0.) + self.foot
+    }
+}
+
+/// The sizes of the look that's chosen, for whoever opens the panel and has no window to ask
+/// yet.
+fn sizes_now() -> Sizes {
+    match theme::chosen().0 {
+        theme::Look::Classic => Sizes::CLASSIC,
+        theme::Look::Material => Sizes::MATERIAL,
+    }
+}
+
+/// What the line under the phone's name says, the most pressing first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeadSays {
+    /// A few words: that it connects by itself, or how ringing it goes.
+    Words(&'static str),
+    Away,
+    /// The phone controls this computer.
+    InUse,
+    /// How full its battery is, if that's known, and whether that's low.
+    Battery(Option<(u8, bool)>, bool),
+}
+
+fn head_says(
+    whereabouts: Whereabouts,
+    about_ring: Option<&'static str>,
+    is_used: bool,
+    battery: Option<(u8, bool)>,
+) -> HeadSays {
+    match (whereabouts, about_ring) {
+        (Whereabouts::Looking, _) => HeadSays::Words("It connects by itself"),
+        (Whereabouts::Away, _) => HeadSays::Away,
+        (_, Some(about_ring)) => HeadSays::Words(about_ring),
+        _ if is_used => HeadSays::InUse,
+        _ => HeadSays::Battery(battery, battery.is_some_and(is_low)),
+    }
+}
 /// A click on the icon this soon after a click outside closed the panel was that same click.
 const SAME_CLICK: Duration = Duration::from_millis(300);
 /// How often to look whether the mouse button was let go, and to follow the remote's pointer.
@@ -458,7 +547,9 @@ fn more_wait(more: usize) -> Option<String> {
 }
 
 /// How tall everything in the panel is with a phone, without what's around it. `question` is
-/// how tall the phone's question is, if there's one.
+/// how tall the phone's question is, if there's one. These are Classic's own measures, which
+/// the tests hold `Sizes::CLASSIC` to.
+#[cfg(test)]
 fn height_with_phone(question: Option<f32>) -> f32 {
     HEAD + ACTIONS + question.unwrap_or(0.) + ROW_OF_PARTS + PART + FOOT
 }
@@ -616,7 +707,7 @@ impl Panel {
             (PanelPlace::Above(_), None) => PanelPlace::Window,
             (place, _) => place,
         };
-        self.height = self.height_around(place, height_with_phone(None));
+        self.height = self.height_around(place, sizes_now().with_phone(None));
         let (bounds, display, kind) = match place {
             PanelPlace::Above(_) => {
                 let Some((bounds, screen)) = on_windows else {
@@ -631,7 +722,8 @@ impl Panel {
                     // The icon is on a screen that's gone. The big window is always there.
                     return background::open_window(cx);
                 };
-                let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
+                let wide = screen.bounds().size.width / px(1.);
+                let (left, tail) = under_with(icon.middle, wide, corners_now());
                 self.tail = tail;
                 let corner = point(px(left), px(icon.bottom + 2.));
                 let bounds = Bounds::new(corner, size(px(WIDTH), px(self.height)));
@@ -986,7 +1078,7 @@ impl Panel {
         // GPUI counts a screen in points, and Windows in pixels.
         let pixels = tray.whole[2].saturating_sub(tray.whole[0]) as f32;
         self.scale = pixels / (screen.bounds().size.width / px(1.));
-        let height = self.height_around(PanelPlace::Above(tray), height_with_phone(None));
+        let height = self.height_around(PanelPlace::Above(tray), sizes_now().with_phone(None));
         let [left, top, _, _] = above(tray, self.scale, WIDTH, height)?;
         let corner = point(px(left as f32 / self.scale), px(top as f32 / self.scale));
         Some((
@@ -1049,37 +1141,54 @@ impl Render for Panel {
             wants_first,
         );
         let (mut asked, mut number) = (None, None);
+        let sizes = Sizes::of(theme);
         let (inside, height) = match (shows, &phone) {
             (Shows::Leaving, Some(phone)) => {
-                let head = self.head(theme, phone, cx);
-                let (question, tall) = self.leaving(theme, &phone.name, window, cx);
+                let head = self.head_of(theme, phone, sizes, window, cx);
+                let (question, tall) = match theme.material {
+                    Some(_) => self.material_leaving(theme, &phone.name, sizes, window, cx),
+                    None => self.leaving(theme, &phone.name, window, cx),
+                };
                 let inside = div().child(head).child(question);
-                (inside, HEAD + ACTIONS + tall + FOOT)
+                (inside, HEAD + sizes.actions + tall + sizes.foot)
             }
             (Shows::Parts | Shows::Away, Some(phone)) => {
                 let question = self.question(theme, window, cx);
                 let files = self.files.read(cx);
                 asked = files.question().filter(|_| question.is_some());
                 let (question, tall) = question.unzip();
-                let inside = div().child(self.head(theme, phone, cx)).children(question);
-                let inside = if shows.offers_parts() {
-                    let part = self.chosen_part(theme, window, cx);
-                    inside.child(self.parts(theme, window, cx)).child(part)
-                } else {
-                    inside.child(self.away(theme, &phone.name, cx))
+                let head = self.head_of(theme, phone, sizes, window, cx);
+                let inside = div().child(head).children(question);
+                let inside = match (shows.offers_parts(), theme.material) {
+                    (true, Some(roles)) => {
+                        let part = self.chosen_part(theme, window, cx);
+                        let row = self.material_parts(theme, roles, sizes, window, cx);
+                        inside.child(row).child(part)
+                    }
+                    (true, None) => {
+                        let part = self.chosen_part(theme, window, cx);
+                        inside.child(self.parts(theme, window, cx)).child(part)
+                    }
+                    (false, Some(roles)) => {
+                        inside.child(self.material_away(theme, roles, &phone.name, sizes, cx))
+                    }
+                    (false, None) => inside.child(self.away(theme, &phone.name, cx)),
                 };
-                (inside, height_with_phone(tall))
+                (inside, sizes.with_phone(tall))
             }
-            (Shows::Settings, _) => (self.settings_page(theme, window, cx), BODY + FOOT),
+            (Shows::Settings, _) => {
+                let page = self.settings_page(theme, sizes, window, cx);
+                (page, sizes.body() + sizes.foot)
+            }
             (Shows::FirstPermissions, _) => {
-                let page = self.first_permissions(theme, window, cx);
-                (div().child(page), BODY + FOOT)
+                let page = self.first_permissions(theme, sizes, window, cx);
+                (div().child(page), sizes.body() + sizes.foot)
             }
             // Without a phone: the code, or the number.
             _ => {
                 let (page, tall, seen) = self.pairing(theme, window, cx);
                 number = seen;
-                (div().child(page), tall + FOOT)
+                (div().child(page), tall + sizes.foot)
             }
         };
         // What went wrong with remembering the phone, which the window says over its bottom.
@@ -1098,7 +1207,9 @@ impl Render for Panel {
             })
             .unzip();
         let height = height + said_tall.unwrap_or(0.);
-        let inside = inside.children(said).child(self.foot(theme, shows, cx));
+        let inside = inside
+            .children(said)
+            .child(self.foot(theme, shows, sizes, cx));
 
         let now = (shows, number);
         let before = self.showed.as_ref().map(|(shows, _)| *shows);
@@ -1135,7 +1246,14 @@ impl Render for Panel {
         follow_tab(div(), &self.focus)
             .id("panel")
             .size_full()
-            .text_size(px(13.))
+            .map(|panel| {
+                // Material's own size for ordinary words.
+                if theme.is_material() {
+                    Type::BodyMedium.on(panel)
+                } else {
+                    panel.text_size(px(13.))
+                }
+            })
             .text_color(theme.text)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
@@ -1185,7 +1303,8 @@ fn move_window(_: f32, _: [i32; 4]) -> bool {
 fn flyout(theme: &Theme, inside: Div) -> Div {
     div()
         .size_full()
-        .rounded(px(8.))
+        // Windows' own corners for what opens from its taskbar, and Material's in Material.
+        .rounded(px(if theme.is_material() { 24. } else { 8. }))
         .border_1()
         .border_color(theme.line)
         .bg(theme.raised)
@@ -1211,19 +1330,36 @@ impl Panel {
             .child(div().flex_1().child("SyncBridge"))
             .child(
                 row_button("close panel", "close", "Close", theme.text)
+                    // As big in both looks, because the bar is.
+                    .size(px(26.))
                     .on_click(cx.listener(|this, _, _, cx| this.close_by_hand(cx))),
             );
         div()
             .size_full()
             .flex()
             .flex_col()
-            .rounded(px(12.))
+            .rounded(px(if theme.is_material() { 24. } else { 12. }))
             .border_1()
             .border_color(theme.line)
             .bg(theme.raised)
             .overflow_hidden()
             .child(bar)
             .child(inside.p(px(PADDING)))
+    }
+
+    /// The phone on top, in the look that's chosen.
+    fn head_of(
+        &self,
+        theme: &Theme,
+        phone: &Phone,
+        sizes: Sizes,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        match theme.material {
+            Some(roles) => self.material_head(theme, roles, phone, sizes, window, cx),
+            None => self.head(theme, phone, cx),
+        }
     }
 
     /// Which phone, and how things stand with it, in the sidebar's words. Under that, what's
@@ -1259,19 +1395,15 @@ impl Panel {
             .line_height(px(16.))
             .text_color(theme.muted);
         // What there is to say about the phone, the most pressing first.
-        let line = match (whereabouts, about_ring) {
-            (Whereabouts::Looking, _) => line.child("It connects by itself"),
-            (Whereabouts::Away, _) => line.child("Away"),
-            (_, Some(about_ring)) => line.child(about_ring),
-            _ if is_used => line
+        let line = match head_says(whereabouts, about_ring, is_used, battery) {
+            HeadSays::Words(words) => line.child(words),
+            HeadSays::Away => line.child("Away"),
+            HeadSays::InUse => line
                 .text_color(theme.accent)
                 .child(icon("trackpad", theme.accent).size(px(14.)))
                 .child("In use"),
-            _ => {
-                let color = match battery {
-                    Some(battery) if is_low(battery) => theme.danger,
-                    _ => theme.muted,
-                };
+            HeadSays::Battery(battery, is_low) => {
+                let color = if is_low { theme.danger } else { theme.muted };
                 line.text_color(color)
                     .children(battery.map(|(percent, _)| drawn_battery(color, percent)))
                     .children(battery.map(battery_says))
@@ -1511,12 +1643,15 @@ impl Panel {
 
     /// "Open SyncBridge" opens the big window on what's shown here: the chosen part, Settings,
     /// or without a phone the code. "Settings" is the page inside the panel.
-    fn foot(&self, theme: &Theme, shows: Shows, cx: &mut Context<Self>) -> Div {
+    fn foot(&self, theme: &Theme, shows: Shows, sizes: Sizes, cx: &mut Context<Self>) -> Div {
         let screen = match shows {
             Shows::Code | Shows::Number => None,
             Shows::Settings | Shows::FirstPermissions => Some(Screen::Settings),
             Shows::Parts | Shows::Away | Shows::Leaving => Some(self.part.screen()),
         };
+        if theme.is_material() {
+            return self.material_foot(theme, screen, sizes, cx);
+        }
         let quiet = |label: &'static str| on(theme.raised, theme, button(theme, label));
         div()
             .flex_none()
@@ -1602,19 +1737,26 @@ impl Panel {
         let more_tall = more.as_ref().map_or(0., |_| 8. + 15.);
         let id = |answer: &str| SharedString::from(format!("panel {answer} {to:?}"));
         // On a card the quiet answer has the card's round fill, as "Open" has.
-        let no = wide(on(theme.from_phone, theme, button(theme, "No thanks")))
+        // In Material the card is on the colour of a group, with its corners, and the quiet
+        // answer is the ordinary button as it is.
+        let (ground, round) = if theme.is_material() {
+            (theme.frame, 20.)
+        } else {
+            (theme.from_phone, 12.)
+        };
+        let no = wide(on(ground, theme, button(theme, "No thanks")))
             .id(id("no"))
-            .bg(theme.round)
+            .when(!theme.is_material(), |no| no.bg(theme.round))
             .on_click(cx.listener(move |this, _, _, cx| this.answer(to, false, cx)));
-        let yes = wide(on(theme.from_phone, theme, primary_button(theme, yes)))
+        let yes = wide(on(ground, theme, primary_button(theme, yes)))
             .id(id("yes"))
             .on_click(cx.listener(move |this, _, _, cx| this.answer(to, true, cx)));
         let card = div()
             .flex_none()
             .mt(px(12.))
             .p(px(12.))
-            .rounded(px(12.))
-            .bg(theme.from_phone)
+            .rounded(px(round))
+            .bg(ground)
             .child(row)
             .child(div().mt(px(12.)).flex().gap(px(8.)).child(no).child(yes))
             .children(more.map(|more| {
@@ -1919,7 +2061,15 @@ mod tests {
         assert_eq!(height_with_phone(Some(116.)), plain + 116.);
         // A page of Settings is as tall, so the bottom stays where it is on the way there and
         // back. So are the parts while the phone is away, with the words over them.
-        assert_eq!(BODY + FOOT, plain);
+        assert_eq!(Sizes::CLASSIC.body() + FOOT, plain);
+        // In Classic the sizes are the ones it always had.
+        assert_eq!(Sizes::CLASSIC.with_phone(None), plain);
+        assert_eq!(Sizes::CLASSIC.with_phone(Some(116.)), plain + 116.);
+        // Material's buttons are 40 high, its row of parts has a pill and a name, and there's
+        // no line above its bottom row.
+        let material = Sizes::MATERIAL;
+        assert_eq!(material.with_phone(None), 44. + 52. + 66. + 232. + 52.);
+        assert_eq!(material.body() + material.foot, material.with_phone(None));
     }
 
     #[test]
@@ -2037,6 +2187,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_line_under_the_phones_name_says_the_most_pressing_thing() {
+        use Whereabouts::{Away, Here, Looking};
+        let full = Some((82, true));
+        // Looking and away come before anything else there is to say.
+        let looking = head_says(Looking, Some("Ringing"), true, full);
+        assert_eq!(looking, HeadSays::Words("It connects by itself"));
+        assert_eq!(head_says(Away, Some("Ringing"), true, full), HeadSays::Away);
+        // Then how ringing it goes, then that it controls this computer.
+        let ringing = head_says(Here, Some("Ringing"), true, full);
+        assert_eq!(ringing, HeadSays::Words("Ringing"));
+        assert_eq!(head_says(Here, None, true, full), HeadSays::InUse);
+        // Otherwise the battery, in red once it's low and not charging.
+        assert_eq!(
+            head_says(Here, None, false, full),
+            HeadSays::Battery(full, false)
+        );
+        let low = Some((12, false));
+        assert_eq!(
+            head_says(Here, None, false, low),
+            HeadSays::Battery(low, true)
+        );
+        // A phone that hasn't said has no line, and nothing is made up.
+        assert_eq!(
+            head_says(Here, None, false, None),
+            HeadSays::Battery(None, false)
+        );
+    }
+
+    #[test]
+    fn materials_pages_without_a_phone_are_as_tall_as_what_is_on_them() {
+        use pairing::{Under, material_code_height, material_number_height};
+        let pretend = if cfg!(debug_assertions) { 50. } else { 0. };
+        let looking = material_code_height(1., Under::Looking, 0, false);
+        // The title, one line, the code on its card, "Copy link", and the line that it looks.
+        assert_eq!(
+            looking,
+            24. + 20. + 12. + 200. + 10. + 40. + 12. + 22. + pretend
+        );
+        // Phones nearby are rows of one group: 60 each, 2 between them, 12 above.
+        assert_eq!(
+            material_code_height(1., Under::Looking, 1, false),
+            looking + 12. + 60.
+        );
+        assert_eq!(
+            material_code_height(1., Under::Looking, 3, true),
+            looking + 12. + 3. * 60. + 2. * 2. + 26.
+        );
+        // The button to the settings in place of the search, under a longer sentence.
+        assert_eq!(
+            material_code_height(3., Under::OpenSettings, 0, false),
+            looking + 2. * 20. - 34. + 52.
+        );
+        assert_eq!(
+            material_code_height(1., Under::Nothing, 0, false),
+            looking - 34.
+        );
+
+        // Connecting: the phone in its shape, one line, and "Cancel". Then the number comes.
+        let connecting = material_number_height(false, 1., 0.);
+        assert_eq!(connecting, 56. + 12. + 24. + 16. + 40.);
+        assert_eq!(material_number_height(true, 1., 1.), connecting + 60. + 20.);
+        assert_eq!(
+            material_number_height(true, 2., 2.),
+            connecting + 60. + 24. + 40.
+        );
     }
 
     #[test]

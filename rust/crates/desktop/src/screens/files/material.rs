@@ -33,6 +33,31 @@ fn widths(pane: f32, share: f32) -> (f32, f32) {
     (send, both - send)
 }
 
+/// How many papers the frame shows: three where there's room for them side by side, one where
+/// there isn't, and none in a card too narrow even for that. Whatever shows is whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Papers {
+    Three,
+    One,
+    None,
+}
+
+/// `card` is how wide Send's card is. The papers are inside its frame, which is inside it.
+fn papers_for(card: f32) -> Papers {
+    let room = card - 2. * CARD.1 - 2. * 12. - 2. * 2.;
+    if room >= THREE_PAPERS.0 {
+        Papers::Three
+    } else if room >= ONE_PAPER.0 {
+        Papers::One
+    } else {
+        Papers::None
+    }
+}
+
+/// How much room three papers take, and one.
+const THREE_PAPERS: (f32, f32) = (140., 78.);
+const ONE_PAPER: (f32, f32) = (56., 70.);
+
 /// How much of the paper shows under the slot: a little while it waits, and most of it when
 /// the phone offers something. `peek` goes from 0 to 1.
 fn paper_shows(peek: f32) -> f32 {
@@ -59,7 +84,7 @@ impl FilesScreen {
             .flex()
             .gap(px(BETWEEN))
             .child(
-                self.send_card(theme, roles, is_dragging, window, cx)
+                self.send_card(theme, roles, send, is_dragging, window, cx)
                     .w(px(send)),
             )
             .child(self.receive_card(theme, roles, window, cx).w(px(receive)))
@@ -99,6 +124,7 @@ impl FilesScreen {
         &mut self,
         theme: &'static Theme,
         roles: &'static Roles,
+        width: f32,
         is_dragging: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -112,12 +138,16 @@ impl FilesScreen {
         let (items, focused) = self.items(theme, listed, None, window, cx);
         self.sent_list.keep_in_sight(focused, window);
 
+        // In a card too narrow for three papers, the button and the frame give up some of the
+        // room at their sides, so the button stays inside the frame.
+        let is_narrow = papers_for(width) != Papers::Three;
         let choose = (!is_away && !is_dragging).then(|| {
             on(
                 theme.from_here,
                 theme,
                 primary_button(theme, "Choose files"),
             )
+            .when(is_narrow, |button| button.px(px(10.)))
             .on_click(cx.listener(|this, _, _, cx| this.choose(cx)))
         });
         // The dashed frame is the sign for "drop it here". It lights up when files are held
@@ -174,18 +204,18 @@ impl FilesScreen {
                 .flex_1()
                 .min_h_0()
                 .mt(px(16.))
-                .p(px(12.))
+                .p(px(if is_narrow { 4. } else { 12. }))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .text_center()
-                .child(
+                .children(papers(papers_for(width), theme.pane, ink).map(|papers| {
                     div()
                         .mb(px(12.))
                         .when(is_away, |papers| papers.opacity(0.5))
-                        .child(three_papers(theme.pane, ink)),
-                )
+                        .child(papers)
+                }))
                 .child(Type::TitleMedium.of(title).max_w_full())
                 .children((!hint.is_empty()).then(|| {
                     Type::BodyMedium
@@ -440,10 +470,34 @@ fn sheet() -> Svg {
     svg().data(br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 84 102"><path d="M13 0H54L78 24V83A13 13 0 0 1 65 96H13A13 13 0 0 1 0 83V13A13 13 0 0 1 13 0Z"/></svg>"##)
 }
 
+/// The papers in the frame, as many as there's room for.
+fn papers(show: Papers, paper: Hsla, ink: Hsla) -> Option<Div> {
+    match show {
+        Papers::Three => Some(three_papers(paper, ink)),
+        Papers::One => {
+            let (width, height) = ONE_PAPER;
+            let one = div()
+                .relative()
+                .flex_none()
+                .w(px(width))
+                .h(px(height))
+                .child(sheet().size_full().text_color(paper))
+                .child(
+                    artwork("image", 26., ink)
+                        .absolute()
+                        .left(px((width - 26.) / 2.))
+                        .top(px((height - 26.) / 2.)),
+                );
+            Some(one)
+        }
+        Papers::None => None,
+    }
+}
+
 /// Three papers, flat and at rest: a song, a picture and a film. `paper` is their colour and
 /// `ink` the colour of what's on them.
 fn three_papers(paper: Hsla, ink: Hsla) -> Div {
-    let stage = (140., 78.);
+    let stage = THREE_PAPERS;
     let one = |art: &'static str, side: f32, (width, height): (f32, f32), drawing: f32| {
         // The outer ones lean away and sit a little lower, as if held at the bottom.
         let turn = Transformation::rotate(radians(side * 0.17))
@@ -555,6 +609,21 @@ mod tests {
         // has no negative cards.
         assert_eq!(widths(660., 2.), (600., 0.));
         assert_eq!(widths(10., 0.5), (0., 0.));
+    }
+
+    #[test]
+    fn the_frame_only_shows_papers_that_fit_whole() {
+        // The window at its usual size: three.
+        assert_eq!(papers_for(300.), Papers::Three);
+        // Just enough for three: the card's own room, the frame's, and its edge.
+        assert_eq!(papers_for(140. + 68.), Papers::Three);
+        assert_eq!(papers_for(140. + 67.), Papers::One);
+        // The smallest window while the phone asks, when Send has about a third of the pane.
+        let (send, _) = widths(760. - 244. - 8., 0.36);
+        assert_eq!(papers_for(send), Papers::One);
+        // Narrower than one paper: none, and the words and the button are still there.
+        assert_eq!(papers_for(56. + 67.), Papers::None);
+        assert_eq!(papers_for(0.), Papers::None);
     }
 
     #[test]

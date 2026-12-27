@@ -33,6 +33,23 @@ pub fn button_with_icon(
         .child(label)
 }
 
+/// The main button with a small drawing in front of its words. Classic's buttons have none,
+/// and there it's the main button as it is.
+pub fn primary_button_with_icon(
+    theme: &Theme,
+    icon_name: &'static str,
+    label: &'static str,
+) -> Stateful<Div> {
+    if !theme.is_material() {
+        return primary_button(theme, label);
+    }
+    let looks = [theme.fill, theme.fill_hover, theme.fill_pressed];
+    base(theme, painted(control(label, label), looks))
+        .text_color(theme.on_accent)
+        .child(icon(icon_name, theme.on_accent).size(px(18.)))
+        .child(label)
+}
+
 /// The quietest: only its words, in the live colour. In Classic it's the ordinary button.
 pub fn text_button(theme: &Theme, label: &'static str) -> Stateful<Div> {
     if !theme.is_material() {

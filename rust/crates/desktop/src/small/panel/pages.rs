@@ -8,13 +8,18 @@
 
 use gpui::{AnyElement, Context, Div, Role, Stateful, Window, div, prelude::*, px};
 
-use super::{BODY, HEAD, Panel};
+use super::{HEAD, Panel, Sizes};
 use crate::screens::permissions::lines as permission_lines;
 use crate::theme::Theme;
-use crate::ui::{Follows, RowKind, icon_button, in_groups, on, primary_button};
+use crate::ui::{Follows, RowKind, Type, icon_button, in_groups, on, primary_button};
 
-/// The room between the lines and what's under them, and the button there.
-const UNDER: f32 = 12. + 28.;
+/// The room between the lines and "Done" under them.
+const ABOVE_DONE: f32 = 12.;
+
+/// How tall "Done" is: an ordinary button, which is taller in Material.
+fn under_tall(is_material: bool) -> f32 {
+    if is_material { 40. } else { 28. }
+}
 
 impl Panel {
     /// Settings inside the panel, or the page of permissions they lead to: the way back, what
@@ -22,6 +27,7 @@ impl Panel {
     pub(super) fn settings_page(
         &mut self,
         theme: &'static Theme,
+        sizes: Sizes,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -34,9 +40,10 @@ impl Panel {
         };
         let back =
             icon_button(theme, "back", to).on_click(cx.listener(|this, _, _, cx| this.back(cx)));
+        let tall = sizes.body() - HEAD;
         div()
-            .child(top(page.title, Some(back)))
-            .child(self.scrolling(page.title, page.lines, page.focused, BODY - HEAD, window))
+            .child(top(theme, page.title, Some(back)))
+            .child(self.scrolling(page.title, page.lines, page.focused, tall, window))
     }
 
     /// What this computer has to allow, right after a first phone was connected, as the window
@@ -44,6 +51,7 @@ impl Panel {
     pub(super) fn first_permissions(
         &mut self,
         theme: &'static Theme,
+        sizes: Sizes,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -58,10 +66,12 @@ impl Panel {
         let rows = in_groups(theme, rows.collect());
         let done = on(theme.raised, theme, primary_button(theme, "Done"))
             .on_click(cx.listener(|this, _, _, cx| this.done_with_permissions(cx)));
+        // "Done" is as tall as a button is in this look.
+        let done_tall = under_tall(theme.is_material());
         let under = div()
             .flex_none()
-            .mt(px(UNDER - 28.))
-            .h(px(28.))
+            .mt(px(ABOVE_DONE))
+            .h(px(done_tall))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -79,9 +89,15 @@ impl Panel {
             .id("first permissions")
             .role(Role::Dialog)
             .aria_label(TITLE)
-            .child(top(TITLE, None))
+            .child(top(theme, TITLE, None))
             // Its own name for the list, so it starts at its top and not where Settings were.
-            .child(self.scrolling("first", rows, focused, BODY - HEAD - UNDER, window))
+            .child(self.scrolling(
+                "first",
+                rows,
+                focused,
+                sizes.body() - HEAD - ABOVE_DONE - done_tall,
+                window,
+            ))
             .child(under)
     }
 
@@ -115,13 +131,18 @@ impl Panel {
 
 /// The top of a page, as tall as the phone's place: the way back, if there's one, and what the
 /// page is called.
-fn top(title: &'static str, back: Option<Stateful<Div>>) -> Div {
+fn top(theme: &Theme, title: &'static str, back: Option<Stateful<Div>>) -> Div {
+    let title = if theme.is_material() {
+        Type::TitleMedium.of(title)
+    } else {
+        div().text_size(px(15.)).line_height(px(20.)).child(title)
+    };
     div()
         .flex_none()
         .h(px(HEAD))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(if theme.is_material() { 4. } else { 10. }))
         .children(back)
-        .child(div().text_size(px(15.)).line_height(px(20.)).child(title))
+        .child(title)
 }

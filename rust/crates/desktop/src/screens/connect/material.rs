@@ -43,7 +43,6 @@ impl ConnectScreen {
         let says = self.pairing(is_blocked);
         // The window greets by name, which the panel under the icon has no room for.
         let [title, _, _] = self.text(is_blocked);
-        self.shape.set(says.number.is_some());
         let body = match says.step {
             Some(step) => self.number_page(theme, roles, says, step, window, cx),
             None => self.code_page(theme, roles, says, title, cx),
@@ -198,6 +197,22 @@ impl ConnectScreen {
         )
     }
 
+    /// The shape behind the phone that's being connected, this big, on its way from the plain
+    /// one to the scalloped one. The panel under the icon has the same, smaller.
+    pub fn phone_in_shape(
+        &self,
+        theme: &Theme,
+        roles: &Roles,
+        size: f32,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Div {
+        let turned = self.shape.follow(window, cx);
+        let quiet = (shape_while_asking(false), theme.grey);
+        let live = (shape_while_asking(true), role(roles.primary_container));
+        turning(quiet, live, turned, size)
+    }
+
     /// A phone is being connected by comparing a number.
     fn number_page(
         &self,
@@ -217,14 +232,13 @@ impl ConnectScreen {
         };
         // The shape turns into the scalloped one when the number comes. Under "Reduce motion"
         // it's the other one at once.
-        let turned = self.shape.follow(window, cx);
-        let quiet = (shape_while_asking(false), theme.grey);
-        let live = (shape_while_asking(true), role(roles.primary_container));
-        let phone = turning(quiet, live, turned, PHONE).child(flat_handset(
-            64.,
-            role(roles.on_primary_container),
-            theme.accent,
-        ));
+        let phone = self
+            .phone_in_shape(theme, roles, PHONE, window, cx)
+            .child(flat_handset(
+                64.,
+                role(roles.on_primary_container),
+                theme.accent,
+            ));
         let number = says.number.clone().map(|number| {
             div()
                 .mt(px(20.))

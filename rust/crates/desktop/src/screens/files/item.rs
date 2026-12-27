@@ -195,6 +195,12 @@ impl FilesScreen {
                 theme.frame,
             )
         };
+        // In the panel under the icon the row is smaller: there's less room across.
+        let (across, drawing, name, about, tall) = if listed == Listed::Both {
+            (36., 20., Type::BodyMedium, Type::LabelMedium, 48.)
+        } else {
+            (40., 22., Type::BodyLarge, Type::BodyMedium, 56.)
+        };
         let moving = matches!(transfer.status, Status::Active { .. }).then(|| {
             div()
                 .mt(px(6.))
@@ -202,28 +208,25 @@ impl FilesScreen {
         });
         div()
             .id(("file", transfer.id))
-            .min_h(px(56.))
+            .min_h(px(tall))
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(shaped(Shape::Cookie4, 40., square).child(artwork(
+            .child(shaped(Shape::Cookie4, across, square).child(artwork(
                 file_art(transfer),
-                22.,
+                drawing,
                 drawn,
             )))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .child(name.of(transfer.name.clone()).truncate().text_color(ink))
                     .child(
-                        Type::BodyLarge
-                            .of(transfer.name.clone())
-                            .truncate()
-                            .text_color(ink),
-                    )
-                    .child(
-                        Type::BodyMedium
+                        about
                             .on(div())
+                            // What's said about a file is never heavier than its name.
+                            .font_weight(gpui::FontWeight::NORMAL)
                             .line_clamp(3)
                             .text_color(soft)
                             .child(detail(transfer)),

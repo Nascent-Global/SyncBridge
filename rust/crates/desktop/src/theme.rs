@@ -1194,6 +1194,13 @@ mod tests {
                 WORDS,
             ),
         ];
+        // What the cover over the panel's parts says in smaller words, while the phone is away.
+        pairs.push((
+            "small words on the cover while the phone is away",
+            t.muted,
+            vec![t.raised, t.grey.opacity(COVER)],
+            WORDS,
+        ));
         // "Disconnect" is on the pane in Settings, on the frame in the sidebar, and on a question.
         for behind in [t.pane, t.frame, t.raised] {
             pairs.extend([
@@ -1222,7 +1229,7 @@ mod tests {
     #[test]
     fn materials_shapes_can_be_read_and_seen() {
         type Role = fn(&Roles) -> u32;
-        let pairs: [(&str, Role, Role, f32); 21] = [
+        let pairs: [(&str, Role, Role, f32); 27] = [
             // Something over the window, and the panel: on `low`.
             ("words on a question", |r| r.on_surface, |r| r.low, WORDS),
             (
@@ -1316,6 +1323,43 @@ mod tests {
             (
                 "the wavy line on Receive's card",
                 |r| r.primary,
+                |r| r.container,
+                PARTS,
+            ),
+            // The panel under the icon, and the empty screens.
+            (
+                "the devices on their ground",
+                |r| r.on_primary_container,
+                |r| r.container,
+                PARTS,
+            ),
+            (
+                "the chosen part's icon in its pill",
+                |r| r.on_secondary_container,
+                |r| r.secondary_container,
+                PARTS,
+            ),
+            (
+                "the shape that turns while phones are looked for",
+                |r| r.primary,
+                |r| r.low,
+                PARTS,
+            ),
+            (
+                "the question before disconnecting, on its card",
+                |r| r.on_surface_variant,
+                |r| r.container,
+                WORDS,
+            ),
+            (
+                "Disconnect on that card",
+                |r| r.error,
+                |r| r.container,
+                WORDS,
+            ),
+            (
+                "the outline of Disconnect on that card",
+                |r| r.outline,
                 |r| r.container,
                 PARTS,
             ),

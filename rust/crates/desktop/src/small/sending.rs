@@ -17,10 +17,10 @@ use super::{ROW_WITH_LINE, file_row, how_far, wide};
 use crate::app::PRESS_AGAIN;
 use crate::background;
 use crate::screens::{FilesScreen, Whereabouts, how_much, waiting_text};
-use crate::theme::{self, TINT, Theme};
+use crate::theme::{self, TINT, Theme, role};
 use crate::ui::{
-    artwork, button, follow_reduce_motion, follow_tab, follow_window, icon, primary_button,
-    window_drag_area,
+    Shape, artwork, button, flat_handset, follow_reduce_motion, follow_tab, follow_window, icon,
+    primary_button, shaped, window_drag_area,
 };
 
 const WIDTH: f32 = 340.;
@@ -406,8 +406,14 @@ impl Render for Sending {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(
-                        div()
+                    .child(match theme.material {
+                        // The phone in its shape, as in the sidebar.
+                        Some(roles) => {
+                            let ink = role(roles.on_primary_container);
+                            shaped(Shape::Cookie9, 36., role(roles.primary_container))
+                                .child(flat_handset(22., ink, theme.accent))
+                        }
+                        None => div()
                             .flex_none()
                             .size(px(36.))
                             .flex()
@@ -416,7 +422,7 @@ impl Render for Sending {
                             .rounded_full()
                             .bg(theme.accent.opacity(TINT))
                             .child(artwork("device-mobile", 22., theme.accent)),
-                    )
+                    })
                     .child(
                         div()
                             .flex_1()

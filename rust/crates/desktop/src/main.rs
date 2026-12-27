@@ -6,7 +6,10 @@ mod alerts;
 mod app;
 mod assets;
 mod background;
-// Material has more roles than the app has places for: see what's left in `material.rs`.
+// Material's sets of colours have more roles than the app has places for. Ten of them aren't
+// used anywhere: secondary, on_secondary, tertiary, on_tertiary, on_error, error_container,
+// on_error_container, surface_dim, lowest and inverse_on_surface. They stay in the table,
+// which a script writes whole, and this keeps the build quiet about them.
 #[allow(dead_code)]
 mod material;
 mod outside;

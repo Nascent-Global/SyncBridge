@@ -16,8 +16,8 @@ use crate::permissions::{Known, State};
 use crate::remote;
 use crate::theme::{self, Theme};
 use crate::ui::{
-    RowKind, Type, bare_line, fit, focus_of, icon, in_groups, laptop_showing, line, list, on,
-    primary_button, stands, switch_in, switch_out_of_reach,
+    RowKind, Type, bare_line, compact_line, fit, focus_of, icon, in_groups, laptop_showing, line,
+    list, on, primary_button, stands, switch_in, switch_out_of_reach,
 };
 
 /// How often the drawing catches up with the pointer.
@@ -58,12 +58,14 @@ fn in_use(has_spot: bool) -> &'static str {
     }
 }
 
-/// The switch for it, with what it means. It's the same one here and in Settings. It shows what
+/// The switch for it, with what it means. It's the same one here and in Settings. `is_short`
+/// leaves the sentence out, for the short lines of Material's panel under the icon. It shows what
 /// someone chose, also while macOS doesn't go along with it yet: `permission_line` says that.
 pub fn control_line(
     theme: &Theme,
     files: &Entity<FilesScreen>,
     can_flip: bool,
+    is_short: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Row {
@@ -78,7 +80,11 @@ pub fn control_line(
         "It can move the pointer, click, scroll, type and press the arrow keys. Only {phone}, and only \
          while it’s connected"
     );
-    let row = fit(line(theme, title, Some(means.into())));
+    let row = if is_short {
+        fit(compact_line(title))
+    } else {
+        fit(line(theme, title, Some(means.into())))
+    };
     let row = control_switch(theme, row, files, can_flip, &focus, window, cx);
     (row.into_any_element(), focus)
 }
@@ -331,7 +337,7 @@ impl Render for RemoteScreen {
         let is_away = files.whereabouts() == Whereabouts::Away;
         let is_used = files.is_controlled();
         let works = remote::WORKS_HERE;
-        let (switch, _) = control_line(theme, &self.files, !is_away, window, cx);
+        let (switch, _) = control_line(theme, &self.files, !is_away, false, window, cx);
 
         let permission = permission_line(theme, &self.files, &self.known, window, cx);
         let permission = permission.map(|(_, (line, _))| line);

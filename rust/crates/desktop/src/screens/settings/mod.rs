@@ -40,8 +40,8 @@ use crate::background;
 use crate::permissions::Known;
 use crate::theme::{self, Colour, Look, Theme};
 use crate::ui::{
-    Follows, RowKind, button, choices, colour_choice, danger_button, fit, focus_of, group,
-    in_groups, line, line_with, list, on, switch_in, way_to,
+    Follows, RowKind, Type, button, choices, colour_choice, compact_line, compact_way_to,
+    danger_button, fit, focus_of, group, in_groups, line, line_with, list, on, switch_in, way_to,
 };
 use crate::updates::{self, Check, Press, Version};
 
@@ -71,6 +71,11 @@ enum Place {
 }
 
 impl Place {
+    /// Whether the lines are the short ones: in the panel, in Material.
+    fn is_short(self, theme: &Theme) -> bool {
+        self == Place::Panel && theme.is_material()
+    }
+
     /// The colour that the lines are on there.
     fn behind(self, theme: &Theme) -> gpui::Hsla {
         match self {
@@ -176,12 +181,20 @@ struct Lines {
     /// What each of them is, for the groups that Material puts rows in.
     kinds: Vec<RowKind>,
     focused: Option<usize>,
+    /// The lines are the short ones of Material's panel under the icon, which stand by
+    /// themselves and are no rows of a group.
+    are_short: bool,
 }
 
 impl Lines {
-    /// A row of a group.
+    /// A row of a group, or a short line by itself.
     fn add(&mut self, line: impl IntoElement) {
-        self.add_as(RowKind::Row, line);
+        let kind = if self.are_short {
+            RowKind::Loose
+        } else {
+            RowKind::Row
+        };
+        self.add_as(kind, line);
     }
 
     fn add_as(&mut self, kind: RowKind, line: impl IntoElement) {
@@ -352,7 +365,13 @@ impl SettingsScreen {
         // Only the window has room for the names of the groups.
         let names_groups = place == Place::Window;
         let behind = place.behind(theme);
-        let mut lines = Lines::default();
+        // In Material the panel has short lines, as it was drawn: what a line is, and its
+        // switch or where it leads. The sentences are in the window.
+        let is_short = place.is_short(theme);
+        let mut lines = Lines {
+            are_short: is_short,
+            ..Lines::default()
+        };
         let name = |lines: &mut Lines, name: SharedString| {
             if names_groups {
                 lines.add_as(RowKind::Label, fit(group(theme, name)));
@@ -363,7 +382,7 @@ impl SettingsScreen {
             match piece {
                 Piece::Start => {
                     name(&mut lines, "This computer".into());
-                    let sentence = permissions::AT_START_MEANS;
+                    let sentence = (!is_short).then_some(permissions::AT_START_MEANS);
                     let rows =
                         permissions::at_start(theme, &self.known, sentence, behind, window, cx);
                     for (row, focus) in rows {
@@ -373,10 +392,15 @@ impl SettingsScreen {
                 Piece::Permissions => {
                     let focus = focus_of("to permissions", window, cx);
                     let count = permissions::how_many(self.known.read(cx));
-                    let way = way_to(theme, "permissions", "Permissions", count.map(Into::into))
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.turn_to(Page::Permissions, cx)),
-                        );
+                    let count = count.map(Into::into);
+                    let way = if is_short {
+                        compact_way_to(theme, "permissions", "Permissions", count)
+                    } else {
+                        way_to(theme, "permissions", "Permissions", count)
+                    };
+                    let way = way.on_click(
+                        cx.listener(|this, _, _, cx| this.turn_to(Page::Permissions, cx)),
+                    );
                     lines.add_with(
                         fit(div()).track_focus(&focus).child(way),
                         &focus,
@@ -391,7 +415,7 @@ impl SettingsScreen {
                 Piece::WithPhone => {
                     let phone = self.files.read(cx).phone_name();
                     name(&mut lines, format!("With {phone}").into());
-                    self.with_phone(theme, &mut lines, window, cx);
+                    self.with_phone(theme, is_short, &mut lines, window, cx);
                 }
                 Piece::Saved => {
                     let Ok(folder) = folders::received() else {
@@ -407,9 +431,12 @@ impl SettingsScreen {
                             show_file(Some(&folder), cx);
                         },
                     ));
-                    let row = fit(line(theme, saved_in, None))
-                        .track_focus(&focus)
-                        .child(show);
+                    let row = if is_short {
+                        fit(compact_line(saved_in))
+                    } else {
+                        fit(line(theme, saved_in, None))
+                    };
+                    let row = row.track_focus(&focus).child(show);
                     lines.add_with(row, &focus, window, cx);
                 }
                 Piece::Version => {
@@ -424,7 +451,12 @@ impl SettingsScreen {
                 }
                 Piece::Abilities => {
                     let focus = focus_of("to abilities", window, cx);
-                    let way = way_to(theme, "abilities", "What you can do", None)
+                    let way = if is_short {
+                        compact_way_to(theme, "abilities", "What you can do", None)
+                    } else {
+                        way_to(theme, "abilities", "What you can do", None)
+                    };
+                    let way = way
                         .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Abilities, cx)));
                     lines.add_with(
                         fit(div()).track_focus(&focus).child(way),
@@ -453,6 +485,7 @@ impl SettingsScreen {
     fn with_phone(
         &self,
         theme: &Theme,
+        is_short: bool,
         lines: &mut Lines,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -466,7 +499,11 @@ impl SettingsScreen {
                       window: &mut Window,
                       cx: &mut Context<Self>| {
             let focus = focus_of(title, window, cx);
-            let row = fit(line(theme, title, Some(detail)));
+            let row = if is_short {
+                fit(compact_line(title))
+            } else {
+                fit(line(theme, title, Some(detail)))
+            };
             let set = cx.listener(move |this, on: &bool, _, cx| set(this, *on, cx));
             (switch_in(theme, row, title, on, &focus, window, set), focus)
         };
@@ -488,7 +525,7 @@ impl SettingsScreen {
         let (row, focus) = choice(notifications::SWITCH, means, shows, set, window, cx);
         lines.add_with(row, &focus, window, cx);
 
-        let (row, focus) = control_line(theme, &self.files, true, window, cx);
+        let (row, focus) = control_line(theme, &self.files, true, is_short, window, cx);
         lines.add_with(row, &focus, window, cx);
         // Only when something is missing: Permissions says the rest.
         if let Some((says, (row, focus))) =
@@ -574,6 +611,11 @@ fn looks(theme: &Theme, place: Place, lines: &mut Lines, window: &mut Window, cx
     // each, in Classic as wide as its words, like the buttons there. The panel is too narrow
     // for that, so there the choice is under its name.
     let row = |name: &'static str, choice: gpui::Stateful<gpui::Div>| match place {
+        // Short lines: the name, and the choice under it across the panel.
+        Place::Panel if place.is_short(theme) => fit(div())
+            .py(px(8.))
+            .child(Type::BodyMedium.of(name))
+            .child(div().mt(px(8.)).flex().child(choice.flex_1())),
         Place::Panel => {
             let under = div().mt(px(8.)).flex().child(choice.flex_1());
             fit(line_with(theme, name, None, Some(under)))

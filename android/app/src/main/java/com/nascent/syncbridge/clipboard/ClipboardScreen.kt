@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -75,6 +76,7 @@ import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlinx.coroutines.delay
 
 /**
@@ -166,11 +168,16 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   val picture = rememberPhonePicture(bridge)?.takeUnless { held -> clips.any { !it.isFromComputer && it.picture != null && it.picture.copiedAt == held.copiedAt } }
   val send = stringResource(R.string.clip_send, computer.inWords())
   val canSend = reach != Reach.Away
+  val material = isMaterial
 
   Column(Modifier.fillMaxSize()) {
     ComputerChip(bridge, reach, onSettings) {
       val isOn = bridge.syncsClipboard
       val sync = stringResource(R.string.clip_sync)
+      if (material) {
+        MaterialTools(isOn, sync, clips.isNotEmpty(), bridge::syncClipboard, bridge::clearClips)
+        return@ComputerChip
+      }
       Box(
         Modifier
           .size(48.dp)
@@ -188,13 +195,13 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
         bridge.clearClips()
       }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = if (material) 16.dp else 24.dp), verticalArrangement = Arrangement.spacedBy(if (material) 8.dp else 10.dp)) {
       item { Spacer(Modifier.height(2.dp)) }
       if (!canSend) item(key = "away") { AwayNote(bridge, Modifier.animateItem(Motion.fade, null, Motion.fade)) }
       if (waiting != null) {
         item(key = "waiting") {
           Card(null, stringResource(R.string.clip_not_sent), if (waiting.isPrivate) stringResource(R.string.clip_private) else waiting.text, bridge.clipProblem.takeIf { bridge.pictureFailed == null }) {
-            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
+            Send(send, canSend) {
               bridge.sendClip(waiting.text, waiting.copiedAt, waiting.isPrivate)
             }
           }
@@ -223,7 +230,7 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
             below = asFile,
           ) {
             if (state == PictureCard.Waiting) {
-              RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
+              Send(send, canSend) {
                 picture.picture?.let { bridge.sendPicture(it, picture.isPrivate) }
               }
             }
@@ -240,32 +247,27 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
             PictureInside(sent.preview, if (isGoing) stringResource(R.string.sheet_sending_text) else short(sent.size), clip.isPrivate)
           }) {
             if (clip.isFromComputer) {
-              RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 48.dp, Color.Transparent, look.accent, iconSize = 21.dp) { bridge.copyPicture(sent) }
+              Copy { bridge.copyPicture(sent) }
             } else if (!isGoing) {
-              RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend && (reach != Reach.Here || bridge.takesPictures)) {
+              Send(send, canSend && (reach != Reach.Here || bridge.takesPictures)) {
                 bridge.sendPicture(sent, clip.isPrivate)
               }
             }
           }
           return@items
         }
-        Card(from, ago(clip.time, now), if (clip.isPrivate) stringResource(R.string.clip_private) else clip.text, problem) {
+        val address = if (clip.isFromComputer) remember(clip.text) { webAddressIn(clip.text) } else null
+        val noApp = stringResource(R.string.open_link_nothing)
+        val open: (@Composable () -> Unit)? = address?.let { to -> { Open { problem = if (context.browse(to)) null else noApp } } }
+        // In Material "Open" stands under the words, and beside the copy icon otherwise.
+        Card(from, ago(clip.time, now), if (clip.isPrivate) stringResource(R.string.clip_private) else clip.text, problem, below = open.takeIf { material }) {
           if (clip.isFromComputer) {
-            val address = remember(clip.text) { webAddressIn(clip.text) }
-            if (address != null) {
-              val noApp = stringResource(R.string.open_link_nothing)
-              Box(
-                Modifier.clip(CircleShape).clickable(role = Role.Button) { problem = if (context.browse(address)) null else noApp }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                Alignment.Center,
-              ) {
-                Text(stringResource(R.string.open), color = look.accent, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
-              }
-            }
-            RoundButton(Icons.Copy, stringResource(R.string.clip_copy), 48.dp, Color.Transparent, look.accent, iconSize = 21.dp) {
+            if (!material) open?.invoke()
+            Copy {
               clipboard.setPrimaryClip(ClipData.newPlainText(appName, clip.text))
             }
           } else {
-            RoundButton(Icons.Send, send, 48.dp, Color.Transparent, look.accent, iconSize = 21.dp, isOn = canSend) {
+            Send(send, canSend) {
               bridge.sendClip(clip.text, isPrivate = clip.isPrivate)
             }
           }
@@ -288,10 +290,42 @@ fun ClipboardScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit) {
   }
 }
 
+/** Opens the web address on a card from the computer. */
+@Composable
+private fun Open(onClick: () -> Unit) {
+  val material = isMaterial
+  Box(
+    Modifier.offset(x = if (material) (-12).dp else 0.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
+    Alignment.Center,
+  ) {
+    if (material) {
+      Text(stringResource(R.string.open), style = MaterialTheme.typography.labelLarge)
+    } else {
+      Text(stringResource(R.string.open), color = LocalLook.current.accent, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+    }
+  }
+}
+
+/** Sends what's on a card to the computer. While it isn't [isOn] it can't be pressed, and a screen reader says so. */
+@Composable
+private fun Send(label: String, isOn: Boolean, onClick: () -> Unit) {
+  if (isMaterial) MaterialSend(label, isOn, onClick)
+  else RoundButton(Icons.Send, label, 48.dp, Color.Transparent, LocalLook.current.accent, iconSize = 21.dp, isOn = isOn, onClick = onClick)
+}
+
+/** Copies what's on a card from the computer onto this phone. */
+@Composable
+private fun Copy(onClick: () -> Unit) {
+  val label = stringResource(R.string.clip_copy)
+  if (isMaterial) MaterialCopy(label, onClick)
+  else RoundButton(Icons.Copy, label, 48.dp, Color.Transparent, LocalLook.current.accent, iconSize = 21.dp, onClick = onClick)
+}
+
 /** The two devices with a note between them, for as long as nothing was copied. A screen reader has the words under it. */
 @Composable
 private fun Between() {
   val look = LocalLook.current
+  if (isMaterial) return MaterialBetween()
   Row(Modifier.clearAndSetSemantics {}, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
     Laptop(Modifier.size(132.dp, (132f * LAPTOP_HEIGHT / LAPTOP_WIDTH).dp))
     Column(Modifier.background(look.soft, RoundedCornerShape(10.dp)).padding(10.dp, 12.dp), Arrangement.spacedBy(6.dp)) {
@@ -319,6 +353,7 @@ private fun Card(
   actions: @Composable () -> Unit,
 ) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialCard(computer, time, text, problem, inside, below, actions)
   val from = if (computer != null) stringResource(R.string.clip_from_computer, computer) else stringResource(R.string.clip_from_phone)
   val words = @Composable {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

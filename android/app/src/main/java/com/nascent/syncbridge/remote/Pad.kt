@@ -25,10 +25,10 @@ private const val PRECISE = .8f
 private const val FAR = 6f
 
 /** A page that flies by faster than this can't be followed any more. */
-private const val FAR_SCROLL = 3f
+internal const val FAR_SCROLL = 3f
 
 /** How long the speed takes to follow the finger. A single touch is too uneven to go by. */
-private const val EVEN = 30f
+internal const val EVEN = 30f
 
 /**
  * How far the pointer goes for each dp, for a finger this fast. A slow finger moves it a little less

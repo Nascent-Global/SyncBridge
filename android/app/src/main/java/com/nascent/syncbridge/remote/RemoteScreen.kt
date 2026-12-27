@@ -12,6 +12,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.indication
@@ -61,6 +62,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -95,10 +97,12 @@ import com.nascent.syncbridge.ui.Heading
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
+import com.nascent.syncbridge.ui.Segments
 import com.nascent.syncbridge.ui.Toggle
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.press
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlinx.coroutines.delay
 
 internal enum class Mode(val title: Int) { Trackpad(R.string.trackpad), Slides(R.string.slides), Media(R.string.media) }
@@ -212,7 +216,13 @@ fun RemoteScreen(bridge: Bridge, reach: Reach, isInUse: Boolean, onSettings: () 
   Column(Modifier.fillMaxSize().then(if (isTyping) Modifier.aboveKeyboard() else Modifier)) {
     ComputerChip(bridge, reach, onSettings)
     // While typing there's little room, and it belongs to the pad.
-    AnimatedVisibility(!isTyping, enter = expandVertically(Motion.grow) + fadeIn(Motion.fade), exit = shrinkVertically(Motion.grow) + fadeOut(Motion.fade)) { Row(
+    AnimatedVisibility(!isTyping, enter = expandVertically(Motion.grow) + fadeIn(Motion.fade), exit = shrinkVertically(Motion.grow) + fadeOut(Motion.fade)) {
+      // In Material the parts are Material's joined buttons. Their words get smaller before one would break, as here.
+      if (isMaterial) {
+        Segments(modes.map { it to it.title }, mode, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), Role.Tab, shrink = true) { picked = it }
+        return@AnimatedVisibility
+      }
+      Row(
       Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth().background(look.soft, CircleShape).padding(4.dp).selectableGroup(),
     ) {
       for (choice in modes) {
@@ -283,14 +293,19 @@ private fun StaysOn() {
 private fun Words(shown: Shown, bridge: Bridge) {
   val look = LocalLook.current
   val name = bridge.computer?.name.orEmpty()
+  // In Material it's a frame with nothing in it but the words: there's no pad that could be taken for one that works.
+  val frame = if (isMaterial) {
+    Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp))
+  } else {
+    Modifier.clip(RoundedCornerShape(28.dp)).background(look.faint)
+  }
   Column(
     Modifier
       .fillMaxSize()
       .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-      .clip(RoundedCornerShape(28.dp))
-      .background(look.faint)
+      .then(frame)
       .verticalScroll(rememberScrollState())
-      .padding(20.dp)
+      .padding(if (isMaterial) 24.dp else 20.dp)
       .semantics { liveRegion = LiveRegionMode.Polite },
     Arrangement.Center,
     Alignment.CenterHorizontally,
@@ -350,14 +365,16 @@ private fun Trackpad(
     view.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
     onDispose { view.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_NONE) }
   }
-  Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(10.dp)) {
-    Box(
-      Modifier
-        .weight(1f)
-        .fillMaxWidth()
+  val material = isMaterial
+  val scheme = MaterialTheme.colorScheme
+  Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(if (material) 8.dp else 10.dp)) {
+    // The pad, in the room it's given. In Material a strip for scrolling stands beside it.
+    val surface = @Composable { room: Modifier -> Box(
+      room
         // Or a swipe that begins at the side would leave the screen instead.
         .systemGestureExclusion()
-        .clip(RoundedCornerShape(28.dp))
+        // In Material the pad and its strip are rounded together, by what's around them.
+        .clip(if (material) RectangleShape else RoundedCornerShape(28.dp))
         .background(look.faint)
         .pointerInput(pad) {
           try {
@@ -387,7 +404,7 @@ private fun Trackpad(
         while (y < size.height) {
           var x = step
           while (x < size.width) {
-            drawCircle(look.text.copy(alpha = .16f), 1.5.dp.toPx(), Offset(x, y))
+            drawCircle(if (material) scheme.outlineVariant else look.text.copy(alpha = .16f), 1.5.dp.toPx(), Offset(x, y))
             x += step
           }
           y += step
@@ -410,12 +427,25 @@ private fun Trackpad(
           textAlign = TextAlign.Center,
         )
       }
+    } }
+    if (material) {
+      Row(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp))) {
+        surface(Modifier.weight(1f).fillMaxHeight())
+        ScrollStrip(hand)
+      }
+    } else {
+      surface(Modifier.weight(1f).fillMaxWidth())
     }
     val tall = if (isTyping) 56.dp else 76.dp
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = tall), Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = tall), Arrangement.spacedBy(if (material) 8.dp else 10.dp)) {
       for ((label, what) in listOf(R.string.pad_click to Press.Click, R.string.pad_right_click to Press.RightClick)) {
         Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = tall).hold(what, hand), Alignment.Center) {
-          Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+          if (material) {
+            // Material's soft button, with its own colour for words.
+            Text(stringResource(label), color = scheme.onSecondaryContainer, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+          } else {
+            Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+          }
         }
       }
     }
@@ -440,7 +470,8 @@ private fun SpotSwitch(isOn: Boolean, name: String, onChange: (Boolean) -> Unit)
     Modifier
       .fillMaxWidth()
       .clip(RoundedCornerShape(24.dp))
-      .background(look.soft)
+      // In Material it's a tile, on the ground the tiles of Media have, where the switch's line shows.
+      .background(if (isMaterial) MaterialTheme.colorScheme.surfaceContainerHigh else look.soft)
       .toggleable(isOn, role = Role.Switch, onValueChange = onChange)
       .heightIn(min = 56.dp)
       .padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
@@ -469,8 +500,14 @@ private fun KeyboardButton(isOpen: Boolean, modifier: Modifier, onClick: () -> U
     Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
     Alignment.CenterVertically,
   ) {
-    Icon(Icons.Keyboard, null, Modifier.size(24.dp), if (isOpen) look.accent else look.text)
-    if (!isOpen) Text(name, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+    if (isMaterial) {
+      val ink = MaterialTheme.colorScheme.onSecondaryContainer
+      Icon(Icons.Keyboard, null, Modifier.size(24.dp), if (isOpen) look.accent else ink)
+      if (!isOpen) Text(name, color = ink, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    } else {
+      Icon(Icons.Keyboard, null, Modifier.size(24.dp), if (isOpen) look.accent else look.text)
+      if (!isOpen) Text(name, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+    }
   }
 }
 

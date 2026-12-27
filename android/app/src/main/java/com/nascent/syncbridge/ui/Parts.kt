@@ -209,7 +209,7 @@ fun RoundButton(
   onClick: () -> Unit,
 ) {
   // Material's small one has more room to touch than it shows.
-  if (isMaterial && size == 48.dp) return SmallRound(icon, label, colour, tint, null, isOn, modifier, onClick)
+  if (isMaterial && size == 48.dp) return SmallRound(icon, label, colour, tint, null, isOn, modifier, onClick = onClick)
   Box(modifier.size(size).press(CircleShape, colour, isOn, onClick = onClick), contentAlignment = Alignment.Center) {
     Icon(icon, label, Modifier.size(iconSize), tint)
   }
@@ -225,6 +225,7 @@ private fun SmallRound(
   outline: BorderStroke?,
   isOn: Boolean,
   modifier: Modifier,
+  fades: Boolean = true,
   onClick: () -> Unit,
 ) {
   val source = remember { MutableInteractionSource() }
@@ -232,7 +233,7 @@ private fun SmallRound(
   Box(
     modifier
       .size(48.dp)
-      .graphicsLayer { alpha = if (isOn) 1f else OFF }
+      .graphicsLayer { alpha = if (isOn || !fades) 1f else OFF }
       .clickable(source, null, isOn, role = Role.Button, onClick = onClick),
     Alignment.Center,
   ) {
@@ -253,7 +254,11 @@ private fun SmallRound(
 /** The forms Material's icon button has: plain, on a soft ground, filled because it's yours to press, or with a line around it. */
 enum class IconForm { Standard, Tonal, Filled, Outlined }
 
-/** Material's icon button in one of its forms. [ink] is the icon's colour, when it isn't the form's own. Only for the Material theme. */
+/**
+ * Material's icon button in one of its forms. [ink] is the icon's colour, when it isn't the form's
+ * own. While it isn't [isOn] it can't be pressed, a screen reader says so, and it fades, unless
+ * whoever shows it gives it another form for that and says it doesn't fade. Only for the Material theme.
+ */
 @Composable
 fun MaterialIconButton(
   icon: ImageVector,
@@ -262,6 +267,7 @@ fun MaterialIconButton(
   form: IconForm = IconForm.Standard,
   ink: Color? = null,
   isOn: Boolean = true,
+  fades: Boolean = true,
   onClick: () -> Unit,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -271,7 +277,7 @@ fun MaterialIconButton(
     IconForm.Filled -> scheme.primary to scheme.onPrimary
   }
   val outline = if (form == IconForm.Outlined) BorderStroke(1.dp, scheme.outline) else null
-  SmallRound(icon, label, ground, ink ?: own, outline, isOn, modifier, onClick)
+  SmallRound(icon, label, ground, ink ?: own, outline, isOn, modifier, fades, onClick)
 }
 
 @Composable

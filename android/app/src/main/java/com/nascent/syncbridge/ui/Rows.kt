@@ -207,6 +207,20 @@ fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)), Arrangement.spacedBy(2.dp), content = content)
   }
 
+/**
+ * One place in a group whose lines are in a list that only makes the ones in sight, where a [Group]
+ * can't be around all of them. The first and the last one get the group's big corners. Give the
+ * list 2 dp between its lines. In the classic theme it's only what's in it.
+ */
+@Composable
+fun GroupItem(isFirst: Boolean, isLast: Boolean, content: @Composable () -> Unit) {
+  if (!isMaterial) return content()
+  val (top, bottom) = (if (isFirst) 20.dp else 4.dp) to (if (isLast) 20.dp else 4.dp)
+  CompositionLocalProvider(LocalInGroup provides true) {
+    Box(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom))) { content() }
+  }
+}
+
 /** The ground of one place in a [Group]. */
 @Composable
 private fun Modifier.inGroup() = clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceContainer)

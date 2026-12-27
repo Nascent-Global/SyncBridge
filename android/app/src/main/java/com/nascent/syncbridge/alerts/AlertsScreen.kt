@@ -61,6 +61,7 @@ import com.nascent.syncbridge.ui.SwitchLine
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 
 /** How things stand on the Alerts tab. */
 internal enum class Alerts {
@@ -100,6 +101,23 @@ fun AlertsScreen(bridge: Bridge, reach: Reach, onSettings: () -> Unit, onApps: (
   }
 
   InPlainSight()
+  if (isMaterial) {
+    return MaterialAlerts(
+      bridge,
+      reach,
+      state,
+      name,
+      if (state == Alerts.On) proof(bridge.lastAlert) else null,
+      onlyLocked,
+      onLocked = {
+        onlyLocked = it
+        choices.onlyLocked = it
+      },
+      howManyOff(choices.quiet, PhoneApps.all?.map { it.id }),
+      onSettings,
+      onApps,
+    )
+  }
   Column(Modifier.fillMaxSize()) {
     ComputerChip(bridge, reach, onSettings)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 16.dp)) {

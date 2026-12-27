@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
@@ -46,13 +47,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.link.AlertChoices
+import com.nascent.syncbridge.ui.GroupItem
 import com.nascent.syncbridge.ui.Hairline
 import com.nascent.syncbridge.ui.Icons
 import com.nascent.syncbridge.ui.InPlainSight
+import com.nascent.syncbridge.ui.MaterialIconButton
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.SwitchLine
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import java.text.Normalizer
 
 /** How high each row is, also before anything is in it. */
@@ -81,16 +85,26 @@ fun AppsScreen(onBack: () -> Unit) {
   val all = PhoneApps.all
   val found = remember(all, typed) { all?.let { matching(it, typed) } }
 
+  // In Material the apps are one group of rows, with a little room between them and less at the sides.
+  val material = isMaterial
+  val side = if (material) 16.dp else 24.dp
   Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-    Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-      RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, look.text, onClick = onBack)
-      Text(stringResource(R.string.alerts_apps), Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
+    if (material) {
+      Row(Modifier.padding(horizontal = 4.dp).heightIn(min = 64.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        MaterialIconButton(Icons.Back, stringResource(R.string.back), ink = MaterialTheme.colorScheme.onSurface, onClick = onBack)
+        Text(stringResource(R.string.alerts_apps), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+      }
+    } else {
+      Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, look.text, onClick = onBack)
+        Text(stringResource(R.string.alerts_apps), Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
+      }
     }
-    Search(typed, Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp)) { typed = it }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp)) {
+    Search(typed, Modifier.padding(start = side, end = side, top = 4.dp, bottom = if (material) 16.dp else 8.dp)) { typed = it }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = side), verticalArrangement = Arrangement.spacedBy(if (material) 2.dp else 0.dp)) {
       when {
         // Only on a slow phone, for a moment: rows of the real shape, so that nothing jumps.
-        found == null -> items(8) { Standing(it) }
+        found == null -> items(8) { GroupItem(it == 0, it == 7) { Standing(it) } }
         found.isEmpty() -> item {
           Text(
             stringResource(R.string.alerts_no_app, typed.trim()),
@@ -99,10 +113,12 @@ fun AppsScreen(onBack: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
           )
         }
-        else -> items(found, key = { it.id }) { app ->
-          AppLine(app, rings = app.id !in quiet) { mayRing ->
-            quiet = if (mayRing) quiet - app.id else quiet + app.id
-            choices.quiet = quiet
+        else -> itemsIndexed(found, key = { _, app -> app.id }) { at, app ->
+          GroupItem(at == 0, at == found.lastIndex) {
+            AppLine(app, rings = app.id !in quiet) { mayRing ->
+              quiet = if (mayRing) quiet - app.id else quiet + app.id
+              choices.quiet = quiet
+            }
           }
         }
       }
@@ -115,6 +131,7 @@ fun AppsScreen(onBack: () -> Unit) {
 @Composable
 private fun Search(typed: String, modifier: Modifier, onType: (String) -> Unit) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialSearch(typed, modifier, onType)
   val words = stringResource(R.string.alerts_search)
   BasicTextField(
     typed,
@@ -145,8 +162,10 @@ private fun AppIcon(app: App) {
   val share by animateFloatAsState(if (icon != null) 1f else 0f, Motion.fade, label = "icon")
   Box(Modifier.size(ICON.dp).clearAndSetSemantics {}, Alignment.Center) {
     if (share < 1f) {
+      // In Material the letter has the soft button's colours.
+      val ink = if (isMaterial) MaterialTheme.colorScheme.onSecondaryContainer else look.quiet
       Box(Modifier.fillMaxSize().alpha(1 - share).background(look.soft, CircleShape), Alignment.Center) {
-        Text(app.name.take(1).uppercase(), color = look.quiet, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
+        Text(app.name.take(1).uppercase(), color = ink, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge)
       }
     }
     if (icon != null) Image(icon, null, Modifier.fillMaxSize().alpha(share))
@@ -157,6 +176,20 @@ private fun AppIcon(app: App) {
 @Composable
 private fun Standing(index: Int) {
   val look = LocalLook.current
+  if (isMaterial) {
+    // The same shape on a row's ground, in the grey of what's off.
+    val scheme = MaterialTheme.colorScheme
+    Row(
+      Modifier.clearAndSetSemantics {}.height(ROW.dp).fillMaxWidth().background(scheme.surfaceContainer).padding(horizontal = 16.dp),
+      Arrangement.spacedBy(16.dp),
+      Alignment.CenterVertically,
+    ) {
+      Box(Modifier.size(ICON.dp).background(scheme.surfaceContainerHighest, CircleShape))
+      Box(Modifier.weight(1f)) { Box(Modifier.size((70 + index * 37 % 70).dp, 12.dp).background(scheme.surfaceContainerHighest, CircleShape)) }
+      Box(Modifier.size(52.dp, 32.dp).background(scheme.surfaceContainerHighest, CircleShape))
+    }
+    return
+  }
   Column(Modifier.clearAndSetSemantics {}) {
     Row(Modifier.height(ROW.dp).fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
       Box(Modifier.size(ICON.dp).background(look.soft, CircleShape))

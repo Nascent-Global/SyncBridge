@@ -67,10 +67,13 @@ import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Press
 import com.nascent.syncbridge.link.SETTINGS
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.PillButton
+import com.nascent.syncbridge.ui.Shaped
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.press
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlinx.coroutines.delay
 
 /** Whether someone has held the circle before. Then the line that teaches it never comes again. */
@@ -174,8 +177,14 @@ internal fun Slides(bridge: Bridge, name: String, since: Long?, onStartOver: () 
         Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         Alignment.CenterVertically,
       ) {
-        Icon(Icons.Caret, null, Modifier.size(26.dp).graphicsLayer { rotationZ = 180f }, look.text)
-        Text(stringResource(R.string.slides_back), style = MaterialTheme.typography.labelLarge)
+        if (isMaterial) {
+          val ink = MaterialTheme.colorScheme.onSecondaryContainer
+          Icon(Icons.Caret, null, Modifier.size(26.dp).graphicsLayer { rotationZ = 180f }, ink)
+          Text(stringResource(R.string.slides_back), color = ink, style = MaterialTheme.typography.titleMedium)
+        } else {
+          Icon(Icons.Caret, null, Modifier.size(26.dp).graphicsLayer { rotationZ = 180f }, look.text)
+          Text(stringResource(R.string.slides_back), style = MaterialTheme.typography.labelLarge)
+        }
       }
       if (canPoint) {
         HoldToPoint(isPointing) { holds ->
@@ -220,12 +229,15 @@ private fun Timer(since: Long?, onStartOver: () -> Unit) {
       maxLines = 1,
       softWrap = false,
       // Never cut off, whatever size the phone's text has.
-      autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 44.sp, stepSize = 1.sp),
+      // Material's display size is one step larger.
+      autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = if (isMaterial) 45.sp else 44.sp, stepSize = 1.sp),
     )
     if (since == null) {
       Text(stringResource(R.string.slides_waits), Modifier.widthIn(max = 150.dp), color = look.quiet, textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall)
     } else {
-      PillButton(stringResource(R.string.slides_start_over), colour = look.soft, textColour = look.text, height = 48.dp, side = 18.dp, style = MaterialTheme.typography.bodyLarge, onClick = onStartOver)
+      // In Material it's the soft button, with its own colour for words.
+      val ink = if (isMaterial) MaterialTheme.colorScheme.onSecondaryContainer else look.text
+      PillButton(stringResource(R.string.slides_start_over), colour = look.soft, textColour = ink, height = 48.dp, side = 18.dp, style = MaterialTheme.typography.bodyLarge, onClick = onStartOver)
     }
   }
 }
@@ -242,16 +254,8 @@ private fun HoldToPoint(isHeld: Boolean, onHold: (Boolean) -> Unit) {
   val hold by rememberUpdatedState(onHold)
   val state = stringResource(if (isHeld) R.string.point_state_on else R.string.point_state_off)
   val ink = if (isHeld) look.onFill else look.text
-  Column(
-    Modifier
-      .padding(horizontal = 18.dp)
-      .drawBehind {
-        if (isHeld) for ((out, strength) in listOf(8.dp to .9f, 18.dp to .45f)) {
-          drawCircle(look.accent.copy(alpha = strength), size.minDimension / 2 + out.toPx() - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
-        }
-      }
-      .sizeIn(minWidth = 104.dp, minHeight = 104.dp)
-      .background(if (isHeld) look.fill else look.soft, CircleShape)
+  // What a finger and a screen reader do with it, in both themes.
+  val held = Modifier
       .semantics(mergeDescendants = true) {
         role = Role.Button
         stateDescription = state
@@ -276,6 +280,41 @@ private fun HoldToPoint(isHeld: Boolean, onHold: (Boolean) -> Unit) {
           }
         }
       }
+  if (isMaterial) {
+    // Round at rest, on a tile's ground. Held, it's filled and turns scalloped, so the hand's tick and the eye agree.
+    val scheme = MaterialTheme.colorScheme
+    Shaped(
+      pointForm(isHeld, Motion.isStill),
+      if (isHeld) scheme.primary else scheme.surfaceContainerHigh,
+      Modifier.padding(horizontal = 8.dp).size(116.dp).then(held),
+      how = Motion.fade,
+    ) {
+      val on = if (isHeld) scheme.onPrimary else scheme.onSurface
+      Column(Modifier.padding(8.dp), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        val dot = if (isHeld) scheme.onPrimary else scheme.primary
+        Box(Modifier.size(28.dp).border(2.dp, dot, CircleShape).padding(7.dp).background(dot, CircleShape))
+        Text(
+          stringResource(if (isHeld) R.string.point_held else R.string.point_hold),
+          Modifier.widthIn(max = 76.dp),
+          color = on,
+          textAlign = TextAlign.Center,
+          style = MaterialTheme.typography.labelLarge.copy(lineHeight = 16.sp),
+        )
+      }
+    }
+    return
+  }
+  Column(
+    Modifier
+      .padding(horizontal = 18.dp)
+      .drawBehind {
+        if (isHeld) for ((out, strength) in listOf(8.dp to .9f, 18.dp to .45f)) {
+          drawCircle(look.accent.copy(alpha = strength), size.minDimension / 2 + out.toPx() - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+        }
+      }
+      .sizeIn(minWidth = 104.dp, minHeight = 104.dp)
+      .background(if (isHeld) look.fill else look.soft, CircleShape)
+      .then(held)
       .padding(8.dp),
     Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     Alignment.CenterHorizontally,

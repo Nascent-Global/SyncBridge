@@ -16,6 +16,23 @@ internal fun levelAt(x: Float, wide: Float, isRightToLeft: Boolean = false): Int
   return ((if (isRightToLeft) 1f - share else share) * 100).roundToInt()
 }
 
+/** How wide the handle of Material's bar is, and how much room is on each side of it, in dp. */
+internal const val HANDLE = 4f
+internal const val BESIDE_HANDLE = 6f
+
+/**
+ * Material's bar in its three parts, all in dp from where the bar begins: how wide the filled part
+ * is, where the middle of the handle stands, and where the rest begins. The handle stands where
+ * the level is, as far as it stays whole on the bar, so a tap sets it under the finger.
+ */
+internal data class BarParts(val filled: Float, val handle: Float, val rest: Float)
+
+internal fun barParts(level: Int, wide: Float): BarParts {
+  val half = HANDLE / 2
+  val handle = (wide * level.coerceIn(0, 100) / 100f).coerceIn(half, maxOf(half, wide - half))
+  return BarParts((handle - half - BESIDE_HANDLE).coerceAtLeast(0f), handle, (handle + half + BESIDE_HANDLE).coerceAtMost(maxOf(wide, 0f)))
+}
+
 internal fun stepped(level: Int, isUp: Boolean) = (level + if (isUp) STEP else -STEP).coerceIn(0, 100)
 
 /**

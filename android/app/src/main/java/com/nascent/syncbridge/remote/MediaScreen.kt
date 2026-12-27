@@ -28,8 +28,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,6 +63,7 @@ import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.press
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.isMaterial
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -102,16 +105,20 @@ internal fun MediaControls(bridge: Bridge, name: String) {
 
   Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(10.dp)) {
     val both = stringResource(R.string.media_play)
+    // In Material the big block has the computer's colour, and corners as round as the blocks on Slides.
+    val material = isMaterial
+    val scheme = MaterialTheme.colorScheme
+    val ink = if (material) scheme.onPrimaryContainer else look.text
     Column(
-      Modifier.weight(1f).fillMaxWidth().press(TILE, look.soft) { press(Media.PlayPause) }.padding(8.dp),
+      Modifier.weight(1f).fillMaxWidth().press(if (material) RoundedCornerShape(32.dp) else TILE, if (material) scheme.primaryContainer else look.soft) { press(Media.PlayPause) }.padding(8.dp),
       Arrangement.Center,
       Alignment.CenterHorizontally,
     ) {
       Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(Icons.Play, null, Modifier.size(48.dp), look.text)
-        Icon(Icons.Pause, null, Modifier.size(48.dp), look.text)
+        Icon(Icons.Play, null, Modifier.size(48.dp), ink)
+        Icon(Icons.Pause, null, Modifier.size(48.dp), ink)
       }
-      Text(both, Modifier.padding(top = 6.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall)
+      Text(both, Modifier.padding(top = 6.dp), color = ink, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall)
     }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
       Tile(Icons.Skip, stringResource(R.string.media_previous), Modifier.weight(1f).heightIn(min = 84.dp), isTurned = true) { press(Media.Previous) }
@@ -138,7 +145,8 @@ internal fun MediaControls(bridge: Bridge, name: String) {
         mute(Modifier.fillMaxWidth())
         bar(Modifier.fillMaxWidth())
       } else {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+        // Material's bar is a little taller than the tile beside it, for its handle.
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), if (isMaterial) Alignment.CenterVertically else Alignment.Top) {
           mute(Modifier.widthIn(min = 128.dp))
           bar(Modifier.weight(1f))
         }
@@ -154,19 +162,25 @@ internal fun MediaControls(bridge: Bridge, name: String) {
   }
 }
 
+/** The size of the words on a tile and on the bar. Material has its own for them. */
+@Composable
+private fun tileWords() = if (isMaterial) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge
+
 /** A tile: an icon and its word. One that [isOn] is violet, and its word says so too. Null is one that has no state. */
 @Composable
 private fun Tile(icon: ImageVector, words: String, modifier: Modifier, isTurned: Boolean = false, isOn: Boolean? = null, onClick: () -> Unit) {
   val look = LocalLook.current
   val ink = if (isOn == true) look.onFill else look.text
   val state = isOn?.let { Modifier.semantics { role = Role.Switch; toggleableState = ToggleableState(it) } } ?: Modifier
+  // In Material a tile is grey, like the tiles of quick settings, and filled while it's on.
+  val ground = if (isOn == true) look.fill else if (isMaterial) MaterialTheme.colorScheme.surfaceContainerHigh else look.soft
   Row(
-    modifier.then(state).press(TILE, if (isOn == true) look.fill else look.soft, onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp),
+    modifier.then(state).press(TILE, ground, onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,
   ) {
     Icon(icon, null, Modifier.size(26.dp).graphicsLayer { if (isTurned) rotationZ = 180f }, ink)
-    Text(words, color = ink, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelLarge)
+    Text(words, color = ink, fontWeight = FontWeight.Medium, style = tileWords())
   }
 }
 
@@ -188,15 +202,18 @@ private fun VolumeBar(level: Int, isMuted: Boolean, modifier: Modifier, onHold: 
   val inside = @Composable { ink: Color, room: Modifier ->
     Row(room.fillMaxWidth().fillMaxHeight().padding(start = 18.dp, end = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
       Icon(if (isMuted) Icons.Mute else Icons.Loud, null, Modifier.size(26.dp), ink)
-      Text(name, Modifier.weight(1f), color = ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-      Text("$level", color = ink, fontWeight = FontWeight.Medium, maxLines = 1, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+      Text(name, Modifier.weight(1f), color = ink, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, style = tileWords())
+      Text("$level", color = ink, fontWeight = FontWeight.Medium, maxLines = 1, style = tileWords().copy(fontFeatureSettings = "tnum"))
     }
   }
+  val material = isMaterial
+  val scheme = MaterialTheme.colorScheme
+  // Material's bar draws its own parts, in a room where its handle can stand taller than the bar.
+  val room = if (material) Modifier.heightIn(min = 76.dp, max = 76.dp) else Modifier.heightIn(min = 64.dp, max = 64.dp).clip(TILE).background(look.soft)
+  val bar = remember { Path() }
   Box(
     modifier
-      .heightIn(min = 64.dp, max = 64.dp)
-      .clip(TILE)
-      .background(look.soft)
+      .then(room)
       .clearAndSetSemantics {
         contentDescription = name
         stateDescription = said
@@ -225,6 +242,22 @@ private fun VolumeBar(level: Int, isMuted: Boolean, modifier: Modifier, onHold: 
         }
       },
   ) {
+    if (material) {
+      // Muted, the filled part is grey, and the words on it are the page's.
+      val (filled, onFilled, handle) = if (isMuted) Triple(scheme.surfaceContainerHighest, scheme.onSurface, scheme.outline) else Triple(scheme.primary, scheme.onPrimary, scheme.primary)
+      Box(Modifier.fillMaxSize().drawBehind { volumeBar(share.value, filled, handle, scheme.secondaryContainer, isRightToLeft, bar) })
+      inside(scheme.onSecondaryContainer, Modifier)
+      // What lies on the filled part is drawn again in its colour for words, so it can be read at any level.
+      inside(
+        onFilled,
+        Modifier.drawWithContent {
+          val wide = barParts((share.value * 100).roundToInt(), size.width / density).filled.dp.toPx()
+          val from = if (isRightToLeft) size.width - wide else 0f
+          clipRect(from, 0f, from + wide, size.height) { this@drawWithContent.drawContent() }
+        },
+      )
+      return@Box
+    }
     inside(look.text, Modifier)
     val full = if (isMuted) look.off else look.accent
     inside(

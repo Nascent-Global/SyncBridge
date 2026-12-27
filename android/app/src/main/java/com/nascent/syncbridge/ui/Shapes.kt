@@ -2,6 +2,7 @@ package com.nascent.syncbridge.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -46,14 +47,14 @@ private class Changing(form: Form) {
   private val share = Animatable(1f)
   private val path = Path()
 
-  suspend fun turnInto(form: Form) {
+  suspend fun turnInto(form: Form, how: FiniteAnimationSpec<Float>) {
     if (form.edges === to) return
     fades = Motion.isStill
     // From wherever it is by now, so it can turn around halfway.
     from = if (fades) to else between(share.value)
     to = form.edges
     share.snapTo(0f)
-    share.animateTo(1f, Motion.morph)
+    share.animateTo(1f, how)
   }
 
   private fun between(share: Float) = FloatArray(STEPS) { mix(from[it], to[it], share) }
@@ -84,7 +85,8 @@ private class Changing(form: Form) {
 /**
  * One of Material's shapes in [colour], with something in its middle. When [form] changes, the
  * shape turns into the new one, and the colour follows. [turn] is how far it's turned, in degrees,
- * and is read while drawing. Give it its size in [modifier].
+ * and is read while drawing. Give it its size in [modifier]. [how] is how fast it changes, when
+ * that isn't the usual 0.4 seconds.
  */
 @Composable
 fun Shaped(
@@ -92,10 +94,11 @@ fun Shaped(
   colour: Color,
   modifier: Modifier = Modifier,
   turn: () -> Float = { 0f },
+  how: FiniteAnimationSpec<Float> = Motion.morph,
   content: @Composable BoxScope.() -> Unit = {},
 ) {
   val changing = remember { Changing(form) }
-  LaunchedEffect(form) { changing.turnInto(form) }
+  LaunchedEffect(form) { changing.turnInto(form, how) }
   val ground by animateColorAsState(colour, Motion.tint, label = "shape")
   Box(modifier.drawBehind { rotate(turn()) { with(changing) { draw(ground) } } }, Alignment.Center, content = content)
 }

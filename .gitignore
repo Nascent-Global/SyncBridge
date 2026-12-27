@@ -1,6 +1,12 @@
 # Results of build.sh
 /output/
 
+# Working notes: how the project is worked on, its design specification and its product notes.
+# They stay on the computer they're written on.
+/CLAUDE.md
+/DESIGN.md
+/PRODUCT.md
+
 # Designs: the pictures of screens, the scripts that draw them and the build notes. They stay
 # on the owner's computer and aren't part of the repository.
 /design/

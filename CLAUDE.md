@@ -78,6 +78,7 @@ These were decided, some of them twice. A picture or a change that goes against 
 | "Ring my phone" respects silent: it rings at the ringer's volume, so a silenced phone stays silent. The phone's Settings has a switch, "Let (name) ring this phone", on from the start | 2026-12-27 |
 | The phone has three notification channels for what comes from the computer: files, questions (links to open, the alerts question), and ringing | 2026-12-27 |
 | Offering a new screenshot works by the person choosing their Screenshots folder once in Android's folder picker. No photos permission | 2026-12-27 |
+| The screenshots folder is built as drawn in `design/android/round13.html` sections 6 and 9: a wrong folder is taken and only screenshots in it are offered, and it's switched off with "Remove" on its line, not from the notification | 2026-12-27: "Yes, build it" |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 
 ## Rules of the craft

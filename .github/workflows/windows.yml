@@ -28,6 +28,21 @@ jobs:
       - name: Use the newest stable Rust
         run: rustup update stable && rustup default stable && rustc --version
 
+      # What earlier builds downloaded and compiled, so this one only does what changed. It's
+      # put back first and kept again at the end, also when the build fails: a failed build has
+      # still compiled most of the libraries.
+      - name: Take what an earlier build left
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: windows-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            windows-rust-${{ hashFiles('rust/Cargo.lock') }}-
+            windows-rust-
+
       # The engine first, so that what's wrong with it isn't buried under the app's own errors.
       - name: Check the engine and the command line tool
         working-directory: rust
@@ -36,6 +51,16 @@ jobs:
       - name: Build the app
         working-directory: rust
         run: cargo build --release --locked -p syncbridge-desktop
+
+      - name: Keep it for the next build
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: windows-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ github.run_id }}
 
       - name: Put the download together
         shell: bash

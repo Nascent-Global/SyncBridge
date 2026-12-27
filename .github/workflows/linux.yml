@@ -48,9 +48,32 @@ jobs:
       - name: Use the newest stable Rust
         run: rustup update stable && rustup default stable && rustc --version
 
+      # What earlier builds downloaded and compiled, so this one only does what changed.
+      - name: Take what an earlier build left
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: linux-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            linux-rust-${{ hashFiles('rust/Cargo.lock') }}-
+            linux-rust-
+
       - name: Build
         working-directory: rust
         run: cargo build --release --locked -p syncbridge-desktop
+
+      - name: Keep it for the next build
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: linux-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ github.run_id }}
 
       # The same folder build.sh makes on a Linux computer: the program, its menu entry, its
       # icons, and the script that puts them in place for the person who runs it.

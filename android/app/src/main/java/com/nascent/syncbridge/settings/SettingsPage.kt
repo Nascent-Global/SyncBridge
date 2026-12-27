@@ -152,6 +152,7 @@ fun SettingsPage(
       Line(stringResource(R.string.setting_phone_name), phone, height = 70.dp)
       val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
       Line(stringResource(R.string.setting_about), stringResource(R.string.setting_about_detail, version), height = 70.dp)
+      UpdateLine(version)
     }
   }
 }

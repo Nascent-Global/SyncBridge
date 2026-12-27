@@ -93,7 +93,7 @@ internal fun Context.answerLink(bridge: Bridge, link: LinkAsked, yes: Boolean) {
  * Opens a checked address in the phone's browser. Other apps can claim addresses for themselves, so
  * the browser is found with an address that nobody can claim, and then handed this one.
  */
-private fun Context.openInBrowser(address: String): Boolean {
+internal fun Context.openInBrowser(address: String): Boolean {
   fun view(what: String) = Intent(Intent.ACTION_VIEW, what.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
   val open = view(address).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { selector = view("https:") }
   return runCatching { startActivity(open) }.isSuccess

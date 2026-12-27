@@ -453,6 +453,22 @@
     <string name="setting_phone_name">This phone’s name</string>
     <string name="setting_about">About SyncBridge</string>
     <string name="setting_about_detail">Version %1$s, free and open source</string>
+    <!-- Asking GitHub for the newest release. %1$s is the version that's out, or in update_have the one on this phone -->
+    <string name="update_check">Check for updates</string>
+    <string name="update_check_detail">Asks GitHub, only when you tap this</string>
+    <string name="update_asking">Checking…</string>
+    <string name="update_asking_detail">Asking GitHub</string>
+    <string name="update_newest">This is the newest version</string>
+    <string name="update_have">You have version %1$s</string>
+    <string name="update_out">Version %1$s is out</string>
+    <string name="update_no_internet">There’s no internet</string>
+    <string name="update_no_internet_detail">Connect this phone, then try again.</string>
+    <string name="update_no_answer">GitHub didn’t answer</string>
+    <string name="update_no_answer_detail">Try again in a little while.</string>
+    <string name="update_too_many">GitHub can’t answer right now</string>
+    <string name="update_too_many_detail">Too many questions came from this network. Try again in an hour</string>
+    <string name="update_no_releases">Couldn’t find SyncBridge’s releases</string>
+    <string name="update_no_releases_detail">GitHub doesn’t show any right now.</string>
     <string name="disconnect">Disconnect</string>
     <!-- Only read aloud -->
     <string name="disconnect_label">Disconnect %1$s</string>

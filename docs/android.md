@@ -13,19 +13,21 @@ All paths are under `android/app/src/main/java/com/nascent/syncbridge/` unless t
 | Path | What it holds |
 |---|---|
 | `SyncBridgeApp.kt` | The `Application`. Holds the one `EngineBridge`, counts the screens that are showing, and starts or stops the foreground service |
-| `MainActivity.kt` | The main screen. Asks for the local network before looking, picks between connecting, the Permissions page after pairing and the tabs, takes pairing links that opened the app, and shows the computer's question about alerts over whatever is open |
+| `MainActivity.kt` | The main screen. Asks for the local network before looking, picks between connecting, the Permissions page after pairing and the tabs, takes pairing links that opened the app, and shows the computer's questions about alerts and about a web address, and the screen while it rings, over whatever is open |
 | `Stage.kt` | Everything before there is a computer: looking, choosing, scanning, comparing the number. |
 | `Shell.kt` | The app once there is a computer: one screen per tab, and a bar at the bottom |
-| `link/` | The bridge to the engine, the foreground service, start-up, notifications. `Questions.kt` decides what the computer hears about this phone's alerts, and when the remote can be asked for again |
+| `link/` | The bridge to the engine, the foreground service, start-up, notifications. `Questions.kt` decides what the computer hears about this phone's alerts, and when the remote can be asked for again. `HomeScreen.kt` decides whether a question opens in its sheet. `Choices.kt` keeps what was chosen for each computer. `WebQuestion.kt` and `OpenQuestion.kt` are the question about a web address from the computer. `Ringing.kt` rings. `Posted.kt` marks when a notification was posted, so a tap that came too soon doesn't count |
 | `connect/` | The screens for connecting, the camera and the QR code reader |
 | `home/` | `HomeTab.kt`, the Home tab |
 | `files/` | `FilesList.kt`, the Files tab. `FileParts.kt`, what every place that shows a file uses. `Open.kt` opens a received file after a tap, and never one that would install something. `NothingYet.kt` is the drawing on an empty Files, `Nudge.kt` lifts a paper once to show what it's for, and `Hints.kt` is the one line of help under a file |
-| `clipboard/` | `ClipboardScreen.kt`, the Clipboard tab, and `SendWhatWasCopied` |
+| `clipboard/` | `ClipboardScreen.kt`, the Clipboard tab, and `SendWhatWasCopied`. `Pictures.kt` says what a picture's first bytes are and whether one this large may be opened. `PhonePicture.kt` reads the picture on this phone's clipboard. `PictureShelf.kt` is the one folder a picture from the computer is lent from |
 | `alerts/` | `AlertsScreen.kt`, the Alerts tab: whether the phone's notifications go to the computer. `AppsScreen.kt`, the page with the apps and its search. `PhoneApps.kt` reads the list of apps. `AlertsQuestion.kt` is the sheet for the computer's question about alerts |
-| `remote/` | `RemoteScreen.kt`, trackpad and slides, and `Pad.kt`, which turns touches into what the computer is told and knows what's held |
+| `remote/` | `RemoteScreen.kt`, the three modes and the trackpad, and `Pad.kt`, which turns touches into what the computer is told and knows what's held. `SlidesScreen.kt` is Slides with its timer and "Hold to point", `Pointing.kt` turns the gyroscope's readings into pointer movement, `MediaScreen.kt` is Media, and `Level.kt` works out the volume bar |
+| `ring/` | `RingScreen.kt`, the whole screen while the computer rings this phone |
+| `shots/` | A screenshot offered right after it was taken. `ShotsFolder.kt` keeps the one chosen folder, `ShotsWatch.kt` notices a new file in it, `Screenshots.kt` decides what counts and when, and `FolderLine.kt` is its line on the Permissions page |
 | `settings/` | `SettingsPage.kt`. `PermissionsPage.kt`, the Permissions page and the same page after pairing. `Needs.kt` decides what each of its lines says, without Android. `Permissions.kt` looks at the phone and does what the buttons say |
-| `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt`. `SendCopiedActivity.kt` is the button "Send what I copied" on the quiet notification: not exported, and the only one of them that reads the clipboard |
-| `ui/` | Shared pieces: icons, the laptop drawing, motion and vibration, rows, buttons, and the theme |
+| `share/` | Sending from outside the app: `SendActivity.kt`, `SendSheet.kt`, `Shared.kt`. `SendCopiedActivity.kt` is the button "Send what I copied" on the quiet notification: not exported, and the only one of them that reads the clipboard. A tap on a screenshot's offer leads there too. `OpenSheet.kt` is the sheet of "Open on my computer". `Lent.kt` decides which addresses from other apps are taken |
+| `ui/` | Shared pieces: icons, the laptop drawing, motion and vibration, rows, buttons, and the theme. `InPlainSight.kt` keeps other apps' windows off a control that allows something, and knows since when a question has been in sight |
 | `engine/` | The Kotlin half of the bridge to Rust. It is generated and ignored by Git |
 | `android/app/src/debug/java/com/nascent/syncbridge/` | `TryOut.kt`, the pretend computer |
 | `android/app/src/release/java/com/nascent/syncbridge/` | The release version of that file, which switches it off |
@@ -53,8 +55,14 @@ The screens only know `Bridge`. It has everything they can show and everything t
 | `facts` | What the computer says about itself, as lines for Home |
 | `syncsClipboard` | Whether copied text goes across by itself |
 | `transfers` | Files moving or moved, newest first |
-| `clips`, `clip`, `clipProblem` | Copied text from both devices, the last text from the computer, and why the last text could not be sent |
+| `clips`, `clip`, `clipProblem` | Copied text and pictures from both devices, the last text from the computer, and why the last one could not be sent |
+| `takesPictures`, `mostPictureBytes`, `saidWhatItCan` | Whether the computer takes a picture on its clipboard, how large one can be, and whether the computer has said yet what it can do |
+| `pictureGoing`, `pictureFailed` | The picture that is on its way to the computer, and the last one that didn't make it |
+| `linkAsked` | A web address the computer would like opened here, and nobody here has answered yet |
+| `isRinging`, `ringsHow`, `mayRing` | Whether the computer rings this phone, what the phone's own setting makes of it (`Sounds`, `Vibrates`, `Silent`, `DoNotDisturb`), and whether the computer may ring it at all |
 | `remote`, `canAskRemote` | How the remote stands, and whether a question to the computer would get through. After a no the computer says how long it will go on saying no, and `canAskRemote` is false for that long |
+| `takesMedia`, `showsSpot`, `volume`, `isMuted` | Whether the computer has media keys and draws the pointer spot, how loud it plays from 0 to 100, and whether its sound is off. `volume` is null when it can't tell |
+| `scrollsNaturally`, `pointerSpeed` | The phone's two settings for the remote |
 
 | Function | What it asks for |
 |---|---|
@@ -66,9 +74,14 @@ The screens only know `Bridge`. It has everything they can show and everything t
 | `setConnectsByItself`, `disconnect`, `tryAgain` | The connection |
 | `send`, `answerOffer`, `cancel`, `resend` | Files |
 | `sendClip`, `clearClips`, `syncClipboard` | Copied text |
+| `sendPicture`, `copyPicture` | Sends a picture that was copied here, and puts one from the computer on this phone's clipboard |
+| `answerLink` | Answers `linkAsked`, for the question with that id only. Opening the address is up to the screen |
+| `letRing`, `stopRinging` | The switch "Let (name) ring this phone", and "Stop" while it rings |
 | `takeWithoutAsking`, `showAlerts` | Switches |
 | `answerAlerts` | Answers `alertsAsked`. A yes switches alerts on. The computer hears it only once Android allows reading notifications too |
 | `openRemote`, `askRemote`, `closeRemote` | The remote: open it if the computer allows it, ask the person at the computer, and close it |
+| `media`, `setVolume`, `mute`, `showSpot` | In the open remote: press a media key once, set the computer's volume, switch its sound off or on, and the spot around its pointer |
+| `scrollNaturally`, `choosePointerSpeed` | The phone's two settings for the remote |
 
 There are three implementations: `EngineBridge` (the real one), `NoBridge` (nothing around, for previews), and `Pretend` in the debug app.
 
@@ -104,14 +117,21 @@ Source: `link/EngineBridge.kt`.
 - Says why something failed with the engine's own reason, or with one of the phone's sentences from `strings.xml`. Android's error text is not shown. A shared item whose address can no longer be read says "Share it again from the app it came from".
 - Cancels, when it starts, the offer, copied-text and saved-file notifications of an earlier run (`Notices.forgetLeftovers`). The service's own notification is left alone.
 - Gives a file a number of its own, below zero, until the engine has numbered it. A file shared right after the app opened waits up to 8 seconds for the computer.
-- Keeps the clip history: at most 50, each for three hours, in memory only.
+- Keeps the clip history: at most 50, each for three hours, in memory only. Of pictures only the newest is kept, from either device.
 - Puts text from the computer on the phone's clipboard while sync is on.
+- Takes a picture from the computer (`takePicture`). It is checked first: no more than 5 MB, the kind it was called, and a preview could be made, which is only tried once the decoder said how large it is. With sync on it goes onto the clipboard, else the copy icon puts it there (`copyPicture`). Android's clipboard holds an address, so the picture is written to `clipboard-picture/` in the app's cache under a name made here, alone, and its address comes from the `FileProvider`. The file is deleted when a newer picture arrives, when the list is cleared, on disconnect and when another computer is paired, and then a clipboard that still holds that address is emptied if Android lets the app see it.
+- Sends a picture that was copied here (`sendPicture`). The engine doesn't say how far it is. The card ends with a reason when the computer leaves, says no, or says nothing for two minutes.
+- Tells the engine what this app can do (`setCan`), and again when that changes: it opens web addresses, takes pictures, closes notifications while alerts are on, and rings while "Let (name) ring this phone" is on.
+- Holds the computer's question about a web address (`linkAsked`), and offers one to the computer for "Open on my computer" (`offerLink`). An answer only counts for the question with its id.
+- Rings when the computer asks (`Ringer` in `link/Ringing.kt`), with a clock of its own that stops it after a minute. It stops when the computer says so, when someone taps "Stop", and when the connection goes. If nobody stopped it, one quiet notification says that it rang.
+- Hands a notification that was closed on the computer to `AlertListener`, only while alerts are on.
+- Applies "Pointer speed" and "Natural scrolling" to what the trackpad sends.
 - Tells the computer the Android version and the battery when it arrives, and every minute after.
 - Tells the engine whether alerts are on (`setAlertsOn`): when it starts, when the switch or Android's access changes, and after pairing or disconnecting. The engine puts that into the details, so the computer knows without asking.
 - Holds the computer's question about alerts (`AlertsTalk` in `link/Questions.kt`). A yes goes only after a tap on "Allow" while the question was still showing, and only once alerts really are on. A no goes at once. A question that was taken away is never answered, whatever is allowed later. Disconnecting, another computer and a stopped connection drop it.
 - Keeps the wait after a no to the remote (`RemoteQuestion` in the same file). The engine says how many seconds, and "Ask again" is off that long. The no is forgotten while the computer is away. When the computer's details begin to say that the remote is allowed, a Remote tab that shows tries again without a question.
 - Remembers when the last notification went to the computer and from which app, for the line on the Alerts tab. That is forgotten on disconnect and with another computer.
-- Turns on "Send to Mac" or "Send to computer" in the manifest, whichever fits the paired computer.
+- Turns on "Send to Mac" or "Send to computer" in the manifest, whichever fits the paired computer, and "Open on my computer" while the computer says that it opens web addresses.
 - Remembers switches in `SharedPreferences` named `settings`.
 
 ## The foreground service
@@ -126,6 +146,9 @@ The connection does not live in the service. It lives in the bridge. The service
 - posts a notification for each file the computer offers while the app is not on screen, with "No thanks" and "Take it" (`link/Answer.kt` receives the tap);
 - opens the offer sheet by itself, once for each offer, when the home screen is in front and both "Questions over your home screen" and "Usage access" are allowed on the Permissions page. Over another app, with the screen off or locked, or when it can't tell, the question is a notification. Tapped away, the question is in the notification again. A yes on the sheet doesn't count in its first second in sight, so a tap that was already on its way to the home screen can't take a file;
 - posts the computer's question about alerts while the app is not on screen, "Show this phone's alerts on (name)?", with "No thanks" and "Allow". "Allow" needs the phone unlocked, and opens Android's page for notification access if that is still missing. A tap on the notification opens the same question in the offer sheet, which also opens by itself for it, once, if that was allowed;
+- posts the computer's question about a web address while the app is not on screen, "Open (site) from (name)?", with the whole address and, where they apply, the lines about plain http, a device on this network and this phone itself. "No thanks" is always there. "Open" is only there when the site's name has at most 20 letters, the screen is at least 360 dp wide, the text is no larger than usual and there is nothing to say about the address, and it needs the phone unlocked. A tap on the notification opens the question in the offer sheet, which also opens by itself for it over the home screen;
+- says that the computer rings this phone while the app is not on screen, with "Stop", which works on a locked phone. Swiping it away stops the ring too. Over the home screen the ring's whole screen opens by itself, by the same rule as a question;
+- offers a screenshot that was just taken, while the computer is here and a folder was chosen (`shots/ShotsWatch.kt`): "Send this screenshot to (name)" with "Send", which needs the phone unlocked. A tap opens `SendCopiedActivity`, which sends that one file. A tap in the notification's first second doesn't count;
 - posts a quiet notification with "Copy here" for text from the computer, when sync is off and the app is not on screen (`link/CopyHere.kt` receives the tap);
 - says what was saved, when files are taken without asking and the app is not on screen, in one quiet notification that counts the files for as long as it is there;
 - holds a partial wake lock while a file is moving or waiting. The lock lets go after an hour whatever happens.
@@ -150,10 +173,14 @@ What the service needs is the group "While SyncBridge is closed" on the Permissi
 
 | Channel | Importance | For |
 |---|---|---|
-| `link` | Low | The quiet notification of the service |
-| `offers` | High | Files the computer offers, and its question about alerts |
+| `link` | Low | The quiet notification of the service, and the one that says the phone rang and nobody stopped it |
+| `offers` | High | Files the computer offers. Android's settings call it "Files from your computer" |
+| `questions` | High, or as `offers` was set if that is lower | "Questions from your computer": its questions about alerts and about a web address, and the offer of a new screenshot. It sounds as `offers` did |
+| `ringing` | High, or as `offers` was set if that is lower | "Ringing": that the computer rings this phone, with "Stop". No sound and no vibration of its own, because the ringing itself is the sound |
 | `copied` | Low | Text copied on the computer |
 | `saved` | Low | Files that were saved without asking |
+
+Questions and ringing were in `offers` before. Each of the two new channels is made once, no louder than someone had set `offers` (`noLouderThan`), and never touched again, so it is the person's from then on.
 
 An app cannot lower a channel's importance once the channel exists. So copied text and saved files got new channels, and the earlier `clips` channel, which was `Default` and made a sound, is deleted when the app starts.
 
@@ -174,13 +201,16 @@ Source: `android/app/src/main/AndroidManifest.xml`.
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | To ask not to be put to sleep with the phone | Only when the person taps "Allow" on the line "Not stopped to save battery", on the Permissions page or on Home's card |
 | `SYSTEM_ALERT_WINDOW` | Lets the question about a file, or about alerts, come up by itself over the home screen | Only when the person opens Android's page for it: from the line "Questions over your home screen" on the Permissions page, or from the hint under a file that waited in a notification |
 | `PACKAGE_USAGE_STATS` | Tells whether the home screen is showing when a question arrives: the launcher was resumed last and not paused or stopped since. Nothing else is read, and nothing is kept | Only when the person opens Android's page for it, from the line "Usage access" on the Permissions page |
+| `VIBRATE` | Vibrates when the computer rings a phone that is set to vibrate. The app's light ticks in the hand don't need it | Granted at install |
 | `WAKE_LOCK` | Keeps the phone awake while a file is moving, and only then | Granted at install |
 | `HIDE_OVERLAY_WINDOWS` | Keeps other apps' windows from lying over a control that allows something: the pairing number, a pairing link's question, a file's or the alerts question, the Alerts tab, Settings and Permissions | Granted at install |
 
-Two more things are not permissions the app requests:
+Four more things are not permissions the app requests:
 
 - **Notification access.** `link/AlertListener.kt` is a notification listener. Android starts it only after the person allows SyncBridge to read notifications, on a page of Android's own settings. The app opens that page (`openAlertAccess` in `settings/Permissions.kt`): SyncBridge's own entry where the phone has one, and otherwise the list of all apps. It does so from the switch and "Allow" on the Alerts tab, from "Continue" on the line "Reading notifications", and after "Allow" on the computer's question.
-- **A package query.** The manifest declares that the app may list apps that have a launcher icon. The page with the apps (`alerts/AppsScreen.kt`) uses it.
+- **A package query.** The manifest declares that the app may list apps that have a launcher icon. The page with the apps (`alerts/AppsScreen.kt`) uses it. It also declares that it may ask which app is the home screen, for a question that opens over it.
+- **The Screenshots folder.** Someone picks one folder in Android's own file picker, and Android lets the app read what is in that folder until it is given back (`takePersistableUriPermission`, for reading only). The app asks for no photos or storage permission. See the last line of the Permissions page.
+- **The gyroscope.** "Hold to point" reads it 50 times a second, only while the circle is held. Android asks for a permission only above 200 readings a second.
 
 The notes add that Play Store restricts asking for the battery exemption, so that needs a second look before publishing there.
 
@@ -202,12 +232,14 @@ It is reached from "Permissions" in Settings, which says how many are allowed, l
 | For scanning a code | Camera | "Continue" asks. Refused twice: "Open settings" | The phone has a camera |
 | Nice to have | Questions over your home screen | "Open settings" | Always |
 | Nice to have | Usage access | "Open settings" | Always |
+| (the last line) | Screenshots folder | "Choose folder", then "Change folder" and "Remove". Gone: "Choose again" | Always |
 
 - **What each line says is decided in `Needs.kt`,** without Android, so a test can go through it. `Permissions.kt` looks at the phone, again each time the app comes to the front. The page, its count in Settings, the page after pairing and Home's card all read the same one.
 - **Refused twice, Android does not ask again,** and does not say so. The app works it out from whether an explanation is due before and after the question (`asked` in `Needs.kt`), keeps it as `refused_for_good`, and the button then says "Open settings". If Android said no within 0.4 seconds without having shown anything, the settings page opens at once.
 - **"Start by itself" cannot be checked.** It says "Opened on (date)" after a visit and never "Allowed", and it is not in the count. If the maker's page does not open, Android's page for the app does.
 - **After "Yes, every time"** the same page comes once, with only the group "While SyncBridge is closed", "You'll find this in Settings" and "Done" (`AfterPairing`). It is remembered until "Done" or going back. A file that is offered meanwhile asks on top of it.
-- **Home's card** is there while something that is switched on is not allowed (`missing` in `Needs.kt`): the local network, then, with "Connect by itself" on, running in the background, notifications and the battery, then reading notifications if alerts are switched on. It names the first with its sentence and its button, and "And 2 more" leads to the page. For notifications it says "Files from (name) can't ask while SyncBridge is closed". The camera and the question over other apps are never on it.
+- **"Screenshots folder" is not one of Android's permissions,** and it is not in the count (`shots/FolderLine.kt`). "Choose folder" first shows a sheet that says where to go in Android's picker: "Pictures", "Screenshots", "Use this folder", and that on some phones "Screenshots" is inside DCIM. The picker opens at the folder this phone most likely keeps them in. Chosen, the line says "Chosen: (name)". If the folder is not the screenshots' own, it adds that only screenshots in it are offered. "Remove" gives the folder back to Android. If it was renamed or deleted, or the access was taken away in Android's settings, the line says "The folder isn't there any more".
+- **Home's card** is there while something that is switched on is not allowed (`missing` in `Needs.kt`): the local network, then, with "Connect by itself" on, running in the background, notifications and the battery, then reading notifications if alerts are switched on. It names the first with its sentence and its button, and "And 2 more" leads to the page. For notifications it says "Files from (name) can't ask while SyncBridge is closed". The camera, the two lines for a question that opens by itself and the Screenshots folder are never on it.
 
 ## Components
 
@@ -217,14 +249,19 @@ It is reached from "Permissions" in Settings, which says how many are allowed, l
 | `share.SendActivity` | Activity, exported | Receives "Share" from other apps (`SEND` and `SEND_MULTIPLE`, any type). Shows a small sheet and closes by itself |
 | `share.SendToMac` | Activity alias, off at first | The entry over selected text, labelled "Send to Mac" |
 | `share.SendToComputer` | Activity alias | The same entry, labelled "Send to computer". The bridge turns on whichever fits |
-| `link.OfferActivity` | Activity, not exported | The question about a file, or about showing this phone's alerts on the computer, as a small sheet with big buttons. Other apps' windows are kept away from it |
+| `share.OpenOnComputer` | Activity alias of `SendActivity`, exported, off at first | "Open on my computer" in the share menu, for plain text (`SEND`, `text/plain`). The bridge turns it on while the paired computer says that it opens web addresses. Text without exactly one web address gets "That isn't a web address." |
+| `share.SendCopiedActivity` | Activity, not exported | "Send what I copied" on the quiet notification, and a tap on the offer of a new screenshot |
+| `link.OfferActivity` | Activity, not exported | The question about a file, about showing this phone's alerts on the computer, or about opening a web address, as a small sheet with big buttons, and the whole screen while the computer rings. Other apps' windows are kept away from it |
 | `link.AlertListener` | Service, bound by the system | Hears the phone's notifications |
 | `link.LinkService` | Service, not exported | The foreground service |
 | `link.Starter` | Receiver | Runs after the phone restarts or the app is updated |
-| `link.Answer` | Receiver | "Take it" and "No thanks" on a notification about a file, and "No thanks" on the one about alerts |
-| `link.CopyHere` | Receiver | "Copy here" on a notification |
+| `link.Answer` | Receiver, not exported | "Take it" and "No thanks" on a notification about a file, "No thanks" on the ones about alerts and about a web address, and "Stop" while it rings |
+| `link.CopyHere` | Receiver, not exported | "Copy here" on a notification |
+| `androidx.core.content.FileProvider` | Provider, not exported, authority `com.nascent.syncbridge.pictures` | Lends the one picture from the computer that is on this phone's clipboard. It serves one folder, `clipboard-picture/` in the app's cache (`res/xml/picture_paths.xml`). No app can ask it by itself: Android gives each app that pastes the right to that one address |
 
-There are two aliases because Android only takes the name of the entry over selected text from the manifest.
+There are two aliases over selected text because Android only takes the name of that entry from the manifest. The third alias is a second name for the share sheet, so that "Open on my computer" can stand beside "Send to my computer" and be switched off alone.
+
+**What is taken from other apps.** An address that another app shares, or that is on the clipboard, is only opened if it is a `content://` address that isn't SyncBridge's own and doesn't lead through a chosen folder (`canBeLent` in `share/Lent.kt`). Android opens an address with whatever right SyncBridge has, so without this another app could name the picture in the cache or a file in the Screenshots folder and have it sent.
 
 **A link that opens the app.** `MainActivity` reads a `syncbridge://` link from the intent only when the screen is new (`savedInstanceState == null`, and not when opened from the list of recent apps) and in `onNewIntent`. A link that points at a local address is held, and the app asks "Connect to a computer?" over whatever it is showing, with the address from the link and, when a computer is paired, the name of the one it would replace. The question is `LinkQuestion` in `connect/ConnectScreens.kt`. Only "Connect" calls `Bridge.useCode`. "No thanks", going back, or tapping beside the question drops the link. A yes only counts once that question has been in plain sight for a second, and not while the screen is still opening (`onEnterAnimationComplete`, or 7 seconds if Android never says so), because the app that opened the link can hide the opening and catch a tap. Other apps' windows are kept away while it asks (`setHideOverlayWindows`). Links longer than 200 letters are refused. A held link is kept in the saved instance state, so it survives a rebuilt screen, and an answered one is not asked about again. A link that does not point at a local address, or is not a code, gets no question, and the phone says that the code points outside the network.
 
@@ -238,9 +275,9 @@ There are two aliases because Android only takes the name of the entry over sele
 |---|---|---|
 | Home | `home/HomeTab.kt` | The computer: its drawing, name and how things stand, "Disconnect" as an outlined button on a line of its own, a card while something that is switched on isn't allowed yet, and what the computer says about itself |
 | Files | `files/FilesList.kt` | A slot where files from the computer come out, the list of everything that moved, and "Send files". Empty, it has a drawing and no sentence: the slot, and the broken outline of a paper that hasn't come out of it |
-| Clipboard | `clipboard/ClipboardScreen.kt` | One list of cards for both devices, with sync and clear in the top row. Empty, it shows the two devices, "Copy on one, paste on the other", and why the phone only sends by itself while it's in front |
+| Clipboard | `clipboard/ClipboardScreen.kt` | One list of cards for both devices, text and pictures, with sync and clear in the top row. A picture's card has a small preview and its size, and "Send as a file" when it is over 5 MB or the computer doesn't take pictures. Empty, it shows the two devices, "Copy on one, paste on the other", and why the phone only sends by itself while it's in front |
 | Alerts | `alerts/AlertsScreen.kt` | The switch "Show this phone's alerts on (name)". Off, a drawing of what it does. Switched on but not allowed by the phone, "Not allowed on this phone yet" with "Allow". On, when the last notification went and from which app, "Only while this phone is locked", and one row, "Apps" |
-| Remote | `remote/RemoteScreen.kt` | A trackpad, and Next and Back for slides. Open only while the screen is in front, after the computer said yes. Until then, "Ask (name)" |
+| Remote | `remote/RemoteScreen.kt` | Three modes: Trackpad, Slides, and Media with a computer that has media keys. Open only while the screen is in front, after the computer said yes. Until then, "Ask (name)" |
 
 All five tabs are in the debug app and in the release app.
 
@@ -250,11 +287,21 @@ All five tabs are in the debug app and in the release app.
 
 **Help under a file** (`files/Hints.kt`). One line, once ever each: after the first file sent from inside the app ("From any app: Share, then Send to my computer"), after the first that had to be answered (it leads to "Take files without asking" in Settings), and after the first that waited in a notification (it leads to Android's page for showing over other apps). Nothing is said about what is switched on already. Until a file was sent from here, the front paper also lifts once by itself when Files opens, three times at most (`files/Nudge.kt`), and not with "Remove animations" on.
 
-**Settings** (`settings/SettingsPage.kt`), reached from the settings icon on any tab: "Connect by itself" (every time, or only while SyncBridge is open), "Look" (system, light, dark), "Take files without asking", "Permissions" with how many are allowed, where received files go, this phone's name, and the version.
+**The modes of Remote.** Trackpad has the switch "Pointer spot" with a computer that draws one, except while typing. Slides (`remote/SlidesScreen.kt`) has the time on top, which begins with the first slide that's turned, "Start over", "Next", "Back", and the round "Hold to point": while it is held, the gyroscope's readings move the computer's pointer and the spot is on. Gravity says where up is, so sideways is sideways however the phone is held, and a hand that is nearly still is evened out (`remote/Pointing.kt`). It is only there with a gyroscope and a computer that draws the spot. For a screen reader one tap begins and another ends. A line that teaches it shows until it was held once (`has_pointed`). Media (`remote/MediaScreen.kt`) has tiles for "Play or pause", "Previous", "Next" and "Mute", and the computer's volume as a bar: a tap sets it, a drag follows the finger, and the phone's volume keys go in steps of 5 (`remote/Level.kt`). While a finger is on the bar, and for a moment after, the computer's own word doesn't move it. Without a volume from the computer there is no bar, and the volume keys press the computer's keys.
 
-**Small sheets over other apps**: the send sheet (`share/SendSheet.kt`) and the offer sheet (`link/OfferActivity.kt`), which asks about a file or about alerts.
+**Settings** (`settings/SettingsPage.kt`), reached from the settings icon on any tab: "Connect by itself" (every time, or only while SyncBridge is open), "Look" (system, light, dark), "Take files without asking", "Let (name) ring this phone", "For the remote" with "Natural scrolling" and "Pointer speed" (Slow, Medium, Fast), "Permissions" with how many are allowed, where received files go, this phone's name, and the version.
 
-**The computer's question about alerts** (`alerts/AlertsQuestion.kt`): "Show this phone's alerts on (name)?", with "No thanks" and "Allow". With the app open it comes over whatever the app shows, and tapping beside it or going back means no. Otherwise it is a notification, and the offer sheet. An answer in the first 0.6 seconds doesn't count. After "Allow", Android's page for notification access opens if that is still missing.
+**Small sheets over other apps**: the send sheet (`share/SendSheet.kt`), the sheet of "Open on my computer" (`share/OpenSheet.kt`), and the offer sheet (`link/OfferActivity.kt`), which asks about a file, about alerts or about a web address.
+
+**The computer's question about a web address** (`link/OpenQuestion.kt`, `link/WebQuestion.kt`): "Open (site) from (name)?", with the whole address under it as it came, and "No thanks" and "Open". The site is the host from the address, whole. A line is added for plain http, for a device on this network, and for this phone itself. With the app open it comes over whatever the app shows, after a pairing problem or the question about alerts was dealt with, and tapping beside it or going back means no. Otherwise it is a notification, and the offer sheet. A yes opens the address first, in the phone's browser, which is found with an address that no other app can claim. Only if that worked does the computer hear yes. If nothing opens web addresses, the phone says so and the computer hears no.
+
+**"Open on my computer"** (`share/OpenSheet.kt`): the sheet shows the site and the address, and says "Asked. Look at (name)". Then "It opened on (name)", and it closes by itself, or what happened instead: the computer said no, nobody answered, SyncBridge there has to be updated, or it is away, with "Try again". Its button says "Close" and not "Stop", because the engine can't take the question back.
+
+**While it rings** (`ring/RingScreen.kt`): the phone's drawing with rings around it, "(name) is ringing this phone", why there is nothing to hear when the phone is on silent, on vibrate or in Do Not Disturb, "It stops by itself after a minute", and one button, "Stop". Nothing behind it can be tapped, and going back stops it too.
+
+**What lies over what.** A sheet or the ring's screen covers what is under it (`CoversTheRest` and `OnLayer` in `ui/InPlainSight.kt`). A yes to a question that comes unasked only counts once the question has been in sight for a second without anything of the app's own lying over it (`rememberInSight`). On a notification the second counts from when it was posted (`link/Posted.kt`).
+
+**The computer's question about alerts** (`alerts/AlertsQuestion.kt`): "Show this phone's alerts on (name)?", with "No thanks" and "Allow". With the app open it comes over whatever the app shows, and tapping beside it or going back means no. Otherwise it is a notification, and the offer sheet. A yes only counts once the question has been in sight for a second. After "Allow", Android's page for notification access opens if that is still missing.
 
 The app goes to the Files tab when something is offered. It vibrates when a file lands or fails (`Touch` in `ui/Motion.kt`), following the phone's own vibration setting.
 
@@ -267,7 +314,13 @@ The app goes to the Files tab when something is offered. It vibrates when a file
 | `connects_by_itself` | Not set until asked | Stay connected while the app is closed. Removed on disconnect |
 | `syncs_clipboard` | On | Copied text goes across by itself |
 | `takes_without_asking` | Off | Switched off again on disconnect and on pairing with a new computer |
-| `shows_alerts` | Off | Send notifications to the computer |
+| `shows_alerts` | Off without a computer, on for a computer that was just paired | Send notifications to the computer |
+| `may_ring` | On | "Let (name) ring this phone" |
+| `natural_scrolling` | On | Two fingers move the page as on the phone. It belongs to the phone, not to one computer |
+| `pointer_speed` | `Medium` | `Slow`, `Medium` or `Fast`: the pointer goes 0.6, 1 or 1.6 times as far for the same finger |
+| `screenshots_folder` | Not set | Android's address for the folder that was chosen for screenshots. Removed by "Remove" |
+| `has_pointed` | Off | The circle on Slides was held once, so the line that teaches it doesn't come again |
+| `choices_of`, `known_computers` | Not set | Whose choices the switches above are, by fingerprint, and the choices kept for the last five computers. "Connect by itself", "Take files without asking", alerts, clipboard sync and ringing come back from there when the same computer is paired again |
 | `last_alert`, `last_alert_app` | Not set | When the last notification went to the computer, and from which app. Removed on disconnect and on pairing with a new computer |
 | `permissions_due` | Off | The Permissions page after "Yes, every time" is still to be shown |
 | `refused_for_good` | Empty | Which of local network, notifications and camera Android no longer asks about |
@@ -284,7 +337,7 @@ The identity and the paired computer are in `engine/` in the app's private files
 
 Source: `android/app/src/debug/java/com/nascent/syncbridge/TryOut.kt`.
 
-The debug app has a "Try" chip at the side of the screen. It swaps the real bridge for `Pretend`, a `Bridge` with no network behind it, to see the screens and movements before there is a real computer. Nothing leaves the phone. Its chips: no, one or three computers nearby, a computer that asks, disconnecting there, fail to connect, offers of several kinds (also one that waited while the app was closed), copy on the computer, alerts (not allowed, the computer's question, a notification that went), reconnecting, away, here, the remote's answers, an engine that can't start, and stop pretending.
+The debug app has a "Try" chip at the side of the screen. It swaps the real bridge for `Pretend`, a `Bridge` with no network behind it, to see the screens and movements before there is a real computer. Nothing leaves the phone. Its chips: no, one or three computers nearby, a computer that asks, disconnecting there, fail to connect, offers of several kinds (also one that waited while the app was closed), copy on the computer, alerts (not allowed, the computer's question, a notification that went), reconnecting, away, here, the remote's answers, an engine that can't start, and stop pretending. For round thirteen: a picture copied on the computer, the question about a link (an ordinary one, a router's, a very long one), ringing with a sound and on silent, and a computer that does or doesn't take pictures, have media keys, say its volume and draw a spot.
 
 The release app does not contain it. Its `TryOut` passes the real bridge straight through.
 
@@ -295,14 +348,20 @@ This is different from a "stand-in computer", which is a real program on a compu
 | Rule | What the app does about it |
 |---|---|
 | Android 10 and later lets no app read the clipboard in the background | The phone's copies go up only while the app is in front (`SendWhatWasCopied`). Writing the clipboard is allowed in the background, so text from the computer still lands |
-| A closed app may not open a screen by itself | The offer sheet opens by itself only with "A file's question over other apps". Otherwise the notification is tapped |
+| A closed app may not open a screen by itself | The offer sheet opens by itself only over the home screen, with "Questions over your home screen" and "Usage access" both allowed. Otherwise the notification is tapped |
+| The clipboard holds a picture as an address, not as the picture | A picture from the computer is written to the app's cache and lent through a `FileProvider` that isn't exported |
+| An app can't be told when a screenshot is taken without a photos permission | The person picks the Screenshots folder once in Android's file picker. The app lists that folder when Android says something changed, at most every 4 seconds |
+| A notification's title is cut off when it is long | "Open" stands on the notification about a web address only when the site's name surely fits. Otherwise the sheet asks |
 | Android can refuse to start a foreground service from the background | The app tries, logs the refusal, and starts the service with the next visit |
 | Notifications need permission on Android 13 and later | Asked after a tap on the Permissions page or on Home's card, never by itself. Without it, offers wait in the app |
 | The local network needs permission from Android 17 on | Asked before looking. Refused, nothing can connect, not even by scanning |
 | Apps may not write to shared storage freely | A single file goes through MediaStore. A folder is written by path into `Download/SyncBridge`, which apps may do for their own files since Android 11 |
-| Paths from other apps could point at this app's own files | Only `content://` addresses are taken from the share menu |
+| Paths from other apps could point at this app's own files | Only `content://` addresses are taken from the share menu and the clipboard, and none of SyncBridge's own or through a chosen folder |
 | Some phone makers stop background apps whatever an app does | The Permissions page has the battery exemption, and "Start by itself" on phones whose maker is known to have a page for it |
 
 ## Tests
 
 `android/app/src/test/java/com/nascent/syncbridge/connect/CodeReaderTest.kt` reads pictures of the desktop's stylised QR code, also from the side, small and noisy. `clipboard/WebAddressTest.kt` checks which copied texts may be opened as a web address, `files/OpenTest.kt` which files are never opened, and `settings/AutostartTest.kt` which phones have a page for starting by itself. `link/LocalAddressTest.kt` checks which pairing codes may be used: local addresses pass, and a public address, a host name, an empty host and a malformed link are refused. `settings/NeedsTest.kt` goes through the lines of the Permissions page, their buttons, the count, Home's card, and when a no is for good. `link/QuestionsTest.kt` checks when the computer hears yes about alerts, and the wait after a no to the remote. `alerts/AlertsTest.kt` checks the three states of the Alerts tab and the search on the page with the apps. `files/HintsTest.kt` and `files/NudgeTest.kt` check the help under a file and the paper that lifts. `ui/LookTest.kt` works out the contrast of the colour pairs in light and dark. The rest: `alerts/PhoneAppsTest.kt` (the list of apps is only asked for what's new), `clipboard/OnClipboardTest.kt` (what "Send what I copied" finds), `connect/ProblemTest.kt` (the words for a failed pairing), `link/PassedAlertsTest.kt` (notifications that are taken away or posted anew), `link/StoppedTest.kt` (staying stopped) and `remote/PadTest.kt` (what fingers become on the trackpad).
+
+Round thirteen added: `clipboard/PicturesTest.kt` (a picture's first bytes, one that says it's huge, the states of its card), `clipboard/PictureShelfTest.kt` (only one file, under a name made here, and how a picture on its way ends), `link/WebQuestionTest.kt` (the host, what is said about an address, when "Open" may stand on the notification, an address beside a page's title), `link/RingingTest.kt` (the phone's setting decides the sound, a new channel is never louder than the old one, only a ring nobody stopped leaves a notification), `link/PostedTest.kt` (a tap counts after a second), `link/ChoicesTest.kt` (ringing is on from the start and a no is remembered), `link/HomeScreenTest.kt` (when a question opens over the home screen), `remote/ModesTest.kt` (Media only with its keys, the bar and its steps, the clock), `remote/PointingTest.kt` (what turning the phone becomes), `share/LentTest.kt` (which addresses from other apps are taken), `shots/ScreenshotsTest.kt` (what counts as a screenshot, once and only right after, the 4 seconds between looks) and more cases in `ui/PlainSightTest.kt` (a covered question starts its second anew). 206 unit tests passed on 2026-12-27. None of round thirteen has been tried on a phone or an emulator.
+

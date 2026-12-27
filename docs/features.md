@@ -8,7 +8,9 @@ The status words mean:
 - **Built**: the code is there. The notes either say it was not tried on a device, or do not say.
 - **Not built**: there is no working code for it.
 
-"The computer" is a Mac or a Linux computer. Windows is not supported.
+"The computer" is a Mac or a Linux computer. Windows is being started: the engine has its first steps for it, and there is no desktop app for it yet. See [status.md](status.md).
+
+Everything marked "round thirteen" below is built and its unit tests pass. None of it has been tried on a phone, an emulator or a Mac's screen.
 
 ## Overview
 
@@ -20,13 +22,18 @@ The status words mean:
 | A folder from the computer to the phone | Works and tried, with a real phone running Android 16 |
 | A folder from the phone to the computer | Not built |
 | Clipboard text, both ways | Built. The notes do not record a test on a device |
-| Pictures on the clipboard | Not built |
+| Pictures on the clipboard, both ways | Built in round thirteen. Not tried |
 | The phone's notifications on the computer | Works and tried, with a real phone and a Mac. The computer asking the phone for them was tried on an emulator against a stand-in computer |
-| Details each device tells about itself | Built. The Linux half was never run |
+| Closing a notification on the phone from the computer | Built in round thirteen. Not tried. Closing one in the Mac's Notification Centre doesn't reach the phone |
+| A web address opened on the other device, after a yes | Built in round thirteen. Not tried |
+| Ring my phone | Built in round thirteen. Not tried |
+| A screenshot offered right after it was taken | Built on the phone in round thirteen. Not tried |
+| Details each device tells about itself | Built. The Linux half was never run. The phone's low battery on the computer is from round thirteen, not tried |
 | Sending from outside the phone app | Built. Sharing from a cold start was tried on an emulator |
 | Sending from outside the desktop app | Built. The notes say none of it had been seen on a screen when it was written |
 | Staying connected in the background | Built. Coming back after a restart was tried on an emulator. Not tried on a real phone with a battery saver |
 | The remote: trackpad and slides | Built. Tried from a phone on an emulator to a stand-in computer. The pointer has not been seen moving on a Mac, and the computer's Remote screen has not been seen on a screen |
+| The remote: media keys, the volume, the pointer spot, "Hold to point" and the slides timer | Built in round thirteen. Media keys, the volume and the spot need a Mac. Not tried |
 | Permissions, on a page of their own in each app | The phone's was tried on an emulator. The computer's is built, not tried |
 
 ## Pairing
@@ -47,7 +54,7 @@ A link that opens the app from outside is not used right away, because any app o
 
 When pairing fails, the phone has a screen for each reason: the computer said no, it took too long, the code is spent, or it cannot be reached (`Failed` in `connect/ConnectScreens.kt`). A code that was refused for pointing outside the network has a sentence of its own: "That code points outside your network, so SyncBridge won't use it."
 
-Pairing with another computer empties the phone's lists, as disconnecting does. What was chosen for a device belongs to that device: each app keeps the choices for the last five under the fingerprint that pairing proved, never under a name, and they come back when that same device is paired again, also after "Disconnect". On the phone that's "Connect by itself", "Take files without asking", alerts with "Only while this phone is locked" and the apps switched off, and clipboard sync. On the computer it's "Take files without asking" and the remote's switch. A device that was never here starts with alerts and the remote on, and with a question before each file.
+Pairing with another computer empties the phone's lists, as disconnecting does. What was chosen for a device belongs to that device: each app keeps the choices for the last five under the fingerprint that pairing proved, never under a name, and they come back when that same device is paired again, also after "Disconnect". On the phone that's "Connect by itself", "Take files without asking", alerts with "Only while this phone is locked" and the apps switched off, clipboard sync, and "Let (name) ring this phone". On the computer it's "Take files without asking" and the remote's switch. A device that was never here starts with alerts, the remote and ringing on, and with a question before each file.
 
 After "Yes, they match" the screen shows at once that the yes was taken: the number stays, the button can't be pressed again, a mark moves, and it says "Waiting for (name)" and "Tap “Yes, they match” there too". "No" stays as the way out.
 
@@ -68,6 +75,8 @@ Details of both ways of pairing are in [protocol.md](protocol.md#pairing).
 With the app closed, the offer arrives as a notification with "No thanks" and "Take it". Tapping the notification opens a small sheet with bigger buttons (`link/OfferActivity.kt`). Over the home screen that sheet opens by itself, once for each offer, if "Questions over your home screen" and "Usage access" are both allowed on the Permissions page. Over another app it stays a notification. A yes on it doesn't count in its first second. Tapped away, the question waits in the notification. Notifications that an earlier run of the app left behind are taken away when the app starts, because they can no longer be answered.
 
 **Sending from the phone.** On the Files tab, tap "Send files" to open Android's file picker, or flick a paper up. Each picked file is opened and handed to the engine as an open file. The phone cannot send a folder.
+
+**A screenshot that was just taken** (round thirteen, `shots/`). Once someone has chosen their Screenshots folder, on the last line of the phone's Permissions page, a new screenshot is offered in a notification: "Send this screenshot to (name)", with its name, its size, a small picture of it and "Send". A tap sends that one file the way files go, in the small sheet, and the computer asks about it like any file. "Send" needs the phone unlocked, and a tap only counts once the notification has been there for a second. The phone looks only while the computer is here and the background service runs, so it needs "Connect by itself". It offers what is less than 10 seconds old, once, and a newer offer takes the place of the last. Any folder can be chosen, but only screenshots in it are offered: pictures in a folder called Screenshots (the chosen one, or one right inside it), or whose name begins with "Screenshot". The folder is listed again only when Android says something changed, and at most every 4 seconds. No photos permission is asked for.
 
 While nothing has moved yet, the Files tab has a drawing where the list will be: the slot, and the broken outline of a paper that hasn't come out of it. There is no sentence. Until a file was sent from here, the front paper lifts once by itself when the tab opens, three times at most.
 
@@ -99,7 +108,7 @@ A file that arrived opens after a tap on its row, in whatever app shows that kin
 
 ## Clipboard
 
-Only text is synced. Pictures are not sent.
+Text and pictures are synced. A picture goes as a PNG or JPEG file of at most 5 MB. Pictures are from round thirteen, and not tried.
 
 **On the computer.** The Clipboard screen is one list of cards. Lighter cards came from the phone and have a copy button. Darker ones were copied on the computer and have a button that sends them again. While "Sync the clipboard" is on:
 
@@ -109,11 +118,19 @@ Only text is synced. Pictures are not sent.
 
 With the switch off, the phone's text is only listed, and its copy button puts it on the clipboard.
 
+A picture that is copied on the computer is a card like a text, led by a small preview, with "Picture, 1.4 MB" and where it's from. The clipboard's text counts first: a picture is taken only when what was copied has no text. It goes to the phone like text, and its card says "Going to (name)" until the phone has it, then a check and "It arrived". No line fills up meanwhile, because the link doesn't say how far a picture is. A picture of more than 5 MB, or one for a phone that doesn't take pictures, says so and has "Send as a file", which sends it the way files go, so the phone is asked about it. A picture from the phone is on the computer's clipboard already while sync is on, and its button copies it again. Many Mac apps copy a TIFF, which is turned into a PNG first. Other kinds, like GIF, are left alone. A picture that can't be opened is not listed, not sent and not put on the clipboard, and nothing on the screen says so yet. More in [desktop.md](desktop.md#pictures).
+
+A card with a web address that was copied on the computer has "Open on my phone". See [A web address on the other device](#a-web-address-on-the-other-device).
+
 **On the phone.** The Clipboard tab is the same list. Darker cards are from the computer. Empty, it shows the two devices with "Copy on one, paste on the other", and says that Android only lets the app in front read what is copied. With sync on:
 
 - What the computer copies is put on the phone's clipboard by itself, also while the app is not on screen, because writing the clipboard is allowed in the background.
 - What the phone copies goes up only while the app is in front. Android 10 and later lets nobody read the clipboard otherwise. Only what is new goes by itself: not text that came from the computer, and not text copied before the last one that went up, the last one that came down, or the pairing (`copiedUpTo`). What the phone holds and has not sent is the top card, with a send button.
 - Text that a password manager marked as sensitive is shown as "Something private" and is not sent by itself. It is sent if the person taps send.
+
+A picture on the phone's clipboard works the same way (`clipboard/PhonePicture.kt`). While the app is in front, a picture that the phone's clipboard holds is the top card, with a small preview and its size. With sync on, one that was just copied goes up by itself if the computer takes pictures. A kind other than PNG or JPEG is turned into a PNG first. Its card says "Sending" until the computer has it, and ends with a reason when the computer leaves, says no, or says nothing for two minutes. More than 5 MB, or a computer that doesn't take pictures, says so and has "Send as a file". A picture marked as sensitive shows as "Something private" without a preview, and only goes after a tap on send.
+
+A picture from the computer is a card with its preview and a copy button. With sync on it is put on the phone's clipboard by itself. Android's clipboard holds an address and not the picture, so the app writes the picture into one folder of its cache and lends that one address through a provider that other apps can't ask by themselves (`clipboard/PictureShelf.kt`). An app that pastes may read that one picture until something else is copied.
 
 The quiet notification has "Send what I copied" while the computer is there. It opens a small sheet that reads the clipboard, sends it and closes, because Android lets only a window in front read it. The phone has to be unlocked. What came from the computer, and what isn't text, isn't sent, and the sheet says so. A copied file never counts as text.
 
@@ -131,11 +148,17 @@ With sync off and the app not on screen, text from the computer arrives as a qui
 **Limits.**
 
 - One clip can be at most 1 MiB of text (`MAX_CLIP`).
-- Each device lists at most 50 clips, and forgets a clip three hours after it was copied.
-- The lists live in memory only. They are gone when the app quits, and on the phone they are never written to storage.
-- There is no question before a clip arrives.
+- A picture can be at most 5 MiB (`MAX_PICTURE`), and only a PNG or a JPEG travels. The length and the first bytes are checked before room is made for it. A device takes at most 2 at once and 8 in 10 seconds.
+- Neither app opens a picture before it has read how large it says it is. The computer opens at most 40 million pixels. The phone opens at most 25 million, and none with a side longer than 30,000.
+- Each device lists at most 50 clips, and forgets a clip three hours after it was copied. The phone keeps only the newest picture, from either device. The computer keeps pictures up to 64 MB together, and the newest always stays.
+- The lists live in memory only, and are gone when the app quits. Two things are written to storage. On the phone, the newest picture from the computer is a file in the app's cache while it is on the clipboard: it is deleted when a newer one arrives, when the list is cleared, on disconnect and when another computer is paired. On the computer, a picture that goes as a file is written to `syncbridge-clipboard` in the system's temporary folder, readable by this person only, and that folder is emptied the next time SyncBridge starts.
+- There is no question before a clip arrives, text or picture.
+- "Send what I copied" on the phone's notification sends text only.
+- While the phone controls the computer, a picture from the phone is only listed, like text.
 
-**Not built.** Pictures, and a Quick Settings tile on the phone for sending what is copied without opening the app.
+**Not built.** The line that fills up while a picture goes, a card for a picture that couldn't be opened on the computer, and a Quick Settings tile on the phone for sending what is copied without opening the app.
+
+**Tried.** Nothing about pictures was tried on a device. Unit tests cover reading a picture's size before it's opened, the previews, the file in the cache and the states of a card.
 
 ## Notifications from the phone
 
@@ -159,16 +182,18 @@ What is sent: a key, the app's name, the title and the text. While the computer 
 
 On a Mac, a line above the computer's list says how macOS stands to notifications, with the button for it: "Show me one" before macOS has asked, and "Open settings" when they're refused or banners are off.
 
+**Closing one from the computer** (round thirteen, not tried). Each row of the computer's Alerts list ends in a cross, "Close here and on (name)", if the phone said that it closes them. Pressing it closes the notification on the phone, and the row leaves the list and the system only if the phone was told. While the phone is away the crosses are dimmed. "Clear" only empties the computer's list. The phone closes a notification only if it had passed that one on to this computer and it is still there, and only while its alerts are on (`close` in `link/AlertListener.kt`). Closing a notification in the Mac's Notification Centre does not reach the phone: GPUI 0.3.0 has no way to hear of it.
+
 **Switches.**
 
 | Switch | Where | Default | What it does |
 |---|---|---|---|
-| Show this phone's alerts on (name) | Alerts tab on the phone | Off | Nothing leaves the phone while it is off |
+| Show this phone's alerts on (name) | Alerts tab on the phone | On for a computer that was just paired | Nothing leaves the phone while it is off, or before Android allows reading notifications |
 | Only while this phone is locked | Alerts tab on the phone, while alerts are on | On | Nothing is sent while the phone is in use |
 | One for each app | The page behind "Apps" on the Alerts tab | On | Off, that app's notifications stay on the phone |
 | Show alerts on this computer | Alerts screen and Settings on the computer | On | Off, nothing from the phone is shown or listed |
 
-**Limits.** A notification is cut to 4096 bytes. macOS asks once whether SyncBridge may show notifications, in a prompt that leaves after a few seconds. Until someone allows it, notifications don't show as banners, and the line above the list says so. On a Mac, nothing is shown when the app runs outside an app bundle, as with `cargo run`.
+**Limits.** A notification is cut to 4096 bytes. The computer can close at most 200 notifications in 10 seconds, and the rest is dropped. macOS asks once whether SyncBridge may show notifications, in a prompt that leaves after a few seconds. Until someone allows it, notifications don't show as banners, and the line above the list says so. On a Mac, nothing is shown when the app runs outside an app bundle, as with `cargo run`.
 
 A notification that leaves the phone, because it was read or swiped away, leaves the computer about 2 seconds later: from its notification centre and from the list. The wait is there because many apps take one away and post it anew for every update (`link/PassedAlerts.kt`).
 
@@ -186,7 +211,51 @@ A notification that leaves the phone, because it was read or swiped away, leaves
 
 With these details each device also says how one thing stands: the phone, whether its alerts are shown on the computer, and the computer, whether the phone may control it right now. Each is sent again right away when it changes, so a screen can say how things stand without asking.
 
+Since round thirteen each device also says what it can do, so nothing is offered that the other one wouldn't know. The phone says that it opens web addresses, takes pictures on its clipboard, closes notifications (while its alerts are on) and rings (while "Let (name) ring this phone" is on). The computer says that it opens web addresses and takes pictures, and a Mac also that it presses media keys and draws the pointer spot. A Mac says how loud it plays and whether its sound is off, again whenever that changes, at most four times a second. A control whose other side can't do it isn't shown, or is dimmed.
+
+**The phone's low battery** (round thirteen, not tried). At 15% or less without charging, the line under the phone's name in the sidebar turns red, and one notification of the computer's own says "(name) is at 15%" and "It isn't charging." It comes once each time the battery gets that low, and not again before it was above 15%.
+
 There is no switch for this. Nothing else about either device is sent.
+
+## A web address on the other device
+
+Round thirteen. Built on both apps, and not tried. One device offers a web address, the other asks its person, and it opens there only after a yes. Nothing opens by itself, also not with "Take files without asking" on.
+
+**From the computer to the phone.** A card on the computer's Clipboard screen with a web address that was copied there has "Open on my phone". On a Mac, the menu of the menu bar icon has "Open (site) on my phone" for the address that's on the clipboard, which is looked at when the menu opens. The card or the bubble says "Asked. Look at (name)", and then what came of it: "It opened on (name)", "(name) said no thanks", "Nobody answered on (name)" or "(name) is away".
+
+The phone asks "Open (site) from (name)?", with the whole address under it and "No thanks" and "Open" (`link/OpenQuestion.kt`). It asks like for a file: over the app while it's open, otherwise as a notification, or in its sheet over the home screen if that was allowed. A line says so when the address is plain http ("This page isn't encrypted"), leads to a device on the phone's own network, or leads to the phone itself. "Open" stands on the notification only for an ordinary address with a site name of at most 20 letters, on a screen of the usual width with text no larger than usual, because Android cuts long titles off. Otherwise a tap opens the sheet, which shows all of it. "Open" on the notification needs the phone unlocked. A yes counts only after the question was in sight for a second, and only for the question it was given for. The address opens in the phone's browser. If nothing on the phone opens web addresses, the phone says so and the computer hears no.
+
+**From the phone to the computer.** "Open on my computer" is a second entry in any app's share menu, for text that holds one web address. It is only there while the paired computer says that it opens them. A small sheet says "Asked. Look at (name)", then "It opened on (name)", or what happened instead, with "Try again" when the computer was away (`share/OpenSheet.kt`). Closing the sheet doesn't take the question back.
+
+The computer asks "Open (site) from (name)?", with the whole address under it, "No thanks" and "Open": in the bubble under the menu bar icon, under the slot when the big window shows Files, or in the big window where there's no bubble. A yes counts only half a second after the question appeared. The system's own browser opens it. While the phone controls the computer the question waits, because the phone's own pointer could say yes.
+
+**Limits.**
+
+- Only `http` and `https` addresses travel, at most 2,048 bytes, with a plain host of at most 60 letters and nothing in front of it. Letters that can't be seen, that turn text around or that only look like another are refused on both ends, before anyone is asked (`WebAddress` in `core`).
+- The site is shown in small letters, as a browser reads it. The computer cuts an address after 200 letters with "…", never at its start. The phone shows all of it.
+- One question is open at a time in each direction, and a newer one takes the place of the one before.
+- The one who offered waits 2 minutes for an answer. After a no, every offer gets a no for 30 seconds without anyone being asked, and so do more than 6 in a minute.
+- While the other device is away, nothing is asked and nothing is kept for later.
+
+## Ring my phone
+
+Round thirteen. Built on both apps, and not tried. The computer makes the phone ring, to find it.
+
+**On the computer.** "Ring my phone" has a line of its own under the phone in the sidebar, above "Disconnect", and a line in the menu of the menu bar or tray icon. While it rings, the sidebar says "Ringing" and the button is "Stop ringing". If the phone can't, it says "Couldn't ring it", with why where there's room: "It didn't answer", "It can't ring right now" or "It rang too often. Try again in (so many) minutes". Away, the button is dimmed. For a phone that doesn't ring at all, there is no button under the phone.
+
+**On the phone** (`link/Ringing.kt`, `ring/RingScreen.kt`). It rings like a call: the phone's own ringtone, as loud as calls are set. On vibrate it only vibrates. On silent and in Do Not Disturb it makes no sound. No volume or setting is changed. The screen says "(name) is ringing this phone", why there's nothing to hear if that's so, "It stops by itself after a minute", and has one button, "Stop". With the app open that screen lies over everything. With the app closed it comes up by the same rule as a question: over the home screen if that was allowed, and otherwise as a notification with "Stop", which also works on a locked phone. Swiping that notification away stops it too. If nobody stopped it, one quiet notification says "(name) rang this phone" and when.
+
+**Switches.**
+
+| Switch | Where | Default | What it does |
+|---|---|---|---|
+| Let (name) ring this phone | Settings on the phone, under "Take files without asking" | On | Off, the computer isn't offered ringing, and "Ring my phone" there does nothing here. It is remembered for that computer |
+
+**Limits.**
+
+- A ring lasts a minute at most. The clock is on the phone, so it stops also when the computer sleeps or has gone wrong. It stops when the connection is lost.
+- The phone rings at most 4 times in 5 minutes. After that it says no, and for how long.
+- With the app closed, ringing needs "Connect by itself", like everything else that reaches a closed app.
 
 ## Sending from outside the apps
 
@@ -196,8 +265,9 @@ There is no switch for this. Nothing else about either device is sent.
 |---|---|
 | "Send to my computer" in any app's share menu | Files. Text that is not a file, like a link from the browser, goes as copied text |
 | "Send to Mac" or "Send to computer" in the menu over selected text | The selected text, as copied text. It never touches the phone's clipboard |
+| "Open on my computer" in any app's share menu, while the computer opens links | A web address, which the computer asks about before it opens. See [A web address on the other device](#a-web-address-on-the-other-device) |
 
-Only `content://` addresses are taken from other apps. Without a paired computer, the sheet says so and nothing is kept.
+Only `content://` addresses are taken from other apps, and none that leads into SyncBridge's own files or through the folder chosen for screenshots (`share/Lent.kt`). Without a paired computer, the sheet says so and nothing is kept.
 
 **On the computer.** Files handed in from outside go to a small window, 340 points wide, that shows them on their way and closes 1.5 seconds after everything has arrived (`small/sending.rs`). The big window does not open, also when the app is started this way. If the phone has not connected yet, the window waits ("Looking for it") until the phone is here or has clearly been away for 2 seconds.
 
@@ -223,9 +293,19 @@ The small sending window can be hidden while the files go on. It comes back if o
 
 ## The remote
 
-The phone is the computer's trackpad and keyboard, and turns its slides.
+The phone is the computer's trackpad and keyboard, turns its slides, and presses its media keys.
 
-**On the phone.** The Remote tab has two modes. Trackpad: one finger moves the pointer, a tap clicks, two fingers scroll, a tap with two fingers is a right click, and "Click" held while moving drags. Slides: "Next" and "Back", and the phone's volume keys do the same. The remote is only open while that screen is in front: leaving the tab or the app, the screen going off and the phone locking all end it.
+**On the phone.** The Remote tab has three modes, the third only with a computer that has media keys. Trackpad: one finger moves the pointer, a tap clicks, two fingers scroll, a tap with two fingers is a right click, and "Click" held while moving drags. Slides: "Next" and "Back", and the phone's volume keys do the same. Media: see below. The remote is only open while that screen is in front: leaving the tab or the app, the screen going off and the phone locking all end it.
+
+What follows in this part up to "The computer has to say yes" is from round thirteen, and not tried.
+
+**Slides** (`remote/SlidesScreen.kt`). The time on top begins with the first slide that's turned, and "Start over" goes back to waiting for one. "Hold to point" is a round control beside "Back": while it's held, turning the phone moves the computer's pointer, and a bright spot is around it there. It uses the phone's gyroscope, only while it's held, which needs no permission. It is only there on a phone with a gyroscope and with a computer that draws the spot. A screen reader can't hold, so for it one tap begins and another ends. On Trackpad the switch "Pointer spot" turns the same spot on for a finger.
+
+**Media** (`remote/MediaScreen.kt`). Tiles for "Play or pause", "Previous", "Next" and "Mute", and the computer's volume as a bar that stands where the volume stands. A tap on the bar sets it there, a drag follows the finger, and the phone's volume keys move it in steps of 5. "Play or pause" doesn't know what's playing and doesn't claim to. A computer that doesn't say its volume has no bar. Then "Mute" presses its mute key without showing how it stands, and the phone's volume keys press its louder and quieter keys.
+
+**Two settings for the remote** are in the phone's Settings under "For the remote". "Natural scrolling": on, two fingers up move the page up, as on the phone, and off, the way a mouse wheel does. "Pointer speed": Slow, Medium or Fast. Both belong to the phone, not to one computer, and are applied before anything is sent.
+
+**On a Mac** the media keys are pressed the way the keyboard's own are, and the volume is read and set through the system's audio interface, for whatever the sound comes out of right now. An output without a volume of its own, like a screen over HDMI, says nothing, and then the phone has no bar. The spot is a ring around the pointer in a small window of its own that lets every click through. If macOS doesn't confirm that, the window closes and the phone is told that this computer draws no spot. While the spot is on, the Remote screen says "In use, with the pointer spot". Media keys, the volume and the spot all end with the remote. More in [desktop.md](desktop.md#media-keys-the-volume-and-the-spot).
 
 **The computer has to say yes.** Until it has, the phone shows "(name) hasn't said yes to this yet" and "Ask (name)". Tapping that makes the computer ask its person, "Let (phone) move the pointer, click and type here?", in the bubble under the menu bar icon or in the big window, with "No thanks" and "Allow". The answer comes back to the phone, and a yes opens the pad. After a no the computer goes on saying no by itself for a while, and says for how many seconds: "Ask again" on the phone is off that long. If the remote is allowed on the computer meanwhile, the pad opens without a question.
 
@@ -237,11 +317,11 @@ The phone is the computer's trackpad and keyboard, and turns its slides.
 
 **Stopping it.** On the computer: Esc twice within a second on its own keyboard, "Stop the remote" in the menu bar icon's menu, or the switch. Each of those switches it off, and the phone has to ask again. It also ends, without being switched off, when the screen locks or sleeps, the phone leaves, or the app quits. Everything that was held is let go of.
 
-**What it can and can't do.** The phone can send pointer movement, the two mouse buttons, scrolling, and "next" and "back". There is no message for a letter. But a pointer can do whatever a mouse can: press buttons, and paste what's on the clipboard. So while the phone is in control, text copied on the phone is only listed on the computer and not put on its clipboard, and a file the phone offers waits until the remote is over.
+**What it can and can't do.** The phone can send pointer movement, the two mouse buttons, scrolling, "next" and "back", text with Enter and Backspace, six media keys (play or pause, next, previous, louder, quieter, mute), a volume level, mute, and the spot on or off. There is no way to press Cmd, Ctrl or a shortcut. But a pointer can do whatever a mouse can: press buttons, and paste what's on the clipboard. So while the phone is in control, text or a picture copied on the phone is only listed on the computer and not put on its clipboard, and a file or a web address the phone offers waits until the remote is over.
 
-**Limits.** Not on Linux yet: the Remote screen says so, without a switch. The macOS app is signed without a certificate, so macOS is expected to forget the permission each time the app is built again.
+**Limits.** Not on Linux yet: the Remote screen says so, without a switch, and the phone isn't offered media keys, the volume or the spot there. The macOS app is signed without a certificate, so macOS is expected to forget the permission each time the app is built again.
 
-**Tried.** From a phone on an emulator to a stand-in computer: asking, yes and no, moving, tapping, "Click" held for five seconds, the slide keys, the volume keys, a stop from the computer, the screen going off, and the pad opening when the computer allows it. Not tried: a real Mac moving its pointer, and the computer's Remote screen on a real screen.
+**Tried.** From a phone on an emulator to a stand-in computer: asking, yes and no, moving, tapping, "Click" held for five seconds, the slide keys, the volume keys, a stop from the computer, the screen going off, and the pad opening when the computer allows it. Not tried: a real Mac moving its pointer, and the computer's Remote screen on a real screen. Nothing of round thirteen was tried: Media, the volume, the spot, "Hold to point", the timer, "Natural scrolling" and the pointer speed. Unit tests cover what turning the phone becomes, the bar's levels and steps, and which modes there are.
 
 ## Running in the background
 
@@ -257,18 +337,26 @@ Closing the app, also by swiping it away, keeps it connected. Stopping it on pur
 
 Each app asks for what it needs itself, on a page called Permissions. Every line says in one sentence what it's for, shows whether it's allowed, and has one button that asks or opens the exact settings page. Nothing on either page asks by itself.
 
-**On the phone** (`settings/PermissionsPage.kt`). In Settings, "Permissions" says how many are allowed. The lines, in groups: the local network (Android 17 and later); connecting by itself, running in the background, notifications, the battery exemption and the phone maker's "start by itself" page; reading notifications; the camera; and a file's question over other apps. A line is only there on a phone that has the thing. "Start by itself" can't be checked, so it says "Opened on (date)" and never "Allowed". When Android no longer asks, because it was refused twice, the button says "Open settings".
+**On the phone** (`settings/PermissionsPage.kt`). In Settings, "Permissions" says how many are allowed. The lines, in groups: the local network (Android 17 and later); connecting by itself, running in the background, notifications, the battery exemption and the phone maker's "start by itself" page; reading notifications; the camera; and, as nice to have, "Questions over your home screen" and "Usage access", which together let a question open in its sheet over the home screen. A line is only there on a phone that has the thing. "Start by itself" can't be checked, so it says "Opened on (date)" and never "Allowed". When Android no longer asks, because it was refused twice, the button says "Open settings".
+
+The last line is "Screenshots folder" (round thirteen, not tried). It isn't one of Android's permissions, and it isn't in the count. "Choose folder" first says where to go ("Pictures", "Screenshots", "Use this folder", and that on some phones it is inside DCIM), and then Android's own file picker opens. The app keeps the right to read that one folder, also after a restart. Chosen, the line says "Chosen: (name)" with "Change folder" and "Remove", which gives the folder back. If the folder was renamed or deleted, it says "The folder isn't there any more" with "Choose again". See [Files and folders](#files-and-folders).
+
+Ringing needs no line: `VIBRATE` is granted at install, and the switch for it is in Settings.
 
 The page also comes once after "Yes, every time", with only what staying connected needs. While something that is switched on isn't allowed, Home has a card that names the most important one with its button, and "And 2 more" leads to the page. More in [android.md](android.md#the-permissions-page).
 
 **On the computer**, on a Mac. In Settings, "Permissions" says how many of four are allowed: the local network, notifications, controlling this computer (Accessibility), and the Share menu. The page comes up once by itself after the first phone was connected, with "Done". "Open when the Mac starts" is a switch of its own. More in [desktop.md](desktop.md#permissions).
 
-**Tried.** The phone's page after pairing and from Settings, and Home's card, on an emulator. Not tried: a real phone, and the computer's page on a real screen.
+**Tried.** The phone's page after pairing and from Settings, and Home's card, on an emulator. Not tried: a real phone, the computer's page on a real screen, "Usage access", and the Screenshots folder line with Android's picker.
 
 ## Not built
 
 - Sending a folder from the phone.
-- Pictures on the clipboard.
 - The Quick Settings tile on the phone.
 - Answering notifications from the computer.
-- Windows, iPhone, transfers over the internet, linking without Wi-Fi, screen mirroring, calls and SMS. `design/GOAL.md` leaves these out on purpose.
+- Closing a notification in the Mac's Notification Centre so that it closes on the phone.
+- A line that fills up while a picture goes across the clipboard.
+- On the computer, "What you can do" doesn't list what round thirteen added.
+- Media keys, the volume and the pointer spot on Linux, with the rest of the remote there.
+- A desktop app for Windows. The engine has its first steps for it. See [status.md](status.md).
+- iPhone, transfers over the internet, linking without Wi-Fi, screen mirroring, calls and SMS. `design/GOAL.md` leaves these out on purpose.

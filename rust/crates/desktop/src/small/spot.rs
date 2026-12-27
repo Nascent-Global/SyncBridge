@@ -7,14 +7,17 @@
 //! the keyboard, stay above a slide show, and where to be.
 //!
 //! GPUI's windows all tell AppKit that they may have the keyboard. So when SyncBridge's own
-//! window closes while it's in front, AppKit would hand the keyboard to the spot. The spot's
-//! window is therefore made one of a kind that says no to that, and it's asked afterwards.
+//! window closes while it's in front, AppKit can hand the keyboard to the spot. Its window is
+//! left as the kind GPUI made it: changing a living window's kind to one that says no made
+//! AppKit raise an error when the window was let go, which ended the app. So the spot looks
+//! instead: whenever it follows the pointer it asks whether it has the keyboard, and if it
+//! does, it closes, so that AppKit gives the keyboard to a window that can use it.
 //!
 //! What can't be checked here is that a click really lands on what's under the ring: AppKit
 //! only says that the window took the setting, which is what its own notes promise is enough.
-//! If the window can't be found, doesn't take the setting, or still says yes to the keyboard,
-//! it's closed at once and the phone hears that this computer draws no spot: a ring that
-//! swallows clicks or keys is worse than none.
+//! If the window can't be found or doesn't take the setting, it's closed at once and the phone
+//! hears that this computer draws no spot: a ring that swallows clicks or keys is worse than
+//! none.
 //!
 //! Only a Mac draws it. Nothing here runs anywhere else.
 
@@ -201,11 +204,8 @@ mod mac {
     use gpui::{
         Bounds, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, size,
     };
-    use std::ffi::CStr;
-
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
-    use objc2::sel;
+    use objc2::runtime::AnyObject;
     use objc2_foundation::{NSPoint, NSRect};
 
     use super::*;
@@ -222,15 +222,12 @@ mod mac {
     pub struct Native(Retained<AnyObject>);
 
     impl Native {
-        /// Finds the spot's window among the app's, and makes it let every click through, never
-        /// take the keyboard, and stay above everything else. `None` unless it was found, took
-        /// the setting for clicks, and says no to the keyboard now.
+        /// Finds the spot's window among the app's, and makes it let every click through and
+        /// stay above everything else. `None` unless it was found and took the setting for
+        /// clicks. The window stays the kind GPUI made it.
         fn prepare() -> Option<Self> {
             let found = std::cell::RefCell::new(None);
             with_native_windows(is_the_spot, |window| {
-                if !never_has_the_keyboard(window) {
-                    return;
-                }
                 // SAFETY: each takes what's written, and the window is there. Whether it took
                 // the setting for clicks is asked back, which shows that this is a window that
                 // has one, and no more than that.
@@ -263,45 +260,13 @@ mod mac {
                 let _: () = objc2::msg_send![&*self.0, setFrameOrigin: corner];
             }
         }
-    }
 
-    /// What the spot's window is, in place of GPUI's kind of window.
-    const QUIET: &CStr = c"SyncBridgeSpotWindow";
-
-    extern "C-unwind" fn no(_: &AnyObject, _: Sel) -> Bool {
-        Bool::NO
-    }
-
-    /// Makes this one window say no when AppKit asks whether it may have the keyboard, or be the
-    /// app's main window. It becomes one of a kind of its own, which is its old kind with those
-    /// two answers changed and nothing added, so everything else about it stays as GPUI made
-    /// it. False unless it says no to both afterwards.
-    fn never_has_the_keyboard(window: &AnyObject) -> bool {
-        let kind = window.class();
-        let asks = [sel!(canBecomeKeyWindow), sel!(canBecomeMainWindow)];
-        let is_for_this = |quiet: &&AnyClass| quiet.superclass() == Some(kind);
-        let quiet = AnyClass::get(QUIET).filter(is_for_this).or_else(|| {
-            let mut quiet = ClassBuilder::new(QUIET, kind)?;
-            for asked in asks {
-                // SAFETY: both take nothing and return yes or no, which is what `no` does.
-                unsafe { quiet.add_method(asked, no as extern "C-unwind" fn(_, _) -> _) };
-            }
-            Some(quiet.register())
-        });
-        let Some(quiet) = quiet else {
-            return false;
-        };
-        // SAFETY: the new kind adds nothing of its own to the old one, so the window is as big
-        // as before, and whatever its old kind did it still does.
-        unsafe { AnyObject::set_class(window, quiet) };
-        // SAFETY: it answers both now, with yes or no.
-        let (keyboard, main): (bool, bool) = unsafe {
-            (
-                objc2::msg_send![window, canBecomeKeyWindow],
-                objc2::msg_send![window, canBecomeMainWindow],
-            )
-        };
-        !keyboard && !main
+        /// Whether AppKit made this the window that keys go to, which it can when SyncBridge's
+        /// own window closes while the app is in front.
+        fn has_keyboard(&self) -> bool {
+            // SAFETY: a window's `isKeyWindow` takes nothing and returns yes or no.
+            unsafe { objc2::msg_send![&*self.0, isKeyWindow] }
+        }
     }
 
     fn is_the_spot(window: &AnyObject) -> bool {
@@ -368,6 +333,11 @@ mod mac {
                     let goes_on = this.update(cx, |this, cx| {
                         if let Some(native) = &this.native {
                             native.follow_pointer();
+                            // Keys must never go to a ring. Closing it hands them on.
+                            if native.has_keyboard() {
+                                this.give_up(cx);
+                                return false;
+                            }
                         }
                         // Faded out for as long as that takes: it's not needed any more.
                         let is_gone = if this.shown.is_on() {
@@ -398,33 +368,6 @@ mod mac {
         use objc2::sel;
 
         use super::*;
-
-        /// With something that isn't a window, so that none has to be made: it's the same two
-        /// questions and the same change of kind.
-        #[test]
-        fn a_thing_made_quiet_says_no_to_the_keyboard() {
-            // SAFETY: `new` makes an object, which is checked.
-            let thing: Option<Retained<AnyObject>> =
-                unsafe { objc2::msg_send![objc2::class!(NSObject), new] };
-            let thing = thing.unwrap();
-            let before = thing.class();
-            assert!(never_has_the_keyboard(&thing));
-            // It's still what it was, and one of the quiet kind on top of that.
-            assert_eq!(thing.class().superclass(), Some(before));
-            assert_eq!(thing.class().name(), QUIET);
-            // A second one becomes the same kind, without making it again.
-            let other: Option<Retained<AnyObject>> =
-                unsafe { objc2::msg_send![objc2::class!(NSObject), new] };
-            let other = other.unwrap();
-            assert!(never_has_the_keyboard(&other));
-            assert_eq!(other.class(), thing.class());
-            // GPUI's windows say yes to both, which is why this is there. A window says what
-            // it's asked the same way.
-            let window = AnyClass::get(c"NSWindow").unwrap();
-            for asked in [sel!(canBecomeKeyWindow), sel!(canBecomeMainWindow)] {
-                window.verify_sel::<(), Bool>(asked).unwrap();
-            }
-        }
 
         #[test]
         fn appkit_has_what_the_spot_asks() {

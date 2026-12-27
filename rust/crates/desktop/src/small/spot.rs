@@ -219,6 +219,7 @@ mod mac {
     }
 
     /// AppKit's own window for the spot. It's only used on the main thread, where the app lives.
+    #[derive(Clone)]
     pub struct Native(Retained<AnyObject>);
 
     impl Native {
@@ -250,6 +251,13 @@ mod mac {
 
         /// Puts the middle of the window where the pointer's tip is. AppKit counts both from the
         /// bottom left of the main screen, so nothing has to be worked out.
+        ///
+        /// Never call this from inside one of GPUI's own turns (an `update`, or while a window is
+        /// being made). When the move takes the window to a screen that's sharper or less sharp
+        /// than the one it was on, AppKit tells GPUI in the middle of the move, and GPUI can only
+        /// take that in while it isn't busy. Told while busy, it went on drawing for the old
+        /// screen: on an ordinary screen next to a laptop's the ring was twice as big as its
+        /// window, and only a quarter of it showed.
         fn follow_pointer(&self) {
             // SAFETY: a class property that takes nothing and returns a place, and a method that
             // takes one.
@@ -302,8 +310,8 @@ mod mac {
                 spot.update(cx, |spot, cx| {
                     spot.window = Some(window.window_handle());
                     match native {
+                        // It goes to the pointer as soon as GPUI is done making the window.
                         Some(native) => {
-                            native.follow_pointer();
                             spot.native = Some(native);
                             spot.follow(cx);
                         }
@@ -329,15 +337,18 @@ mod mac {
             self.following = Some(cx.spawn(async move |this, cx| {
                 let mut gone_since = None;
                 loop {
-                    cx.background_executor().timer(FOLLOW_EVERY).await;
+                    // The window is taken out and moved here, between two of GPUI's turns.
+                    let Ok(native) = this.update(cx, |this, _| this.native.clone()) else {
+                        return;
+                    };
+                    if let Some(native) = native {
+                        native.follow_pointer();
+                    }
                     let goes_on = this.update(cx, |this, cx| {
-                        if let Some(native) = &this.native {
-                            native.follow_pointer();
-                            // Keys must never go to a ring. Closing it hands them on.
-                            if native.has_keyboard() {
-                                this.give_up(cx);
-                                return false;
-                            }
+                        // Keys must never go to a ring. Closing it hands them on.
+                        if this.native.as_ref().is_some_and(Native::has_keyboard) {
+                            this.give_up(cx);
+                            return false;
                         }
                         // Faded out for as long as that takes: it's not needed any more.
                         let is_gone = if this.shown.is_on() {
@@ -355,6 +366,7 @@ mod mac {
                     if !matches!(goes_on, Ok(true)) {
                         return;
                     }
+                    cx.background_executor().timer(FOLLOW_EVERY).await;
                 }
             }));
         }

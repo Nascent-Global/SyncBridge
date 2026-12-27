@@ -71,6 +71,7 @@ These were decided, some of them twice. A picture or a change that goes against 
 | The phone's Settings has a switch called "Natural scrolling" for which way two-finger scrolling goes in the remote, and pointer speed in three steps | 2026-12-27, on round 13 |
 | Media on the phone's Remote tab is drawn as tiles in the manner of quick settings, with volume as a slider | 2026-12-27, on round 13: "sliders for volume and such in stylized quick tile manner" |
 | In Slides, a round control is held, and while it's held turning the phone moves the computer's pointer and shows the spot | 2026-12-27, on round 13: "a pointer circle we hold then gyro control the pointer" |
+| A question that reaches the phone while SyncBridge is closed opens its short sheet by itself when the home screen is in front. With another app in front it stays a notification. On the computer the bubble under the tray or menu bar icon stays as it is | 2026-12-27: "if no app is open and we are in homescreen ... directly pop up the short menu" |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 
 ## Rules of the craft

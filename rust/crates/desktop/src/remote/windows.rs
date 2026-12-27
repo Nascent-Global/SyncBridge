@@ -13,6 +13,7 @@
 // Only Windows uses what's in here. The tests elsewhere don't reach all of it.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use std::cell::Cell;
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -110,6 +111,15 @@ unsafe extern "system" {
     ) -> Bool;
 }
 
+// By the name of the file it's in, which needs no list of what's in it at build time: Microsoft
+// names another list for this one than for the rest of `kernel32`.
+#[cfg_attr(windows, link(name = "kernel32", kind = "raw-dylib"))]
+unsafe extern "system" {
+    /// How long Windows has been awake, in units of 100 nanoseconds. It stands still while the
+    /// computer sleeps.
+    fn QueryUnbiasedInterruptTime(awake: *mut u64) -> Bool;
+}
+
 /// `INPUT_MOUSE` and `INPUT_KEYBOARD`.
 const MOUSE: u32 = 0;
 const KEYBOARD: u32 = 1;
@@ -159,6 +169,10 @@ const FIFTHS_FOR_A_POINT: i32 = 6;
 const MOST_SCREENS: usize = 32;
 /// How long the answer about the lock is good for.
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
+/// How far the two clocks have to come apart between two looks to count as sleep. They're read
+/// a moment after each other and count in different steps, which is far less than this, and no
+/// computer sleeps and wakes in less.
+const SLEPT: Duration = Duration::from_secs(1);
 
 /// One thread at a time has it.
 pub(super) struct Windows {
@@ -450,10 +464,35 @@ pub(super) fn escape_is_down() -> bool {
     unsafe { GetAsyncKeyState(i32::from(ESCAPE)) < 0 }
 }
 
-/// Windows doesn't say when the screen goes to sleep without a window to tell. Waking up is
-/// noticed by the clock (`Guard` in `control.rs`), and the lock by `is_locked`.
+thread_local! {
+    /// The two clocks when this thread last looked.
+    static LOOKED: Cell<Option<(Instant, u64)>> = const { Cell::new(None) };
+}
+
+/// Whether the computer slept since this thread last asked. Windows doesn't say that it's
+/// asleep without a window to tell, so this notices that it was, right after it woke.
+///
+/// `Guard` in `control.rs` can't see it on Windows: it compares the clock on the wall with
+/// `Instant`, and on Windows `Instant` is `QueryPerformanceCounter`, which goes on counting while
+/// the computer sleeps, like the clock does. So here `Instant` is the clock that goes on, and it's
+/// compared with the one that stands still in sleep.
 pub(super) fn is_asleep() -> bool {
-    false
+    let mut awake = 0;
+    // SAFETY: there's room for the one number that Windows writes.
+    if unsafe { QueryUnbiasedInterruptTime(&mut awake) } == 0 {
+        return false;
+    }
+    let now = (Instant::now(), awake);
+    let before = LOOKED.replace(Some(now));
+    before.is_some_and(|before| has_slept(before, now))
+}
+
+/// Whether more time went by than the computer was awake for. Each look has the clock that goes
+/// on in sleep, and the one that doesn't, in units of 100 nanoseconds.
+fn has_slept(before: (Instant, u64), now: (Instant, u64)) -> bool {
+    let passed = now.0.saturating_duration_since(before.0);
+    let awake = Duration::from_nanos(now.1.saturating_sub(before.1).saturating_mul(100));
+    passed > awake.saturating_add(SLEPT)
 }
 
 /// Whether the lock, the sign-in screen or Windows' question about an administrator is in front.
@@ -567,6 +606,39 @@ mod tests {
             assert_eq!(media_code(key), code, "{key:?}");
         }
         assert_eq!(MediaKey::ALL.len(), expected.len());
+    }
+
+    #[test]
+    fn sleep_shows_as_time_that_the_computer_was_not_awake_for() {
+        let start = Instant::now();
+        // What the clock that stands still in sleep says after so many milliseconds awake.
+        let awake = |milliseconds: u64| milliseconds * 10_000;
+        let after = |milliseconds: u64| start + Duration::from_millis(milliseconds);
+        // A tenth of a second later, awake all the while, also when one clock is a step behind.
+        assert!(!has_slept((start, awake(0)), (after(100), awake(100))));
+        assert!(!has_slept((start, awake(0)), (after(100), awake(84))));
+        // The computer was busy, and the look came late.
+        assert!(!has_slept((start, awake(0)), (after(900), awake(900))));
+        // An hour went by, of which it was awake for a tenth of a second.
+        assert!(has_slept(
+            (start, awake(500)),
+            (after(3_600_000), awake(600))
+        ));
+        // The shortest nap there is.
+        assert!(has_slept((start, awake(0)), (after(1_200), awake(100))));
+        assert!(!has_slept((start, awake(0)), (after(1_000), awake(100))));
+        // A clock that went backwards says nothing.
+        assert!(!has_slept((after(100), awake(100)), (start, awake(0))));
+    }
+
+    /// With something in Windows' place whose clock goes on, since nothing here slept.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_computer_that_stayed_awake_is_not_taken_for_one_that_slept() {
+        // The first look has nothing to compare with.
+        assert!(!is_asleep());
+        assert!(!is_asleep());
+        assert!(!is_asleep());
     }
 
     #[test]

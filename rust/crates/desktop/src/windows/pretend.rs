@@ -562,6 +562,20 @@ pub extern "system" fn CloseDesktop(_: Handle) -> Bool {
     1
 }
 
+/// As long awake as the test has been running: nothing here sleeps.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn QueryUnbiasedInterruptTime(awake: *mut u64) -> Bool {
+    thread_local! {
+        static STARTED: std::time::Instant = std::time::Instant::now();
+    }
+    if awake.is_null() {
+        return 0;
+    }
+    let since = STARTED.with(std::time::Instant::elapsed);
+    unsafe { *awake = (since.as_nanos() / 100) as u64 };
+    1
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn GetClipboardSequenceNumber() -> u32 {
     COPIED.with_borrow(|copied| copied.0)

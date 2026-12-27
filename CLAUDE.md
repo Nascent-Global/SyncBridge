@@ -80,6 +80,8 @@ These were decided, some of them twice. A picture or a change that goes against 
 | The phone has three notification channels for what comes from the computer: files, questions (links to open, the alerts question), and ringing | 2026-12-27 |
 | Offering a new screenshot works by the person choosing their Screenshots folder once in Android's folder picker. No photos permission | 2026-12-27 |
 | The screenshots folder is built as drawn in `design/android/round13.html` sections 6 and 9: a wrong folder is taken and only screenshots in it are offered, and it's switched off with "Remove" on its line, not from the notification | 2026-12-27: "Yes, build it" |
+| Each app has "Check for updates". It asks GitHub for the newest release only when someone presses it, never by itself, and that is the one place either app reaches beyond the local network | 2026-12-27: "Yes, add it" |
+| SyncBridge is installed and updated from GitHub's releases: `install.sh` fetches the release's own build on a Mac or on Linux. Every app has the version of the `VERSION` file, which is what a release is named after | 2026-12-27 |
 | No status pill with a glowing dot, and Phosphor icons only | See rule 3 |
 
 ## Rules of the craft
@@ -136,7 +138,7 @@ These hold for everyone, with no exceptions for convenience. `.claude/settings.j
 - Builders don't commit. The lead reads every change, runs the checks, and commits it as its own piece, so any one piece can be undone alone.
 - **Never weaken a check to make something pass:** not a test, not a size limit, not the question before a file is taken, not the path cleaning in `receive.rs`, not a fingerprint or checksum comparison. If a check is in the way, say so and stop.
 - Anything that takes input from outside is hostile until checked: bytes from the network, a `syncbridge://` or `syncbridge-send:` address, a file or text shared by another app, a notification's contents. A length is checked before memory is set aside, a path is cleaned before it is opened, and nothing from outside is passed to a shell.
-- Nothing new leaves the device: no logging of clipboard text, file names, notification text or keys, and no new network destination.
+- Nothing new leaves the device: no logging of clipboard text, file names, notification text or keys, and no new network destination. The one destination outside the local network is GitHub, asked for the newest release when someone presses "Check for updates", and never by itself.
 - No secrets, keys or personal details in code, comments, tests or commit messages.
 - A change to `core/src/net`, to an exported Android component, to the manifest, to an `Info.plist` or to anything that opens files from outside gets a second reader for security before it is committed.
 

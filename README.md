@@ -89,7 +89,7 @@ SyncBridge shows a tray icon through the StatusNotifier service. GNOME needs the
 
 ### On Windows
 
-SyncBridge doesn't run on Windows yet. It's being made to: the engine and the command line tool build there, on one of GitHub's Windows machines, and the desktop app doesn't yet. Nothing has been started on a Windows computer. `./build.sh desktop` runs in Git Bash and would put `SyncBridge.exe` in `output/desktop-windows/`, but today the build stops in the desktop app.
+SyncBridge builds for Windows and has never been started there. The engine, the command line tool and the desktop app build on one of GitHub's Windows machines. Until someone has tried it on a Windows computer, treat it as untested. `./build.sh desktop` runs in Git Bash and puts `SyncBridge.exe` in `output/desktop-windows/`.
 
 ### On the phone
 

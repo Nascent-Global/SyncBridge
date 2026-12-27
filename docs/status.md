@@ -13,7 +13,7 @@ For how each feature behaves, see [features.md](features.md).
 | Android | Supported. Minimum SDK 31. Tried on an emulator, and partly with a real phone |
 | macOS | Supported. The notes say the desktop app was tested with GPUI 0.3.0 on macOS |
 | Linux | The desktop app compiles on GitHub's Linux machine (Ubuntu 22.04): the build of `main` on 2026-12-26, with round twelve in it, went through. Release v0.1.0 has a Linux download. It has never been started on a Linux desktop, and the Linux half of `about.rs` was never run. The desktop's round thirteen has not been built for Linux |
-| Windows | Being started, not supported yet. `design/GOAL.md` now names Windows. The engine and the command line tool pass `cargo check` on GitHub's Windows machine (2026-12-27). The desktop app doesn't build there yet: that run stopped at three errors, one because there is no tray for Windows, and two because the desktop app as it was committed then didn't yet know the engine's newer messages. Nothing has run on Windows |
+| Windows | Built, never started. `design/GOAL.md` names Windows. On GitHub's Windows machine the engine, the command line tool and the desktop app build, and a download with `SyncBridge.exe` is packed (2026-12-27, run 52074596079). The desktop app has a tray icon with the panel opening upwards from it, starting with the computer through the person's own Run key, the remote through `SendInput`, a Permissions page and its own title bar. Left out there for now: pictures on the clipboard, the volume, the pointer's ring, the bubble, Explorer's "Send to", a single running copy and the program's own icon. All of it was written without a Windows compiler and has never run on a Windows computer |
 | iPhone | Not supported. `design/GOAL.md` leaves it out |
 
 ## The stages
@@ -120,7 +120,7 @@ The goal also makes promises: one phone with one computer, pair once, works whil
 - On the computer: a card for a picture that couldn't be opened, and round thirteen in "What you can do".
 - The remote on Linux, and with it media keys, the volume and the pointer spot.
 - A title bar of SyncBridge's own for GNOME on Wayland, which the notes expect to be needed.
-- The desktop app for Windows. It has no tray there and doesn't build yet.
+- Trying the desktop app on a Windows computer. It builds there and has never been started. What only a real machine can settle: whether the lock check can read what it needs (if not, the remote never starts), whether Windows drops injected input behind its lock and its administrator prompts, and whether notifications show for a program that isn't installed from the Store.
 - iPhone, transfers over the internet, linking without any Wi-Fi, screen mirroring, calls and SMS. The goal leaves these out.
 
 ## Known gaps

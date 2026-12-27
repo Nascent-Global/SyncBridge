@@ -14,7 +14,7 @@ This page describes the pieces of SyncBridge, which one runs where, and how they
 
 The main decision is that there is one shared engine. The phone runs the same `core` as the computer, so pairing, trust and the protocol exist only once. Kotlin does the screens and everything specific to Android. The desktop crate only draws state and sends commands. `core` has no interface code in it, which is why the CLI can use it too.
 
-Windows is being added and doesn't run yet. `core` builds there: `rust/crates/core/src/net/networks.rs` has a Windows half that, for now, only knows the one network Windows would use by itself, and `folders.rs`, `user.rs` and the name cleaning in `net/receive.rs` know Windows. The desktop app doesn't build there yet: it has a tray module only for macOS and Linux (`rust/crates/desktop/src/tray/mod.rs`).
+Windows is being added: everything builds there, and nothing has been started on a Windows computer. `core` builds there: `rust/crates/core/src/net/networks.rs` has a Windows half that, for now, only knows the one network Windows would use by itself, and `folders.rs`, `user.rs` and the name cleaning in `net/receive.rs` know Windows. The desktop app has a Windows half of its own under `rust/crates/desktop/src/windows/`, a tray in `tray/windows.rs` and the remote in `remote/windows.rs`, all written as FFI by hand. On the Mac they compile into the test build and run against a stand-in for Windows' functions (`windows/pretend.rs`).
 
 ```mermaid
 flowchart LR

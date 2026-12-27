@@ -5,6 +5,12 @@ plugins {
   alias(libs.plugins.kotlin.compose)
 }
 
+// One version for the phone app, the desktop app and the engine: the VERSION file at the top of
+// the repository, which is also what a release is named after. The number Android compares to
+// tell a newer app from an older one is made from it, so it grows with every release.
+val appVersion = rootProject.file("../VERSION").readText().trim()
+val (versionMajor, versionMinor, versionPatch) = appVersion.split(".").map(String::toInt)
+
 // The release key and its password are in android/signing/, which is never in git. Without that
 // folder a release build still works, and is left unsigned.
 val signing =
@@ -22,8 +28,8 @@ android {
     applicationId = "com.nascent.syncbridge"
     minSdk = 31
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = versionMajor * 10_000 + versionMinor * 100 + versionPatch
+    versionName = appVersion
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

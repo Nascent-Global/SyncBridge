@@ -24,8 +24,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>syncbridge-desktop</string>
   <key>CFBundleIconFile</key><string>syncbridge</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>SyncBridge looks for your phone on this network, and sends files to it.</string>
   <!-- Files and folders can be handed to the app: "Open With" in the Finder, and dropping them
@@ -85,6 +85,14 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# The version comes from the VERSION file at the top of the repository, the same one the phone
+# app and the engine have, so the app says what its release is called.
+version=$(tr -d '[:space:]' < "$root/../VERSION")
+case "$version" in
+    '' | *[!0-9.]*) echo "VERSION doesn't hold a version: '$version'" >&2; exit 1 ;;
+esac
+sed -i '' "s/__VERSION__/$version/g" "$app/Contents/Info.plist"
+
 # "SyncBridge" in the Share menu is a small program of its own inside the app, an extension.
 share="$app/Contents/PlugIns/SyncBridgeShare.appex"
 mkdir -p "$share/Contents/MacOS" "$share/Contents/Resources"
@@ -94,6 +102,7 @@ xcrun --sdk macosx swiftc -O -parse-as-library -application-extension \
     -Xlinker -e -Xlinker _NSExtensionMain
 mv "$share/Contents/MacOS/syncbridge-share.new" "$share/Contents/MacOS/syncbridge-share"
 cp "$here/share-extension/Info.plist" "$share/Contents/"
+sed -i '' "s/__VERSION__/$version/g" "$share/Contents/Info.plist"
 cp "$here/assets/syncbridge.icns" "$share/Contents/Resources/"
 
 # macOS only runs an extension that's signed and shut in a sandbox. No certificate is needed on

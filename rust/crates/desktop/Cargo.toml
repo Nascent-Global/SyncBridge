@@ -1,6 +1,6 @@
 [package]
 name = "syncbridge-desktop"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 
@@ -9,7 +9,7 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 futures-channel = "0.3.34"
 qrcode = { version = "0.15.0", default-features = false }
-syncbridge-core = { version = "0.1.0", path = "../core" }
+syncbridge-core = { version = "0.3.0", path = "../core" }
 
 # For the menu bar icon. GPUI already uses these, so they add nothing to download.
 [target.'cfg(target_os = "macos")'.dependencies]

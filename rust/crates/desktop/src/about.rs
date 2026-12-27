@@ -231,6 +231,26 @@ fn memory_from_meminfo(text: &str) -> Option<(u64, u64)> {
 mod tests {
     use super::*;
 
+    /// A release is named after the VERSION file at the top of the repository. Every part has to
+    /// carry that number, or "Check for updates" compares the wrong thing.
+    #[test]
+    fn every_part_has_the_version_of_the_version_file() {
+        let version = include_str!("../../../../VERSION").trim();
+        assert!(
+            !version.is_empty() && version.split('.').count() == 3,
+            "{version:?}"
+        );
+        assert_eq!(env!("CARGO_PKG_VERSION"), version);
+        for part in ["core", "mobile", "cli"] {
+            let file = format!("{}/../{part}/Cargo.toml", env!("CARGO_MANIFEST_DIR"));
+            let toml = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                toml.contains(&format!("\nversion = \"{version}\"\n")),
+                "{file} has another version"
+            );
+        }
+    }
+
     #[test]
     fn reads_the_disk() {
         let mac = "Filesystem   1024-blocks      Used Available Capacity  Mounted on\n\

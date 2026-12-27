@@ -354,6 +354,15 @@
     <string name="setting_ring">Let %1$s ring this phone</string>
     <string name="setting_ring_on">At the ringer’s volume. A silenced phone stays silent</string>
     <string name="setting_ring_off">Off. “Ring my phone” on %1$s does nothing here</string>
+    <string name="setting_looks">How it looks</string>
+    <string name="setting_kind">Theme</string>
+    <string name="theme_classic">Classic</string>
+    <string name="theme_material">Material</string>
+    <string name="setting_colours">Colour</string>
+    <string name="colours_violet">Violet</string>
+    <string name="colours_soft_violet">Soft violet</string>
+    <string name="colours_indigo">Indigo</string>
+    <string name="colours_plum">Plum</string>
     <string name="setting_theme">Look</string>
     <string name="theme_system">System</string>
     <string name="theme_light">Light</string>

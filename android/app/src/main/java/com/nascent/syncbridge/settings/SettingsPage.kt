@@ -58,8 +58,11 @@ import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.SwitchLine
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
+import com.nascent.syncbridge.ui.theme.Colours
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.Theme
 import com.nascent.syncbridge.ui.theme.ThemeChoice
+import com.nascent.syncbridge.ui.theme.isMaterial
 
 /** Everything about the computer this phone belongs to. Reached from the settings icon on any screen. */
 @Composable
@@ -69,6 +72,11 @@ fun SettingsPage(
   permissions: Permissions,
   theme: ThemeChoice,
   onTheme: (ThemeChoice) -> Unit,
+  /** Classic or Material, and which of Material's colours. A change shows in the whole app at once. */
+  kind: Theme,
+  onKind: (Theme) -> Unit,
+  colours: Colours,
+  onColours: (Colours) -> Unit,
   /** Opens with "Take files without asking" in sight, when something led there. */
   atTaking: Boolean,
   onPermissions: () -> Unit,
@@ -80,12 +88,15 @@ fun SettingsPage(
   InPlainSight()
   val taking = remember { BringIntoViewRequester() }
   LaunchedEffect(Unit) { if (atTaking) taking.bringIntoView() }
+  // One for both themes, so the page stays where it is when the other theme is chosen.
+  val scroll = rememberScrollState()
+  if (isMaterial) return MaterialSettings(bridge, reach, permissions, theme, onTheme, kind, onKind, colours, onColours, taking, scroll, onPermissions, onBack)
   Column(Modifier.fillMaxSize().statusBarsPadding()) {
     Row(Modifier.padding(start = 12.dp, top = 8.dp).heightIn(min = 52.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
       RoundButton(Icons.Back, stringResource(R.string.back), 48.dp, Color.Transparent, look.text, onClick = onBack)
       Text(stringResource(R.string.settings), style = MaterialTheme.typography.labelLarge)
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 24.dp).navigationBarsPadding()) {
       Row(Modifier.padding(top = 10.dp, bottom = 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         Laptop(
           Modifier.size(92.dp, (92f * LAPTOP_HEIGHT / LAPTOP_WIDTH).dp),
@@ -105,6 +116,9 @@ fun SettingsPage(
         bridge.connectsByItself,
         bridge::setConnectsByItself,
       )
+      // The way to the other theme. Its colours belong to Material, so they're only offered there.
+      Text(stringResource(R.string.setting_kind), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodyLarge)
+      Choice(listOf(Theme.Classic to R.string.theme_classic, Theme.Material to R.string.theme_material), kind, onKind)
       Text(stringResource(R.string.setting_theme), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodyLarge)
       Choice(
         listOf(ThemeChoice.System to R.string.theme_system, ThemeChoice.Light to R.string.theme_light, ThemeChoice.Dark to R.string.theme_dark),

@@ -23,6 +23,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 
@@ -62,6 +63,18 @@ object Motion {
 
   /** A paper that was flicked. It starts as fast as it was flicked. */
   val leave: FiniteAnimationSpec<Float> get() = moving(damping = 1f, stiffness = 320f)
+
+  /** One of Material's shapes turns into another, without overshooting. Takes about 0.4 seconds. With nothing moving, the one fades into the other. */
+  val morph: FiniteAnimationSpec<Float> get() = if (isStill) fade else spring(dampingRatio = 1f, stiffness = 280f)
+
+  /** A small part of Material changes its size: the pill behind a tab that's chosen. Takes about 0.2 seconds. */
+  val swell: FiniteAnimationSpec<Float> get() = moving(damping = 1f, stiffness = 1000f)
+
+  /** The corners of one of a few choices, as it's chosen. Takes about 0.2 seconds. */
+  val corner: FiniteAnimationSpec<Dp> get() = moving(damping = 1f, stiffness = 1000f)
+
+  /** Something that was dragged and let go too soon goes back to where it was. */
+  val back: FiniteAnimationSpec<Float> get() = moving(damping = 1f, stiffness = 700f)
 
   /** Something makes room for what's in it. */
   val grow: FiniteAnimationSpec<IntSize> get() = moving(damping = 1f, stiffness = 320f)

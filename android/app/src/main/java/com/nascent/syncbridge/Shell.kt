@@ -4,11 +4,13 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -77,10 +85,14 @@ import com.nascent.syncbridge.ui.OnLayer
 import com.nascent.syncbridge.ui.SheetQuestion
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.inWords
+import com.nascent.syncbridge.ui.mix
 import com.nascent.syncbridge.ui.theme.AlwaysDark
-import com.nascent.syncbridge.ui.theme.DarkLook
+import com.nascent.syncbridge.ui.theme.Colours
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.Theme
 import com.nascent.syncbridge.ui.theme.ThemeChoice
+import com.nascent.syncbridge.ui.theme.isMaterial
+import com.nascent.syncbridge.ui.theme.nightLook
 import kotlinx.coroutines.delay
 
 /** What the bar at the bottom leads to. All of them work: a tab isn't added before it does. */
@@ -110,6 +122,11 @@ fun Shell(
   permissions: Permissions,
   theme: ThemeChoice,
   onTheme: (ThemeChoice) -> Unit,
+  /** Classic or Material, and which of Material's colours. Chosen in Settings. */
+  kind: Theme,
+  onKind: (Theme) -> Unit,
+  colours: Colours,
+  onColours: (Colours) -> Unit,
   onDark: (Boolean) -> Unit,
 ) {
   val look = LocalLook.current
@@ -175,11 +192,13 @@ fun Shell(
   // The page with the apps goes when its tab does, and when there's nothing left to choose.
   val hasApps = tab == Tab.Alerts && bridge.showsAlerts
   LaunchedEffect(hasApps) { if (!hasApps) inApps = false }
-  val isDarkOnTop = !inSettings && (tab == Tab.Remote || tab == Tab.Home && reach != Reach.Away)
+  // Home's header has the live colour, which is a dark one in the classic theme, and in Material while the look is light.
+  val isHomeDarkOnTop = reach != Reach.Away && (!isMaterial || !look.isDark)
+  val isDarkOnTop = !inSettings && (tab == Tab.Remote || tab == Tab.Home && isHomeDarkOnTop)
   LaunchedEffect(isDarkOnTop, look.isDark) { onDark(isDarkOnTop || look.isDark) }
 
   val isNight = tab == Tab.Remote && !inSettings
-  Column(Modifier.fillMaxSize().background(if (isNight) DarkLook.front else look.front)) {
+  Column(Modifier.fillMaxSize().background(if (isNight) nightLook.front else look.front)) {
     val open = { inSettings = true }
     val isInApps = inApps && hasApps
     AnimatedContent(
@@ -193,7 +212,7 @@ fun Shell(
         null -> if (inPermissions) {
           PermissionsPage(permissions, bridge.computer?.name.orEmpty()) { inPermissions = false }
         } else {
-          SettingsPage(bridge, reach, permissions, theme, onTheme, atTaking, onPermissions = { inPermissions = true }) { inSettings = false }
+          SettingsPage(bridge, reach, permissions, theme, onTheme, kind, onKind, colours, onColours, atTaking, onPermissions = { inPermissions = true }) { inSettings = false }
         }
         Tab.Home -> HomeTab(
           bridge,
@@ -294,6 +313,7 @@ private fun DisconnectQuestion(bridge: Bridge, onAnswer: (Boolean) -> Unit) {
 @Composable
 private fun Bar(current: Tab, onPick: (Tab) -> Unit) {
   val look = LocalLook.current
+  if (isMaterial) return MaterialBar(current, onPick)
   Box(Modifier.fillMaxWidth().background(look.front)) {
     val words = wordsThatFit()
     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp).heightIn(min = 64.dp)) {
@@ -329,18 +349,68 @@ private fun Bar(current: Tab, onPick: (Tab) -> Unit) {
 }
 
 /**
+ * The bar in the Material theme: Material's navigation bar. Each place is its icon with its word
+ * under it. Behind the chosen icon is a pill, and the chosen word is bold, so which one is chosen
+ * never rests on colour alone. The pill grows from its middle while it fades in.
+ */
+@Composable
+private fun MaterialBar(current: Tab, onPick: (Tab) -> Unit) {
+  val scheme = MaterialTheme.colorScheme
+  val words = wordsThatFit(FontWeight.Bold)
+  Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer).navigationBarsPadding().padding(horizontal = 4.dp).heightIn(min = 80.dp)) {
+    for (tab in Tab.entries) {
+      val isOn = tab == current
+      val source = remember { MutableInteractionSource() }
+      val shown by animateFloatAsState(if (isOn) 1f else 0f, Motion.fade, label = "pill")
+      val grown by animateFloatAsState(if (isOn) 1f else 0f, Motion.swell, label = "grown")
+      Column(
+        Modifier
+          .weight(1f)
+          .clickable(source, null, role = Role.Tab) { onPick(tab) }
+          .semantics { selected = isOn }
+          .padding(top = 12.dp, bottom = 16.dp),
+        Arrangement.spacedBy(4.dp),
+        Alignment.CenterHorizontally,
+      ) {
+        Box(
+          Modifier
+            .size(64.dp, 32.dp)
+            .clip(CircleShape)
+            .drawBehind {
+              val wide = size.width * mix(.4f, 1f, grown)
+              drawRoundRect(scheme.secondaryContainer, Offset((size.width - wide) / 2, 0f), Size(wide, size.height), CornerRadius(size.height / 2), alpha = shown)
+            }
+            .indication(source, ripple()),
+          Alignment.Center,
+        ) {
+          Icon(tab.icon, null, Modifier.size(24.dp), if (isOn) scheme.onSecondaryContainer else scheme.onSurfaceVariant)
+        }
+        Text(
+          stringResource(tab.title),
+          color = if (isOn) scheme.onSurface else scheme.onSurfaceVariant,
+          fontWeight = if (isOn) FontWeight.Bold else FontWeight.Medium,
+          maxLines = 1,
+          softWrap = false,
+          style = words,
+        )
+      }
+    }
+  }
+}
+
+/**
  * The style of the words in the bar. The bar grows with large text, but there's
  * only so much room beside each other: from there on all of them get smaller together, instead of
  * one being cut off.
  */
 @Composable
-private fun wordsThatFit(): TextStyle {
+private fun wordsThatFit(heaviest: FontWeight = FontWeight.Medium): TextStyle {
   val style = MaterialTheme.typography.labelSmall
   val measurer = rememberTextMeasurer()
   val titles = Tab.entries.map { stringResource(it.title) }
   val density = LocalDensity.current
   val widest = remember(titles, density, style) {
-    titles.maxOf { measurer.measure(it, style.copy(fontWeight = FontWeight.Medium), softWrap = false).size.width }
+    titles.maxOf { measurer.measure(it, style.copy(fontWeight = heaviest), softWrap = false).size.width }
   }
   val room = with(density) { (LocalWindowInfo.current.containerSize.width - 16.dp.toPx()) / titles.size - 4.dp.toPx() }
   val share = (room / widest).coerceIn(.4f, 1f)

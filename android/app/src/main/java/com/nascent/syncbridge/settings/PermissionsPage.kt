@@ -107,7 +107,7 @@ private fun Groups(permissions: Permissions, name: String, lines: List<Permissio
     before = allowed
   }
   for ((purpose, group) in lines.groupBy { it.need.purpose }) {
-    Label(stringResource(purpose.title, name), Modifier.padding(top = 24.dp).semantics { heading() })
+    Label(stringResource(purpose.title, name), Modifier.padding(top = 24.dp).semantics { heading() }, isName = true)
     for (line in group) {
       One(line, permissions, name)
       if (line != group.last()) Hairline()

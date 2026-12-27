@@ -54,10 +54,16 @@ import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.OnLayer
 import com.nascent.syncbridge.ui.show
+import com.nascent.syncbridge.ui.theme.COLOURS_SETTING
+import com.nascent.syncbridge.ui.theme.Colours
+import com.nascent.syncbridge.ui.theme.KIND_SETTING
 import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.SyncbridgeTheme
 import com.nascent.syncbridge.ui.theme.THEME_SETTING
+import com.nascent.syncbridge.ui.theme.Theme
 import com.nascent.syncbridge.ui.theme.ThemeChoice
+import com.nascent.syncbridge.ui.theme.colours
+import com.nascent.syncbridge.ui.theme.theme
 import kotlinx.coroutines.delay
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -82,6 +88,10 @@ class MainActivity : ComponentActivity() {
 
   /** Chosen in Settings. It's remembered with the other settings. */
   private var theme by mutableStateOf(ThemeChoice.System)
+
+  /** Classic or Material, and which of Material's colours. Both are remembered with the other settings too. */
+  private var kind by mutableStateOf(Theme.Classic)
+  private var colours by mutableStateOf(Colours.SoftViolet)
 
   private val askAccess = registerForActivityResult(RequestPermission()) { granted ->
     access = if (granted) Access.Allowed else Access.Refused
@@ -123,6 +133,8 @@ class MainActivity : ComponentActivity() {
     window.isNavigationBarContrastEnforced = false
     val settings = getSharedPreferences(SETTINGS, MODE_PRIVATE)
     theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }
+    kind = settings.theme()
+    colours = settings.colours()
     isPermissionsDue = settings.getBoolean(PERMISSIONS_DUE, false)
     fun permissionsDue(isDue: Boolean) {
       isPermissionsDue = isDue
@@ -134,7 +146,7 @@ class MainActivity : ComponentActivity() {
         ThemeChoice.Light -> false
         ThemeChoice.Dark -> true
       }
-      SyncbridgeTheme(isDark) {
+      SyncbridgeTheme(isDark, kind, colours) {
         // What's behind everything, so that no moment without a screen is white in the dark.
         val back = LocalLook.current.front
         LaunchedEffect(back) { window.setBackgroundDrawable(back.toArgb().toDrawable()) }
@@ -187,6 +199,16 @@ class MainActivity : ComponentActivity() {
                 onTheme = {
                   theme = it
                   settings.edit().putInt(THEME_SETTING, it.ordinal).apply()
+                },
+                kind,
+                onKind = {
+                  kind = it
+                  settings.edit { putString(KIND_SETTING, it.name) }
+                },
+                colours,
+                onColours = {
+                  colours = it
+                  settings.edit { putString(COLOURS_SETTING, it.name) }
                 },
                 onDark = setDark,
               )

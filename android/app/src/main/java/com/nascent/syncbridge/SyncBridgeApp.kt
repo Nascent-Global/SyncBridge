@@ -16,6 +16,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import com.nascent.syncbridge.link.EngineBridge
 import com.nascent.syncbridge.link.LinkService
 import com.nascent.syncbridge.link.Stopped
+import com.nascent.syncbridge.ui.theme.settleTheme
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +56,8 @@ class SyncBridgeApp : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    // Before anything is saved: a phone that has nothing saved yet is one that never had SyncBridge.
+    settleTheme(this)
     isStopped = stopped.check()
     announceChanges()
     registerActivityLifecycleCallbacks(

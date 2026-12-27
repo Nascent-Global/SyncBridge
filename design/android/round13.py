@@ -23,6 +23,7 @@ NEW_ICONS = {
     'pause': 'M200,32H160a16,16,0,0,0-16,16V208a16,16,0,0,0,16,16h40a16,16,0,0,0,16-16V48A16,16,0,0,0,200,32Zm0,176H160V48h40ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Zm0,176H56V48H96Z',
     'skip': 'M200,32a8,8,0,0,0-8,8v69.23L72.43,34.45A15.95,15.95,0,0,0,48,47.88V208.12a16,16,0,0,0,24.43,13.43L192,146.77V216a8,8,0,0,0,16,0V40A8,8,0,0,0,200,32ZM64,207.93V48.05l127.84,80Z',
     'quieter': SPEAKER + NEAR, 'louder': SPEAKER + NEAR + FAR,
+    'sun': 'M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z',
     'mute': SPEAKER + 'M245.66,146.34a8,8,0,0,1-11.32,11.32L216,139.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L204.69,128l-18.35-18.34a8,8,0,0,1,11.32-11.32L216,116.69l18.34-18.35a8,8,0,0,1,11.32,11.32L227.31,128Z',
 }
 
@@ -65,14 +66,16 @@ def soft_key(words, front='', height=76):
     return f'<span class="pill t-body" style="flex:1;min-height:{height}px;gap:10px;border-radius:24px;background:{V("control")};color:{V("text")}">{front}{words}</span>'
 
 
-def trackpad():
-    """As built: the pad, "Click" and "Right click" 76 high, and "Keyboard" 56 high under them."""
-    return pad('Move one finger to move the pointer') + f'<div style="display:flex;gap:10px;flex:none">{soft_key("Click")}{soft_key("Right click")}</div><div style="display:flex;flex:none">{soft_key("Keyboard", glyph("keyboard", 24, V("text")), 56)}</div>'
+def trackpad(spot_on=None):
+    """As built: the pad, "Click" and "Right click" 76 high, and "Keyboard" 56 high under them.
+    With `spot_on` given, the switch for the pointer spot is under those."""
+    more = '' if spot_on is None else spot(spot_on)
+    return pad('Move one finger to point' if spot_on else 'Move one finger to move the pointer') + f'<div style="display:flex;gap:10px;flex:none">{soft_key("Click")}{soft_key("Right click")}</div><div style="display:flex;flex:none">{soft_key("Keyboard", glyph("keyboard", 24, V("text")), 56)}</div>' + more
 
 
-def nexts(grow=2, row=False):
+def nexts(grow=2):
     volume = T('The volume keys work too', 'small', '#FFFFFFD9', extra='margin-top:4px;text-align:center')
-    return block(glyph('caret', 44 if row else 64, '#fff') + T('Next', 'head', '#FFFFFF') + ('' if row else volume), grow, FILL)
+    return block(glyph('caret', 64, '#fff') + T('Next', 'head', '#FFFFFF') + volume, grow, FILL)
 
 
 def backs(grow=1):
@@ -91,31 +94,60 @@ def timer(started):
 
 
 def spot(on):
-    """One switch in the house style: its line says what on means, and the second line how it stands."""
+    """The plain way to the pointer spot, on Trackpad: one switch in the house style. Its line
+    says what on means, and the second line how it stands."""
     under = f'On. A bright spot follows the pointer on {NAME}' if on else 'Off'
     return f'''<div style="display:flex;align-items:center;gap:14px;min-height:56px;padding:8px 14px 8px 18px;border-radius:24px;background:{V("control")};flex:none"><div style="flex:1;min-width:0">{T("Pointer spot", weight=500)}{T(under, 'small', 'soft')}</div>{toggle(on)}</div>'''
 
 
-def slides(started=True, spot_on=False, with_pad=False):
-    if with_pad:
-        return timer(started) + spot(True) + pad('Move one finger to point', 1) + f'<div style="display:flex;gap:10px;height:112px;flex:none">{backs(1)}{nexts(2, True)}</div>'
-    return timer(started) + spot(spot_on) + nexts() + backs()
+def hold(held):
+    """The round control on Slides. Held, the phone points like a laser pointer: turning and
+    tilting it moves the computer's pointer, and the spot shows there. Round, where everything
+    else on the screen has corners, so it can't be taken for "Back"."""
+    dot = lambda ink: f'<i style="display:block;width:28px;height:28px;border-radius:14px;border:2px solid {ink};padding:6px"><i style="display:block;width:100%;height:100%;border-radius:50%;background:{ink}"></i></i>'
+    if held:
+        halo = ''.join(f'<i style="position:absolute;inset:-{d}px;border-radius:50%;border:2px solid {V("accent")};opacity:{o}"></i>' for d, o in ((8, .9), (18, .45)))
+        return f'<b class="rnd" style="position:relative;align-self:center;width:104px;height:104px;background:{FILL};flex-direction:column;gap:6px;margin:0 18px">{halo}{dot("#FFFFFF")}{T("Pointing", "small", "#FFFFFF", 500)}</b>'
+    return f'<b class="rnd" style="align-self:center;width:104px;height:104px;background:{V("control")};flex-direction:column;gap:6px;margin:0 18px">{dot(V("accent"))}{T("Hold to<br>point", "small", weight=500, extra="text-align:center;line-height:16px")}</b>'
 
 
-def media_key(name, words, size=32, flip=False):
-    return block(icon(name, size, V('text'), flip) + T(words, 'btn', weight=500, extra='margin-top:6px'), 1, V('control'))
+def slides(started=True, state='rest', says='', has_gyro=True):
+    """The timer on top, "Next" with all the room, and at the bottom "Back" beside the round
+    control, where a thumb rests. The line above them has its room always, so nothing moves under
+    a thumb that's holding."""
+    says = T(says, 'small', 'text' if state == 'held' else 'soft', 500 if state == 'held' else 400, 'text-align:center')
+    below = backs() + (hold(state == 'held') if has_gyro else '')
+    return timer(started) + nexts() + f'<div style="min-height:20px;flex:none">{says}</div><div style="display:flex;gap:10px;align-items:stretch;height:140px;flex:none">{below}</div>'
 
 
-def media(keys_only=False):
-    """Play or pause biggest, as "Next" is on Slides. Then the two that change the track, then the volume."""
-    play = block(f'<span style="display:flex;gap:6px">{icon("play", 52, "#fff")}{icon("pause", 52, "#fff")}</span>' + T('Play or pause', 'head', '#FFFFFF', extra='margin-top:6px'), 2, FILL)
-    tracks = f'<div style="flex:1;min-height:0;display:flex;gap:10px">{media_key("skip", "Previous", flip=True)}{media_key("skip", "Next")}</div>'
-    small = lambda name, words: block(icon(name, 28, V('text')) + T(words, 'small', weight=500, extra='margin-top:4px'), 1, V('control'), 24)
-    if keys_only:
-        volume = f'<div style="display:flex;gap:10px;height:84px;flex:none">{small("mute", "Mute")}</div>' + T(f'This phone’s volume keys make {NAME} louder and quieter', 'small', 'soft', extra='text-align:center;flex:none;padding:0 12px')
+def tile(name, words, flip=False, grow=1, height=None, on=False, state=''):
+    """A tile: an icon and its word, on the soft colour, 24 at the corners. One that's on is violet
+    and says so in words too."""
+    ink = '#FFFFFF' if on else V('text')
+    under = T(state, 'small', '#FFFFFFD9' if on else 'soft') if state else ''
+    return f'''<div style="flex:{grow};min-width:0;{f"height:{height}px;" if height else "align-self:stretch;"}display:flex;align-items:center;gap:12px;padding:0 18px;border-radius:24px;background:{FILL if on else V("control")}">{icon(name, 26, ink, flip)}<div style="min-width:0">{T(words, 'btn', ink, 500)}{under}</div></div>'''
+
+
+def level(width, name, words, share, value='', is_off=False):
+    """A slider in the manner of a quick tile: the whole bar is the control, 64 high. The filled
+    part is how far it's up. What lies on the filled part is drawn dark and the rest light, so the
+    icon and the words can be read at any level."""
+    inside = lambda ink: f'<div style="position:absolute;left:0;top:0;width:{width}px;height:64px;display:flex;align-items:center;gap:12px;padding:0 20px 0 18px">{icon(name, 26, ink)}{T(words, "btn", ink, 500, "flex:1")}{T(value, "btn", ink, 500, "font-variant-numeric:tabular-nums")}</div>'
+    return f'''<div style="position:relative;flex:none;width:{width}px;height:64px;border-radius:24px;background:{V("control")};overflow:hidden">{inside(V("text"))}<div style="position:absolute;left:0;top:0;bottom:0;width:{share}%;overflow:hidden;background:{V("off" if is_off else "accent")}">{inside(V("surface"))}</div></div>'''
+
+
+def media(volume=62, muted=False, knows=True, bright=False, says='A tap on the bar sets it there. The volume keys move it too'):
+    """Tiles of different sizes for different things: the one used most is the biggest, the two
+    for the track share a row, "Mute" is small beside the long bar for the volume."""
+    play = block(f'<span style="display:flex;gap:6px">{icon("play", 48, V("text"))}{icon("pause", 48, V("text"))}</span>' + T('Play or pause', 'head', extra='margin-top:6px'), 1, V('control'), 24)
+    tracks = f'<div style="display:flex;gap:10px;height:84px;flex:none">{tile("skip", "Previous", True)}{tile("skip", "Next")}</div>'
+    if knows:
+        sound = f'<div style="display:flex;gap:10px;flex:none">{tile("mute", "Muted" if muted else "Mute", grow="0 0 128px", height=64, on=muted)}{level(190, "mute" if muted else "louder", "Volume", volume, str(volume), muted)}</div>'
     else:
-        volume = f'<div style="display:flex;gap:10px;height:84px;flex:none">{small("quieter", "Quieter")}{small("mute", "Mute")}{small("louder", "Louder")}</div>' + T('The volume keys work too', 'small', 'soft', extra='text-align:center;flex:none')
-    return play + tracks + volume
+        sound = f'<div style="display:flex;height:64px;flex:none">{tile("mute", "Mute")}</div>'
+        says = f'This phone’s volume keys make {NAME} louder and quieter'
+    light = level(328, 'sun', 'Screen brightness', 80, '80') if bright else ''
+    return play + tracks + sound + light + T(says, 'small', 'soft', extra='text-align:center;flex:none;padding:0 8px')
 
 
 def reason(inner):
@@ -262,30 +294,18 @@ def permissions(look, state, extra_why='', button='Continue'):
     return phone(f'{SPACE}{back_row(look)}<div style="padding:0 24px 40px">{T("Permissions", "head", extra="padding-top:10px")}{lines}</div>', look, height='auto')
 
 
-def slider(share=50):
-    """A slider as Material draws it, in the app's colours: a track that fills, and a knob with 48 dp to touch."""
-    return f'''<div style="display:flex;align-items:center;gap:12px;min-height:48px;margin:6px 0 8px">{T("Slow", 'small', 'soft')}<div style="flex:1;position:relative;height:48px"><i style="position:absolute;left:0;right:0;top:22px;height:4px;border-radius:2px;background:{V("control")}"></i><i style="position:absolute;left:0;width:{share}%;top:22px;height:4px;border-radius:2px;background:{V("accent")}"></i><i style="position:absolute;left:calc({share}% - 10px);top:14px;width:20px;height:20px;border-radius:10px;background:{V("accent")}"></i></div>{T("Fast", 'small', 'soft')}</div>'''
-
-
-FOLLOW = 'Scrolling follows your fingers'
 UP, DOWN = 'Two fingers up move the page up, as on this phone', 'Two fingers up move the page down, as with a mouse wheel'
 
 
-def settings(look, follows=True, speed=None, taps=False, title=FOLLOW):
+def settings(look, follows=True):
     """SettingsPage.kt as built, with a group for the remote after "Take files without asking"."""
     caret = glyph('caret', 18, V('soft'))
     top = f'''<div style="display:flex;align-items:center;gap:16px;padding:10px 0 22px;border-bottom:1px solid {V("line")}"><span style="position:relative"><i style="position:absolute;left:-6%;right:-6%;bottom:-16%;height:34%;background:radial-gradient(ellipse closest-side,{V("shadow")},transparent)"></i>{lap(92, V("body"), FILL, notch=V("notch"))}</span>
 <div style="min-width:0">{T(NAME, 'head')}{T("Connected", color='soft')}</div></div>
 {T("Connect by itself", extra="margin-top:20px")}{choice(("Every time", "Only while SyncBridge is open"), "Every time")}{T("Look", extra="margin-top:14px")}{choice(("System", "Light", "Dark"), "System")}
 {line("Take files without asking", f"Only from {NAME}", toggle(False), 76)}'''
-    more = ''
-    if speed == 'choice':
-        more = T('Pointer speed', extra='margin-top:14px') + choice(('Slow', 'Medium', 'Fast'), 'Medium')
-    elif speed == 'slider':
-        more = T('Pointer speed', extra='margin-top:14px') + slider()
-    if taps:
-        more += line('Tap the pad to click', 'A tap anywhere on the pad is a click', toggle(True), last=True)
-    for_remote = group('For the remote').replace('padding:24px 0 0', 'padding:24px 0 4px') + line(title, UP if follows else DOWN, toggle(follows), last=bool(more) or True) + more
+    for_remote = group('For the remote').replace('padding:24px 0 0', 'padding:24px 0 4px') + line('Natural scrolling', UP if follows else DOWN, toggle(follows), last=True)
+    for_remote += T('Pointer speed', extra='margin-top:14px') + choice(('Slow', 'Medium', 'Fast'), 'Medium')
     rest = f'<div style="height:16px;border-bottom:1px solid {V("line")}"></div>' + line('Permissions', '5 of 8 allowed', caret, 70) + line('Received files', 'Saved in Download/SyncBridge', height=70) + line('This phone’s name', 'Manish’s Pixel', height=70) + line('About SyncBridge', 'Version 0.1.0, free and open source', height=70, last=True)
     return phone(f'{SPACE}{back_row(look)}<div style="padding:0 24px 40px">{top}{for_remote}{rest}</div>', look, height='auto')
 
@@ -317,28 +337,41 @@ BUILT = 'As built'
 def remote_section():
     away = reason(away_note(D, 'align-self:stretch'))
     ask = reason(T(f'{NAME} hasn’t said yes to this yet', 'head', extra='text-align:center') + pill(f'Ask {NAME}', extra='margin-top:16px'))
-    return section('1. Remote: a third mode, “Media”', p('The Remote tab is always in the dark look, so it’s drawn once. “Media” joins “Trackpad” and “Slides” in the joined buttons on top, and only when the computer says it takes media keys. Each press ticks in the hand, as on Slides. The phone isn’t told whether something is playing or muted, so no button pretends to know.'),
+    return section('1. Remote: a third mode, “Media”', p('Redrawn after your answer: tiles in the manner of quick settings, and the volume as a bar you drag. The Remote tab is always in the dark look, so it’s drawn once. “Media” is only there when the computer says it takes media keys.') +
+        p('Only the manner is borrowed. The shapes, colours and type are the app’s own: the soft colour for a tile, 24 dp at the corners, violet for what’s on. The tiles aren’t a row of the same card: “Play or pause” is the big one because it’s used most, the two for the track share a row, “Mute” is small beside the long bar, and a bar isn’t a tile at all.'),
         h3('The third mode'),
         wall(shot(BUILT, 'Two modes. This is also what shows when the computer doesn’t take media keys: no third button, nothing dead.', remote('Trackpad', trackpad(), ALL[:2]), 'RemoteScreen.kt. Rule 11: what shows has to work'),
              shot('Proposed', 'Three joined buttons, each 48 dp high and 101 wide.', remote('Trackpad', trackpad()), 'Material 3, segmented buttons: two to five choices of which one holds')),
-        h3('Media, and the phone’s volume keys', 'What I’d do is A. The phone’s own volume keys change the computer’s volume while Media is open, because that’s what those keys already mean and they’re found without looking. The three buttons stay as well, so the screen shows everything it can do. On Slides the same keys turn the slide, and the screen says so there too.'),
-        wall(shot('A, recommended', '“Play or pause” is the biggest, where “Next” is on Slides. Then the two for the track, 10 dp apart, then the volume, 84 dp high. Every button has its word.', remote('Media', media()), 'Hoober: the thumb reaches the lower middle. Nielsen Norman: an icon needs its word. WCAG 2.5.8 and Android: 48 dp at least'),
-             shot('B', 'Volume only on the phone’s keys. More room for the rest, but nothing on the screen can be pressed for louder or quieter.', remote('Media', media(True)), 'Nielsen Norman, visibility of system status: what can be done should be seen')),
+        h3('Media', 'The computer tells the phone its volume, from 0 to 100, and whether it’s muted. So the bar stands where the volume stands, and dragging it sets a level. It isn’t told whether something is playing, so “Play or pause” doesn’t pretend to know and is never violet.'),
+        wall(shot('The tiles and the bar', 'The bar is 64 dp high and all of it can be touched. The light part is how far it’s up, with its number. A screen reader says “Volume, 62 percent, slider”, and its own swipes move it.', remote('Media', media()), 'Material 3, sliders: for a range, with its value. WCAG 4.1.2: name, role and value. Hoober: what’s used most is biggest and central'),
+             shot('Without dragging', 'A tap anywhere on the bar puts the volume there. The phone’s own volume keys move the same bar, a step at a time: here two presses up. The line under it says both.', remote('Media', media(72)), 'WCAG 2.5.7: what a drag does, a tap must do too. Rule of the craft: every gesture also has a button'),
+             shot('Muted', 'The tile turns violet and its word becomes “Muted”. The bar keeps its place and goes grey, with the crossed speaker.', remote('Media', media(muted=True)), 'WCAG 1.4.1: not by colour alone. Nielsen Norman, visibility of system status')),
+        h3('“And such”: one more bar, to take or leave', 'The computer’s screen brightness, in the same manner. It isn’t possible on every computer: a desktop screen often can’t be dimmed from the computer at all. Where it can’t, the bar isn’t there.'),
+        wall(shot('With screen brightness', 'A second bar under the first. “Play or pause” gives up the room.', remote('Media', media(bright=True)), 'Rule 11: only shown where it works. Apple, settings: few controls')),
+        h3('When the computer doesn’t say its volume', 'An older SyncBridge there, or a Linux desktop that doesn’t tell. No bar, because it couldn’t show where the volume stands. The phone’s volume keys still make it louder and quieter, and “Mute” is a tile without a state.'),
+        wall(shot('The keys only', 'The line says what the keys do.', remote('Media', media(knows=False)), 'Rule 11. Nielsen Norman, visibility of system status: never show a state that isn’t known')),
         h3('When there’s nothing to control', 'The same as in the other two modes, in the place of the controls.'),
         wall(shot('Away', 'The grey card, as built.', remote('Media', away, away=True), 'RemoteScreen.kt, AwayNote'), shot('Not allowed yet', 'As built: one button asks the computer.', remote('Media', ask), 'RemoteScreen.kt. Ruling: “Ask (name)”')))
 
 
 def slides_section():
-    return section('2. Slides: a timer and a pointer spot', p('Two things join “Next” and “Back” without taking their place: each has a row of its own on top, 56 dp high, and the two big buttons keep the rest in the same two thirds and one third.'),
-        h3('The timer'),
+    teach = f'Hold the circle and turn the phone to point on {NAME}'
+    return section('2. Slides: a timer, and pointing with the phone', p('Redrawn after your answer. A round control at the bottom, where a thumb rests. While it’s held, turning and tilting the phone moves the pointer on the computer, like a laser pointer, and the bright spot shows there. Letting go ends both.') +
+        p('“Next” keeps the most room, and nothing sits beside it. “Back” shares the bottom row with the circle, 10 dp from it and 40 from “Next”. The circle is the one round thing on a screen of corners, so it isn’t taken for a button that turns a slide. A thumb that’s holding it can’t reach “Next”: the other hand, or the volume keys, turn the slide meanwhile.'),
+        h3('The timer', 'As drawn before: it counts from the first slide that was turned.'),
         wall(shot(BUILT, 'The time since the tab was opened, in a thin weight. A tap on it starts it over, which nothing shows.', remote('Slides', slides_today(), ALL[:2]), 'RemoteScreen.kt'),
              shot('Before the first slide', 'It waits at 0:00, in the quiet colour, and says when it starts.', remote('Slides', slides(False)), 'Nielsen Norman, visibility of system status'),
              shot('Running', '44 dp digits of equal width, regular weight: the capitals are about 5 mm high, which reads at arm’s length. “Start over” is a button, 48 dp high.', remote('Slides', slides()), 'DESIGN.md 4.6: regular, not light. WCAG 1.4.3: 12.9 to 1. WCAG 2.5.8: 48 dp')),
-        h3('The pointer spot', 'A switch, because it works at once and has two states. Its line says what on means, and the line under it how it stands.'),
-        wall(shot('Off', '', remote('Slides', slides()), 'Material 3, switch. Nielsen Norman, toggle switches'),
-             shot('On', 'The knob moves, the track turns violet, and the words say so too.', remote('Slides', slides(spot_on=True)), 'WCAG 1.4.1: not by colour alone')),
-        h3('Where does the spot go? A choice', 'A spot that’s on has to be moved. Either that’s done on Trackpad, one tap away, and the spot stays on (the picture “On” above). Or, while the spot is on, Slides gets a pad of its own and “Back” and “Next” move side by side under it.'),
-        wall(shot('With a pad while the spot is on', '“Next” keeps two thirds, now of the width, 112 dp high. The pad takes what the big buttons give up.', remote('Slides', slides(with_pad=True)), 'Hoober: what’s used most stays low. Nielsen Norman, proximity: unlike things apart')))
+        h3('Hold to point'),
+        wall(shot('At rest, the first time', 'The circle is 104 dp across, with its words in it. One line teaches it, at the place, and looks like no control. It leaves after the first hold and doesn’t come back. Its room stays, so nothing jumps.', remote('Slides', slides(says=teach)), 'DESIGN.md 4.17: one hint, at the place, once. Nielsen Norman, instructional overlays. Hoober: the thumb rests low'),
+             shot('Held', 'The circle turns violet, two rings stand around it as around a finger on the pad, the word is “Pointing”, and the line says what moving the phone does now. One tick in the hand. The rings don’t move, so “Remove animations” changes nothing here.', remote('Slides', slides(state='held', says=f'Turn the phone. The spot is on {NAME}')), 'WCAG 1.4.1: not by colour alone. Nielsen Norman, visibility of system status. Apple, motion: only with a purpose'),
+             shot('Just let go', 'Back as it was, with one quiet line that goes after a moment. The spot is gone from the computer.', remote('Slides', slides(says='The spot is off')), 'Nielsen Norman, visibility of system status'),
+             shot('Later', 'No line any more.', remote('Slides', slides()), 'DESIGN.md 4.17: never shown twice')),
+        h3('A phone without a gyroscope', 'The circle isn’t there, and “Back” has the row.'),
+        wall(shot('No circle', '', remote('Slides', slides(has_gyro=False)), 'Rule 11: what shows has to work')),
+        h3('The other way: a switch on Trackpad, and a finger', 'For anyone who can’t hold and tilt, and for phones without a gyroscope. “Pointer spot” is a switch under the keyboard button on Trackpad. On, the spot follows the pointer, which one finger moves on the pad. It stays on until it’s switched off.'),
+        wall(shot('Off', 'The row is 56 dp high and all of it can be tapped.', remote('Trackpad', trackpad(False)), 'WCAG 2.5.4: what motion does, a control must do too. WCAG 2.5.7. Rule of the craft: every gesture also has a button'),
+             shot('On', 'The knob moves, the track turns violet, and the words say so too.', remote('Trackpad', trackpad(True)), 'Material 3, switch. Nielsen Norman, toggle switches. WCAG 1.4.1')))
 
 
 def clipboard_section():
@@ -416,32 +449,26 @@ def alerts_section():
 
 
 def settings_section():
-    return section('8. Settings: choices for the remote', p('A group, “For the remote”, right after “Take files without asking”, with space and a line before “Permissions”. Its heading is a plain line in sentence case, as the groups on the Permissions page have.') +
-        p('The name. macOS and GNOME call it “Natural scrolling”, and both add a sentence because the word alone doesn’t say which way. Android calls the same thing “Reverse scrolling”, Windows “Scrolling direction”. So no one word is known to everyone. The switch says what on does, “Scrolling follows your fingers”, and the line under it says which way that is, with the thing people know it from: this phone, or a mouse wheel.'),
-        h3('The switch, both states'),
-        wall(shot('On', '', settings(L), 'Material 3, switch: the label says what on does. Nielsen Norman, toggle switches. Rule 9: plain words'), shot('Off', 'The second line turns with it.', settings(L, False), 'The same'),
-             shot('On, dark', '', settings(D), 'The same'), shot('Off, dark', '', settings(D, False), 'The same')),
-        h3('The other name, if you’d rather have the known word'),
-        wall(shot('“Natural scrolling”', 'What Mac and Linux people have seen. The second line still explains it.', settings(L, title='Natural scrolling'), 'macOS, Trackpad settings. GNOME, Mouse and Touchpad')),
-        h3('“And such”: two more, to take or leave', '<b>Pointer speed: I’d include it.</b> Every trackpad setting has it (macOS “Tracking speed”, Android “Pointer speed”, Windows “Cursor speed”), and hands and screens differ. Two ways to draw it. A reuses the joined buttons the page already has for “Look”, and needs no dragging. B is a slider, finer, and what the systems use. <b>“Tap the pad to click”: I’d leave it out</b> until someone clicks by accident. A tap is how a trackpad works, the “Click” button is there for anyone who’d rather press, and it’s one more thing to read.'),
-        wall(shot('A, recommended: three steps', '', settings(L, speed='choice'), 'CLAUDE.md: reuse what the app has. WCAG 2.5.7: no dragging needed'),
-             shot('B: a slider', 'With 48 dp to touch, and a tap on the track moves the knob there.', settings(L, speed='slider'), 'Material 3, sliders: for a range. WCAG 2.5.7: a tap must do what a drag does'),
-             shot('A, dark', '', settings(D, speed='choice'), 'The same'),
-             shot('With “Tap the pad to click” too', 'To leave out, I’d say.', settings(L, speed='choice', taps=True), 'Apple, settings: few settings, good defaults')))
+    return section('8. Settings: choices for the remote', p('Settled by your answers: the switch is called “Natural scrolling”, and “Pointer speed” is there in three steps, drawn with the joined buttons the page already has for “Look”. They’re a group, “For the remote”, right after “Take files without asking”, with space and a line before “Permissions”. The group’s heading is a plain line in sentence case, as on the Permissions page.') +
+        p('The line under the switch says which way it goes, with the thing people know it from: this phone, or a mouse wheel. “Tap the pad to click” is left out: a tap is how a trackpad works, and the “Click” button is there for anyone who’d rather press.'),
+        wall(shot('On', '', settings(L), 'macOS and GNOME: “Natural scrolling”. Material 3, switch. WCAG 2.5.7: three steps need no dragging'), shot('Off', 'The second line turns with it.', settings(L, False), 'Nielsen Norman, toggle switches'),
+             shot('On, dark', '', settings(D), 'The same'), shot('Off, dark', '', settings(D, False), 'The same')))
 
 
 def picked():
     """Contrast of every new pair of colours on this page."""
     d, soft_d = D['surface'], over('#FFFFFF', D['surface'], .11)
-    rows = [('White words on violet: “Play or pause”, “Stop”, the chosen mode', '#FFFFFF', FILL, 4.5), ('Words on a soft button, dark: “Previous”, “Quieter”, “Start over”', '#F4F6F8', soft_d, 4.5),
+    rows = [('Words and icons on a tile, dark: “Play or pause”, “Previous”, “Mute”, “Hold to point”', '#F4F6F8', soft_d, 4.5), ('White on violet: “Muted”, “Pointing”, the chosen mode, “Stop”', '#FFFFFF', FILL, 4.5),
+            ('The bar: its filled part against the rest', '#CBBBFF', soft_d, 3), ('The bar: dark words and icon on the filled part', d, '#CBBBFF', 4.5),
+            ('The bar while muted: the grey part against the rest', '#9D95C0', soft_d, 3), ('The bar while muted: dark words on the grey part', d, '#9D95C0', 4.5),
+            ('The rings around the held circle, and its spot at rest', '#CBBBFF', d, 3), ('The line under the controls, dark', '#CFC9E3', d, 4.5),
             ('The second line under “Pointer spot”, dark', '#CFC9E3', soft_d, 4.5), ('The switch that’s off, on its soft row, dark', '#9D95C0', soft_d, 3),
-            ('The switch that’s on, on its soft row, dark', '#CBBBFF', soft_d, 3), ('The timer before it starts, dark', '#CFC9E3', d, 4.5),
+            ('The timer before it starts, dark', '#CFC9E3', d, 4.5),
             ('“Picture” on the computer’s card, light and dark', '#0B0D10', L['pc'], 4.5), ('', '#F4F6F8', D['pc'], 4.5),
             ('The size and the reason on the phone’s card, light and dark', '#565E6C', L['mine'], 4.5), ('', '#CFC9E3', D['mine'], 4.5),
             ('The size on the computer’s card, light and dark', '#565E6C', L['pc'], 4.5), ('', '#CFC9E3', D['pc'], 4.5),
             ('The address under the question, on the raised sheet, dark', '#CFC9E3', D['raised'], 4.5), ('“No thanks” on its soft button over the raised sheet, dark', '#F4F6F8', over('#FFFFFF', D['raised'], .11), 4.5),
-            ('The ringing screen’s sentence on the tinted ground, light and dark', '#565E6C', L['ground'], 4.5), ('', '#CFC9E3', D['ground'], 4.5),
-            ('The slider’s knob and filled track, light and dark', FILL, '#FFFFFF', 3), ('', '#CBBBFF', d, 3)]
+            ('The ringing screen’s sentence on the tinted ground, light and dark', '#565E6C', L['ground'], 4.5), ('', '#CFC9E3', D['ground'], 4.5)]
     return [(what, front, back, contrast(front, back), needs) for what, front, back, needs in rows]
 
 
@@ -450,8 +477,8 @@ def page():
     last = section('The colours of what’s new', p('Every pair is from the app’s own two sets. Words need 4.5 to 1, the parts of controls 3 to 1.'),
         '<div class="scroll">' + table(('What', 'Front', 'Behind', 'Contrast', 'Needs'), [(what or 'The same, dark', sw(front), sw(back), ('' if ratio >= needs else '!') + f'{ratio:.1f}', needs) for what, front, back, ratio, needs in picked()]) + '</div>')
     lead = '''<h1>Round thirteen, the phone</h1><p class="lead">Pictures only. The app stays as it is until you say yes. Every phone is 360 dp wide, in light and in dark set B. What’s already built is drawn as it is, and only what you asked for on 27 December is added. Names, addresses and pictures are made up. The text is in this Mac’s own font, a little narrower than the phone’s.</p>
-<p class="lead">Under each picture is the code it was drawn from or the published guidance its choice follows. The icons for play, pause, the track and the volume are Phosphor’s regular ones, typed in for this page: they aren’t in the project yet and have to be added from Phosphor’s own files. Notifications and the share sheet belong to Android, so they’re drawn roughly.</p>
-<p class="lead">Yours to decide: the volume (section 1), where the pointer spot is moved (2), the name of the scrolling switch and the two extra choices (8), and whether offering screenshots is on from the start (6: I’d leave it off until it’s allowed on the Permissions page, because it needs to see all pictures).</p>'''
+<p class="lead">Under each picture is the code it was drawn from or the published guidance its choice follows. The icons for play, pause, the track, the volume and the sun are Phosphor’s regular ones, typed in for this page: they aren’t in the project yet and have to be added from Phosphor’s own files. Notifications and the share sheet belong to Android, so they’re drawn roughly.</p>
+<p class="lead">Sections 1, 2 and 8 were redrawn after your answers on 27 December: the media controls as tiles with a volume bar, pointing by holding a circle and turning the phone, “Natural scrolling”, and pointer speed in three steps. Still yours to decide: the bar for the computer’s screen brightness (section 1), which side the circle is on (2), and whether offering screenshots is on from the start (6: I’d leave it off until it’s allowed on the Permissions page, because it needs to see all pictures).</p>'''
     return f'''<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SyncBridge on the phone: round thirteen, for approval</title><style>{CSS}{MORE_CSS}</style><body>
 {lead}{remote_section()}{slides_section()}{clipboard_section()}{link_section()}{ring_section()}{screenshot_section()}{alerts_section()}{settings_section()}{last}</body></html>'''
 

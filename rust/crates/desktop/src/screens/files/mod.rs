@@ -3,6 +3,7 @@
 //! The screen is one living picture: Send and Receive share it, with a slanted edge between them.
 //! Whichever side something happens on grows, and the other makes room.
 
+mod also;
 mod item;
 mod presence;
 mod receive;
@@ -33,6 +34,12 @@ use crate::ui::{Follows, Spring};
 use presence::Presence;
 use surroundings::Surroundings;
 
+#[cfg(test)]
+pub use also::Why;
+pub use also::{
+    AddressAnswered, LinkAsked, Note, NoteChanged, PictureArrived, ReachChanged, Ring, RingChanged,
+    host_of, may_it_open, opens_there, readable,
+};
 pub use item::{file_art, how_much, saved_in, show_file};
 pub use presence::Whereabouts;
 pub use remote::{Question, may_it_control};
@@ -112,6 +119,8 @@ pub struct FilesScreen {
     /// switched on for.
     takes_without_asking: bool,
     controlled: remote::Controlled,
+    /// What else goes over the link: pictures, web addresses, the ring, how loud it is.
+    also: also::Also,
     /// Whether the phone is here. Files wait while nobody knows.
     presence: Presence,
     surroundings: Surroundings,
@@ -172,6 +181,12 @@ impl EventEmitter<RemoteAsked> for FilesScreen {}
 impl EventEmitter<PermissionMissing> for FilesScreen {}
 impl EventEmitter<PhoneForgot> for FilesScreen {}
 impl EventEmitter<PhoneDetails> for FilesScreen {}
+impl EventEmitter<PictureArrived> for FilesScreen {}
+impl EventEmitter<LinkAsked> for FilesScreen {}
+impl EventEmitter<AddressAnswered> for FilesScreen {}
+impl EventEmitter<RingChanged> for FilesScreen {}
+impl EventEmitter<ReachChanged> for FilesScreen {}
+impl EventEmitter<NoteChanged> for FilesScreen {}
 
 impl FilesScreen {
     pub fn new() -> Self {
@@ -183,6 +198,7 @@ impl FilesScreen {
             links: 0,
             takes_without_asking: false,
             controlled: remote::Controlled::off(),
+            also: also::Also::new(),
             presence: Presence::looking(Instant::now()),
             surroundings: Surroundings::now(),
             sending: None,

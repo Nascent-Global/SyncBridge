@@ -27,6 +27,8 @@ pub struct RemoteScreen {
     known: Entity<Known>,
     /// Where the pointer is on its screen, from 0 to 1 each way.
     pointer: (f32, f32),
+    /// The phone has the spot around the pointer on.
+    has_spot: bool,
     /// Only while the phone is in control.
     following: Option<Task<()>>,
 }
@@ -43,6 +45,15 @@ fn permission(
         false => State::NotGranted,
     };
     Some(about_control(state, has_asked))
+}
+
+/// What the line says while the phone moves the pointer. With the spot on, it says so.
+fn in_use(has_spot: bool) -> &'static str {
+    if has_spot {
+        "In use, with the pointer spot"
+    } else {
+        "In use"
+    }
 }
 
 /// The switch for it, with what it means. It's the same one here and in Settings. It shows what
@@ -118,7 +129,7 @@ pub fn permission_line(
                     .gap(px(8.))
                     .text_color(theme.accent)
                     .child(icon("trackpad", theme.accent).size(px(16.)))
-                    .child("In use"),
+                    .child(in_use(files.shows_spot())),
             )
         })
         .children(does.map(|does| does_button(theme, does, "the remote", theme.pane, known, "")));
@@ -133,6 +144,7 @@ impl RemoteScreen {
             files,
             known,
             pointer: MIDDLE,
+            has_spot: false,
             following: None,
         }
     }
@@ -143,13 +155,16 @@ impl RemoteScreen {
         if !self.files.read(cx).is_controlled() {
             self.following = None;
             self.pointer = MIDDLE;
+            self.has_spot = false;
         } else if self.following.is_none() {
             self.following = Some(cx.spawn(async move |this, cx| {
                 loop {
                     let looked = this.update(cx, |this, cx| {
-                        let pointer = this.files.read(cx).pointer().unwrap_or(MIDDLE);
-                        if pointer != this.pointer {
-                            this.pointer = pointer;
+                        let files = this.files.read(cx);
+                        let pointer = files.pointer().unwrap_or(MIDDLE);
+                        let has_spot = files.shows_spot();
+                        if (pointer, has_spot) != (this.pointer, this.has_spot) {
+                            (this.pointer, this.has_spot) = (pointer, has_spot);
                             cx.notify();
                         }
                     });
@@ -170,6 +185,8 @@ impl RemoteScreen {
         } else {
             theme.frame_text
         };
+        /// The ring around it, as the one around the real pointer: 40 across here, and 3 thick.
+        const SPOT: f32 = 40.;
         let pointer = icon("trackpad", color)
             .size(px(POINTER))
             .absolute()
@@ -177,6 +194,19 @@ impl RemoteScreen {
             .top(relative(self.pointer.1))
             .ml(px(-POINTER / 2.))
             .mt(px(-POINTER / 2.));
+        let spot = (is_used && self.has_spot).then(|| {
+            div()
+                .absolute()
+                .left(relative(self.pointer.0))
+                .top(relative(self.pointer.1))
+                .ml(px(-SPOT / 2.))
+                .mt(px(-SPOT / 2.))
+                .size(px(SPOT))
+                .rounded_full()
+                .border(px(3.))
+                .border_color(theme.accent)
+        });
+        let pointer = div().size_full().children(spot).child(pointer);
         div()
             .flex_1()
             .min_h(px(200.))
@@ -248,5 +278,11 @@ mod tests {
             permission(true, Some(false), true),
             Some((Says::NotYet, Some(page)))
         );
+    }
+
+    #[test]
+    fn says_when_the_spot_is_on() {
+        assert_eq!(in_use(false), "In use");
+        assert_eq!(in_use(true), "In use, with the pointer spot");
     }
 }

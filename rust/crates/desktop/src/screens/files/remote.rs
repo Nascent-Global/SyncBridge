@@ -10,14 +10,13 @@ use std::time::{Duration, Instant};
 use gpui::{AsyncApp, Context, Task, WeakEntity};
 use syncbridge_core::net::RemoteEvent;
 
+use super::also::short_name;
 use super::{FilesScreen, PermissionMissing, RemoteAsked, RemoteChanged};
 use crate::remote::{self, Control};
 
 /// How long a question has to be there before a yes counts. Whoever clicks or types right when it
 /// shows up meant something else, like the second click of a double click.
 const READABLE_AFTER: Duration = Duration::from_millis(500);
-/// Of a longer name only the start is in the question, or there'd be no room for what it asks.
-const LONGEST_NAME: usize = 32;
 
 pub(super) struct Controlled {
     /// Someone switched it on. It belongs to the phone it was switched on for.
@@ -77,6 +76,9 @@ pub enum Question {
     File(u64),
     /// Whether the phone may control this computer.
     Remote,
+    /// Whether to open the web address that the phone offers. The number is the link's for the
+    /// question, so a yes can only be about the address that was on the screen.
+    Link(u64),
 }
 
 /// Whether the link lets the phone take over. Without the permission it doesn't, so that the phone
@@ -87,17 +89,26 @@ fn may_start(is_on: bool, is_allowed: Option<bool>) -> bool {
 
 /// The question to show, of which there's one at a time. The one that came first stays until it's
 /// answered. If another could take its place, a click on its way to "No thanks" would land on
-/// something else. `offer` is the oldest file, and `asked` when the phone asked about the remote.
+/// something else. `offer` is the oldest file, `asked` when the phone asked about the remote, and
+/// `link` when it offered a web address, with the link's number for that question. Each has a
+/// number of its own, in the order they came.
 ///
-/// While the phone is in control nothing is asked: its own pointer could say yes. A file waits
-/// until that's over, and the remote isn't asked about.
-fn question(offer: Option<u64>, asked: Option<u64>, is_controlled: bool) -> Option<Question> {
-    match (offer, asked) {
-        _ if is_controlled => None,
-        (Some(file), Some(asked)) if asked <= file => Some(Question::Remote),
-        (Some(file), _) => Some(Question::File(file)),
-        (None, asked) => asked.map(|_| Question::Remote),
+/// While the phone is in control nothing is asked: its own pointer could say yes. A file or an
+/// address waits until that's over, and the remote isn't asked about.
+fn question(
+    offer: Option<u64>,
+    asked: Option<u64>,
+    link: Option<(u64, u64)>,
+    is_controlled: bool,
+) -> Option<Question> {
+    if is_controlled {
+        return None;
     }
+    let remote = asked.map(|at| (at, Question::Remote));
+    let file = offer.map(|file| (file, Question::File(file)));
+    let link = link.map(|(at, id)| (at, Question::Link(id)));
+    let all = [remote, file, link].into_iter().flatten();
+    all.min_by_key(|(at, _)| *at).map(|(_, question)| question)
 }
 
 /// Whether a yes to `to` counts. It doesn't if something else is on the screen by now, or if this
@@ -129,12 +140,7 @@ fn after_yes(is_allowed: Option<bool>) -> AfterYes {
 
 /// The question about the remote.
 pub fn may_it_control(phone: &str) -> String {
-    let name = if phone.chars().count() > LONGEST_NAME {
-        let start: String = phone.chars().take(LONGEST_NAME - 1).collect();
-        format!("{}…", start.trim_end())
-    } else {
-        phone.to_string()
-    };
+    let name = short_name(phone);
     format!("Let {name} move the pointer, click and type here?")
 }
 
@@ -150,9 +156,25 @@ impl FilesScreen {
         self.controlled.is_allowed
     }
 
+    /// Whether the phone may take over right now: someone switched it on, and the system lets
+    /// SyncBridge do it.
+    pub(super) fn may_be_controlled(&self) -> bool {
+        may_start(self.controlled.is_on, self.controlled.is_allowed)
+    }
+
     /// Where the phone moved the pointer, as a share of its screen.
     pub fn pointer(&self) -> Option<(f32, f32)> {
         self.controlled.running.as_ref()?.0.pointer()
+    }
+
+    /// Whether the phone wants the spot around the pointer right now. Never without a remote.
+    pub fn shows_spot(&self) -> bool {
+        let running = self
+            .controlled
+            .running
+            .as_ref()
+            .filter(|_| self.draws_spot());
+        running.is_some_and(|(control, _)| control.shows_spot())
     }
 
     /// Whether the phone is in control right now.
@@ -165,7 +187,13 @@ impl FilesScreen {
         let offer = self.offer().map(|offer| offer.id);
         // After a yes there's nothing left to ask.
         let asked = self.controlled.asked.filter(|asked| !asked.has_yes);
-        question(offer, asked.map(|asked| asked.at), self.is_controlled())
+        let link = self.asked_about_address();
+        question(
+            offer,
+            asked.map(|asked| asked.at),
+            link,
+            self.is_controlled(),
+        )
     }
 
     /// Someone answered the question that was there when the button was drawn.
@@ -179,6 +207,7 @@ impl FilesScreen {
             Question::File(_) => self.settle(accept, cx),
             Question::Remote if accept => self.let_phone_control(true, cx),
             Question::Remote => self.refuse_question(),
+            Question::Link(id) => self.answer_address(id, accept, cx),
         }
         self.look_at_question();
         cx.notify();
@@ -254,6 +283,7 @@ impl FilesScreen {
     pub(super) fn no_link_for_remote(&mut self, cx: &mut Context<Self>) {
         self.controlled.asked = None;
         self.remote_is_over(cx);
+        self.no_link_for_also(cx);
     }
 
     pub(super) fn watch_permission(&mut self, cx: &mut Context<Self>) {
@@ -316,6 +346,8 @@ impl FilesScreen {
                     at: self.next_id,
                     has_yes: false,
                 });
+                // It has a place among the files, so the question that came first can stay.
+                self.next_id += 1;
                 if self.is_controlled() || !cfg!(target_os = "macos") {
                     // There's nothing to ask, or nothing that a yes could do.
                     self.refuse_question();
@@ -422,22 +454,35 @@ mod tests {
 
     #[test]
     fn the_question_that_came_first_stays() {
-        use Question::{File, Remote};
-        // Files 3 and 4 were there, then the phone asked, and then file 5 came.
-        let shows = |offer| question(offer, Some(5), false);
+        use Question::{File, Link, Remote};
+        // Files 3 and 4 were there, then the phone asked, and then file 6 came.
+        let shows = |offer| question(offer, Some(5), None, false);
         assert_eq!(shows(Some(3)), Some(File(3)));
         assert_eq!(shows(Some(4)), Some(File(4)));
-        assert_eq!(shows(Some(5)), Some(Remote));
+        assert_eq!(shows(Some(6)), Some(Remote));
         assert_eq!(shows(None), Some(Remote));
         // Answered, or never asked.
-        assert_eq!(question(Some(5), None, false), Some(File(5)));
-        assert_eq!(question(None, None, false), None);
+        assert_eq!(question(Some(5), None, None, false), Some(File(5)));
+        assert_eq!(question(None, None, None, false), None);
+
+        // An address has its place among them too. 70 is what the link calls its question.
+        let link = Some((4, 70));
+        assert_eq!(question(Some(3), Some(5), link, false), Some(File(3)));
+        assert_eq!(question(Some(6), Some(5), link, false), Some(Link(70)));
+        assert_eq!(question(Some(6), Some(2), link, false), Some(Remote));
+        assert_eq!(question(None, None, link, false), Some(Link(70)));
     }
 
     #[test]
     fn nothing_is_asked_while_the_phone_could_answer() {
-        for (offer, asked) in [(Some(3), None), (None, Some(3)), (Some(3), Some(4))] {
-            assert_eq!(question(offer, asked, true), None);
+        for (offer, asked, link) in [
+            (Some(3), None, None),
+            (None, Some(3), None),
+            (Some(3), Some(4), None),
+            // Its own pointer could press "Open" too.
+            (None, None, Some((3, 70))),
+        ] {
+            assert_eq!(question(offer, asked, link, true), None);
         }
     }
 

@@ -22,11 +22,13 @@ pub struct Highlight {
     pub speed: f32,
 }
 
-/// Where a row is, from the top of the window.
-pub fn row_top(screen: Screen, window_height: f32) -> f32 {
+/// Where a row is, from the top of the window. `has_ring` says that "Ring my phone" is under the
+/// phone, which pushes the rows down.
+pub fn row_top(screen: Screen, window_height: f32, has_ring: bool) -> f32 {
+    let phone = device::height(has_ring);
     match screen {
         Screen::Settings => window_height - BELOW_ROWS - ROW,
-        _ => header::HEIGHT + device::HEIGHT + ABOVE_ROWS + ROW * screen.position() as f32,
+        _ => header::HEIGHT + phone + ABOVE_ROWS + ROW * screen.position() as f32,
     }
 }
 

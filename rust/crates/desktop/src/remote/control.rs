@@ -91,6 +91,11 @@ impl Control {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Whether the phone wants the spot around the pointer right now. Never after `stop`.
+    pub fn shows_spot(&self) -> bool {
+        self.remote.shows_spot()
+    }
+
     /// Whether someone pressed Esc twice. Then the phone can't just start again.
     pub fn is_refused(&self) -> bool {
         self.remote.is_refused.load(Ordering::SeqCst)
@@ -221,6 +226,8 @@ impl super::System for Computer {
     fn type_text(&mut self, _: &[u16]) {}
 
     fn tap(&mut self, _: syncbridge_core::net::TypingKey) {}
+
+    fn set_sound(&mut self, _: super::Sound) {}
 }
 
 #[cfg(test)]

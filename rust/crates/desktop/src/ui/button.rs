@@ -44,6 +44,28 @@ pub fn danger_button(theme: &Theme, label: &'static str) -> Stateful<Div> {
         .child(label)
 }
 
+/// A quiet button in the sidebar, on the colour of what can be pressed there. One that can't be
+/// pressed right now stays in its place, dimmed, and the keyboard passes it by.
+pub fn sidebar_button(theme: &Theme, label: &'static str, can_press: bool) -> Stateful<Div> {
+    if !can_press {
+        let button = div()
+            .id(label)
+            .role(Role::Button)
+            .aria_label(label)
+            // Pressing it shouldn't drag the window either.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        return base(theme, button.bg(theme.selected))
+            .text_color(theme.disabled)
+            .child(label);
+    }
+    let looks = [theme.selected, theme.round_hover, theme.selected_pressed];
+    on(
+        theme.frame,
+        theme,
+        base(theme, painted(control(label, label), looks)).child(label),
+    )
+}
+
 /// The same button on another colour than a pane's, like the frame's, which its ring needs to know.
 pub fn on(behind: Hsla, theme: &Theme, button: Stateful<Div>) -> Stateful<Div> {
     button.focus_visible(|button| button.shadow(ring(theme.accent, behind)))

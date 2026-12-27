@@ -14,11 +14,12 @@ use gpui::{
 use crate::app::{PhoneStatus, SyncBridge, controls};
 use crate::outside::{Arrivals, Handed, Service};
 use crate::screens::{
-    FileOffered, PermissionMissing, Question, RemoteAsked, RemoteChanged, Screen, Whereabouts,
+    FileOffered, LinkAsked, NoteChanged, PermissionMissing, Question, RemoteAsked, RemoteChanged,
+    Ring, Screen, Whereabouts,
 };
-use crate::small::{Bubble, Sending, raise_window_called};
+use crate::small::{About, Bubble, Sending, Spot, raise_window_called};
 use crate::startup;
-use crate::tray::{Choice, Tray};
+use crate::tray::{Choice, RingLine, Tray};
 use crate::ui::{follow_reduce_motion, set_tab_keys};
 
 actions!(
@@ -77,6 +78,8 @@ struct Running {
     /// The small windows. Like the app, they're there whether they're open or not.
     bubble: Entity<Bubble>,
     sending: Entity<Sending>,
+    /// The spot around the pointer, while the phone shows slides.
+    spot: Entity<Spot>,
     /// Waiting for a second press of the quit shortcut, which this window asks for. It gives up by
     /// itself.
     quitting: Option<(Asks, Task<()>)>,
@@ -102,9 +105,14 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
     let files = app.read(cx).files.clone();
     let bubble = cx.new(|cx| Bubble::new(files.clone(), cx));
     let sending = cx.new(|cx| Sending::new(files.clone(), cx));
+    let spot = cx.new(|_| Spot::new(files.clone()));
     cx.subscribe(&files, |_, _: &FileOffered, cx| something_came(cx))
         .detach();
     cx.subscribe(&files, |_, _: &RemoteAsked, cx| something_came(cx))
+        .detach();
+    cx.subscribe(&files, |_, _: &LinkAsked, cx| something_came(cx))
+        .detach();
+    cx.subscribe(&files, |_, _: &NoteChanged, cx| note_changed(cx))
         .detach();
     cx.subscribe(&files, |_, _: &RemoteChanged, cx| remote_changed(cx))
         .detach();
@@ -141,6 +149,12 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
                 Choice::SendFiles => choose_files(cx),
                 Choice::Quit => cx.quit(),
                 Choice::StopRemote => stop_remote(cx),
+                Choice::Ring => with_files(cx, |files, cx| files.ring(true, cx)),
+                Choice::StopRing => with_files(cx, |files, _| files.stop_ring()),
+                Choice::MenuOpened => with_files(cx, |files, cx| files.menu_opened(cx)),
+                Choice::OpenOnPhone(address) => with_files(cx, |files, cx| {
+                    files.offer_address(address, true, cx);
+                }),
                 Choice::IconIsBack => set_can_hide(true, cx),
                 Choice::IconIsGone => {
                     set_can_hide(false, cx);
@@ -159,6 +173,7 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
         tray,
         bubble,
         sending,
+        spot,
         quitting: None,
         can_hide: has_icon,
         menu: CanPick::default(),
@@ -185,9 +200,11 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
             running.bubble.clone(),
             running.sending.clone(),
         );
+        let spot = running.spot.clone();
         // Each of them knows whether it was theirs.
         app.update(cx, |app, cx| app.window_closed(closed, cx));
         bubble.update(cx, |bubble, _| bubble.window_closed(closed));
+        spot.update(cx, |spot, _| spot.window_closed(closed));
         sending.update(cx, |sending, cx| sending.window_closed(closed, cx));
         // Nobody can see the question any more, so the next press is the first one again.
         let asks = cx
@@ -228,8 +245,16 @@ pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool
 }
 
 fn stop_remote(cx: &mut App) {
+    with_files(cx, |files, cx| files.stop_remote(cx));
+}
+
+/// Does something with what has the link to the phone.
+fn with_files(
+    cx: &mut App,
+    act: impl FnOnce(&mut crate::screens::FilesScreen, &mut gpui::Context<crate::screens::FilesScreen>),
+) {
     let files = cx.global::<Running>().app.read(cx).files.clone();
-    files.update(cx, |files, cx| files.stop_remote(cx));
+    files.update(cx, act);
 }
 
 /// A button that the phone holds down would stay down after the program is gone. So quitting waits
@@ -295,7 +320,8 @@ fn something_came(cx: &mut App) {
 
     let is_in_front = is_showing_files(cx);
     let files = app.read(cx).files.read(cx);
-    if files.is_controlled() && files.offer().is_some() {
+    let waits = files.offer().is_some() || files.asked_address().is_some();
+    if files.is_controlled() && waits {
         // It's asked about once the phone lets go: see `remote_changed`.
         return;
     }
@@ -303,7 +329,7 @@ fn something_came(cx: &mut App) {
     match where_it_shows(is_in_front, icon.is_some(), is_asking) {
         Some(Shows::InBubble) => {
             if let Some(icon) = icon {
-                bubble.update(cx, |bubble, cx| bubble.show(icon, cx));
+                bubble.update(cx, |bubble, cx| bubble.show(icon, About::Phone, cx));
             }
         }
         Some(Shows::InWindow) => ask_in_window(cx),
@@ -311,11 +337,27 @@ fn something_came(cx: &mut App) {
     }
 }
 
-/// The phone let go of this computer, so what waited for that is asked now.
+/// The phone let go of this computer, so what waited for that is asked now. Or it took over,
+/// and may want the spot around the pointer.
 fn remote_changed(cx: &mut App) {
+    let spot = cx.global::<Running>().spot.clone();
+    spot.update(cx, |spot, cx| spot.remote_changed(cx));
     let files = cx.global::<Running>().app.read(cx).files.read(cx);
     if files.question().is_some() {
         something_came(cx);
+    }
+}
+
+/// Something was chosen in the icon's menu, and how that goes is something else now. The bubble
+/// under the icon says it, because there may be no window. Where nothing says where the icon is,
+/// the menu's own lines say it.
+fn note_changed(cx: &mut App) {
+    let running = cx.global::<Running>();
+    let (app, bubble) = (running.app.clone(), running.bubble.clone());
+    let icon = running.tray.as_ref().and_then(Tray::icon_place);
+    let has_note = app.read(cx).files.read(cx).note().is_some();
+    if let Some(icon) = icon.filter(|_| has_note) {
+        bubble.update(cx, |bubble, cx| bubble.show(icon, About::Note, cx));
     }
 }
 
@@ -341,7 +383,7 @@ pub fn ask_in_window(cx: &mut App) {
     app.update(cx, |app, cx| app.open(Screen::Files, cx));
     match question {
         // It shows up in front, and whoever is typing goes on typing where they were.
-        Question::Remote => open_quietly(cx),
+        Question::Remote | Question::Link(_) => open_quietly(cx),
         // The app may be running without a window, and the phone is waiting for an answer.
         Question::File(_) if !is_window_open(cx) => open_window(cx),
         Question::File(_) => {}
@@ -688,12 +730,20 @@ fn update_tray(cx: &mut App) {
         let is_controlled = files.is_controlled();
         tray.set_controlled(is_controlled);
         // Without one there's nobody to send anything to.
-        tray.set_can_send(app.phone.is_some());
+        let has_phone = app.phone.is_some();
+        tray.set_can_send(has_phone);
+        let ring = files.ring_state();
+        tray.set_ring(ring_line(has_phone, ring, files.can_ring()));
+        let opens_links = files.is_connected() && files.phone_can().open_links;
+        // What's copied is only looked at while it's synced.
+        let offers = opens_links && app.clipboard.read(cx).is_syncing();
+        tray.set_can_offer_link(has_phone.then_some(offers));
         tray.set_status(&match &app.phone {
             Some(phone) => status(
                 &phone.name,
                 files.whereabouts(),
                 is_controlled,
+                ring == Ring::Ringing,
                 app.about_phone(phone, cx),
             ),
             None => without_phone(app.left.as_deref()),
@@ -702,11 +752,29 @@ fn update_tray(cx: &mut App) {
 }
 
 /// What the tray says about a connected phone. `about` is what the sidebar says.
-fn status(name: &str, whereabouts: Whereabouts, is_controlled: bool, about: String) -> String {
+fn status(
+    name: &str,
+    whereabouts: Whereabouts,
+    is_controlled: bool,
+    is_ringing: bool,
+    about: String,
+) -> String {
     match whereabouts {
         _ if is_controlled => controls(name),
+        _ if is_ringing => format!("{name} is ringing"),
         Whereabouts::Here => format!("{name} is here"),
         _ => about,
+    }
+}
+
+/// How the menu's line about ringing stands. Away, or with a phone that can't ring, it's dimmed
+/// in its place: a menu keeps its lines where they are.
+fn ring_line(has_phone: bool, ring: Ring, can_ring: bool) -> RingLine {
+    match ring {
+        _ if !has_phone => RingLine::Hidden,
+        Ring::Ringing => RingLine::Ringing,
+        Ring::Rest if can_ring => RingLine::CanRing,
+        _ => RingLine::Dimmed,
     }
 }
 
@@ -755,11 +823,34 @@ mod tests {
         use Whereabouts::{Away, Here};
         let says = |whereabouts, is_controlled| {
             let about = "Zoë’s phone is away".to_owned();
-            status("Zoë’s phone", whereabouts, is_controlled, about)
+            status("Zoë’s phone", whereabouts, is_controlled, false, about)
         };
         assert_eq!(says(Here, false), "Zoë’s phone is here");
         assert_eq!(says(Away, false), "Zoë’s phone is away");
         assert_eq!(says(Here, true), "Zoë’s phone is controlling this computer");
+        // While it rings, that's what there is to say, unless it's in control.
+        let rings = |is_controlled| status("Zoë’s phone", Here, is_controlled, true, String::new());
+        assert_eq!(rings(false), "Zoë’s phone is ringing");
+        assert_eq!(rings(true), "Zoë’s phone is controlling this computer");
+    }
+
+    #[test]
+    fn the_menu_keeps_its_line_about_ringing_in_its_place() {
+        use crate::screens::Why;
+
+        assert_eq!(ring_line(true, Ring::Rest, true), RingLine::CanRing);
+        // Away, or a phone that can't ring at all.
+        assert_eq!(ring_line(true, Ring::Rest, false), RingLine::Dimmed);
+        // It was just asked, or just said that it can't.
+        assert_eq!(ring_line(true, Ring::Starting, false), RingLine::Dimmed);
+        let cannot = Ring::Cannot(Why::NotNow);
+        assert_eq!(ring_line(true, cannot, false), RingLine::Dimmed);
+        // "Stop ringing" takes its place.
+        assert_eq!(ring_line(true, Ring::Ringing, false), RingLine::Ringing);
+        // Without a phone there's nothing to ring.
+        for ring in [Ring::Rest, Ring::Ringing] {
+            assert_eq!(ring_line(false, ring, true), RingLine::Hidden);
+        }
     }
 
     #[test]

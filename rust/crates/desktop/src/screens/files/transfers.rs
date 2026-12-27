@@ -11,7 +11,8 @@ use syncbridge_core::{Direction, Status, Transfer, folders};
 use super::presence::{Presence, Whereabouts};
 use super::{
     AlertArrived, AlertGone, AlertsAnswered, ClipArrived, ClipNotSent, ClipReached, FileOffered,
-    FilesScreen, Moving, PhoneDetails, PhoneForgot, PhoneSeen, WhereaboutsChanged,
+    FilesScreen, Moving, PhoneDetails, PhoneForgot, PhoneSeen, PictureArrived, ReachChanged,
+    WhereaboutsChanged,
 };
 use crate::screens::PhoneChanged;
 use crate::screens::connect::{drop_later, me};
@@ -51,8 +52,10 @@ impl FilesScreen {
             cx.background_executor().spawn(goodbye).detach();
         }
         self.phone = phone;
+        self.forget_what_phone_can(cx);
         self.restore_what_is_allowed();
         self.watch_permission(cx);
+        self.listen_to_volume(cx);
         self.start_link(cx);
         #[cfg(debug_assertions)]
         self.set_pretend(cx);
@@ -157,6 +160,7 @@ impl FilesScreen {
                     self.link = Some(link);
                     self.links += 1;
                     self.tell_link_about_remote();
+                    self.tell_link_what_this_can();
                 }
                 Err(error) => {
                     let name = self.phone_name();
@@ -175,7 +179,14 @@ impl FilesScreen {
         change: impl FnOnce(&mut Presence, Instant),
     ) {
         let before = (self.presence.whereabouts(), self.presence.is_settled());
+        let was_connected = self.presence.is_connected();
         change(&mut self.presence, Instant::now());
+        if self.presence.is_connected() != was_connected {
+            // Also in a gap that's too short to mention: what needs the phone right now can't
+            // be pressed in it.
+            cx.emit(ReachChanged);
+            cx.notify();
+        }
         let (whereabouts, is_settled) = (self.presence.whereabouts(), self.presence.is_settled());
         if whereabouts != before.0 {
             // What's going on with the phone matters more by now.
@@ -266,6 +277,7 @@ impl FilesScreen {
             event,
             LinkEvent::Offered { .. }
                 | LinkEvent::Clip { .. }
+                | LinkEvent::ClipPicture { .. }
                 | LinkEvent::Alert { .. }
                 | LinkEvent::Details { .. }
                 | LinkEvent::Sent { .. }
@@ -328,7 +340,19 @@ impl FilesScreen {
                 let reason = problem::words(error, During::Sending, &self.phone_name());
                 cx.emit(ClipNotSent { id, reason });
             }
-            LinkEvent::Details { details } => cx.emit(PhoneDetails(details)),
+            LinkEvent::ClipPicture { picture } => {
+                let is_controlled = self.is_controlled();
+                cx.emit(PictureArrived {
+                    picture,
+                    is_controlled,
+                });
+            }
+            LinkEvent::Details { details } => {
+                self.phone_said(details.can, cx);
+                cx.emit(PhoneDetails(details));
+            }
+            LinkEvent::Address(event) => self.address_event(event, cx),
+            LinkEvent::Ring(event) => self.ring_event(event, cx),
             LinkEvent::Alert { alert } => cx.emit(AlertArrived(alert)),
             LinkEvent::AlertGone { key } => cx.emit(AlertGone(key)),
             LinkEvent::Remote(event) => self.remote_event(event, cx),
@@ -336,7 +360,7 @@ impl FilesScreen {
                 cx.emit(AlertsAnswered { answer, wait });
             }
             // For the phone.
-            LinkEvent::AlertsAsk(_) => {}
+            LinkEvent::AlertsAsk(_) | LinkEvent::AlertClosed { .. } => {}
             // The app forgets the phone, and comes back here with `set_phone`.
             LinkEvent::Forgotten => cx.emit(PhoneForgot(self.links)),
             LinkEvent::Saved { id, path } => {

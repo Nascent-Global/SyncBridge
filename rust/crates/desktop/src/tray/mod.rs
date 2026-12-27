@@ -11,6 +11,7 @@ mod linux;
 pub use linux::Tray;
 
 use futures_channel::mpsc::UnboundedSender;
+use syncbridge_core::net::WebAddress;
 
 /// Where the icon reports what happened to it. Linux does that from another thread.
 pub type Choices = UnboundedSender<Choice>;
@@ -27,7 +28,7 @@ pub struct IconPlace {
     pub bottom: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     Open,
     /// Someone wants to pick files for the phone.
@@ -36,9 +37,56 @@ pub enum Choice {
     /// The phone controls this computer, and shouldn't any more. Only a Mac can be controlled.
     #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
     StopRemote,
+    /// "Ring my phone", and "Stop ringing".
+    Ring,
+    StopRing,
+    /// The web address that's on this computer's clipboard should open on the phone. Only a Mac's
+    /// menu can look at the clipboard when it opens.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
+    OpenOnPhone(WebAddress),
+    /// Someone opened the icon's menu. Only a Mac says so.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code))]
+    MenuOpened,
     /// Linux panels can stop and start again, or start after SyncBridge.
     #[cfg_attr(target_os = "macos", expect(dead_code))]
     IconIsGone,
     #[cfg_attr(target_os = "macos", expect(dead_code))]
     IconIsBack,
+}
+
+/// How the menu's line about ringing the phone stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingLine {
+    /// There's no phone.
+    Hidden,
+    /// "Ring my phone".
+    CanRing,
+    /// The same, dimmed in its place: the phone is away, or it can't ring.
+    Dimmed,
+    /// "Stop ringing".
+    Ringing,
+}
+
+/// What the menu's line about a copied web address says. `host` is the site of the address on
+/// the clipboard, if there's one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn link_line(host: Option<&str>) -> String {
+    match host {
+        Some(host) => format!("Open {host} on my phone"),
+        None => "Open a copied link on my phone".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_names_the_site_that_would_go() {
+        assert_eq!(
+            link_line(Some("museu.example")),
+            "Open museu.example on my phone"
+        );
+        assert_eq!(link_line(None), "Open a copied link on my phone");
+    }
 }

@@ -1,27 +1,60 @@
 //! Notices when something new is copied on this computer.
 
-use gpui::App;
+use gpui::{App, ClipboardEntry, Image};
 use syncbridge_core::net::MAX_CLIP;
+
+/// Something that was copied on this computer.
+pub enum Copied {
+    Text(String),
+    /// As the clipboard holds it: a file of some kind of picture.
+    Picture(Image),
+}
+
+impl Copied {
+    fn mark(&self) -> Mark {
+        match self {
+            Copied::Text(text) => Mark::Text(text.clone()),
+            Copied::Picture(picture) => Mark::Picture(picture.id()),
+        }
+    }
+
+    /// Text with something in it that isn't too long for a clip. A picture is looked at later.
+    fn is_worth_sending(&self) -> bool {
+        match self {
+            Copied::Text(text) => !text.trim().is_empty() && text.len() <= MAX_CLIP,
+            Copied::Picture(_) => true,
+        }
+    }
+}
+
+/// Enough of what the clipboard held to know it again. A picture is known by a number that's
+/// worked out from its bytes.
+#[derive(PartialEq, Eq)]
+enum Mark {
+    Text(String),
+    Picture(u64),
+}
 
 /// Remembers what the clipboard held, so that only what's copied afterwards counts.
 pub struct Watch {
     /// How often the clipboard had changed when it was last looked at. Only macOS counts that.
     count: Option<isize>,
-    /// The text it held then, if it was read.
-    text: Option<String>,
+    /// What it held then, if it was read.
+    held: Option<Mark>,
 }
 
 impl Watch {
     /// What's on the clipboard right now stays there. It was copied before anyone asked.
     pub fn start(cx: &App) -> Self {
         let count = change_count();
-        // Without a count, the text itself has to be compared.
-        let text = if count.is_none() { text(cx) } else { None };
-        Self { count, text }
+        // Without a count, what it holds has to be compared.
+        let held = if count.is_none() { read(cx) } else { None };
+        let held = held.as_ref().map(Copied::mark);
+        Self { count, held }
     }
 
-    /// The text that was copied since the last call, if any.
-    pub fn new_text(&mut self, cx: &App) -> Option<String> {
+    /// What was copied since the last call, if anything.
+    pub fn new_copy(&mut self, cx: &App) -> Option<Copied> {
         let count = change_count();
         if count.is_some() && count == self.count {
             // Nothing was copied, and the clipboard wasn't read to find that out.
@@ -29,25 +62,39 @@ impl Watch {
         }
         self.count = count;
         if is_secret() {
-            self.text = None;
+            self.held = None;
             return None;
         }
-        let text = text(cx);
-        if text == self.text {
+        let copied = read(cx);
+        let mark = copied.as_ref().map(Copied::mark);
+        if mark == self.held {
             return None;
         }
-        self.text = text.clone();
-        text.filter(|text| !text.trim().is_empty() && text.len() <= MAX_CLIP)
+        self.held = mark;
+        copied.filter(Copied::is_worth_sending)
     }
 
     /// This app put `text` on the clipboard itself, so it isn't something to send.
     pub fn wrote(&mut self, text: &str) {
-        self.text = Some(text.into());
+        self.held = Some(Mark::Text(text.into()));
+    }
+
+    /// The same for a picture.
+    pub fn wrote_picture(&mut self, picture: &Image) {
+        self.held = Some(Mark::Picture(picture.id()));
     }
 }
 
-fn text(cx: &App) -> Option<String> {
-    cx.read_from_clipboard().and_then(|item| item.text())
+/// Text if there's any, and otherwise a picture if there's one.
+fn read(cx: &App) -> Option<Copied> {
+    let item = cx.read_from_clipboard()?;
+    if let Some(text) = item.text() {
+        return Some(Copied::Text(text));
+    }
+    item.into_entries().find_map(|entry| match entry {
+        ClipboardEntry::Image(picture) => Some(Copied::Picture(picture)),
+        _ => None,
+    })
 }
 
 /// How many times the clipboard has changed. Asking this doesn't read what's on it, so macOS
@@ -66,7 +113,7 @@ fn change_count() -> Option<isize> {
 
 /// Password managers mark what they copy, so that nobody keeps or passes it on.
 #[cfg(target_os = "macos")]
-fn is_secret() -> bool {
+pub fn is_secret() -> bool {
     use objc2::runtime::AnyObject;
     use objc2_foundation::ns_string;
 

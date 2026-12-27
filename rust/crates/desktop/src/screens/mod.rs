@@ -18,15 +18,22 @@ use crate::sidebar::header;
 use crate::theme::Theme;
 use crate::ui::{Glide, icon_button, window_drag_area};
 
-pub use clipboard::{ClipCopied, ClipboardScreen};
-pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChanged};
-pub use files::{
-    AlertArrived, AlertGone, AlertsAnswered, ClipArrived, ClipNotSent, ClipReached, FileOffered,
-    FilesScreen, PermissionMissing, PhoneDetails, PhoneForgot, PhoneSeen, Question, RemoteAsked,
-    RemoteChanged, Whereabouts, WhereaboutsChanged, file_art, how_much, may_it_control, saved_in,
-    show_file, waiting_text,
+#[cfg(target_os = "macos")]
+pub use clipboard::is_secret as copy_is_secret;
+pub use clipboard::{
+    Again, ClipCopied, ClipboardScreen, OpenOnPhone, PictureCopied, SendAsFile, SyncChanged,
 };
-pub use notifications::{AskForAlerts, NotificationsScreen};
+pub use connect::{CARD, CARD_MIDDLE, CONTENT, ConnectScreen, NotSaved, PhoneChanged};
+#[cfg(test)]
+pub use files::Why;
+pub use files::{
+    AddressAnswered, AlertArrived, AlertGone, AlertsAnswered, ClipArrived, ClipNotSent,
+    ClipReached, FileOffered, FilesScreen, LinkAsked, Note, NoteChanged, PermissionMissing,
+    PhoneDetails, PhoneForgot, PhoneSeen, PictureArrived, Question, ReachChanged, RemoteAsked,
+    RemoteChanged, Ring, RingChanged, Whereabouts, WhereaboutsChanged, file_art, host_of, how_much,
+    may_it_control, may_it_open, opens_there, readable, saved_in, show_file, waiting_text,
+};
+pub use notifications::{AskForAlerts, CloseAlert, NotificationsScreen};
 pub use remote::RemoteScreen;
 pub use settings::{AskToDisconnect, GoTo, SettingsScreen, short};
 

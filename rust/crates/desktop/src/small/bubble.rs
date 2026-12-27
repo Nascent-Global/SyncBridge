@@ -1,6 +1,8 @@
 //! A bubble under the menu bar icon, when the phone sends a file. It asks, shows the file
-//! arriving, and says where it went. It also asks whether the phone may control this computer. The
-//! big window stays as it is.
+//! arriving, and says where it went. It also asks whether the phone may control this computer, and
+//! whether to open a web address that the phone offers. After a choice from the icon's menu it
+//! says how that went: the phone rings, or was asked to open an address. The big window stays as
+//! it is.
 
 use std::time::Duration;
 
@@ -14,7 +16,10 @@ use syncbridge_core::{Status, Transfer};
 use super::{ROW, ROW_WITH_LINE, file_row, how_far, wide};
 use crate::app::PRESS_AGAIN;
 use crate::background;
-use crate::screens::{FilesScreen, Question, how_much, may_it_control, saved_in, show_file};
+use crate::screens::{
+    FilesScreen, Note, Question, how_much, may_it_control, may_it_open, readable, saved_in,
+    show_file,
+};
 use crate::theme::{self, Theme};
 use crate::tray::IconPlace;
 use crate::ui::{
@@ -30,6 +35,8 @@ const CROSS: f32 = 26.;
 const SHOW: f32 = 56.;
 /// The lines about a file, and how many of them there are at most when it failed.
 const LINE: f32 = 18.;
+/// A line of a web address under its question.
+const ADDRESS_LINE: f32 = 17.;
 const MOST_LINES: usize = 3;
 /// And how many its name can have. With one, half of a long name and its kind were missing, and
 /// that's what someone decides by.
@@ -47,8 +54,12 @@ pub struct Bubble {
     files: Entity<FilesScreen>,
     /// The file it's about. `None` while it's closed.
     file: Option<u64>,
-    /// It asks about the remote. The file, if there is one, comes back after that.
-    asks_about_remote: bool,
+    /// It asks about the remote, or about a web address. The file, if there is one, comes back
+    /// after that.
+    asks: Option<Question>,
+    /// What it says after a choice from the icon's menu, while nothing from the phone is there
+    /// to show.
+    note: Option<Note>,
     /// From when it was asked to open, also while the window isn't there yet.
     is_open: bool,
     window: Option<AnyWindowHandle>,
@@ -66,6 +77,37 @@ pub struct Bubble {
     /// just showed up.
     focus: FocusHandle,
     _watching: Subscription,
+}
+
+/// Why the bubble is asked to open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About {
+    /// The phone offers a file or asks something, or a file is arriving.
+    Phone,
+    /// Something was chosen in the icon's menu, and there may be no window that says how it goes.
+    Note,
+}
+
+/// What to do about the bubble, from what there is to show: a question that isn't about a file,
+/// what it says about its file, and what it says after a choice from the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    Stay,
+    /// In a few seconds, unless something new comes.
+    CloseSoon,
+    Close,
+}
+
+/// A question goes first, because the phone is waiting. Then the file, and then the note.
+/// Nothing goes away under the pointer.
+fn next(asks: bool, file: Option<Says>, note: Option<&Note>, is_hovered: bool) -> Next {
+    let leaves = match (asks, file, note) {
+        (true, ..) => return Next::Stay,
+        (false, Some(says), _) => says.leaves(is_hovered),
+        (false, None, Some(note)) => note.leaves() && !is_hovered,
+        (false, None, None) => return Next::Close,
+    };
+    if leaves { Next::CloseSoon } else { Next::Stay }
 }
 
 /// What the bubble says about a file.
@@ -143,7 +185,8 @@ impl Bubble {
             _watching: cx.observe(&files, |this, _, cx| this.follow(cx)),
             files,
             file: None,
-            asks_about_remote: false,
+            asks: None,
+            note: None,
             is_open: false,
             window: None,
             height: 0.,
@@ -157,17 +200,22 @@ impl Bubble {
 
     /// Opens under the icon to ask about the file that the phone offers, or to show it arriving
     /// when files are taken without asking. If it's already open, a question takes the place of
-    /// what it said, and anything new takes the place of a file that's over.
-    pub fn show(&mut self, icon: IconPlace, cx: &mut Context<Self>) {
+    /// what it said, and anything new takes the place of a file that's over. With `About::Note`
+    /// it opens for what a choice from the icon's menu led to.
+    pub fn show(&mut self, icon: IconPlace, about: About, cx: &mut Context<Self>) {
         let files = self.files.read(cx);
-        let asks_about_remote = files.question() == Some(Question::Remote);
-        let news = files.news().cloned();
-        if news.is_none() && !asks_about_remote {
+        let asks = files.question().filter(not_about_a_file);
+        let note = files.note();
+        // An older file from the phone is no news when it's about the menu. Nor is one that's
+        // over when the phone asks something else: it would be back for a moment after the answer.
+        let is_news = |file: &&Transfer| is_news(about, asks.is_some(), file.is_over());
+        let news = files.news().filter(is_news).cloned();
+        if news.is_none() && asks.is_none() && note.is_none() {
             return;
         }
         if self.is_open {
             let shown = self.file.and_then(|id| files.transfer(id));
-            if shown.is_none_or(Transfer::is_over) {
+            if shown.is_none_or(Transfer::is_over) && about == About::Phone {
                 self.file = news.map(|news| news.id);
             }
             return self.follow(cx);
@@ -181,7 +229,8 @@ impl Bubble {
 
         follow_reduce_motion(cx);
         let (left, tail) = under(icon.middle, screen.bounds().size.width / px(1.));
-        self.asks_about_remote = asks_about_remote;
+        self.asks = asks;
+        self.note = note;
         // Drawing it makes this right, whatever it turns out to need.
         let says = news.as_ref().map_or(Says::Asking, Says::about);
         self.file = news.map(|news| news.id);
@@ -246,7 +295,8 @@ impl Bubble {
 
     fn forget(&mut self) {
         self.file = None;
-        self.asks_about_remote = false;
+        self.asks = None;
+        self.note = None;
         self.is_open = false;
         self.window = None;
         self.is_hovered = false;
@@ -271,13 +321,19 @@ impl Bubble {
         } else if shown(self.file).filter(can_stay).is_none() {
             self.file = files.arriving().filter(can_stay).map(|file| file.id);
         }
-        self.asks_about_remote = question == Some(Question::Remote);
-        match shown(self.file).map(Says::about) {
-            _ if self.asks_about_remote => self.closing = None,
-            // Declined or stopped, and nothing else is coming.
-            None => self.close(cx),
-            Some(says) if says.leaves(self.is_hovered) => self.close_soon(cx),
-            Some(_) => self.closing = None,
+        self.asks = question.filter(not_about_a_file);
+        self.note = files.note();
+        let about_file = shown(self.file).map(Says::about);
+        match next(
+            self.asks.is_some(),
+            about_file,
+            self.note.as_ref(),
+            self.is_hovered,
+        ) {
+            Next::Stay => self.closing = None,
+            Next::CloseSoon => self.close_soon(cx),
+            // Declined, stopped or read, and nothing else is coming.
+            Next::Close => self.close(cx),
         }
         cx.notify();
     }
@@ -304,9 +360,12 @@ impl Bubble {
         }));
     }
 
-    /// Done with this file. Another one may still be arriving.
+    /// Done with this file, or with what the menu led to if there's no file. Another file may
+    /// still be arriving.
     fn done(&mut self, cx: &mut Context<Self>) {
-        self.file = None;
+        if self.file.take().is_none() {
+            self.files.update(cx, |files, cx| files.dismiss_note(cx));
+        }
         self.follow(cx);
     }
 
@@ -377,6 +436,129 @@ impl Bubble {
         (card, height)
     }
 
+    /// The question about a web address from the phone, and how tall that is. The site is in the
+    /// question and the whole address under it, on as many lines as they take: nothing of the
+    /// host is ever out of sight. `None` if the question is gone.
+    fn link_question(
+        &self,
+        theme: &Theme,
+        to: Question,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Div, f32)> {
+        let files = self.files.read(cx);
+        let address = files.asked_address()?;
+        // Someone wants to quit, and has to see that first.
+        let (asks, under) = if self.asks_to_quit {
+            (PRESS_AGAIN.to_string(), None)
+        } else {
+            let asks = may_it_open(address, &files.phone_name());
+            (asks, Some(readable(address)))
+        };
+        let room = WIDTH - 2. - PADDING * 2. - BESIDE;
+        let lines = count_lines(&asks, 14., room, window) as f32;
+        let under_lines = under
+            .as_ref()
+            .map_or(0, |under| count_lines(under, 12., room, window));
+        let below = if under_lines > 0 {
+            2. + ADDRESS_LINE * under_lines as f32
+        } else {
+            0.
+        };
+        let words = ROW.max(LINE * lines + below);
+        let row = div()
+            .h(px(words))
+            .flex()
+            .items_center()
+            .gap(px(BETWEEN))
+            .child(artwork("link", 30., theme.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(14.)).line_height(px(LINE)).child(asks))
+                    .children(under.map(|under| {
+                        div()
+                            .mt(px(2.))
+                            .text_size(px(12.))
+                            .line_height(px(ADDRESS_LINE))
+                            .text_color(theme.muted)
+                            .child(under)
+                    })),
+            );
+        let height = words + 12. + 32. + PADDING * 2. + 2.;
+        let card = div().child(row).when(!self.asks_to_quit, |card| {
+            card.child(Self::answers(theme, to, "Open", cx))
+        });
+        Some((card, height))
+    }
+
+    /// What a choice from the icon's menu led to, and how tall that is: the drawing, a headline
+    /// and a line under it. What went wrong has a cross, and a ringing phone has "Stop ringing".
+    fn note_card(
+        &self,
+        theme: &Theme,
+        note: &Note,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, f32) {
+        let (title, detail) = note.words(&self.files.read(cx).phone_name());
+        let detail = if self.asks_to_quit {
+            PRESS_AGAIN.to_string()
+        } else {
+            detail
+        };
+        let has_cross = note.stays_until_closed();
+        let after = if has_cross { BETWEEN + CROSS } else { 0. };
+        let room = WIDTH - 2. - PADDING * 2. - BESIDE - after;
+        let lines =
+            count_lines(&title, 14., room, window) + count_lines(&detail, 12., room, window);
+        let words = ROW.max(LINE * lines as f32);
+        let drawing = match note {
+            Note::Link { .. } => "link",
+            Note::Ringing | Note::CouldNotRing(_) => "device-mobile",
+        };
+        let row = div()
+            .h(px(words))
+            .flex()
+            .items_center()
+            .gap(px(BETWEEN))
+            .child(artwork(drawing, 30., theme.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(px(LINE))
+                    .child(div().text_size(px(14.)).child(title))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.muted)
+                            .child(detail),
+                    ),
+            )
+            .when(has_cross, |row| {
+                row.child(
+                    row_button("dismiss", "close", "Close", theme.text)
+                        .on_click(cx.listener(|this, _, _, cx| this.done(cx))),
+                )
+            });
+        let stops = *note == Note::Ringing;
+        let card = div().child(row).when(stops, |card| {
+            let stop = wide(on(
+                theme.raised,
+                theme,
+                primary_button(theme, "Stop ringing"),
+            ))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.files.update(cx, |files, _| files.stop_ring());
+            }));
+            card.child(div().mt(px(12.)).flex().child(stop))
+        });
+        let below = if stops { 12. + 32. } else { 0. };
+        (card, words + below + PADDING * 2. + 2.)
+    }
+
     /// The shape of the bubble around what it says, with its point at the top.
     fn around(&self, theme: &Theme, inside: Div, height: f32) -> Div {
         // The line around it keeps it apart from a white window behind it.
@@ -422,21 +604,30 @@ impl Bubble {
 impl Render for Bubble {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
-        let files = self.files.read(cx);
         let bubble = follow_tab(div(), &self.focus)
             .id("bubble")
             .size_full()
             .text_size(px(13.))
             .text_color(theme.text)
             .on_hover(cx.listener(|this, hovered, _, cx| this.hover(*hovered, cx)));
-        if self.asks_about_remote {
-            let (inside, height) = self.remote_question(theme, window, cx);
+        let asks = match self.asks {
+            Some(Question::Remote) => Some(self.remote_question(theme, window, cx)),
+            Some(to @ Question::Link(_)) => self.link_question(theme, to, window, cx),
+            Some(Question::File(_)) | None => None,
+        };
+        if let Some((inside, height)) = asks {
             self.fit(height, window);
             return bubble.child(self.around(theme, inside, height));
         }
-        // Between a file going away and the window closing, there's nothing to say.
+        let files = self.files.read(cx);
         let Some(file) = self.file.and_then(|id| files.transfer(id)).cloned() else {
-            return bubble;
+            // Between something going away and the window closing, there's nothing to say.
+            let Some(note) = self.note.clone() else {
+                return bubble;
+            };
+            let (inside, height) = self.note_card(theme, &note, window, cx);
+            self.fit(height, window);
+            return bubble.child(self.around(theme, inside, height));
         };
         let says = Says::about(&file);
         let detail = if self.asks_to_quit {
@@ -497,6 +688,17 @@ impl Render for Bubble {
 
         bubble.child(self.around(theme, card, height))
     }
+}
+
+/// Whether the newest file from the phone belongs in a bubble that's asked to open. `asks` says
+/// that there's a question that isn't about a file.
+fn is_news(about: About, asks: bool, is_over: bool) -> bool {
+    about == About::Phone && !(asks && is_over)
+}
+
+/// Whether a question is one that the bubble asks in words of its own, without a file.
+fn not_about_a_file(question: &Question) -> bool {
+    !matches!(question, Question::File(_))
 }
 
 /// macOS draws a shadow and a faint edge around the whole window. For the bubble that includes
@@ -654,5 +856,52 @@ mod tests {
         // The tail stays clear of the corners.
         assert_eq!(under(1505., 1512.), (1180., 295.));
         assert_eq!(under(5., 1512.), (12., 25.));
+    }
+
+    #[test]
+    fn a_question_goes_first_then_the_file_then_what_the_menu_led_to() {
+        use syncbridge_core::net::Answer;
+
+        let link = |answer| Note::Link {
+            host: "museu.example".into(),
+            answer,
+        };
+        let (waits, opened, refused) =
+            (link(None), link(Some(Answer::Yes)), link(Some(Answer::No)));
+        // The phone is waiting, whatever else there is.
+        for file in [None, Some(Says::Saved), Some(Says::Failed)] {
+            for note in [None, Some(&opened), Some(&Note::Ringing)] {
+                assert_eq!(next(true, file, note, false), Next::Stay);
+            }
+        }
+        // A file is followed to its end, and a note waits behind it.
+        assert_eq!(
+            next(false, Some(Says::Arriving), Some(&opened), false),
+            Next::Stay
+        );
+        assert_eq!(
+            next(false, Some(Says::Saved), Some(&refused), false),
+            Next::CloseSoon
+        );
+        assert_eq!(next(false, Some(Says::Saved), None, true), Next::Stay);
+
+        // After the menu: waiting and ringing stay, "It opened" is read in a moment, and what
+        // went wrong stays until its cross is clicked.
+        assert_eq!(next(false, None, Some(&waits), false), Next::Stay);
+        assert_eq!(next(false, None, Some(&Note::Ringing), false), Next::Stay);
+        assert_eq!(next(false, None, Some(&opened), false), Next::CloseSoon);
+        assert_eq!(next(false, None, Some(&opened), true), Next::Stay);
+        assert_eq!(next(false, None, Some(&refused), false), Next::Stay);
+        // Nothing left to say.
+        assert_eq!(next(false, None, None, false), Next::Close);
+        assert_eq!(next(false, None, None, true), Next::Close);
+
+        // A file that's over is only shown when it's what the bubble opens for.
+        assert!(is_news(About::Phone, false, true) && is_news(About::Phone, false, false));
+        assert!(is_news(About::Phone, true, false) && !is_news(About::Phone, true, true));
+        assert!(!is_news(About::Note, false, false) && !is_news(About::Note, true, true));
+
+        assert!(not_about_a_file(&Question::Remote) && not_about_a_file(&Question::Link(7)));
+        assert!(!not_about_a_file(&Question::File(7)));
     }
 }

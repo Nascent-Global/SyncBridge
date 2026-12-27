@@ -1,6 +1,6 @@
 # The desktop app
 
-The desktop app is `rust/crates/desktop`, written in Rust with GPUI 0.3.0. It runs on macOS and Linux. It does not run on Windows: `core` is Unix-only, and the tray module exists only for macOS and Linux.
+The desktop app is `rust/crates/desktop`, written in Rust with GPUI 0.3.0. It runs on macOS and Linux. Windows is being added and doesn't run yet: `core` builds there, and the desktop app doesn't, because its tray module exists only for macOS and Linux.
 
 The notes say the app was tested on macOS. They list trying it on Linux as still to do, and say of the Linux half of `about.rs` that it was never run. Treat every Linux code path on this page as untested.
 
@@ -26,14 +26,14 @@ All paths are under `rust/crates/desktop/src/`.
 | `app.rs` | `SyncBridge`: app state and window layout. Passes events between screens, tells the phone about this computer, draws the disconnect question and the "press again to quit" hint |
 | `background.rs` | Running without a window. Opens the big window, applies the Dock rule, sets shortcuts and menus, decides where a file offer is asked, sends files handed in from outside |
 | `about.rs` | What this computer is, for the phone's Home screen. Asks the system's own tools and files |
-| `alerts.rs` | Shows a notification from the phone as a system notification |
+| `alerts.rs` | Shows a notification from the phone as a system notification, and says once when the phone's battery is low |
 | `settings.rs` | The choices remembered between runs, in a small text file |
 | `startup.rs` | Opening SyncBridge when the computer starts |
 | `permissions/` | What macOS has to allow: whether it does, and the page of System Settings for each. See [Permissions](#permissions) |
-| `remote/` | Moving the pointer, clicking, scrolling and turning slides. `mac.rs` tells macOS. See [The remote](#the-remote) |
+| `remote/` | Moving the pointer, clicking, scrolling, turning slides, the keys for what's playing and how loud it is. `mac.rs` tells macOS, `sound.rs` asks CoreAudio. See [The remote](#the-remote) |
 | `outside/` | Files handed in from outside the app. `mod.rs` turns every way in into paths on one channel. `service.rs` is the macOS Service |
 | `tray/` | The icon in the menu bar or system tray. `mac.rs` and `linux.rs` |
-| `small/` | The two small windows. `bubble.rs` hangs under the menu bar icon. `sending.rs` shows files handed in from outside |
+| `small/` | The small windows. `bubble.rs` hangs under the menu bar icon. `sending.rs` shows files handed in from outside. `spot.rs` is the ring around the pointer while the phone shows slides |
 | `screens/` | One screen per feature. See below |
 | `sidebar/` | The column on the left. See below |
 | `ui/` | Shared pieces: what every control has in common (`control.rs`), buttons, switch, getting around with Tab (`keyboard.rs`), progress line, icon, QR code, the phone and laptop drawings, motion helpers and "Reduce motion", the area a window is dragged by |
@@ -59,8 +59,8 @@ Beside `src/`:
 |---|---|---|---|
 | Connect | `screens/connect/` | No phone is paired | Shows the QR code (`code.rs`), lists phones on the network (`nearby.rs`), draws the signal (`radar.rs`), and runs the pairing sessions (`mod.rs`) |
 | Files | `screens/files/` | A phone is paired | Send and Receive share one picture with a slanted edge between them. `mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, `item.rs` draws one file, `presence.rs` knows if the phone is here |
-| Clipboard | `screens/clipboard/` | A phone is paired | One list of cards. `watch.rs` notices new copies. `address.rs` decides which card gets "Open". `empty.rs` is the empty screen |
-| Alerts | `screens/notifications/` | A phone is paired | Lists the notifications that arrived on the phone, newest first. The code still calls it `Notifications` |
+| Clipboard | `screens/clipboard/` | A phone is paired | One list of cards, for text and pictures. `watch.rs` notices new copies. `picture.rs` reads how big a picture says it is, makes its preview, and turns it into a file. `address.rs` decides which card gets "Open". `empty.rs` is the empty screen |
+| Alerts | `screens/notifications/` | A phone is paired | Lists the notifications that arrived on the phone, newest first, each with a cross that closes it here and on the phone. The code still calls it `Notifications` |
 | Remote | `screens/remote.rs` | A phone is paired | The switch that lets the phone control this computer, how macOS stands to that, and a drawing of this computer's screen whose pointer follows the real one while the phone moves it |
 | Settings | `screens/settings/` | Always. Without a phone they fill the window, over Connect | The choices, in groups. `abilities.rs` is "What you can do", and `screens/permissions.rs` the lines of Permissions |
 
@@ -98,9 +98,39 @@ A card from the phone has "Open" when its whole text, without the space around i
 
 Nothing is opened before someone presses it. The system's own browser opens it.
 
+A card with a web address that was copied here has "Open on my phone", if the phone said that it opens them (`Can::open_links`). Pressing it has the phone ask its person (`Link::offer_address`). The card says "Asked. Look at (name)", and then what came of it: "It opened on (name)", "(name) said no thanks", "Nobody answered on (name)" or "(name) is away". While the phone is away the button can't be pressed.
+
+#### Pictures
+
+A picture that's copied goes across like text, as a PNG or JPEG file of at most 5 MB (`Picture` in `core`). Its card has a preview 48 points square, "Picture, 1.4 MB", and where it's from.
+
+| What happens | The card |
+|---|---|
+| Copied here, and on its way | "Going to (name)", and nothing to press |
+| The phone has it | A check, "It arrived". Later the button sends it again |
+| It's more than 5 MB | "Too big for the clipboard, which takes pictures up to 5 MB. It can go as a file.", and "Send as a file" |
+| The phone doesn't take pictures on its clipboard | "(name) can't take a picture on its clipboard. It can go as a file.", and "Send as a file" |
+| After "Send as a file" | "Sent as a file. It's in Files". It went the way files go, and is asked about on the phone |
+| From the phone | It's on this computer's clipboard already while syncing is on, and the button copies it again |
+
+- **Nothing opens a picture before its size was read.** The first bytes of a PNG or JPEG file say how wide and high it is (`dimensions` in `picture.rs`). More than 40 million pixels isn't opened: that's 160 MB while it's open, and 5 MB of file can claim far more. A screen 8,000 wide has 33 million.
+- **Only the plainest file has a size.** The decoder reads the size for itself, and a file can be made so that two readers find two sizes in it. GPUI isn't built so that its decoder's own header reading can be reached, so `picture.rs` only answers where there's nothing to disagree about. A JPEG: every part follows right after the one before, is a table, a note for other programs or a comment, and lies whole inside the file; exactly one part says the size, of one of the three ordinary kinds, before the picture's own bytes start. Filling, stuffed bytes, parts without a length, a second size and anything unknown make it no picture at all, though `zune-jpeg` would open some of those. A PNG: its first part is a 13-byte header. The `png` crate refuses anything else first, and a second header later.
+- **A picture that can't be opened isn't one.** If its size can't be read, it's too big to open, or GPUI's decoder gives up on it, it's not listed, not sent, and not put on the clipboard. That holds for what the phone sends and for what was copied here. Nothing says so on the screen yet.
+- Pictures are opened one at a time, away from the screen. GPUI's own decoders open them (`Image::to_image_data`). The preview is cut from the middle, made 96 pixels square, and kept as that. On white where the picture is see-through.
+- Many Mac apps copy a TIFF. AppKit turns that into a PNG (`NSBitmapImageRep`), which is then treated like any other. Other kinds, like GIF, are left alone.
+- All pictures in the list together take 64 MB at most. Older ones drop off the end, and the newest always stays.
+- "Send as a file" writes the picture once, to `Picture.png` or `Picture.jpg` in a folder of its own with a number for a name, in `clipboard` in the app's data folder, readable by this person only. It never writes over anything and never through a shortcut. The next time SyncBridge starts, what has those names is taken away, and nothing else: shortcuts aren't followed.
+- A picture that's copied while it's being opened isn't sent if "Sync the clipboard" was switched off in that moment. One that's copied before the phone has said what it takes waits, with nothing claimed about the phone, and goes once the phone says that it takes pictures.
+- On Linux this computer says that it takes no pictures: GPUI's clipboard only writes text there, so a picture from the phone would empty it. Pictures still go from a computer with Linux to the phone.
+- The link says nothing about how far a picture is, so the line that fills up in the picture of this screen isn't there.
+
 ### The Alerts screen
 
 A notification that's gone from the phone goes from the list and from the system too. An older phone app never says so, and then it stays. If it comes again, it's a new one. The number in the sidebar counts the rows that nobody has seen yet.
+
+Each row ends in a cross, if the phone said that it closes what's closed here (`Can::close_alerts`). It closes the notification on the phone (`Link::close_alert`), and only if the phone was told does the row leave, from the list and from the system. Its name, "Close here and on (name)", shows under the pointer and with the keyboard on it, and the line under the list says the same before anyone presses one. Without a connection at this moment the crosses are dimmed, also in a gap that's too short to mention anywhere else (`ReachChanged`). After a cross was pressed with the keyboard, the keyboard is at the next row's. "Clear" only empties this list.
+
+Closing a notification in macOS's Notification Centre doesn't reach the phone yet. GPUI 0.3.0 posts every notification without asking macOS to say when someone closes it, and has no way to ask.
 
 On a Mac, one line above the list states what's the case, and has the button for it (`missing` in `screens/notifications/mod.rs`):
 
@@ -139,6 +169,14 @@ A row says what became of the file (`item.rs`): "Up next", how far it is, "It ar
 - sends one file at a time, in the order they were added (`send_next`), answers offers (`answer`), stops and retries transfers;
 - marks everything unfinished as failed before it lets go of a link (`give_up`), so nothing asks a question nobody can answer;
 - sends clips and details for the other screens (`send_clip`, `send_details`), because everything shares the one link. `ClipReached` says that the phone has a clip, and `ClipNotSent` why it hasn't.
+
+`screens/files/also.rs` is what else goes over that link:
+
+- what the phone said it can do (`phone_can`), which is kept while it's away, so that what's for it stays in its place, dimmed;
+- what this computer can do (`this_computer_can`), told to every new link with `Link::set_can`: it opens web addresses on both systems, and takes pictures, presses media keys and draws the spot only on a Mac;
+- how loud this computer plays, asked four times a second and told to the link when it changed (`listen_to_volume`), but only while the phone may use the remote: it's connected, the switch is on and macOS allows it. Otherwise the system isn't asked and the phone is told nothing;
+- pictures (`send_picture`, `PictureArrived`), web addresses in both directions (`offer_address`, `address_event`, `answer_address`), closing a notification (`close_alert`) and the ring (`ring`, `stop_ring`, `ring_state`);
+- what the bubble says after a choice from the icon's menu (`note`).
 
 A folder's row is there at once. How much is in it is found out on the background executor (`look_through` in `mod.rs`), and until that is known the folder and what was added after it wait.
 
@@ -193,8 +231,29 @@ A switch always shows the choice itself. A click sets the opposite of what's dra
 |---|---|
 | `mod.rs` | The column, and the highlight that glides from one row to the next |
 | `header.rs` | Room for the window buttons, and a place to drag the window from |
-| `device.rs` | The phone: its drawing, its name (or "Looking for (name)", or "(name) is away"), its battery, and "Disconnect" |
+| `device.rs` | The phone: its drawing, its name (or "Looking for (name)", or "(name) is away"), its battery, "Ring my phone" for a phone that rings, and "Disconnect" |
 | `nav.rs` | The rows: Files, Clipboard and Alerts at the top, Settings at the bottom. The number beside Alerts counts what's listed and not seen yet |
+
+### Ring my phone
+
+For a phone that said that it rings (`Can::ring`), "Ring my phone" has a line to itself under the phone, above "Disconnect". The phone's part of the sidebar is 36 points taller then.
+
+| How it stands | Under the phone | In the icon's menu |
+|---|---|---|
+| The phone is here | "Ring my phone" | "Ring my phone" |
+| It was just asked | The button is dimmed, for a moment | Dimmed |
+| It rings | "Ringing" in place of the battery, and "Stop ringing" | The first line says "(name) is ringing", and "Stop ringing" is under it |
+| It said that it can't | "Couldn't ring it", and the button is dimmed for 10 seconds, or for as long as the phone said | Dimmed |
+| It's away | Dimmed | Dimmed |
+| It doesn't ring at all | No button | Dimmed |
+
+The phone stops by itself after a minute, and stops when the connection is lost. Started from the menu, the bubble says "(name) is ringing" with "Stop ringing", or "(name) couldn't ring" with why, which stays until its cross is clicked.
+
+### The phone's battery
+
+The line under the phone's name turns red when the phone is at 15% or less and isn't charging. The number and the small battery say the same.
+
+One notification of this computer's own says "(name) is at 15%" and "It isn't charging." (`LowBattery` in `alerts.rs`). It comes once each time the battery gets that low without charging, and not again before it was above 15%. Charging alone doesn't count as that. What was said is forgotten when SyncBridge quits, so a phone that's still low gets one more after starting.
 
 ## Light and dark
 
@@ -272,16 +331,26 @@ For Esc it only looks whether that one key is down, 100 times a second, and neve
 
 However it ends, also when one of the threads panics, every button and key that's held is let go of, and nothing the phone said is done after that. Without the permission, or on the lock screen, nothing new is posted. Letting go still is. If macOS takes the permission away while a button is held, it may ignore that too.
 
-Text that the phone copies while it's in control is only listed, as with syncing off. Otherwise it could put something on this computer's clipboard and paste it with a right click.
+Text that the phone copies while it's in control is only listed, as with syncing off. Otherwise it could put something on this computer's clipboard and paste it with a right click. The same goes for a picture.
+
+### Media keys, the volume and the spot
+
+All three only come from an open remote, and end with it.
+
+- **Media keys** are pressed the way the keyboard's own are: play or pause, next, previous, louder, quieter and mute. macOS has no key code for them. The keyboard sends an event of another kind, which AppKit makes (`media_event` in `remote/mac.rs`). One that's held is let go when the remote ends, like a button.
+- **The volume and mute** are read and set through CoreAudio, the system's own audio interface (`remote/sound.rs`), for whatever the sound comes out of right now. Its functions are declared by hand, so no library is added. The phone hears the level when it changes, also when someone changes it on the Mac: SyncBridge asks four times a second while the phone may use the remote, which costs less than keeping track of which output is the current one. With the remote switched off the phone hears nothing about it. An output without a volume of its own, like a screen over HDMI, says nothing, and then the phone has no slider.
+- **The spot** is a ring around the pointer, 72 across, in a window of its own that's 82 square (`small/spot.rs`). GPUI opens it as a pop-up without the keyboard. AppKit is then told what GPUI has no word for: let every click through (`setIgnoresMouseEvents:`), never have the keyboard, stay above a slide show, and where to be, which is around the pointer's tip, every 8 milliseconds. GPUI's windows all tell AppKit that they may have the keyboard, so AppKit would hand it to the spot when SyncBridge's own window closes in front. The spot's window is made one of a kind of its own that says no (`never_has_the_keyboard`), and is asked afterwards. If the window can't be found, doesn't take the setting for clicks, or still says yes to the keyboard, it's closed at once and the phone is told that this computer draws no spot. That a click really lands on what's under the ring can't be checked from here: AppKit only says that the window took the setting. It fades in and out in 150 milliseconds, and is gone when the phone switches it off or the remote ends. The Remote screen says "In use, with the pointer spot" and draws the ring in its small screen.
+
+What the phone may send is said with `Link::set_can`, and the phone only offers what this computer said it does.
 
 ### When the phone asks
 
 Someone can ask from the phone. Then this computer asks "Let (name) move the pointer, click and type here?", with "No thanks" and "Allow", in the bubble, or in the big window where there's no bubble. That window comes in front without taking the keyboard.
 
 - "Allow" flips the switch. If macOS allows it already, the phone hears yes at once. If not, the big window opens on Remote, where "Continue" makes macOS ask, and the phone hears yes the moment it's allowed. The phone waits 2 minutes.
-- There's one question at a time, about the remote or about a file. The one that came first stays until it's answered, so that nothing changes under a click (`question` in `screens/files/remote.rs`).
+- There's one question at a time, about the remote, about a file or about a web address. The one that came first stays until it's answered, so that nothing changes under a click (`question` in `screens/files/remote.rs`).
 - A yes counts only half a second after its question appeared, and only for the question the button was drawn for.
-- While the phone is in control nothing is asked, because its own pointer could say yes. A file that's offered then waits, and is asked about once the remote is over. "Take files without asking" still takes them.
+- While the phone is in control nothing is asked, because its own pointer could say yes. A file or a web address that's offered then waits, and is asked about once the remote is over. "Take files without asking" still takes them.
 
 The pointer goes 2 points for each point of the finger (`SPEED`). It stays on the screens there are, and a second click soon after the first and in the same place is a double click.
 
@@ -329,6 +398,13 @@ The two small windows do not count as "a window is open".
 
 The menu also has "Send files…" while there's a phone. It opens the file picker, and what's picked goes like files from the Finder.
 
+With a phone it has two more lines, which stay in their place and are dimmed when they can't be used:
+
+- **"Ring my phone"**, or "Stop ringing" while it rings. See [Ring my phone](#ring-my-phone).
+- **"Open (site) on my phone"**, on a Mac only, for the web address that's on this computer's clipboard. The clipboard is looked at when the menu opens (`menuNeedsUpdate:` in `tray/mac.rs`), and only text that is one web address is kept. That's by the watcher's own rule: only while "Sync the clipboard" is on and an address could be offered, and never what a password manager marked. Without an address the line says "Open a copied link on my phone" and is dimmed. A panel's menu on Linux can't look at the clipboard when it opens, so there the address is offered from its card on the Clipboard screen.
+
+After either, the bubble under the icon says how it goes, because there may be no window. What then only waits for its cross also goes when the menu is opened again: the bubble hangs where the menu opens, and it never has the keyboard unless someone clicks it, while the menu can be opened without the pointer.
+
 The status line reads "(name) is here", "Looking for (name)", "(name) is away", "(name) disconnected" or "No phone yet" (`update_tray` in `background.rs`).
 
 On Linux, if the desktop has nowhere to show the icon, as on GNOME without an extension, closing the window quits the app, so that it never runs where nobody can find it (`set_can_hide`). If a panel shows up later, the icon does too, and from then on closing the window keeps the app running. When SyncBridge starts before the panel at login, the window opens.
@@ -353,6 +429,10 @@ The bubble follows one file: the question, then how far it is with a line that f
 
 A failure gets up to three lines, because it also says what to do. A file's name gets up to two, and the bubble grows for the second.
 
+The bubble also asks about a web address that the phone offers: "Open (site) from (name)?", the address under it, "No thanks" and "Open". See [A web address from the phone](#a-web-address-from-the-phone).
+
+After a choice from the icon's menu it says how that goes (`Note` in `screens/files/also.rs`), behind anything from the phone: "Asked. Look at (name)", then "It opened on (name)", which closes after 4 seconds, or what went wrong, which stays until its cross is clicked. While the phone rings it has "Stop ringing".
+
 The window is a GPUI `PopUp`, 320 points wide, with no title bar and a transparent background. It does not take the keyboard focus. On macOS the system's own shadow for the window is turned off, because it would show as a frame around the empty strip beside the bubble's tail.
 
 ### The sending window
@@ -371,6 +451,17 @@ Files handed in from outside the app are queued with the Files screen and shown 
 Hidden or closed, the files go on. If one of them fails after that, the window comes back with the ones that failed and the ones still on their way. It doesn't when the big window is in front and showing Files, where the failure can be seen, or when the phone was disconnected.
 
 Right after starting, the phone has not connected yet. The Files screen lets the files wait until it knows more (`presence.rs`), and meanwhile the window says "Looking for (name)". If the phone is away, they fail like any other, and the window says "(name) is away" with "Nothing is kept for later" under it, and offers "Close".
+
+## A web address from the phone
+
+The phone can offer a web address to open here. This computer asks first, like for a file: in the bubble, or under the slot on Files when the big window is in front there, or in the big window where there's no bubble.
+
+- **Only what the link checked is shown and opened.** `WebAddress` in `core` lets through `http` and `https` addresses made of ordinary letters and signs, with a plain host of at most 60 letters and nothing in front of it. So there's nothing in it that can't be seen, that turns the text around, or that only looks like another letter.
+- **The question names the site**: the host with its port, in small letters, as a browser shows it (`host_of`). A capital I can't pass for a small L like that. A host in other letters stays as it was checked, like `xn--mnchen-3ya.example`.
+- **The whole address is under it**, letter for letter, on as many lines as it takes. One that's longer than 200 letters ends in "…". Its start is never cut, and the host is always whole.
+- A yes only counts half a second after the question appeared, as for a file, and only for the address that was on the screen: the answer carries the link's number for that question.
+- After a yes the system's own opener gets the checked address (`cx.open_url`). Nothing goes through a shell.
+- While the phone controls this computer the question waits, like a file, because the phone's own pointer could say yes.
 
 ## Files from outside
 
@@ -412,14 +503,13 @@ A text file named `settings` in the data folder, beside the identity. One choice
 |---|---|---|
 | `sync-clipboard yes` or `no` | `yes` | Whether copied text goes both ways by itself |
 | `show-alerts yes` or `no` | `yes` | Whether the phone's notifications are shown and listed |
-| `take-without-asking (fingerprint)` or `no` | `no` | The phone whose files are taken without a question |
-| `let-phone-control (fingerprint)` or `no` | `no` | The phone that may move the pointer, click, scroll and turn slides |
+| `allowed (fingerprint)`, then `take-without-asking` and `phone-control-off` where they apply | No such line | One line for each of the last five phones that differ from what every phone starts with: files ask first, and the remote is on. `take-without-asking` takes that phone's files without a question, `phone-control-off` means someone switched the remote off for it. Older files' `take-without-asking (fingerprint)` still counts, and a plain `yes` counts for no phone |
 | `asked-for-control yes` or `no` | `no` | Whether macOS already showed its question about that |
 | `saw-permissions yes` or `no` | `no` | Whether Permissions came up after the first pairing |
 
 Lines the app does not know are skipped. That is also what happens to `show-in-dock`, from when the Dock was a switch. The file is written by making a new file and renaming it over the old one.
 
-The data folder is `~/Library/Application Support/SyncBridge` on macOS, and `$XDG_DATA_HOME/syncbridge` or `~/.local/share/syncbridge` on Linux. It also holds `identity` and `paired`.
+The data folder is `~/Library/Application Support/SyncBridge` on macOS, and `$XDG_DATA_HOME/syncbridge` or `~/.local/share/syncbridge` on Linux. It also holds `identity` and `paired`, and `clipboard`, where a picture waits that goes as a file.
 
 ## The login item
 
@@ -477,6 +567,9 @@ The CLI can play the phone too. See [architecture.md](architecture.md#the-cli).
 | Not reading the clipboard to see if it changed | Uses the pasteboard's change count |
 | Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer |
 | The remote, and asking about permissions | Uses CoreGraphics, and macOS's own permissions |
+| Media keys, the volume and the spot | Use AppKit, CoreAudio and AppKit's own window. See [The remote](#media-keys-the-volume-and-the-spot) |
+| "Open (site) on my phone" in the icon's menu | Only AppKit says when a menu is about to open |
+| A copied TIFF goes as a picture | AppKit turns it into a PNG |
 | Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks |
 | Every "Open settings" | Opens a page of System Settings |
 | A transparent title bar on the big window | Elsewhere the desktop draws the title bar |
@@ -493,9 +586,16 @@ What exists for Linux:
 - `assets/linux/`: icons in eight sizes and the desktop entry, which takes files with `%F`.
 - The data folder under `XDG_DATA_HOME`.
 - Quitting when the last window closes if there is no tray.
+- Pictures that are copied here go to the phone, a web address goes in both directions, the cross on a row of Alerts, "Ring my phone" under the phone and in the tray's menu, and the phone's low battery. None of these needs anything of the system that GPUI doesn't already have.
+
+Not on Linux: pictures from the phone, because GPUI's clipboard only writes text there; media keys, the volume and the spot, which the phone isn't offered there; "Open (site) on my phone" in the tray's menu; and the bubble, so what follows a choice from the menu is only said by the menu's own lines.
 
 What the notes say about it: it is still to be tried. They also expect two problems. GNOME needs an extension to show a tray icon at all. GNOME on Wayland does not draw a title bar, so SyncBridge will need its own there.
 
 ## Not built
 
 - The remote on Linux.
+- The line that fills up while a picture goes to the phone: the link doesn't say how far it is.
+- Closing a notification in the system's notification centre doesn't close it on the phone: GPUI doesn't ask the system to say so.
+- A card for a picture that couldn't be opened. It's dropped without a word.
+- "What you can do" doesn't list what round thirteen added.

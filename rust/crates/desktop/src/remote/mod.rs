@@ -1,5 +1,6 @@
 //! The phone as this computer's trackpad, slide clicker and keyboard: moving the pointer, its two
 //! buttons, scrolling, the two keys that turn slides, and typing text with Enter and Backspace.
+//! Also the keys for what's playing, how loud this computer is, and the spot around its pointer.
 //! There's no Cmd, Ctrl or shortcut: the engine has no way to say one.
 //!
 //! What to do is decided here, and `mac.rs` tells macOS. That happens on a thread of its own
@@ -15,12 +16,16 @@
 mod control;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+pub mod sound;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use syncbridge_core::net::{RemoteButton as Button, RemoteInput, RemoteKey as Key, TypingKey};
+use syncbridge_core::net::{
+    MediaKey, RemoteButton as Button, RemoteInput, RemoteKey as Key, TypingKey,
+};
 
 pub use control::{Control, is_locked};
 
@@ -52,7 +57,17 @@ enum Act {
     Button(Button, bool),
     Scroll(Point),
     Key(Key, bool),
+    /// A key for what's playing or for how loud it is. It can be held, like the keyboard's own.
+    Media(MediaKey, bool),
     LetGo,
+}
+
+/// How loud the computer plays. Nothing of it is ever held down, so it isn't an `Act`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sound {
+    /// From 0 to 100.
+    Level(u8),
+    Muted(bool),
 }
 
 /// What the phone typed. Nothing of it is ever held down, so it isn't an `Act`.
@@ -71,8 +86,23 @@ fn act_for(input: &RemoteInput) -> Option<Act> {
         RemoteInput::Scroll { dx, dy } => Act::Scroll(sane(dx, dy)),
         RemoteInput::Button { button, is_down } => Act::Button(button, is_down),
         RemoteInput::Key { key, is_down } => Act::Key(key, is_down),
+        RemoteInput::Media { key, is_down } => Act::Media(key, is_down),
         RemoteInput::Text(_) | RemoteInput::Typing { .. } => return None,
+        // `Remote::take` does these itself: nothing of them is held, and the spot isn't the
+        // system's business.
+        RemoteInput::Spot { .. } | RemoteInput::Volume { .. } | RemoteInput::Mute { .. } => {
+            return None;
+        }
     })
+}
+
+/// What the phone says about how loud it should be. A level can be any number.
+fn sound_for(input: &RemoteInput) -> Option<Sound> {
+    match *input {
+        RemoteInput::Volume { level } => Some(Sound::Level(level.min(100))),
+        RemoteInput::Mute { is_muted } => Some(Sound::Muted(is_muted)),
+        _ => None,
+    }
 }
 
 /// The most that goes to the system in one piece of text, in the units it counts in. Some apps
@@ -105,6 +135,8 @@ struct Remote<S> {
     /// Where the pointer is on its screen, for the drawing of it. It has a lock of its own, so that
     /// drawing never holds up the pointer.
     place: Mutex<Option<(f32, f32)>>,
+    /// The phone wants the spot around the pointer. Whoever draws it looks here.
+    wants_spot: AtomicBool,
 }
 
 impl<S: System> Remote<S> {
@@ -115,6 +147,7 @@ impl<S: System> Remote<S> {
             is_refused: AtomicBool::new(false),
             has_let_go: AtomicBool::new(false),
             place: Mutex::new(None),
+            wants_spot: AtomicBool::new(false),
         }
     }
 
@@ -139,8 +172,42 @@ impl<S: System> Remote<S> {
         match input {
             RemoteInput::Text(text) => self.type_out(Typed::Text(text.as_str())),
             RemoteInput::Typing { key, times } => self.type_out(Typed::Key(*key, *times)),
-            other => act_for(other).is_none_or(|act| self.act(act)),
+            RemoteInput::Spot { is_on } => self.want_spot(*is_on),
+            other => match sound_for(other) {
+                Some(sound) => self.set_sound(sound),
+                None => act_for(other).is_none_or(|act| self.act(act)),
+            },
         }
+    }
+
+    /// The spot goes on or off. False once it's stopped, and then it stays off.
+    fn want_spot(&self, is_on: bool) -> bool {
+        // Behind the same lock as everything else, so it can't go on after the end.
+        let _locked = self.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_stopped() {
+            return false;
+        }
+        self.wants_spot.store(is_on, Ordering::SeqCst);
+        true
+    }
+
+    /// Whether to draw the spot right now. Never once it's stopped.
+    fn shows_spot(&self) -> bool {
+        self.wants_spot.load(Ordering::SeqCst) && !self.is_stopped()
+    }
+
+    /// Makes the computer louder, quieter or silent. False once it's stopped. Like everything
+    /// that starts something, it needs the permission, though the system would do it without.
+    fn set_sound(&self, sound: Sound) -> bool {
+        let mut locked = self.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_stopped() {
+            return false;
+        }
+        let (_, system) = &mut *locked;
+        if system.is_allowed() {
+            system.set_sound(sound);
+        }
+        true
     }
 
     /// Types it where the computer is typing. False once it's stopped, and then nothing is typed.
@@ -172,6 +239,7 @@ impl<S: System> Remote<S> {
     /// a moment, on another thread: see `Ending`.
     fn stop(&self) {
         self.is_stopped.store(true, Ordering::SeqCst);
+        self.wants_spot.store(false, Ordering::SeqCst);
     }
 
     /// The same, because someone at this computer wants it to stay that way.
@@ -242,6 +310,10 @@ enum Event {
         key: Key,
         is_down: bool,
     },
+    Media {
+        key: MediaKey,
+        is_down: bool,
+    },
 }
 
 /// The computer, or something like it in a test.
@@ -256,6 +328,8 @@ trait System {
     fn type_text(&mut self, text: &[u16]);
     /// Presses the key and lets it go.
     fn tap(&mut self, key: TypingKey);
+    /// How loud it plays from now on, or whether at all.
+    fn set_sound(&mut self, sound: Sound);
 }
 
 /// How long the place this put the pointer at counts for more than what the system says. A moment
@@ -271,6 +345,7 @@ struct Hand {
     /// The buttons that are down, with their number of clicks.
     buttons: Vec<(Button, i64)>,
     keys: Vec<Key>,
+    media: Vec<MediaKey>,
     /// Where this last put the pointer.
     moved: Option<(Point, Instant)>,
     /// The last time a button went down.
@@ -295,6 +370,7 @@ impl Hand {
             again,
             buttons: Vec::new(),
             keys: Vec::new(),
+            media: Vec::new(),
             moved: None,
             clicked: None,
             place: None,
@@ -304,7 +380,10 @@ impl Hand {
 
     fn act(&mut self, act: Act, now: Instant, system: &mut impl System) {
         // Whatever starts something needs the permission. Letting go never does.
-        let starts = !matches!(act, Act::Button(_, false) | Act::Key(_, false) | Act::LetGo);
+        let starts = !matches!(
+            act,
+            Act::Button(_, false) | Act::Key(_, false) | Act::Media(_, false) | Act::LetGo
+        );
         if starts && !system.is_allowed() {
             return;
         }
@@ -320,6 +399,13 @@ impl Hand {
                 }
             }
             Act::Key(key, false) => self.release_key(key, system),
+            Act::Media(key, true) => {
+                if !self.media.contains(&key) {
+                    self.media.push(key);
+                    system.post(Event::Media { key, is_down: true });
+                }
+            }
+            Act::Media(key, false) => self.release_media(key, system),
             Act::LetGo => {
                 for (button, _) in self.buttons.clone() {
                     self.release(button, now, system);
@@ -327,7 +413,18 @@ impl Hand {
                 for key in self.keys.clone() {
                     self.release_key(key, system);
                 }
+                for key in self.media.clone() {
+                    self.release_media(key, system);
+                }
             }
+        }
+    }
+
+    fn release_media(&mut self, key: MediaKey, system: &mut impl System) {
+        if self.media.contains(&key) {
+            self.media.retain(|held| *held != key);
+            let is_down = false;
+            system.post(Event::Media { key, is_down });
         }
     }
 
@@ -488,6 +585,7 @@ mod tests {
         told: Vec<Event>,
         /// Text as it came, and the names of keys.
         typed: Vec<String>,
+        sounds: Vec<Sound>,
     }
 
     impl System for Pretend {
@@ -514,6 +612,10 @@ mod tests {
         fn tap(&mut self, key: TypingKey) {
             self.typed.push(format!("{key:?}"));
         }
+
+        fn set_sound(&mut self, sound: Sound) {
+            self.sounds.push(sound);
+        }
     }
 
     fn at(x: f64, y: f64) -> Point {
@@ -527,6 +629,7 @@ mod tests {
             screens: vec![LAPTOP, BIG],
             told: Vec::new(),
             typed: Vec::new(),
+            sounds: Vec::new(),
         };
         (Hand::new(AGAIN), system, Instant::now())
     }
@@ -849,5 +952,90 @@ mod tests {
         let whole: Vec<u16> = pieces.concat();
         assert_eq!(String::from_utf16(&whole).unwrap(), long);
         assert_eq!(pieces[0].len(), 19);
+    }
+
+    fn media(key: MediaKey, is_down: bool) -> RemoteInput {
+        RemoteInput::Media { key, is_down }
+    }
+
+    #[test]
+    fn media_keys_go_down_and_up_like_the_keyboards_own() {
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        let key = MediaKey::PlayPause;
+        // The engine repeats what's held, and that's still one press.
+        for is_down in [true, true, false, false] {
+            assert!(remote.take(&media(key, is_down)));
+        }
+        let pressed = [true, false].map(|is_down| Event::Media { key, is_down });
+        assert_eq!(told(&remote), pressed);
+        // One that's still down when it ends is let go of, with everything else.
+        assert!(remote.take(&media(MediaKey::VolumeUp, true)));
+        remote.let_go();
+        let (key, is_down) = (MediaKey::VolumeUp, false);
+        assert_eq!(told(&remote).last(), Some(&Event::Media { key, is_down }));
+        assert!(!remote.take(&media(MediaKey::Next, true)));
+        assert_eq!(told(&remote).len(), 4);
+    }
+
+    #[test]
+    fn a_media_key_needs_the_permission_to_go_down_and_none_to_come_up() {
+        let (mut hand, mut system, now) = start();
+        system.is_allowed = false;
+        hand.act(Act::Media(MediaKey::Mute, true), now, &mut system);
+        assert_eq!(system.told, []);
+        system.is_allowed = true;
+        hand.act(Act::Media(MediaKey::Mute, true), now, &mut system);
+        system.is_allowed = false;
+        hand.act(Act::Media(MediaKey::Mute, false), now, &mut system);
+        assert_eq!(system.told.len(), 2);
+    }
+
+    fn sounds(remote: &Remote<Pretend>) -> Vec<Sound> {
+        let locked = remote.hand.lock().unwrap_or_else(PoisonError::into_inner);
+        locked.1.sounds.clone()
+    }
+
+    #[test]
+    fn the_phone_sets_how_loud_it_is_only_while_it_may() {
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        assert!(remote.take(&RemoteInput::Volume { level: 40 }));
+        // A number can be anything.
+        assert!(remote.take(&RemoteInput::Volume { level: 250 }));
+        assert!(remote.take(&RemoteInput::Mute { is_muted: true }));
+        let heard = [Sound::Level(40), Sound::Level(100), Sound::Muted(true)];
+        assert_eq!(sounds(&remote), heard);
+        // Nothing is held, so nothing is put back at the end.
+        remote.let_go();
+        assert!(!remote.take(&RemoteInput::Volume { level: 0 }));
+        assert_eq!(sounds(&remote), heard);
+
+        // Without the permission the phone isn't heard, as with a click.
+        let (hand, mut system, _) = start();
+        system.is_allowed = false;
+        let remote = Remote::new(hand, system);
+        assert!(remote.take(&RemoteInput::Volume { level: 40 }));
+        assert!(remote.take(&RemoteInput::Mute { is_muted: true }));
+        assert_eq!(sounds(&remote), []);
+    }
+
+    #[test]
+    fn the_spot_goes_off_with_the_remote() {
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        assert!(!remote.shows_spot());
+        assert!(remote.take(&RemoteInput::Spot { is_on: true }));
+        assert!(remote.shows_spot());
+        assert!(remote.take(&RemoteInput::Spot { is_on: false }));
+        assert!(!remote.shows_spot());
+        assert!(remote.take(&RemoteInput::Spot { is_on: true }));
+        // Nothing says "off" when it ends, and it can't come back on after that.
+        remote.stop();
+        assert!(!remote.shows_spot());
+        assert!(!remote.take(&RemoteInput::Spot { is_on: true }));
+        assert!(!remote.shows_spot());
+        // It's nothing that the system is told.
+        assert_eq!(told(&remote), []);
     }
 }

@@ -1,11 +1,13 @@
 //! The two small windows, for when the big one would be too much: a bubble under the menu bar
-//! icon when the phone sends a file, and a window for files handed in from outside the app.
+//! icon when the phone sends a file, and a window for files handed in from outside the app. And
+//! one that's smaller still: the spot around the pointer, while the phone shows slides.
 //!
 //! Like the app itself, both live outside their windows (see `background.rs`). They show files
 //! that the Files screen keeps, and tell it what to do with them.
 
 mod bubble;
 mod sending;
+mod spot;
 
 use gpui::{AnyWindowHandle, App, Div, Hsla, Stateful, div, prelude::*, px};
 use syncbridge_core::{Status, Transfer, format};
@@ -14,8 +16,9 @@ use crate::screens::file_art;
 use crate::theme::Theme;
 use crate::ui::{artwork, progress_line};
 
-pub use bubble::Bubble;
+pub use bubble::{About, Bubble};
 pub use sending::Sending;
+pub use spot::Spot;
 
 /// How tall a file is in a small window, and how tall with a line that fills up under it.
 const ROW: f32 = 36.;

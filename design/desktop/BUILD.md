@@ -126,6 +126,37 @@ Changed after someone followed every control to its end:
 - **What a phone is allowed is written down with its fingerprint,** and every pairing starts without it. With a plain "yes", the next phone got what the one before was allowed, when the list of phones was lost in between.
 - What closing the window does is said as it is: on in the menu bar or the Dock, beside the clock on Linux, or it quits where there's no tray.
 
+### Round thirteen (built, not looked at yet)
+
+The pictures are `round13.html`, made by `round13.py`, sections 1 to 6. Section 7, Windows, is for later. None of it was seen on a screen when it was written: the app wasn't started. Differences from the pictures, and why:
+
+- **No line fills up while a picture goes to the phone.** The link says when the phone has a picture, and nothing in between. The card says "Going to (name)" until then.
+- **Closing a notification in Notification Centre doesn't reach the phone.** GPUI 0.3.0 posts notifications without asking macOS to say when one is closed, and has no way to ask. It would take posting the phone's alerts ourselves, with a thread of our own to keep them in order with GPUI's.
+- **A picture that can't be opened is dropped without a word.** There's no picture of a card for it.
+- **While the phone is being asked to ring, the button is dimmed.** The picture has no state for that moment, which is a second at most.
+- **"Couldn't ring it" lasts 10 seconds**, or as long as the phone said, and then the button is back. The link doesn't say when the phone can again.
+- **An old phone app that never rings has no button under the phone**, because nothing there could say why it's dimmed. The menu's line is dimmed in its place, as drawn.
+- **The words for why the phone couldn't ring** are "It didn't answer", "It can't ring right now" and "It rang too often. Try again in (so many) minutes". The picture's own reason was made up.
+- **The words after an address was offered and nobody said yes or no** are the ones Alerts already has: "Nobody answered on (name)", "(name) is away".
+- The note on the empty Clipboard screen still shows text and a link in turn, and no picture: only its sentence was drawn anew.
+
+How it's built:
+
+- `screens/files/also.rs` has everything new that goes over the link, and what this computer says it can do (`this_computer_can`). A control whose other side can't do it isn't there, except in the icon's menu, which keeps its lines.
+- **A picture's size is read before it's opened** (`screens/clipboard/picture.rs`): at most 40 million pixels. GPUI's decoders open it, one picture at a time, away from the screen. The preview is kept as 96 pixels square, and the picture itself as the file it came as.
+- **Only the plainest JPEG and PNG have a size at all.** A second reader made a JPEG that read as 1 by 1 here and opened at 30,000 square: the decoder skips filling and parts without a length in its own way. Two readers can't be made to agree case by case, and the decoder's own header reading can't be reached through GPUI without adding the `image` crate. So whatever isn't one plain part after another, with one size, is no picture.
+- **Linux takes no pictures from the phone.** GPUI's clipboard only writes text there, and the phone is told so.
+- **A picture that goes as a file waits in `clipboard` in the app's data folder**, not in the temporary folder, which several people share on Linux. Nothing is written over, nothing through a shortcut, and only what has the app's own names is taken away.
+- **Many Mac apps copy a TIFF**, which the phone doesn't take. AppKit turns it into a PNG. No library is added.
+- **The question about a web address shows the host in small letters and the whole address under it**, as the link checked it. Only ordinary letters get that far, so nothing can be hidden or turned around. `cx.open_url` opens it after a yes.
+- **The icon's menu looks at the clipboard when it opens**, and only then (`menuNeedsUpdate:`), and only while the clipboard is synced, and never at what a password manager marked. Opening it also takes away what the bubble only kept for its cross, which is the way there without the pointer.
+- **Media keys** are events of the kind the keyboard sends, made by `NSEvent`. **The volume** goes through CoreAudio, declared by hand like CoreGraphics. It's asked four times a second while the phone may use the remote, and not at all otherwise: a listener would have to follow which output is the current one.
+- **The spot is a GPUI pop-up that AppKit is told four more things about**: let clicks through, never have the keyboard, stay above everything, and where to be. GPUI answers yes for every window when AppKit asks whether it may have the keyboard, so the spot's window is given a kind of its own that says no. If that or the setting for clicks didn't take, the window closes and the phone is told that there's no spot here. Whether a click really lands under the ring can only be seen by trying.
+- **The low battery is said once each time it gets low**: at 15% or less without charging, and not again before it was above 15%.
+- The row of Alerts just leaves when its cross was pressed, once the phone was told. With the keyboard, the next row's cross has it then.
+
+To look at: all of it. First the spot over a slide show in full screen, on two screens, and whether a click under it lands. Then media keys in Music and in a browser, the volume with headphones and with a screen's speakers, a picture copied in Preview and in a browser, and the menu's line about a copied link.
+
 ### Keeping motion smooth
 
 - For something that never stops, use `with_timed_transformation` on an SVG, like the signal. The window moves it by itself, in steps smaller than a pixel. Resizing a `div` jumps from pixel to pixel instead.
@@ -202,7 +233,7 @@ Both are in `small/`. Like the app, they live outside their windows: `background
 - **When the phone comes back**, the last text goes again only if it's the newest in the list, it's from this computer, and the phone never confirmed it (`to_send_again`). Otherwise old text would take the place of what's on the phone's clipboard by now.
 - The clipboard is only watched while a phone is paired and the switch is on.
 - The switch is on until someone turns it off, and that's remembered (`sync-clipboard` in the settings file). What a password manager copies is skipped either way.
-- Only text for now. Pictures aren't sent yet, so the empty screen shows text and a link. It also says that the phone sends only while SyncBridge is open on it, and has words of its own while the phone is away and while syncing is off.
+- Text and pictures. The empty screen shows text and a link in turn, and says "Text, links and pictures". It also says that the phone sends only while SyncBridge is open on it, and has words of its own while the phone is away and while syncing is off. For pictures see "Round thirteen".
 - **While the phone is away or syncing is off**, a grey card above the others says that copies aren't sent, and away, the button that sends again can't be pressed. Otherwise that button turns into a check once the phone has the text, and otherwise its card says why not.
 - `ui/drawings.rs` has the phone and laptop drawings. Reuse them in other empty screens.
 
@@ -271,6 +302,7 @@ Phone and computer differ everywhere, so that both can run on one computer.
 ## The phone's battery in the sidebar
 
 - Under the phone's name, a small battery and a number, like "82%, charging". The phone says so when it connects and every minute after, with the same DETAILS stream the computer uses for the phone's Home, the other way round. While the phone is away the line is empty.
+- At 15% or less without charging the line is red, and one notification says "(name) is at 15%" and "It isn't charging." (`alerts.rs`).
 
 ## Notifications from the phone
 
@@ -280,6 +312,7 @@ Phone and computer differ everywhere, so that both can run on one computer.
 - The screen and its row are called Alerts, as on the phone. `screens/notifications/mod.rs` lists them, newest first, until SyncBridge quits: the app's first letter, the headline, the text and when. The switch at the top turns showing and listing off, and is remembered (`show-alerts`). The number beside "Alerts" in the sidebar counts what's listed and not seen yet.
 - When the phone isn't showing its alerts here, "Ask (name)" brings the question up on the phone. On a Mac, a line above the list says what macOS holds back, with the button for it.
 - One that's gone from the phone is taken away here too, from the list and from the system.
+- The cross at the end of a row closes it here and on the phone. "Clear" only empties the list here.
 - Not built: choosing which apps may pass.
 
 ## Things that affect the design

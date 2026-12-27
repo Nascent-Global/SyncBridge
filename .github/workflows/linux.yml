@@ -1,7 +1,7 @@
 # Builds the desktop app for Linux on one of GitHub's Linux machines, because a Mac can't build
-# it without extra tools. It runs when the Rust code on main changes, and by hand from the Actions
-# page. Only for main, so that a branch and its merge don't each start one. Run by hand with a
-# release's tag, it also adds the build to that release.
+# it without extra tools. It only runs when someone starts it by hand from the Actions page, for
+# the branch they pick: main gets every change as it's made, and a build for each would be a
+# waste. Run with a release's tag, it also adds the build to that release.
 name: Linux build
 
 on:
@@ -11,12 +11,6 @@ on:
         description: "A release to add the build to, like v0.1.0. Empty: only build"
         required: false
         default: ""
-  push:
-    branches:
-      - main
-    # Only the code. A change to this file alone builds nothing new: start it by hand to try it.
-    paths:
-      - "rust/**"
 
 # One build at a time for a branch: a newer push stops the one that's still running, so the same
 # work is never done twice.
@@ -96,7 +90,7 @@ jobs:
           path: SyncBridge-linux-x86_64.tar.gz
 
       - name: Add it to the release
-        if: github.event_name == 'workflow_dispatch' && inputs.release != ''
+        if: inputs.release != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}

@@ -175,4 +175,4 @@ Tests live next to the code they test.
 
 The link and engine tests use real network ports on the local computer. The engine test cannot run while SyncBridge itself is open on the same computer.
 
-The counts are from 2026-12-27, when all four were run. GitHub runs no tests: its Linux machine builds the desktop app for `main`, and its Windows build is started by hand.
+The counts are from 2026-12-27, when all four were run. GitHub runs no tests: its Linux and Windows builds of the desktop app are both started by hand.

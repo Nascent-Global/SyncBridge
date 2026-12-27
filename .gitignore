@@ -1,6 +1,10 @@
 # Results of build.sh
 /output/
 
+# Designs: the pictures of screens, the scripts that draw them and the build notes. They stay
+# on the owner's computer and aren't part of the repository.
+/design/
+
 # Rust (Cargo.lock is committed on purpose)
 /rust/target/
 **/*.rs.bk

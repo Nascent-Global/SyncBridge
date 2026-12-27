@@ -16,7 +16,7 @@ use gpui::{AnyElement, App, ClickEvent, Div, Window, div, prelude::*, px};
 use crate::app::SyncBridge;
 use crate::sidebar::header;
 use crate::theme::Theme;
-use crate::ui::{Glide, icon_button, window_drag_area};
+use crate::ui::{Glide, Type, icon_button, window_drag_area};
 
 #[cfg(target_os = "macos")]
 pub use clipboard::is_secret as copy_is_secret;
@@ -218,7 +218,7 @@ impl SyncBridge {
                     .min_h_0()
                     .mx(px(8.))
                     .mb(px(8.))
-                    .rounded(px(12.))
+                    .rounded(px(pane_corners(theme)))
                     .overflow_hidden()
                     .bg(theme.pane)
                     .child(self.settings.clone()),
@@ -252,7 +252,7 @@ impl SyncBridge {
             .mt(px(PANE_TOP))
             .mb(px(8.))
             .mr(px(8.))
-            .rounded(px(12.))
+            .rounded(px(pane_corners(theme)))
             .bg(theme.pane)
             .overflow_hidden()
             .children(leaving.into_iter().chain(coming).map(layer))
@@ -269,9 +269,23 @@ impl SyncBridge {
     }
 }
 
+/// How round the corners of the pane are that every screen is in.
+fn pane_corners(theme: &Theme) -> f32 {
+    if theme.is_material() { 24. } else { 12. }
+}
+
+/// What a screen is called, at its top: in Material in the size it has for a screen's title.
+fn title_of(theme: &Theme, title: &'static str) -> Div {
+    if theme.is_material() {
+        Type::TitleLarge.of(title).flex_1()
+    } else {
+        div().flex_1().child(title)
+    }
+}
+
 /// The top of every screen. Add the screen's own controls as children.
 pub fn pane_header(theme: &Theme, title: &'static str) -> Div {
-    bare_header(theme).child(div().flex_1().child(title))
+    bare_header(theme).child(title_of(theme, title))
 }
 
 /// The top of a page that's part of another screen, with the way back. `to` says where that is, for
@@ -284,10 +298,20 @@ pub fn page_header(
 ) -> Div {
     bare_header(theme)
         .child(icon_button(theme, "back", to).on_click(back))
-        .child(div().flex_1().child(title))
+        .child(title_of(theme, title))
 }
 
 fn bare_header(theme: &Theme) -> Div {
+    if theme.is_material() {
+        // Taller, and with nothing under it: the groups below keep themselves apart.
+        return window_drag_area()
+            .flex_none()
+            .h(px(72.))
+            .px(px(24.))
+            .flex()
+            .items_center()
+            .gap(px(16.));
+    }
     window_drag_area()
         .flex_none()
         .min_h(px(48.))

@@ -8,6 +8,7 @@ mod drawings;
 mod icon;
 mod keyboard;
 mod line;
+mod material;
 mod motion;
 mod progress_line;
 mod qr;
@@ -15,7 +16,8 @@ mod switch;
 mod title_bar;
 
 pub use button::{
-    button, danger_button, icon_button, on, pressed_button, primary_button, sidebar_button,
+    button, button_with_icon, danger_button, icon_button, on, pressed_button, primary_button,
+    sidebar_button, text_button,
 };
 pub use choice::{choices, colour_choice};
 pub use control::{
@@ -29,6 +31,9 @@ pub use keyboard::{
     NextControl, PreviousControl, follow_tab, follow_window, set_tab_keys, stay_inside,
 };
 pub use line::{bare_line, fit, group, line, line_with, list, stands, way_to};
+pub use material::{
+    RowKind, Shape, Type, flat_handset, flat_laptop, in_groups, shaped, turning, wavy_line,
+};
 pub use motion::{Glide, Motion, Spring, between, during, follow_reduce_motion};
 pub use progress_line::progress_line;
 pub use qr::{Qr, behind as behind_code};

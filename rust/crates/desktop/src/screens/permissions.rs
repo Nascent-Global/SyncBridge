@@ -13,7 +13,9 @@ use gpui::{AnyElement, App, Entity, FocusHandle, Hsla, SharedString, Window, div
 use crate::alerts;
 use crate::permissions::{Known, Permission, State};
 use crate::theme::Theme;
-use crate::ui::{bare_line, button, fit, focus_of, line_with, on, stands, switch_in};
+use crate::ui::{
+    bare_line, button, fit, focus_of, line_with, on, primary_button, stands, switch_in,
+};
 
 /// What the system says when it says nothing.
 const CANNOT_KNOW: &str = if cfg!(windows) {
@@ -225,13 +227,51 @@ pub fn does_button(
     known: &Entity<Known>,
     phone: &str,
 ) -> impl IntoElement + use<> {
+    does_button_as(theme, does, about, behind, known, phone, false)
+}
+
+/// The same where it's the one thing to do: on Material's card about what this computer holds
+/// back, where it's the filled button. In Classic it's the ordinary one.
+pub fn does_main_button(
+    theme: &Theme,
+    does: Does,
+    about: &str,
+    behind: Hsla,
+    known: &Entity<Known>,
+    phone: &str,
+) -> impl IntoElement + use<> {
+    does_button_as(
+        theme,
+        does,
+        about,
+        behind,
+        known,
+        phone,
+        theme.is_material(),
+    )
+}
+
+fn does_button_as(
+    theme: &Theme,
+    does: Does,
+    about: &str,
+    behind: Hsla,
+    known: &Entity<Known>,
+    phone: &str,
+    is_main: bool,
+) -> impl IntoElement + use<> {
     let label = match does {
         Does::ShowMeOne => "Show me one",
         Does::Continue => "Continue",
         Does::OpenSettings(_) => "Open settings",
     };
     let (known, phone) = (known.clone(), phone.to_string());
-    on(behind, theme, button(theme, label))
+    let button = if is_main {
+        primary_button(theme, label)
+    } else {
+        button(theme, label)
+    };
+    on(behind, theme, button)
         .id(SharedString::from(format!("{label}: {about}")))
         .aria_label(format!("{label}: {about}"))
         .on_click(move |_, _, cx| match does {

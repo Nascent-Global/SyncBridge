@@ -245,7 +245,7 @@ impl FilesScreen {
 
     /// The two answers to a question. They belong to this one. When another one follows right after
     /// it, the keyboard isn't at its answers, so pressing Enter twice doesn't say yes to both.
-    fn answers(
+    pub(super) fn answers(
         &self,
         theme: &Theme,
         to: Question,

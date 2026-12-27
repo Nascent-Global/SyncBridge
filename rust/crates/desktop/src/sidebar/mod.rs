@@ -2,9 +2,11 @@
 
 mod device;
 mod header;
+mod material;
 mod nav;
 
 pub use header::header;
+pub use material::TURNING;
 
 use gpui::{Context, div, prelude::*, px};
 
@@ -33,14 +35,19 @@ pub fn row_top(screen: Screen, window_height: f32, has_ring: bool) -> f32 {
 }
 
 impl SyncBridge {
+    /// `turned` is how far the phone's shape has turned into the one it has while it's away,
+    /// which only Material has.
     pub fn sidebar(
         &self,
         theme: &Theme,
         phone_is_there: bool,
-        away: f32,
+        (away, turned): (f32, f32),
         highlight: Highlight,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Div {
+        if let Some(roles) = theme.material {
+            return self.drawer(theme, roles, turned, cx);
+        }
         // Stretches a little while it moves, like a drop.
         let stretch = (highlight.speed.abs() * 0.022).min(18.);
         let highlight = div()

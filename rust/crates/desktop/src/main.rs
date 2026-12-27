@@ -6,7 +6,7 @@ mod alerts;
 mod app;
 mod assets;
 mod background;
-// Material has more roles than the app has places for so far.
+// Material has more roles than the app has places for: see what's left in `material.rs`.
 #[allow(dead_code)]
 mod material;
 mod outside;

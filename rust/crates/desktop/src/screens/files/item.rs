@@ -11,9 +11,12 @@ use syncbridge_core::{Direction, Status, Transfer, format};
 
 use super::FilesScreen;
 use super::send::waiting_text;
+use crate::material::Roles;
 use crate::screens::short;
-use crate::theme::Theme;
-use crate::ui::{artwork, button, focus_of, icon, on, row_button};
+use crate::theme::{Theme, role};
+use crate::ui::{
+    Shape, Type, artwork, button, focus_of, icon, on, row_button, shaped, text_button, wavy_line,
+};
 
 /// How much room there is at least for what's said about a saved file: "Downloads/SyncBridge".
 const WORDS: f32 = 124.;
@@ -56,7 +59,7 @@ impl FilesScreen {
             if focus.contains_focused(window, cx) {
                 focused = Some(items.len());
             }
-            items.push(self.item(theme, file, listed, &focus, cx));
+            items.push(self.item(theme, file, listed, &focus, window, cx));
         }
         (items, focused)
     }
@@ -67,9 +70,14 @@ impl FilesScreen {
         transfer: &Transfer,
         listed: Listed,
         focus: &FocusHandle,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = transfer.id;
+        if let Some(roles) = theme.material {
+            let row = self.material_item(theme, roles, transfer, listed, window, cx);
+            return self.arriving_row(id, div().flex_none().track_focus(focus).child(row));
+        }
         // Each side has its own colours.
         let (text, detail_text, base, full) = if is_on_violet(listed, transfer.direction) {
             (
@@ -143,7 +151,11 @@ impl FilesScreen {
                     .children(self.actions(theme, transfer, text, base, cx)),
             );
         // The list keeps an eye on what's in here, for the keyboard.
-        let row = div().flex_none().track_focus(focus).child(row);
+        self.arriving_row(id, div().flex_none().track_focus(focus).child(row))
+    }
+
+    /// A row that's new since the screen was opened comes up into its place.
+    fn arriving_row(&self, id: u64, row: gpui::Div) -> AnyElement {
         if id < self.first_new {
             return row.into_any_element();
         }
@@ -154,6 +166,71 @@ impl FilesScreen {
                 |item, progress| item.top(px(18. * (1. - progress))).opacity(progress),
             )
             .into_any_element()
+    }
+
+    /// One file in Material: its kind in a soft square, its name, what became of it, the wavy
+    /// line while it moves, and what can be done with it. It doesn't fill up as a whole: the
+    /// line says how far it is.
+    fn material_item(
+        &self,
+        theme: &Theme,
+        roles: &Roles,
+        transfer: &Transfer,
+        listed: Listed,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (ink, soft, square, drawn, track, behind) = if is_on_violet(listed, transfer.direction)
+        {
+            let ink = role(roles.on_primary_container);
+            (ink, ink, theme.pane, ink, theme.pane, theme.from_here)
+        } else {
+            let drawn = role(roles.on_secondary_container);
+            (
+                theme.text,
+                theme.muted,
+                theme.control,
+                drawn,
+                theme.grey,
+                theme.frame,
+            )
+        };
+        let moving = matches!(transfer.status, Status::Active { .. }).then(|| {
+            div()
+                .mt(px(6.))
+                .child(wavy_line(theme.accent, track, transfer.progress(), window))
+        });
+        div()
+            .id(("file", transfer.id))
+            .min_h(px(56.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(shaped(Shape::Cookie4, 40., square).child(artwork(
+                file_art(transfer),
+                22.,
+                drawn,
+            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Type::BodyLarge
+                            .of(transfer.name.clone())
+                            .truncate()
+                            .text_color(ink),
+                    )
+                    .child(
+                        Type::BodyMedium
+                            .on(div())
+                            .line_clamp(3)
+                            .text_color(soft)
+                            .child(detail(transfer)),
+                    )
+                    .children(moving),
+            )
+            .children(self.actions(theme, transfer, ink, behind, cx))
     }
 
     /// `behind` is the colour of the row.
@@ -179,7 +256,13 @@ impl FilesScreen {
             Status::Finished { .. } if saved_at(transfer).is_some() => {
                 let path = saved_at(transfer).map(Path::to_path_buf);
                 let behind = theme.pane.blend(behind);
-                let show = on(behind, theme, button(theme, "Show"))
+                // In Material "Show" is words only: the quietest thing in the row.
+                let show = if theme.is_material() {
+                    on(behind, theme, text_button(theme, "Show"))
+                } else {
+                    on(behind, theme, button(theme, "Show"))
+                };
+                let show = show
                     .id(("show", id))
                     .aria_label(format!("Show {name}"))
                     .px(px(10.))
@@ -187,6 +270,17 @@ impl FilesScreen {
                     .on_click(move |_, _, cx| show_file(path.as_deref(), cx));
                 vec![show.into_any_element()]
             }
+            // In Material the tick is in the live colour, with room around it like a button.
+            Status::Finished { .. } if theme.is_material() => vec![
+                div()
+                    .flex_none()
+                    .size(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("check", theme.accent))
+                    .into_any_element(),
+            ],
             Status::Finished { .. } => vec![icon("check", color).size(px(16.)).into_any_element()],
             Status::Failed { .. } if transfer.direction == Direction::ToPhone => {
                 let again = format!("Try {name} again");

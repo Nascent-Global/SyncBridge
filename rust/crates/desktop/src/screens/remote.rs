@@ -16,8 +16,8 @@ use crate::permissions::{Known, State};
 use crate::remote;
 use crate::theme::{self, Theme};
 use crate::ui::{
-    bare_line, fit, focus_of, icon, laptop_showing, line, list, stands, switch_in,
-    switch_out_of_reach,
+    RowKind, Type, bare_line, fit, focus_of, icon, in_groups, laptop_showing, line, list, on,
+    primary_button, stands, switch_in, switch_out_of_reach,
 };
 
 /// How often the drawing catches up with the pointer.
@@ -231,7 +231,7 @@ impl RemoteScreen {
             .when(is_faint, |drawing| drawing.opacity(0.4))
             .child(screen_with_pointer(
                 theme,
-                280.,
+                if theme.is_material() { 380. } else { 280. },
                 POINTER,
                 self.pointer,
                 is_used,
@@ -263,6 +263,11 @@ pub fn screen_with_pointer(
         theme.frame_text
     };
     let (across, thick) = ring_for(pointer);
+    let color = if theme.is_material() && !is_used {
+        theme.muted
+    } else {
+        color
+    };
     let arrow = icon("trackpad", color)
         .size(px(pointer))
         .absolute()
@@ -283,6 +288,31 @@ pub fn screen_with_pointer(
             .border_color(theme.accent)
     });
     let shows = div().size_full().children(spot).child(arrow);
+    if theme.is_material() {
+        // Flat: the screen with a thick edge, and the base under it.
+        let by = width / 380.;
+        let screen = div()
+            .relative()
+            .w(px(320. * by))
+            .h(px(200. * by))
+            .rounded(px(20. * by))
+            .border(px((6. * by).max(2.)))
+            .border_color(theme.grey)
+            .bg(theme.frame)
+            .child(shows);
+        let base = div()
+            .mt(px(4. * by))
+            .w(px(width))
+            .h(px((14. * by).max(4.)))
+            .rounded_full()
+            .bg(theme.grey);
+        return div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(screen)
+            .child(base);
+    }
     laptop_showing(theme, width, is_used, Some(shows))
 }
 
@@ -306,6 +336,36 @@ impl Render for RemoteScreen {
         let permission = permission_line(theme, &self.files, &self.known, window, cx);
         let permission = permission.map(|(_, (line, _))| line);
 
+        if theme.is_material() {
+            // The switch and how it stands are one group. While the phone is in control, the
+            // way to stop it is in that group too, where the eye already is.
+            let mut lines = Vec::new();
+            if is_away && works {
+                let away = fit(Type::BodyLarge.of(format!("{phone} is away"))).pb(px(12.));
+                lines.push((away.into_any_element(), RowKind::Loose));
+            }
+            lines.push((switch, RowKind::Row));
+            lines.extend(permission.map(|line| (line, RowKind::Row)));
+            if is_used {
+                let stop = on(theme.frame, theme, primary_button(theme, "Stop the remote"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.files.update(cx, |files, cx| files.stop_remote(cx));
+                    }));
+                let row = fit(line(theme, "Or press Esc twice", None)).child(stop);
+                lines.push((row.into_any_element(), RowKind::Row));
+            }
+            let drawing = self.drawing(theme, is_used, is_away || !works);
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(pane_header(theme, Screen::Remote.title()))
+                .child(
+                    list("remote")
+                        .children(in_groups(theme, lines))
+                        .child(drawing),
+                );
+        }
         div()
             .size_full()
             .flex()

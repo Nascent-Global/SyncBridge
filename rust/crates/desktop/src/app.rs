@@ -21,12 +21,12 @@ use crate::screens::{
     Stage, SyncChanged, Whereabouts, WhereaboutsChanged,
 };
 use crate::settings::Settings;
-use crate::sidebar::{Highlight, row_top};
+use crate::sidebar::{Highlight, TURNING, row_top};
 use crate::theme::{self, EXPANDED, Theme};
 use crate::ui::{
-    Follows, Motion, NextControl, PreviousControl, Spring, between, card_to_phone, danger_button,
-    during, follow_reduce_motion, follow_tab, follow_window, on, primary_button, room, stay_inside,
-    title_bar,
+    Follows, Motion, NextControl, PreviousControl, RowKind, Spring, Type, between, card_to_phone,
+    danger_button, during, follow_reduce_motion, follow_tab, follow_window, in_groups, on,
+    primary_button, room, stay_inside, title_bar,
 };
 
 /// The hint after pressing the quit shortcut once.
@@ -86,6 +86,8 @@ pub struct SyncBridge {
     alone: Motion,
     /// The phone is paired, but it can't be reached.
     away: Motion,
+    /// The same for the phone's shape in Material's sidebar, which turns into another one.
+    turned: Motion,
     /// The question before disconnecting.
     question: Motion,
     /// Permissions, over the window, once after the first pairing.
@@ -328,6 +330,7 @@ impl SyncBridge {
             connected: Motion::new(false, CONNECTING),
             alone: Motion::new(false, FADE),
             away: Motion::new(false, FADE),
+            turned: Motion::new(false, TURNING),
             question: Motion::new(false, FADE),
             welcome: Motion::new(false, FADE),
             wants_welcome: false,
@@ -574,6 +577,7 @@ impl SyncBridge {
         self.low_battery = LowBattery::default();
         self.connected.set(self.phone.is_some());
         self.away.set(false);
+        self.turned.set(false);
         self.whereabouts_changed(cx);
     }
 
@@ -606,6 +610,7 @@ impl SyncBridge {
         // While it's being looked for, it keeps the look it had.
         if whereabouts != Whereabouts::Looking {
             self.away.set(whereabouts == Whereabouts::Away);
+            self.turned.set(whereabouts == Whereabouts::Away);
         }
         if whereabouts == Whereabouts::Away {
             // It may be flat by the time it's back.
@@ -768,6 +773,8 @@ impl Render for SyncBridge {
         let connected = self.connected.follow(window, cx);
         let alone = self.alone.follow(window, cx);
         let away = self.away.follow(window, cx);
+        // Under "Reduce motion" the shape is the other one at once.
+        let turned = self.turned.follow(window, cx);
         let question = self.question.follow(window, cx);
         let welcome = self.welcome.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
@@ -804,9 +811,16 @@ impl Render for SyncBridge {
             .overflow_hidden()
             .bg(theme.frame)
             .text_color(theme.text)
-            .text_size(px(13.))
+            .map(|window| {
+                // Material's own size for ordinary words.
+                if theme.is_material() {
+                    Type::BodyMedium.on(window)
+                } else {
+                    window.text_size(px(13.))
+                }
+            })
             .when(connected > 0., |parent| {
-                parent.child(self.main(connected, away, highlight, window, cx))
+                parent.child(self.main(connected, (away, turned), highlight, window, cx))
             })
             // Nothing behind Settings can be reached with Tab, because it isn't there.
             .when(connected < 1. && alone < 1., |parent| {
@@ -856,7 +870,7 @@ impl SyncBridge {
     fn main(
         &self,
         connected: f32,
-        away: f32,
+        away: (f32, f32),
         highlight: Highlight,
         window: &Window,
         cx: &mut Context<Self>,
@@ -899,6 +913,19 @@ impl SyncBridge {
     /// The signal, and the card on its way to becoming the phone.
     fn connecting(&self, connected: f32, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
         let theme = theme::of(window);
+        if theme.is_material() {
+            // In Material the code is on the Connect screen itself, which is a pane set into
+            // the window like every other screen. It fades as the phone's screens come.
+            let pane = div()
+                .absolute()
+                .inset(px(8.))
+                .opacity(1. - during(connected, 0., 0.35))
+                .rounded(px(24.))
+                .overflow_hidden()
+                .bg(theme.pane)
+                .child(self.connect.clone());
+            return [pane, div()];
+        }
         let size = room(window);
         // In the middle of a big window, at the top of a small one.
         let top = ((size.height / px(1.) - CONTENT) / 2.).max(0.);
@@ -976,7 +1003,7 @@ impl SyncBridge {
                 .role(Role::AlertDialog)
                 .aria_label(title.clone())
                 .p(px(24.))
-                .child(div().text_size(px(17.)).line_height(px(22.)).child(title))
+                .child(headline(theme).child(title))
                 .child(
                     div()
                         .mt(px(4.))
@@ -1004,7 +1031,9 @@ impl SyncBridge {
             .iter()
             .position(|(_, focus)| focus.contains_focused(window, cx));
         self.welcome_list.keep_in_sight(focused, window);
-        let lines: Vec<_> = lines.into_iter().map(|(line, _)| line).collect();
+        // In Material they're one group.
+        let lines = lines.into_iter().map(|(line, _)| (line, RowKind::Row));
+        let lines = in_groups(theme, lines.collect());
         let tallest = room(window).height - px(32.);
         let done = on(theme.raised, theme, primary_button(theme, "Done"))
             .on_click(cx.listener(|this, _, _, cx| this.welcomed(cx)));
@@ -1022,13 +1051,7 @@ impl SyncBridge {
                 .pb(px(20.))
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(17.))
-                        .line_height(px(22.))
-                        .child(TITLE),
-                )
+                .child(headline(theme).flex_none().child(TITLE))
                 .child(
                     div()
                         .id("first lines")
@@ -1074,6 +1097,15 @@ fn over_window(theme: &Theme, progress: f32, card: impl IntoElement) -> Div {
         .child(card)
 }
 
+/// The headline of something over the window.
+fn headline(theme: &Theme) -> Div {
+    if theme.is_material() {
+        Type::HeadlineSmall.on(div()).pb(px(4.))
+    } else {
+        div().text_size(px(17.)).line_height(px(22.))
+    }
+}
+
 /// Comes up a little while it fades in.
 fn question_card(theme: &Theme, progress: f32, width: f32) -> Div {
     div()
@@ -1081,7 +1113,7 @@ fn question_card(theme: &Theme, progress: f32, width: f32) -> Div {
         .top(px(between(14., 0., progress)))
         .opacity(progress)
         .w(px(width))
-        .rounded(px(16.))
+        .rounded(px(if theme.is_material() { 28. } else { 16. }))
         .bg(theme.raised)
         .shadow_xl()
 }

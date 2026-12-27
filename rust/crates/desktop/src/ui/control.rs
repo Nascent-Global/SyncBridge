@@ -9,7 +9,8 @@ use gpui::{
 };
 
 use super::icon;
-use crate::theme::{self, Theme};
+use super::material::Type;
+use crate::theme::{self, HOVERED, PRESSED, Theme, role};
 
 /// Something to press, called `name`. It has no look yet, not even the ring for the keyboard.
 /// Only the keyboard moves the focus, so Enter never presses what was last clicked.
@@ -73,9 +74,14 @@ pub fn row_button(
     color: Hsla,
 ) -> Stateful<Div> {
     let [hovered, pressed] = theme::tints();
+    // In Material it's the plain icon button, which is 40 across.
+    let (across, drawn) = match theme::chosen().0 {
+        theme::Look::Classic => (26., 14.),
+        theme::Look::Material => (40., 20.),
+    };
     control(id, name)
         .flex_none()
-        .size(px(26.))
+        .size(px(across))
         .flex()
         .items_center()
         .justify_center()
@@ -83,7 +89,7 @@ pub fn row_button(
         .hover(|button| button.bg(color.opacity(hovered)))
         .active(|button| button.bg(color.opacity(pressed)))
         .focus_visible(|button| button.shadow(ring_inside(color)))
-        .child(icon(icon_name, color).size(px(14.)))
+        .child(icon(icon_name, color).size(px(drawn)))
 }
 
 /// The round button on a card. One that can't be pressed loses its violet, and the keyboard
@@ -96,6 +102,9 @@ pub fn round_button(
     card: Hsla,
     can_press: bool,
 ) -> Stateful<Div> {
+    if theme.is_material() {
+        return round_in_material(theme, id, icon_name, name, card, can_press);
+    }
     let button = |button: Stateful<Div>| {
         button
             .flex_none()
@@ -115,6 +124,87 @@ pub fn round_button(
         .child(icon(icon_name, theme.accent).size(px(16.)))
 }
 
+/// The round button on a card, in Material: 40 across. On this computer's card it's the
+/// filled one, because sending is the thing to do there. On the phone's it's outlined.
+fn round_in_material(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    name: impl Into<SharedString>,
+    card: Hsla,
+    can_press: bool,
+) -> Stateful<Div> {
+    let is_filled = card == theme.from_here;
+    let (looks, drawn) = if is_filled {
+        let looks = [theme.fill, theme.fill_hover, theme.fill_pressed];
+        (looks, theme.on_accent)
+    } else {
+        let tint = |by: f32| theme.text.opacity(by);
+        let looks = [gpui::transparent_black(), tint(HOVERED), tint(PRESSED)];
+        (looks, theme.text)
+    };
+    let shaped = |button: Stateful<Div>| {
+        button
+            .flex_none()
+            .size(px(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .when(!is_filled, |button| {
+                button.border_1().border_color(theme.off)
+            })
+            .child(icon(icon_name, drawn).size(px(20.)))
+    };
+    if !can_press {
+        let button = div().id(id).role(Role::Button).aria_label(name);
+        return shaped(button.bg(looks[0])).opacity(CANNOT);
+    }
+    shaped(painted(control(id, name), looks))
+        .focus_visible(|button| button.shadow(ring(theme.accent, card)))
+}
+
+/// How clear something is in Material that can't be pressed right now.
+const CANNOT: f32 = 0.38;
+
+/// A word to press on a card, in Material: only the word, in the colour of the card's words.
+fn word_in_material(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    label: &'static str,
+    card: Hsla,
+    can_press: bool,
+) -> Stateful<Div> {
+    let color = match theme.material {
+        Some(roles) if card == theme.from_here => role(roles.on_primary_container),
+        _ => theme.text,
+    };
+    let shaped = |button: Stateful<Div>| {
+        Type::LabelLarge
+            .on(button)
+            .flex_none()
+            .h(px(40.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .whitespace_nowrap()
+            .text_color(color)
+            .child(label)
+    };
+    if !can_press {
+        let button = div().id(id).role(Role::Button).aria_label(label);
+        return shaped(button).opacity(CANNOT);
+    }
+    let looks = [
+        gpui::transparent_black(),
+        color.opacity(HOVERED),
+        color.opacity(PRESSED),
+    ];
+    shaped(painted(control(id, label), looks))
+        .focus_visible(|button| button.shadow(ring(theme.accent, card)))
+}
+
 /// The same button with a word in it.
 pub fn round_word(
     theme: &Theme,
@@ -122,6 +212,9 @@ pub fn round_word(
     label: &'static str,
     card: Hsla,
 ) -> Stateful<Div> {
+    if theme.is_material() {
+        return word_in_material(theme, id, label, card, true);
+    }
     worded(painted(control(id, label), on_a_card(theme)), label)
         .text_color(theme.accent)
         .focus_visible(|button| button.shadow(ring(theme.accent, card)))
@@ -137,6 +230,9 @@ pub fn round_word_plain(
     card: Hsla,
     can_press: bool,
 ) -> Stateful<Div> {
+    if theme.is_material() {
+        return word_in_material(theme, id, label, card, can_press);
+    }
     if !can_press {
         let button = div().id(id).role(Role::Button).aria_label(label);
         return worded(button, label)

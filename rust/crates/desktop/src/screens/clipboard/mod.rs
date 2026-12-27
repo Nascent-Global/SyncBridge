@@ -34,9 +34,10 @@ use syncbridge_core::{Clip, Direction, format};
 use super::problem::{self, During};
 use super::{ForPanel, Whereabouts, nothing_here, opens_there, pane_header};
 use crate::settings::Settings;
-use crate::theme::{self, Theme};
+use crate::theme::{self, Theme, role};
 use crate::ui::{
-    Follows, focus_of, icon_button, round_button, round_word, round_word_plain, switch,
+    Follows, Type, button, focus_of, icon_button, round_button, round_word, round_word_plain,
+    switch,
 };
 use address::web_address;
 use empty::{Empty, Says};
@@ -803,7 +804,12 @@ impl ClipboardScreen {
                 set,
             ))
             .when(!self.clips.is_empty(), |header| {
-                let clear = icon_button(theme, "trash", "Clear");
+                // In Material "Clear" is a word, as the pictures have it.
+                let clear = if theme.is_material() {
+                    button(theme, "Clear")
+                } else {
+                    icon_button(theme, "trash", "Clear")
+                };
                 header.child(clear.on_click(cx.listener(|this, _, _, cx| this.clear(cx))))
             })
     }
@@ -833,10 +839,7 @@ impl ClipboardScreen {
             if focus.contains_focused(window, cx) {
                 focused = Some(index);
             }
-            cards.push(
-                self.card(theme, clip, &focus, is_narrow, cx)
-                    .into_any_element(),
-            );
+            cards.push(self.card(theme, clip, &focus, is_narrow, cx));
         }
         (cards, focused)
     }
@@ -892,7 +895,7 @@ impl ClipboardScreen {
         focus: &FocusHandle,
         is_narrow: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> AnyElement {
         let id = clip.id;
         let is_from_phone = clip.direction == Direction::FromPhone;
         let from = if is_from_phone {
@@ -980,6 +983,45 @@ impl ClipboardScreen {
                 .children(under)
         });
 
+        if let Some(roles) = theme.material {
+            // The same card with Material's corners and sizes. What's on this computer's card
+            // has that card's own colour for words.
+            let (ink, soft) = if is_from_phone {
+                (theme.text, theme.muted)
+            } else {
+                let ink = role(roles.on_primary_container);
+                (ink, ink)
+            };
+            return div()
+                .flex_none()
+                .py(px(10.))
+                .pl(px(if shot.is_some() { 12. } else { 18. }))
+                .pr(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(20.))
+                .bg(color)
+                .text_color(ink)
+                .track_focus(focus)
+                .children(shot.map(|shot| {
+                    img(shot.preview.clone())
+                        .flex_none()
+                        .size(px(48.))
+                        .rounded(px(12.))
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Type::BodyLarge.on(div()).line_clamp(3).child(title))
+                        .child(Type::BodyMedium.on(div()).text_color(soft).child(about))
+                        .children(under),
+                )
+                .children(beside)
+                .children(end)
+                .into_any_element();
+        }
         div()
             .flex_none()
             .py(px(11.))
@@ -1020,6 +1062,7 @@ impl ClipboardScreen {
             )
             .children(beside)
             .children(end)
+            .into_any_element()
     }
 
     /// Copy for what the phone sent, send again for what was copied here. It turns into a check
@@ -1114,6 +1157,9 @@ impl ClipboardScreen {
     }
 }
 
+/// How wide the list gets in Material, with the room at its sides.
+const WIDEST: f32 = 640. + 2. * 20.;
+
 /// How long what's listed stays, under the list.
 const FORGOTTEN: &str = "What’s copied is forgotten after 3 hours";
 
@@ -1172,9 +1218,9 @@ fn nothing_is_sent(phone: &str, syncs: bool, whereabouts: Whereabouts) -> Option
 fn grey_card(theme: &Theme, (title, means): (String, String)) -> impl IntoElement + use<> {
     div()
         .flex_none()
-        .px(px(14.))
+        .px(px(if theme.is_material() { 18. } else { 14. }))
         .py(px(11.))
-        .rounded(px(10.))
+        .rounded(px(if theme.is_material() { 20. } else { 10. }))
         .bg(theme.grey)
         .text_color(theme.grey_text)
         .child(div().text_size(px(14.)).line_height(px(20.)).child(title))
@@ -1243,6 +1289,10 @@ impl Render for ClipboardScreen {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
+                    // In Material the list is no wider than can be read, and in the middle.
+                    .when(theme.is_material(), |list| {
+                        list.w_full().max_w(px(WIDEST)).mx_auto().pt(px(0.))
+                    })
                     .children(note.map(|note| grey_card(theme, note)))
                     .children(cards),
             )

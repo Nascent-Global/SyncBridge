@@ -4,6 +4,7 @@ use gpui::{Div, SharedString, Stateful, div, prelude::*, px};
 
 use super::control::{control, ring_inside};
 use super::icon;
+use super::material::Type;
 use crate::theme::{PRESSED, Theme};
 
 /// A list doesn't get wider than this. In a wide window it stays in the middle.
@@ -29,6 +30,17 @@ pub fn fit<E: Styled>(line: E) -> E {
 
 /// The shape of a line, with nothing in it.
 pub fn bare_line(theme: &Theme) -> Div {
+    if theme.is_material() {
+        // A row of a group: the group's container keeps it apart from the next, so there's
+        // no line under it.
+        return Type::BodyMedium
+            .on(div())
+            .min_h(px(56.))
+            .py(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(16.));
+    }
     div()
         .min_h(px(52.))
         .py(px(10.))
@@ -52,6 +64,17 @@ pub fn line_with(
     detail: Option<SharedString>,
     below: Option<Div>,
 ) -> Div {
+    if theme.is_material() {
+        let detail = detail.map(|detail| div().text_color(theme.muted).child(detail));
+        return bare_line(theme).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Type::BodyLarge.of(title))
+                .children(detail)
+                .children(below),
+        );
+    }
     bare_line(theme).child(
         div()
             .flex_1()
@@ -79,6 +102,11 @@ pub fn way_to(
     };
     control(id, title)
         .rounded(px(8.))
+        // In Material the row's own container has 16 around it. What lights up under the
+        // pointer reaches half of that, with corners that fit inside the container's.
+        .when(theme.is_material(), |way| {
+            way.mx(px(-8.)).px(px(8.)).rounded(px(12.))
+        })
         .hover(|way| way.bg(theme.row_hover))
         .active(|way| way.bg(pressed))
         .focus_visible(|way| way.shadow(ring_inside(theme.accent)))
@@ -87,6 +115,15 @@ pub fn way_to(
 
 /// The name of a group of lines, above them.
 pub fn group(theme: &Theme, name: impl Into<SharedString>) -> Div {
+    if theme.is_material() {
+        // In sentence case, in the live colour.
+        return Type::LabelLarge
+            .of(name)
+            .pt(px(20.))
+            .px(px(16.))
+            .pb(px(8.))
+            .text_color(theme.accent);
+    }
     div()
         .mt(px(16.))
         .mb(px(2.))

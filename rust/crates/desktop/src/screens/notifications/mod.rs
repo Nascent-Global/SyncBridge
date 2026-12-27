@@ -23,15 +23,18 @@ use gpui::{prelude::*, px};
 use syncbridge_core::format;
 use syncbridge_core::net::{Alert, Answer};
 
-use super::permissions::{Does, Says, about_notifications, does_button, like_its_own};
+use super::permissions::{
+    Does, Says, about_notifications, does_button, does_main_button, like_its_own,
+};
 use super::{ForPanel, Screen, Whereabouts, nothing_here, pane_header};
 use crate::alerts;
+use crate::material::Roles;
 use crate::permissions::{Known, Permission, State};
 use crate::settings::Settings;
-use crate::theme::{self, Theme};
+use crate::theme::{self, Theme, role};
 use crate::ui::{
-    artwork, focus_of, icon, icon_button, laptop_drawing, phone_drawing, primary_button,
-    row_button, switch, switch_in,
+    RowKind, Type, artwork, button, flat_handset, flat_laptop, focus_of, icon, icon_button,
+    in_groups, laptop_drawing, phone_drawing, primary_button, row_button, switch, switch_in,
 };
 
 /// What the switch is called, here and in Settings.
@@ -422,7 +425,12 @@ impl NotificationsScreen {
         pane_header(theme, Screen::Notifications.title())
             .child(switch(theme, SWITCH, shows, window, cx, set))
             .when(self.can_clear(), |header| {
-                let clear = icon_button(theme, "trash", "Clear");
+                // In Material "Clear" is a word, as the pictures have it.
+                let clear = if theme.is_material() {
+                    button(theme, "Clear")
+                } else {
+                    icon_button(theme, "trash", "Clear")
+                };
                 header.child(clear.on_click(cx.listener(|this, _, _, cx| this.clear(cx))))
             })
     }
@@ -485,6 +493,7 @@ impl NotificationsScreen {
         if self.shows && has_any {
             let ids: Vec<u64> = self.arrived.all.iter().map(|arrived| arrived.id).collect();
             self.crosses.retain(|row, _| ids.contains(row));
+            let mut listed = Vec::new();
             for (place, id) in ids.into_iter().enumerate() {
                 let cross = self.cross(theme, id, window, cx);
                 let has_keyboard = |focus: &FocusHandle| focus.is_focused(window);
@@ -492,8 +501,9 @@ impl NotificationsScreen {
                     focused = Some(above + place);
                 }
                 let arrived = &self.arrived.all[place];
-                rows.push(row(theme, arrived, cross).into_any_element());
+                listed.push((row(theme, arrived, cross).into_any_element(), RowKind::Row));
             }
+            rows.extend(in_groups(theme, listed));
             let phone = self.phone.clone().unwrap_or("Your phone".into());
             let under = div()
                 .flex_none()
@@ -531,28 +541,33 @@ impl NotificationsScreen {
     fn phone_is_silent(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let phone = self.phone.as_deref().unwrap_or("Your phone");
         let (words, button) = self.ask_or_wait(theme, phone, cx);
-        middle()
-            .child(across(theme))
-            .child(
+        let (drawing, title) = match theme.material {
+            Some(roles) => (
+                across_flat(theme, roles),
+                Type::HeadlineSmall.of(silent(phone)).mt(px(16.)),
+            ),
+            None => (
+                across(theme),
                 div()
                     .mt(px(16.))
                     .text_size(px(17.))
                     .line_height(px(22.))
                     .child(silent(phone)),
-            )
-            .child(
-                div()
-                    .mt(px(16.))
-                    .min_h(px(28.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(12.))
-                    .line_height(px(16.))
-                    .children(words.map(|words| div().text_color(theme.muted).child(words)))
-                    .children(button),
-            )
+            ),
+        };
+        middle().child(drawing).child(title).child(
+            div()
+                .mt(px(16.))
+                .min_h(px(28.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.))
+                .line_height(px(16.))
+                .children(words.map(|words| div().text_color(theme.muted).child(words)))
+                .children(button),
+        )
     }
 
     /// The same as a line above what came before. `inset` is how far it stands in from the
@@ -638,6 +653,29 @@ impl NotificationsScreen {
             ),
             _ => ("close", "Not allowed: alerts only show in this list".into()),
         };
+        if let Some(roles) = theme.material {
+            // A card in the colour Material has for what needs someone, with its one button.
+            let ink = role(roles.on_tertiary_container);
+            let ground = role(roles.tertiary_container);
+            let does = does_main_button(theme, does, "notifications", ground, &self.known, phone);
+            let card = div()
+                .flex_none()
+                .mx(px(inset))
+                .mb(px(8.))
+                .py(px(12.))
+                .pl(px(16.))
+                .pr(px(12.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .rounded(px(20.))
+                .bg(ground)
+                .text_color(ink)
+                .child(icon(icon_name, ink))
+                .child(Type::BodyMedium.of(words).flex_1().min_w_0())
+                .child(does);
+            return Some(card);
+        }
         let does = does_button(theme, does, "notifications", theme.pane, &self.known, phone);
         Some(
             strip(theme, inset)
@@ -699,6 +737,44 @@ fn silent(phone: &str) -> String {
     format!("{phone} isn’t showing its alerts here yet")
 }
 
+/// The same in Material: the phone, a notification on its way, and the computer, flat, in a
+/// long round shape.
+fn across_flat(theme: &Theme, roles: &Roles) -> Div {
+    let ink = role(roles.on_tertiary_container);
+    let note = div()
+        .flex_none()
+        .h(px(36.))
+        .pl(px(10.))
+        .pr(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded_full()
+        .bg(role(roles.tertiary_container))
+        .child(icon("notifications", ink))
+        .child(
+            div()
+                .w(px(34.))
+                .h(px(6.))
+                .rounded_full()
+                .bg(ink.opacity(0.4)),
+        );
+    let body = role(roles.on_primary_container);
+    div()
+        .flex_none()
+        .w(px(340.))
+        .h(px(160.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .rounded_full()
+        .bg(theme.frame)
+        .child(flat_handset(76., body, theme.accent))
+        .child(note)
+        .child(flat_laptop(110., body, theme.accent, Some(theme.on_accent)))
+}
+
 /// The computer and the phone with a notification between them, like the empty Clipboard.
 fn across(theme: &Theme) -> Div {
     div()
@@ -752,6 +828,10 @@ fn middle() -> Div {
 /// A line across the screen, above the list, `inset` from its sides: 24 in the window, and
 /// nothing in the panel under the icon, which stands in from its own edge already.
 fn strip(theme: &Theme, inset: f32) -> Div {
+    if theme.is_material() {
+        // The groups keep themselves apart, so there's no line under it.
+        return Type::BodyMedium.on(div()).flex_none().px(px(inset));
+    }
     div()
         .flex_none()
         .px(px(inset))
@@ -829,6 +909,51 @@ fn row(theme: &Theme, arrived: &Arrived, cross: Option<AnyElement>) -> impl Into
     let (headline, text) = alerts::words(&arrived.alert);
     let letter: String = arrived.alert.app.chars().take(1).collect();
     let when = format::ago(arrived.at, SystemTime::now());
+
+    if let Some(roles) = theme.material {
+        // A row of the group: the app's letter in a circle, what it says, when, and the cross.
+        return div()
+            .id(("alert", arrived.id))
+            .flex_none()
+            .min_h(px(56.))
+            .py(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(
+                Type::TitleMedium
+                    .on(div())
+                    .size(px(40.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme.control)
+                    .text_color(role(roles.on_secondary_container))
+                    .child(letter.to_uppercase()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Type::BodyLarge.of(headline).truncate())
+                    .child(
+                        Type::BodyMedium
+                            .on(div())
+                            .line_clamp(2)
+                            .text_color(theme.muted)
+                            .child(text.replace('\n', " ")),
+                    ),
+            )
+            .child(
+                Type::BodyMedium
+                    .of(when.to_lowercase())
+                    .flex_none()
+                    .text_color(theme.muted),
+            )
+            .children(cross);
+    }
 
     div()
         .id(("alert", arrived.id))
@@ -909,7 +1034,7 @@ impl Render for NotificationsScreen {
         }
         let rows = self.arrived.all.iter().zip(crosses);
         let rows: Vec<_> = rows
-            .map(|(arrived, cross)| row(theme, arrived, cross))
+            .map(|(arrived, cross)| (row(theme, arrived, cross).into_any_element(), RowKind::Row))
             .collect();
 
         screen
@@ -923,7 +1048,11 @@ impl Render for NotificationsScreen {
                     .py(px(8.))
                     .flex()
                     .flex_col()
-                    .children(rows),
+                    // In Material the rows are one group, no wider than can be read.
+                    .when(theme.is_material(), |list| {
+                        list.px(px(24.)).pt(px(0.)).items_center()
+                    })
+                    .children(in_groups(theme, rows)),
             )
             .child(
                 div()

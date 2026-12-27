@@ -1,13 +1,25 @@
 //! Movement that can turn around halfway without jumping.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Window};
 
+/// What the system last said about "Reduce motion", for what's drawn by a plain function and
+/// has nobody to ask.
+static REDUCED: AtomicBool = AtomicBool::new(false);
+
 /// Does what the system says about "Reduce motion": with it on, nothing glides, springs or repeats.
 /// The system is asked again whenever a window opens or comes to the front.
 pub fn follow_reduce_motion(cx: &mut App) {
-    cx.set_reduce_motion(reduces_motion());
+    let reduces = reduces_motion();
+    REDUCED.store(reduces, Ordering::Relaxed);
+    cx.set_reduce_motion(reduces);
+}
+
+/// Whether the system asked for less motion, the last time it was asked.
+pub fn motion_is_reduced() -> bool {
+    REDUCED.load(Ordering::Relaxed)
 }
 
 #[cfg(target_os = "macos")]

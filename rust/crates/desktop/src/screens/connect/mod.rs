@@ -1,6 +1,7 @@
 //! The only screen until a phone is connected: a QR code to scan, and phones on this network.
 
 mod code;
+mod material;
 mod nearby;
 mod radar;
 mod small;
@@ -21,6 +22,7 @@ use syncbridge_core::{folders, user};
 
 use super::problem::{self, During};
 use crate::permissions::Known;
+use crate::sidebar::TURNING;
 use crate::theme;
 use crate::ui::{Motion, icon, link, window_drag_area};
 use code::{Drawing, Showing};
@@ -90,6 +92,8 @@ pub struct ConnectScreen {
     asking: Option<Asking>,
     /// The yes to its number was taken here.
     taken: Motion,
+    /// In Material: the phone's shape turns into another one when there's a number to compare.
+    shape: Motion,
     showing: Option<Showing>,
     drawing: Option<Drawing>,
     has_network: bool,
@@ -215,6 +219,7 @@ impl ConnectScreen {
             is_paused: false,
             asking: None,
             taken: Motion::new(false, TAKING),
+            shape: Motion::new(false, TURNING),
             showing: None,
             drawing: None,
             has_network: true,
@@ -648,6 +653,11 @@ fn has_a_page() -> bool {
 impl Render for ConnectScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
+        if let Some(roles) = theme.material {
+            return self
+                .in_material(theme, roles, window, cx)
+                .into_any_element();
+        }
         let is_blocked = self.known.read(cx).is_blocked();
         let [title, caption, what_to_do] = self.text(is_blocked);
         let step = self.asking.as_ref().map(Asking::step);
@@ -716,6 +726,7 @@ impl Render for ConnectScreen {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))),
                 )
             })
+            .into_any_element()
     }
 }
 

@@ -11,7 +11,7 @@ use gpui::{AnyElement, Context, Div, Role, Stateful, Window, div, prelude::*, px
 use super::{BODY, HEAD, Panel};
 use crate::screens::permissions::lines as permission_lines;
 use crate::theme::Theme;
-use crate::ui::{Follows, icon_button, on, primary_button};
+use crate::ui::{Follows, RowKind, icon_button, in_groups, on, primary_button};
 
 /// The room between the lines and what's under them, and the button there.
 const UNDER: f32 = 12. + 28.;
@@ -53,7 +53,9 @@ impl Panel {
         let focused = rows
             .iter()
             .position(|(_, focus)| focus.contains_focused(window, cx));
-        let rows: Vec<_> = rows.into_iter().map(|(row, _)| row).collect();
+        // In Material they're one group, as over the window.
+        let rows = rows.into_iter().map(|(row, _)| (row, RowKind::Row));
+        let rows = in_groups(theme, rows.collect());
         let done = on(theme.raised, theme, primary_button(theme, "Done"))
             .on_click(cx.listener(|this, _, _, cx| this.done_with_permissions(cx)));
         let under = div()

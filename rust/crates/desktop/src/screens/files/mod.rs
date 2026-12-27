@@ -5,6 +5,7 @@
 
 mod also;
 mod item;
+mod material;
 mod presence;
 mod receive;
 mod remote;
@@ -453,6 +454,13 @@ impl FilesScreen {
 
 impl Render for FilesScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Material has two cards where this has the slanted edge.
+        let theme = theme::of(window);
+        if let Some(roles) = theme.material {
+            return self
+                .in_material(theme, roles, window, cx)
+                .into_any_element();
+        }
         let is_dragging = cx.has_active_drag();
         let wanted = self.wanted_share(is_dragging, cx.reduce_motion());
         let share = self.share.pull(wanted, window, cx);
@@ -473,6 +481,7 @@ impl Render for FilesScreen {
             .child(backdrop(theme, edge))
             .child(send.absolute().left_0().top_0())
             .child(receive.absolute().right_0().top_0())
+            .into_any_element()
     }
 }
 

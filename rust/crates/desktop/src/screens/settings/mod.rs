@@ -40,8 +40,8 @@ use crate::background;
 use crate::permissions::Known;
 use crate::theme::{self, Colour, Look, Theme};
 use crate::ui::{
-    Follows, button, choices, colour_choice, danger_button, fit, focus_of, group, line, line_with,
-    list, on, switch_in, way_to,
+    Follows, RowKind, button, choices, colour_choice, danger_button, fit, focus_of, group,
+    in_groups, line, line_with, list, on, switch_in, way_to,
 };
 use crate::updates::{self, Check, Press, Version};
 
@@ -173,12 +173,25 @@ impl EventEmitter<GoToPart> for SettingsScreen {}
 #[derive(Default)]
 struct Lines {
     all: Vec<AnyElement>,
+    /// What each of them is, for the groups that Material puts rows in.
+    kinds: Vec<RowKind>,
     focused: Option<usize>,
 }
 
 impl Lines {
+    /// A row of a group.
     fn add(&mut self, line: impl IntoElement) {
+        self.add_as(RowKind::Row, line);
+    }
+
+    fn add_as(&mut self, kind: RowKind, line: impl IntoElement) {
         self.all.push(line.into_any_element());
+        self.kinds.push(kind);
+    }
+
+    /// The lines as the list has them: in Material, the rows in their groups.
+    fn grouped(self, theme: &Theme) -> Vec<AnyElement> {
+        in_groups(theme, self.all.into_iter().zip(self.kinds).collect())
     }
 
     /// One that can be reached with the keyboard.
@@ -312,11 +325,12 @@ impl SettingsScreen {
             Page::Permissions => ("Permissions", self.permissions(theme, place, window, cx)),
             Page::Abilities => ("What you can do", self.abilities(theme, place, window, cx)),
         };
+        let focused = lines.focused;
         InPanel {
             title,
             is_inside: self.page != Page::Choices,
-            lines: lines.all,
-            focused: lines.focused,
+            lines: lines.grouped(theme),
+            focused,
         }
     }
 
@@ -341,7 +355,7 @@ impl SettingsScreen {
         let mut lines = Lines::default();
         let name = |lines: &mut Lines, name: SharedString| {
             if names_groups {
-                lines.add(fit(group(theme, name)));
+                lines.add_as(RowKind::Label, fit(group(theme, name)));
             }
         };
 
@@ -424,7 +438,11 @@ impl SettingsScreen {
                     let disconnect = danger_button(theme, "Disconnect")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AskToDisconnect)));
                     let row = fit(div()).mt(px(16.)).flex().child(disconnect);
-                    lines.add_with(row.track_focus(&focus), &focus, window, cx);
+                    // By itself under everything, and no row of a group.
+                    if focus.contains_focused(window, cx) {
+                        lines.focused = Some(lines.all.len());
+                    }
+                    lines.add_as(RowKind::Loose, row.track_focus(&focus));
                 }
             }
         }
@@ -641,7 +659,7 @@ impl Render for SettingsScreen {
             list(id)
                 .track_scroll(&self.list.scroll)
                 .pb(px(16.))
-                .children(lines.all),
+                .children(lines.grouped(theme)),
         )
     }
 }

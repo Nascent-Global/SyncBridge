@@ -15,7 +15,7 @@ use crate::ui::{artwork, between, control, icon, link, ring, window_drag_area};
 /// What both sides say about a phone that's away.
 pub const NOTHING_KEPT: &str = "Nothing is kept for later";
 /// Nothing else in the window says that the Finder can send too.
-const FROM_FINDER: &str = "Or right-click a file in the Finder, then Send to phone";
+pub(super) const FROM_FINDER: &str = "Or right-click a file in the Finder, then Send to phone";
 
 /// Only the app itself has a place in the Finder's menu, and only on a Mac.
 fn has_finder_entry() -> bool {
@@ -55,30 +55,8 @@ impl FilesScreen {
         };
         let spread = self.fan.pull(spread, window, cx);
 
-        let (title, hint) = if is_dragging {
-            ("Let go to send".to_owned(), String::new())
-        } else if is_away {
-            (
-                format!("{} is away", self.phone_name()),
-                NOTHING_KEPT.into(),
-            )
-        } else if let Some(problem) = &self.send_problem {
-            (DID_NOT_WORK.into(), problem.clone())
-        } else if self.whereabouts() == Whereabouts::Looking {
-            // What's dropped now waits for the answer.
-            (
-                "Drop files here".into(),
-                format!("Looking for {}", self.phone_name()),
-            )
-        } else {
-            ("Drop files here".into(), "or".into())
-        };
-        let (title, hint) = if self.sending.is_some() && !is_dragging {
-            ("On its way".into(), "Drop more any time".into())
-        } else {
-            (title, hint)
-        };
-        let tells_of_finder = !is_away && !is_dragging && !has_files && has_finder_entry();
+        let (title, hint) = self.sending_says(is_dragging);
+        let tells_of_finder = self.tells_of_finder(is_dragging);
         let can_clear = self
             .all(Direction::ToPhone)
             .any(|transfer| transfer.is_over());
@@ -208,6 +186,44 @@ impl FilesScreen {
                     .overflow_y_scroll()
                     .children(items),
             )
+    }
+}
+
+impl FilesScreen {
+    /// What the Send side says: what to do there, or how things stand. The same in both looks.
+    pub(super) fn sending_says(&self, is_dragging: bool) -> (String, String) {
+        let is_away = self.whereabouts() == Whereabouts::Away;
+        let (title, hint) = if is_dragging {
+            ("Let go to send".to_owned(), String::new())
+        } else if is_away {
+            (
+                format!("{} is away", self.phone_name()),
+                NOTHING_KEPT.into(),
+            )
+        } else if let Some(problem) = &self.send_problem {
+            (DID_NOT_WORK.into(), problem.clone())
+        } else if self.whereabouts() == Whereabouts::Looking {
+            // What's dropped now waits for the answer.
+            (
+                "Drop files here".into(),
+                format!("Looking for {}", self.phone_name()),
+            )
+        } else {
+            ("Drop files here".into(), "or".into())
+        };
+        if self.sending.is_some() && !is_dragging {
+            ("On its way".into(), "Drop more any time".into())
+        } else {
+            (title, hint)
+        }
+    }
+
+    /// Whether the line about the Finder is there: while nothing else is going on, in the app
+    /// that the Finder knows.
+    pub(super) fn tells_of_finder(&self, is_dragging: bool) -> bool {
+        let is_away = self.whereabouts() == Whereabouts::Away;
+        let has_files = self.all(Direction::ToPhone).next().is_some();
+        !is_away && !is_dragging && !has_files && has_finder_entry()
     }
 }
 

@@ -14,7 +14,7 @@ use super::{PART, Panel, Part, switch_line};
 use crate::background;
 use crate::screens::{ALERTS_SWITCH, ForPanel, control_line, permission_line, screen_with_pointer};
 use crate::theme::Theme;
-use crate::ui::{button, icon_button, on, primary_button};
+use crate::ui::{RowKind, button, icon_button, in_groups, on, primary_button};
 
 /// The room for what's in a part, under the room above it.
 const INSIDE: f32 = PART - 12.;
@@ -186,14 +186,16 @@ impl Panel {
         let at = files.pointer().unwrap_or((0.5, 0.5));
 
         let (switch, on_switch) = control_line(theme, &self.files, true, window, cx);
-        let mut rows: Vec<AnyElement> = vec![switch];
+        let mut lines = vec![(switch, RowKind::Row)];
         let mut stops = vec![on_switch];
         if let Some((_, (line, on_line))) =
             permission_line(theme, &self.files, &self.known, window, cx)
         {
-            rows.push(line);
+            lines.push((line, RowKind::Row));
             stops.push(on_line);
         }
+        // In Material the two are one group, as on the Remote screen.
+        let mut rows: Vec<AnyElement> = in_groups(theme, lines);
         let focused = stops
             .iter()
             .position(|stop| stop.contains_focused(window, cx));

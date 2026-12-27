@@ -12,6 +12,7 @@ use gpui::{
 
 use super::control::{control, painted, ring, ring_inside};
 use super::icon;
+use super::material::Type;
 use crate::material::Roles;
 use crate::theme::{Colour, HOVERED, PRESSED, Theme};
 
@@ -190,12 +191,10 @@ pub fn colour_choice(
             .on_click(move |_, window, cx| pick(&place, window, cx))
             .child(swatch)
             .child(
-                div()
+                Type::LabelMedium
+                    .on(div())
                     .max_w_full()
                     .truncate()
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(words)
                     .child(colour.name()),
             )

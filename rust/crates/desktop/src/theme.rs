@@ -27,6 +27,10 @@ pub const TINT: f32 = 0.1;
 pub const TINT_PRESSED: f32 = 0.16;
 /// How clear the smaller words on the violet half are.
 pub const SOFT: f32 = 0.85;
+/// How clear the dashed frame to drop files in is, in Material, in the colour of its card's
+/// words. The pictures have 0.55, which three of the light sets and one dark one don't show
+/// clearly enough against the card.
+pub const DROP_EDGE: f32 = 0.65;
 /// How much of what's behind it the grey cover hides, which is over the parts of the panel
 /// under the icon while the phone is away.
 pub const COVER: f32 = 0.78;
@@ -412,6 +416,11 @@ pub fn tints() -> [f32; 2] {
         Look::Classic => [TINT, TINT_PRESSED],
         Look::Material => [HOVERED, PRESSED],
     }
+}
+
+/// One of Material's roles as a colour.
+pub fn role(role: u32) -> Hsla {
+    rgb(role).into()
 }
 
 /// One colour with some of another over it.
@@ -1205,6 +1214,134 @@ mod tests {
             ]);
         }
         pairs
+    }
+
+    /// What Material's own shapes and layouts put in front of what, in the big window: each
+    /// pair straight from `material.rs`, for all four sets, light and dark. Words 4.5, and the
+    /// edges of controls, their rings and what a drawing is made of 3.
+    #[test]
+    fn materials_shapes_can_be_read_and_seen() {
+        type Role = fn(&Roles) -> u32;
+        let pairs: [(&str, Role, Role, f32); 21] = [
+            // Something over the window, and the panel: on `low`.
+            ("words on a question", |r| r.on_surface, |r| r.low, WORDS),
+            (
+                "small words on a question",
+                |r| r.on_surface_variant,
+                |r| r.low,
+                WORDS,
+            ),
+            ("Disconnect on a question", |r| r.error, |r| r.low, WORDS),
+            ("Show, in the panel", |r| r.primary, |r| r.low, WORDS),
+            // The phone's card on Clipboard.
+            ("the phone's card", |r| r.on_surface, |r| r.high, WORDS),
+            (
+                "small words on the phone's card",
+                |r| r.on_surface_variant,
+                |r| r.high,
+                WORDS,
+            ),
+            // The edges of controls.
+            (
+                "the knob of an off switch",
+                |r| r.outline,
+                |r| r.highest,
+                PARTS,
+            ),
+            (
+                "the edge of an off switch on a row",
+                |r| r.outline,
+                |r| r.container,
+                PARTS,
+            ),
+            (
+                "the outline of Disconnect on a question",
+                |r| r.outline,
+                |r| r.low,
+                PARTS,
+            ),
+            (
+                "the outline of Copy on the phone's card",
+                |r| r.outline,
+                |r| r.high,
+                PARTS,
+            ),
+            (
+                "an on switch on a row",
+                |r| r.primary,
+                |r| r.container,
+                PARTS,
+            ),
+            // The ring that shows where the keyboard is, on every ground it can be on.
+            ("the ring on the pane", |r| r.primary, |r| r.surface, PARTS),
+            ("the ring on a row", |r| r.primary, |r| r.container, PARTS),
+            ("the ring on a question", |r| r.primary, |r| r.low, PARTS),
+            (
+                "the ring on the phone's card",
+                |r| r.primary,
+                |r| r.high,
+                PARTS,
+            ),
+            (
+                "the ring and the wavy line on Send's card",
+                |r| r.primary,
+                |r| r.primary_container,
+                PARTS,
+            ),
+            (
+                "the ring on the chosen row of the sidebar",
+                |r| r.primary,
+                |r| r.secondary_container,
+                PARTS,
+            ),
+            (
+                "the ring on the card about banners",
+                |r| r.primary,
+                |r| r.tertiary_container,
+                PARTS,
+            ),
+            // What the drawings are made of.
+            (
+                "the slot on Receive's card",
+                |r| r.inverse_surface,
+                |r| r.container,
+                PARTS,
+            ),
+            (
+                "the phone in its shape",
+                |r| r.on_primary_container,
+                |r| r.primary_container,
+                PARTS,
+            ),
+            (
+                "the wavy line on Receive's card",
+                |r| r.primary,
+                |r| r.container,
+                PARTS,
+            ),
+        ];
+        let mut too_faint = Vec::new();
+        for (set, roles, _) in sets() {
+            for (what, front, behind, least) in &pairs {
+                let reaches = contrast(rgb(front(roles)), rgb(behind(roles)));
+                if reaches < *least {
+                    too_faint.push(format!("{what}, {set}: {reaches:.2} of {least}"));
+                }
+            }
+            // The dashed frame to drop files in is its card's own colour for words, fainter.
+            let card = rgb(roles.primary_container);
+            let ink = Rgba {
+                a: DROP_EDGE,
+                ..rgb(roles.on_primary_container)
+            };
+            let reaches = contrast(card.blend(ink), card);
+            if reaches < PARTS {
+                too_faint.push(format!(
+                    "the frame to drop in, {set}: {reaches:.2} of {PARTS}"
+                ));
+            }
+        }
+        assert!(too_faint.is_empty(), "{too_faint:#?}");
     }
 
     /// Until its shapes are rebuilt, Material is drawn with the same parts as Classic. So what

@@ -422,10 +422,23 @@ fn safe_place(sent: &str) -> Option<PathBuf> {
 /// One name without anything that could surprise a disk. `None` if nothing is left of it, or if
 /// it's one of the names that mean "here" and "one up".
 fn safe_part(part: &str) -> Option<String> {
+    safe_part_for(part, cfg!(windows))
+}
+
+/// The same, for a disk that Windows reads or for any other. Said outright, so that both can be
+/// tested on any computer.
+fn safe_part_for(part: &str, for_windows: bool) -> Option<String> {
     const MAX: usize = 200;
 
     let clean: String = part.chars().filter(|c| !c.is_control()).collect();
+    // Trimmed first: a space in front of "NUL" must not hide it from what follows.
     let clean = clean.trim();
+    let clean = if for_windows {
+        windows_name(clean)
+    } else {
+        clean.to_owned()
+    };
+    let clean = clean.as_str();
     if clean.chars().all(|c| c == '.') {
         return None;
     }
@@ -441,6 +454,43 @@ fn safe_part(part: &str) -> Option<String> {
     let start = clean.floor_char_boundary(MAX - 20);
     let end = clean.ceil_char_boundary(clean.len() - 17);
     Some(format!("{}…{}", &clean[..start], &clean[end..]))
+}
+
+/// A name that Windows takes the way it's written, and as a file.
+fn windows_name(name: &str) -> String {
+    // Inside a name these mean something to Windows: a drive or a second file hidden behind the
+    // first, a redirection, a quote, a wildcard.
+    let means_something = |c: char| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*');
+    let name: String = name
+        .chars()
+        .map(|c| if means_something(c) { '_' } else { c })
+        .collect();
+    // Windows drops dots and spaces at the end, so "report." would land on "report". Any kind
+    // of space counts here, also the ones that aren't the space bar's.
+    let name = name.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    // Its devices, which answer to their name with any ending: "NUL.txt" is still the device.
+    let before_dot = name.split('.').next().unwrap_or_default().trim();
+    if is_windows_device(before_dot) {
+        format!("_{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
+fn is_windows_device(name: &str) -> bool {
+    let name = name.to_uppercase();
+    let is_port = ["COM", "LPT"].iter().any(|port| {
+        let number = name.strip_prefix(port).unwrap_or_default();
+        let mut digits = number.chars();
+        // The raised digits count too, to Windows.
+        let is_digit = |c: char| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³');
+        digits.next().is_some_and(is_digit) && digits.next().is_none()
+    });
+    is_port
+        || matches!(
+            name.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
 }
 
 #[cfg(test)]
@@ -1037,5 +1087,84 @@ mod tests {
         }
         let long = safe_name(&format!("{}.jpeg", "é".repeat(400)));
         assert!(long.len() <= 205 && long.ends_with(".jpeg"), "{long}");
+    }
+    #[test]
+    fn names_are_made_safe_for_windows() {
+        let on_windows = |name: &str| safe_part_for(name, true);
+        // Its devices, in any case and with any ending, and with a space before the dot.
+        for device in [
+            "CON",
+            "con",
+            "NUL",
+            "nul.txt",
+            "Aux.tar.gz",
+            "PRN .pdf",
+            "COM1",
+            "lpt9.doc",
+            "COM²",
+            "CONIN$",
+            "conout$.log",
+        ] {
+            let safe = on_windows(device).unwrap();
+            assert!(safe.starts_with('_'), "{device} became {safe}");
+        }
+        // Names that only look like one are left alone.
+        for fine in [
+            "CONTRACT.pdf",
+            "com10.txt",
+            "null",
+            "Console",
+            "lpt",
+            "COM.txt",
+        ] {
+            assert_eq!(on_windows(fine).as_deref(), Some(fine));
+        }
+        // A drive, a second file hidden behind the first, wildcards, quotes and pipes.
+        assert_eq!(on_windows("C:evil.exe").as_deref(), Some("C_evil.exe"));
+        assert_eq!(
+            on_windows("notes.txt:hidden").as_deref(),
+            Some("notes.txt_hidden")
+        );
+        assert_eq!(
+            on_windows("a<b>c|d?e*f\"g").as_deref(),
+            Some("a_b_c_d_e_f_g")
+        );
+        // Dots and spaces at the end, which Windows would drop by itself.
+        assert_eq!(on_windows("report. . ").as_deref(), Some("report"));
+        assert_eq!(on_windows("nul. ").as_deref(), Some("_nul"));
+        // Nothing is left of these, or they mean "here" and "one up".
+        for nothing in ["", ".", "..", "...", " . ", ". ."] {
+            assert_eq!(on_windows(nothing), None, "{nothing:?}");
+        }
+        // Everywhere else such names are ordinary, and stay as they were sent.
+        for name in ["CON", "nul.txt", "a:b", "what?.txt", "report."] {
+            assert_eq!(safe_part_for(name, false).as_deref(), Some(name));
+        }
+        // A space in front, of any kind, hides nothing. Found by the security reader.
+        for hidden in [
+            " NUL",
+            " com1.txt",
+            "\u{a0}CON",
+            " COM²",
+            "nul \u{a0}.",
+            "\u{2003}aux.txt",
+        ] {
+            let safe = on_windows(hidden).unwrap();
+            assert!(safe.starts_with('_'), "{hidden:?} became {safe:?}");
+        }
+        assert_eq!(on_windows("report.\u{a0}").as_deref(), Some("report"));
+        // One of ours that never finished arriving, dressed up with a dot and a space.
+        let dressed = on_windows(".syncbridge-1-1.part.\u{a0}").unwrap();
+        assert!(read_partial_name(&dressed).is_none(), "{dressed:?}");
+        // The same inside a folder that's arriving.
+        let place = |sent: &str| -> Option<Vec<String>> {
+            let parts = sent.split(['/', '\\']).filter(|part| !part.is_empty());
+            parts.map(|part| safe_part_for(part, true)).collect()
+        };
+        assert_eq!(place("Trip/ com1").unwrap(), ["Trip", "_com1"]);
+        assert_eq!(place("Trip. /nul.txt").unwrap(), ["Trip", "_nul.txt"]);
+        // One that's a device after its colon is taken out, and after the end is trimmed.
+        assert_eq!(on_windows("con:").as_deref(), Some("con_"));
+        assert_eq!(on_windows("aux...").as_deref(), Some("_aux"));
     }
 }

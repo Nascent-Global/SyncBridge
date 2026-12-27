@@ -4,6 +4,10 @@ use std::process::Command;
 
 /// The first name from the user's account, if it has one.
 pub fn first_name() -> Option<String> {
+    // Windows has no short way to ask for it, and an account's name is often not a person's.
+    if cfg!(windows) {
+        return None;
+    }
     let output = if cfg!(target_os = "macos") {
         Command::new("id").arg("-F").output()
     } else {
@@ -24,6 +28,8 @@ pub fn first_name() -> Option<String> {
 pub fn computer_model() -> &'static str {
     if cfg!(target_os = "macos") {
         "Mac"
+    } else if cfg!(windows) {
+        "Windows computer"
     } else {
         "Linux computer"
     }
@@ -38,6 +44,8 @@ pub fn computer_name() -> String {
         output
             .ok()
             .and_then(|output| String::from_utf8(output.stdout).ok())
+    } else if cfg!(windows) {
+        std::env::var("COMPUTERNAME").ok()
     } else {
         std::fs::read_to_string("/etc/hostname").ok()
     };

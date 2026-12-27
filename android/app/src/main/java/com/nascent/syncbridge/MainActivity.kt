@@ -406,5 +406,8 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     val isAllowed = Build.VERSION.SDK_INT < 37 || checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
     if (isAllowed) access = Access.Allowed else if (access == Access.Allowed) access = Access.NotAsked
+    // Reading notifications is allowed or taken back on a page of Android's settings, and the
+    // listener can have been set aside while the access stayed given.
+    (application as SyncBridgeApp).bridge.lookAtAlertAccess()
   }
 }

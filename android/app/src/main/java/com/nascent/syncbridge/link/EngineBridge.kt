@@ -25,6 +25,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.text.format.Formatter
 import android.util.Log
 import androidx.annotation.StringRes
@@ -156,14 +157,43 @@ class EngineBridge(private val context: Context) : Bridge {
   /** Switched on in Settings. It only does something while the phone allows it, too. */
   private var wantsAlerts by mutableStateOf(false)
 
-  /** Whether the phone lets SyncBridge read notifications. [AlertListener] says when that changes. */
-  override var canReadAlerts: Boolean
-    get() = readsAlerts
-    set(can) {
-      readsAlerts = can
+  /**
+   * Whether the phone lets SyncBridge read notifications: what Android's own list of allowed apps
+   * says. Not whether the listener happens to be attached right now. Android can set the listener
+   * aside while the access stays given, and the app asks for that itself after it was stopped; a
+   * screen that went by the attachment then said "not allowed" about something that was allowed.
+   */
+  override val canReadAlerts: Boolean get() = readsAlerts
+  private var readsAlerts by mutableStateOf(false)
+
+  /** Whether Android has the listener attached, so that notifications really arrive here. */
+  private var isListening = false
+
+  /** [AlertListener] says when Android attached it or took it away. */
+  fun listenerChanged(isAttached: Boolean) {
+    isListening = isAttached
+    lookAtAlertAccess()
+  }
+
+  /**
+   * Looks again at what Android allows, because it can change in Android's settings at any time.
+   * If the access is given and the listener isn't attached, Android is asked to attach it: it
+   * doesn't by itself once the listener was set aside.
+   */
+  fun lookAtAlertAccess() {
+    val isAllowed = isAllowedToReadAlerts()
+    if (isAllowed != readsAlerts) {
+      readsAlerts = isAllowed
       tellAboutAlerts()
     }
-  private var readsAlerts by mutableStateOf(false)
+    if (isAllowed && !isListening) {
+      runCatching { NotificationListenerService.requestRebind(ComponentName(context, AlertListener::class.java)) }
+    }
+  }
+
+  private fun isAllowedToReadAlerts() =
+    Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
+      ?.contains(context.packageName + "/") == true
   private val alerts = AlertsTalk(
     tell = { isOn -> ask { it.setAlertsOn(isOn) } },
     answer = { yes -> ask { it.answerAlerts(yes) } },
@@ -340,9 +370,8 @@ class EngineBridge(private val context: Context) : Bridge {
     scrollsNaturally = settings.getBoolean(NATURAL_SCROLLING, true)
     pointerSpeed = PointerSpeed.entries.firstOrNull { it.name == settings.getString(POINTER_SPEED, null) } ?: PointerSpeed.Medium
     if (settings.contains(LAST_ALERT)) lastAlert = LastAlert(settings.getLong(LAST_ALERT, 0), settings.getString(LAST_ALERT_APP, null).orEmpty())
-    // Until the listener says so itself. The phone keeps the apps it allows in one list.
-    readsAlerts = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners")
-      ?.contains(context.packageName + "/") == true
+    // The phone keeps the apps it allows in one list.
+    readsAlerts = isAllowedToReadAlerts()
     // What an earlier run of the app left behind can't be answered or finished any more.
     Notices.forgetLeftovers(context)
     tidying = main.launch(Dispatchers.IO) { forgetHalfSaved() }

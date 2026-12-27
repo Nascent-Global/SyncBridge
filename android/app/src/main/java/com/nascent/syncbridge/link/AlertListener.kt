@@ -44,7 +44,7 @@ class AlertListener : NotificationListenerService() {
   override fun onListenerConnected() {
     // Android starts the app for this, also after someone stopped it. Then it lets go, until it's opened.
     if (app.isStopped) return letGo()
-    bridge.canReadAlerts = true
+    bridge.listenerChanged(isAttached = true)
     bridge.closeAlert = ::close
   }
 
@@ -72,7 +72,7 @@ class AlertListener : NotificationListenerService() {
   override fun onListenerDisconnected() {
     if (app.isStopped) return
     bridge.closeAlert = null
-    bridge.canReadAlerts = false
+    bridge.listenerChanged(isAttached = false)
     passed.forget()
   }
 

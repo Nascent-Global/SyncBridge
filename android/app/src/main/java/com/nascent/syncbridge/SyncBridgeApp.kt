@@ -72,6 +72,9 @@ class SyncBridgeApp : Application() {
     if (isStopped) Handler(Looper.getMainLooper()).postDelayed({ if (isStopped) exitProcess(0) }, LEAVE_AFTER)
     main.launch {
       snapshotFlow { isStopped }.first { !it }
+      // While it was stopped the app had Android set its notification listener aside. Android
+      // doesn't attach it again by itself, so it's asked to, now that the app is open again.
+      bridge.lookAtAlertAccess()
       stayConnectedIfChosen()
     }
   }

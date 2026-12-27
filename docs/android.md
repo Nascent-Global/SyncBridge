@@ -343,6 +343,10 @@ The release app does not contain it. Its `TryOut` passes the real bridge straigh
 
 This is different from a "stand-in computer", which is a real program on a computer that speaks the protocol. See [glossary.md](glossary.md).
 
+### Whether notifications may be read
+
+The app goes by Android's own list of the apps that may read notifications, and looks at it again whenever a screen comes to the front. It doesn't go by whether its listener is attached. Android can set the listener aside while the access stays given: the app asks for exactly that when it was stopped on purpose, so that it stays stopped. When the app is opened again, and whenever access is given and the listener isn't attached, it asks Android to attach it (`EngineBridge.lookAtAlertAccess`).
+
 ## What Android stops
 
 | Rule | What the app does about it |

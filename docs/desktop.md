@@ -232,6 +232,32 @@ Most switches belong to another screen, which also keeps them. Settings holds th
 
 A switch always shows the choice itself. A click sets the opposite of what's drawn, and `switch_in` works that out, so the two can't come apart. Whether the system goes along with the choice is said beside it, and never by drawing the switch off.
 
+### Check for updates
+
+A line under "About" asks GitHub which release of SyncBridge is the newest (`updates.rs`). It asks when its button is pressed and at no other time: not when the app starts, not on a timer, not when Settings opens. It's the one place where the app reaches beyond the local network. Nothing is downloaded or installed.
+
+| The line says | Under it | Button |
+|---|---|---|
+| "Check for updates" | "Asks GitHub for the newest version, and only when you press this" | "Check" |
+| "Checking…" | "Asking GitHub for the newest version" | None, so it can't be pressed twice |
+| "This is the newest version" | | None |
+| "Version (number) is out" | On a Mac and on Linux "The install command updates SyncBridge when it's run again", on Windows "The download is on its page" | "Open", which opens the release's page in the browser |
+| "Couldn't reach GitHub" | "Check that this computer is online, then try again" | "Try again" |
+| "GitHub didn't answer" | "Try again in a moment" | "Try again" |
+| "Couldn't find SyncBridge's releases" | "GitHub has none to show. Try again later" | "Try again" |
+| "GitHub can't answer right now" | "Too many questions came from this network. Try again in an hour" | "Try again" |
+| "Couldn't ask GitHub" | "That's done with curl, which this computer doesn't have. Install curl, then try again" | "Try again" |
+
+What it found stays until Settings is left, and nothing of it is remembered. A check that's still asking when Settings is left goes on, and says "Checking…" when Settings is opened again, so there's never a second `curl` beside the first (`Check::when_opened`, `Check::can_ask`).
+
+- **The system's own `curl` asks.** GPUI has a place for an HTTP client and nothing to put in it: the one it starts with answers every request with an error, and a working one would be another library. `curl` is part of macOS, of Windows 10 and later, and of nearly every Linux. On a Mac it's `/usr/bin/curl`, on Windows `curl.exe` in Windows' own `System32`, and on Linux `/usr/bin/curl` or else `/bin/curl`, so never one that lies beside the app or in a folder of the person's. Only a Linux that has it in neither place is asked for the `curl` on the path. On Windows it's started without a console window. `CURL_CA_BUNDLE`, `SSL_CERT_FILE` and `SSL_CERT_DIR` are taken out of its environment, so only the system's own certificates count. What names a proxy is passed on.
+- **Its arguments are a fixed list** (`ARGUMENTS`), and nothing from outside is ever among them: the person's own settings file for curl isn't read, an answer that says no counts as an error, ten seconds at most, https only, no redirect is followed, at most 1 MiB is taken, and the answer comes on standard output, followed by a line with the number GitHub gave it (`--write-out`), like 200 or 403. It's one GET to `https://api.github.com/repos/Nascent-Global/Syncbridge/releases?per_page=1`, which has the newest release first, pre-releases among them. It sends `Accept: application/vnd.github+json` and the user agent `SyncBridge/` with the version, and nothing about the computer or the person.
+- **The answer is from outside, so nothing in it is trusted.** It's cut off at 1 MiB before any of it is read. A small reader (`newest`) goes through it as JSON and refuses what isn't whole and well made. It takes two strings of the first entry, `tag_name` and `html_url`, and only where they are names of the entry itself, so the same words inside the release's notes or deeper inside count for nothing. A name that's there twice is refused.
+- **The tag has to be "v" and three numbers with dots**, and nothing else. Versions are compared as numbers, part by part, so 0.10.0 is newer than 0.9.0. This app's own version is the one in the `VERSION` file.
+- **The page that opens is written by the app**: the release's page for that version under `https://github.com/Nascent-Global/Syncbridge/releases/`. What GitHub calls the page is only compared with it. If the two differ, the page with all releases opens.
+- **What `curl` ends with, and the number on the last line, say what went wrong** (`after`, `apart`): it couldn't find or reach GitHub, GitHub said no or sent no release, or anything else, which counts as no answer. While the repository is private GitHub says no with 404, so every check ends with "Couldn't find SyncBridge's releases". With 403 or 429 it says that too many asked from this network in the last hour, and the line says that.
+- **The keyboard stays on the line.** The button isn't there while it asks. If the keyboard was on it, it waits on the line and goes to the new button when the answer brings one. A screen reader hears the button's name with what the line says, like "Version 0.4.0 is out. Open". It isn't told by itself when the answer arrives.
+
 ## The sidebar
 
 `sidebar/` is one flowing column.
@@ -676,7 +702,7 @@ Windows keeps the model and the chip in the part of the registry that's for the 
 
 ## Tests with the app behind them
 
-Most tests are about one decision and need no app. Two follow the real app without a window (`testing.rs`): that a new phone never gets what another was allowed, and that the menus hear about every question. macOS only lets an app live on the main thread, so such a test starts the test program again with a home folder of its own.
+Most tests are about one decision and need no app. Two follow the real app without a window (`testing.rs`): that a new phone never gets what another was allowed, and that the menus hear about every question. macOS only lets an app live on the main thread, so such a test starts the test program again with a home folder of its own. There its inside runs before `main`, and it has to run after GPUI got itself ready, which also happens before `main`. A Mac goes by the order in which the program's pieces first name each of the two places, so `testing.rs` names GPUI's place first, with something that does nothing.
 
 ## Trying it without a phone
 

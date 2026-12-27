@@ -35,6 +35,20 @@ const INSIDES: [(&str, Inside); 3] = [
 const INSIDE: &str = "SYNCBRIDGE_TEST_INSIDE";
 const WENT_WELL: &str = "the inside went well";
 
+/// A Mac calls these places in the order they stand in the program, and they stand in the order
+/// in which the program's pieces first name them. So the usual place, where GPUI gets itself
+/// ready, is named here first, with something that does nothing, and the place of `BEFORE_MAIN`
+/// below can only come after it. Without this it was luck which of the two came first, and the
+/// luck changed with the app's version number.
+// SAFETY: it takes nothing and returns nothing, which is what's called there.
+#[cfg(target_os = "macos")]
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs")]
+static USUAL_PLACE_FIRST: extern "C" fn() = nothing_before_main;
+
+#[cfg(target_os = "macos")]
+extern "C" fn nothing_before_main() {}
+
 /// The system calls what's in this place of a program before `main`, on the main thread. On a Mac it's
 /// a place of its own, which comes after the one where GPUI gets itself ready.
 // SAFETY: it takes nothing and returns nothing, which is what's called there.

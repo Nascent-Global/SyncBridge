@@ -6,14 +6,17 @@
 //! kept anywhere: the system's own entry for it is what counts (`startup.rs`). The Dock isn't a
 //! choice: the icon is there while the window is open.
 //!
+//! "Check for updates" is under "About". What it asks and how is in `updates.rs`. It asks when
+//! its button is pressed and at no other time, and what it found stays until Settings is left.
+//!
 //! Without a phone, what's about the phone isn't here: its choices, and "Disconnect". The rest is
 //! about this computer, and can be reached before anyone connects a phone (`app.rs`).
 
 mod abilities;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, SharedString, Window, div, prelude::*,
-    px,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, SharedString, Task, Window, div,
+    prelude::*, px,
 };
 use syncbridge_core::{folders, user};
 
@@ -29,6 +32,7 @@ use crate::theme::{self, Theme};
 use crate::ui::{
     Follows, button, danger_button, fit, focus_of, group, line, list, switch_in, way_to,
 };
+use crate::updates::{self, Check, Press, Version};
 
 /// Someone wants to disconnect the phone. The app asks whether they're sure.
 pub struct AskToDisconnect;
@@ -53,6 +57,14 @@ pub struct SettingsScreen {
     /// What this computer is called. The system has to be asked for it, so that's done once.
     computer: String,
     list: Follows,
+    /// How "Check for updates" stands. Nothing of it is remembered.
+    check: Check,
+    /// Waits for GitHub's answer. It's kept until the next check takes its place.
+    checking: Option<Task<()>>,
+    /// The line itself and the button it ends in. The button isn't always there, and then the
+    /// keyboard waits on the line, so that Tab goes on from where it was.
+    updates_line: FocusHandle,
+    updates_button: FocusHandle,
 }
 
 impl EventEmitter<AskToDisconnect> for SettingsScreen {}
@@ -106,12 +118,77 @@ impl SettingsScreen {
             page: Page::Choices,
             computer: user::computer_name(),
             list: Follows::default(),
+            check: Check::Before,
+            checking: None,
+            updates_line: cx.focus_handle(),
+            updates_button: cx.focus_handle().tab_index(0).tab_stop(true),
         }
     }
 
-    /// Someone opened this screen, so it starts at the beginning.
+    /// Someone opened this screen, so it starts at the beginning. What a check for updates found
+    /// was for the last visit. One that's still asking goes on, so there's never a second.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
+        self.check = std::mem::replace(&mut self.check, Check::Before).when_opened();
         self.turn_to(Page::Choices, cx);
+    }
+
+    /// The button of "Check for updates" was pressed.
+    fn press_for_updates(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
+        match (press, &self.check) {
+            (Press::Open, Check::Out(release)) => cx.open_url(&release.page),
+            (Press::Open, _) => {}
+            (Press::Check | Press::Again, _) => self.check_for_updates(window, cx),
+        }
+    }
+
+    /// Asks GitHub for the newest release, away from the screen. This is the only way it's
+    /// ever asked.
+    fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Its button is gone while it asks. This is for a press that was already on its way.
+        if !self.check.can_ask() {
+            return;
+        }
+        self.check = Check::Asking;
+        // The button leaves, and the keyboard was on it.
+        if self.updates_button.is_focused(window) {
+            window.focus(&self.updates_line, cx);
+        }
+        let asking = cx.background_executor().spawn(async { updates::ask() });
+        self.checking = Some(cx.spawn(async move |this, cx| {
+            let asked = asking.await;
+            let _ = this.update(cx, |this, cx| {
+                this.check = Check::after(asked, Version::THIS);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// The line for it under "About": how it stands in words, and a button when there's
+    /// something to press.
+    fn updates_line(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let says = updates::says(&self.check, !cfg!(windows));
+        // The answer came while the keyboard waited on the line, and brought a button.
+        if says.press.is_some() && self.updates_line.is_focused(window) {
+            window.focus(&self.updates_button, cx);
+        }
+        let spoken = says.spoken();
+        let button = says.press.zip(spoken).map(|(press, spoken)| {
+            button(theme, press.name())
+                .aria_label(spoken)
+                .track_focus(&self.updates_button)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.press_for_updates(press, window, cx);
+                }))
+        });
+        fit(line(theme, says.title, says.detail.map(Into::into)))
+            .track_focus(&self.updates_line)
+            .children(button)
     }
 
     fn turn_to(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -170,6 +247,8 @@ impl SettingsScreen {
         let version = concat!("SyncBridge ", env!("CARGO_PKG_VERSION"));
         let shows_as = format!("This computer shows as {}", self.computer);
         lines.add(fit(line(theme, version, Some(shows_as.into()))));
+        let updates = self.updates_line(theme, window, cx);
+        lines.add_with(updates, &self.updates_line, window, cx);
         let focus = focus_of("to abilities", window, cx);
         let way = way_to(theme, "abilities", "What you can do", None)
             .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Abilities, cx)));

@@ -21,6 +21,7 @@ mod testing;
 mod theme;
 mod tray;
 mod ui;
+mod updates;
 // What's written for Windows is also built for the tests elsewhere, against something that stands
 // in for Windows, so that it's compiled and tried on the computers it's written on.
 #[cfg(any(windows, test))]

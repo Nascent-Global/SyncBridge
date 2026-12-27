@@ -1,0 +1,61 @@
+# Builds the desktop app for Windows on one of GitHub's Windows machines. SyncBridge is being made
+# to work on Windows, and until it builds this only runs when someone starts it by hand from the
+# Actions page, for the branch they pick. Run with a release's tag, it also adds the build to that
+# release.
+name: Windows build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "A release to add the build to, like v0.1.0. Empty: only build"
+        required: false
+        default: ""
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      # Writing is only for adding the build to a release.
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest stable Rust
+        run: rustup update stable && rustup default stable && rustc --version
+
+      # The engine first, so that what's wrong with it isn't buried under the app's own errors.
+      - name: Check the engine and the command line tool
+        working-directory: rust
+        run: cargo check --locked -p syncbridge-core -p syncbridge-cli
+
+      - name: Build the app
+        working-directory: rust
+        run: cargo build --release --locked -p syncbridge-desktop
+
+      - name: Put the download together
+        shell: bash
+        run: |
+          folder=SyncBridge-windows-x86_64
+          mkdir -p "$folder"
+          cp rust/target/release/syncbridge-desktop.exe "$folder/SyncBridge.exe"
+          cp LICENSE "$folder/"
+          7z a "$folder.zip" "$folder"
+          sha256sum "$folder.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SyncBridge-windows-x86_64
+          path: SyncBridge-windows-x86_64.zip
+
+      - name: Add it to the release
+        if: inputs.release != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: gh release upload "$RELEASE" SyncBridge-windows-x86_64.zip --clobber

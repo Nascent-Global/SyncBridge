@@ -3,6 +3,12 @@
 //! The system does the opening: macOS reads a LaunchAgent, and a Linux desktop reads an autostart
 //! entry. Each is one small file, and the file being there is what turns it on. Nothing about it
 //! is remembered anywhere else, so the switch always shows what's really set.
+//!
+//! Windows reads a line in the registry instead (`windows/run_key.rs`), and it's the same there:
+//! the line being there turns it on.
+
+// Windows has no such file, so what writes and reads one isn't used there.
+#![cfg_attr(windows, allow(dead_code))]
 
 use std::fs;
 use std::io::{self, Write};
@@ -14,6 +20,9 @@ pub const QUIETLY: &str = "--in-background";
 /// Whether the system opens SyncBridge by itself. An entry for a program that isn't there any more
 /// opens nothing.
 pub fn is_on() -> bool {
+    #[cfg(windows)]
+    return crate::windows::run_key::is_on();
+    #[cfg(not(windows))]
     entry().is_ok_and(|entry| works(&entry))
 }
 
@@ -30,16 +39,28 @@ pub fn catch_up() {
         return;
     }
     // If it can't be written, the switch shows that it's off.
+    #[cfg(windows)]
+    let _ = this_program().and_then(|program| crate::windows::run_key::catch_up(&program));
+    #[cfg(not(windows))]
     let _ = entry().and_then(|entry| correct(&entry, &this_program()?));
 }
 
 /// It takes effect the next time the computer starts, or the next time someone logs in.
 pub fn set(on: bool) -> io::Result<()> {
-    let entry = entry()?;
-    if !on {
-        return remove(&entry);
+    #[cfg(windows)]
+    return if on {
+        crate::windows::run_key::turn_on(&this_program()?)
+    } else {
+        crate::windows::run_key::turn_off()
+    };
+    #[cfg(not(windows))]
+    {
+        let entry = entry()?;
+        if !on {
+            return remove(&entry);
+        }
+        write(&entry, &this_program()?)
     }
-    write(&entry, &this_program()?)
 }
 
 /// Where this program is right now.

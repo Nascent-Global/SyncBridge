@@ -24,7 +24,8 @@ use crate::sidebar::{Highlight, row_top};
 use crate::theme::{self, EXPANDED, Theme};
 use crate::ui::{
     Follows, Motion, NextControl, PreviousControl, Spring, between, card_to_phone, danger_button,
-    during, follow_reduce_motion, follow_tab, follow_window, on, primary_button, stay_inside,
+    during, follow_reduce_motion, follow_tab, follow_window, on, primary_button, room, stay_inside,
+    title_bar,
 };
 
 /// The hint after pressing the quit shortcut once.
@@ -628,13 +629,13 @@ impl Render for SyncBridge {
         let welcome = self.welcome.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
         let said = self.said_shown.follow(window, cx);
-        let row = row_top(self.screen, window.viewport_size().height / px(1.));
+        let row = row_top(self.screen, room(window).height / px(1.));
         let highlight = Highlight {
             top: self.highlight.pull(row, window, cx),
             speed: self.highlight.speed(),
         };
 
-        follow_tab(div(), &self.focus)
+        let content = follow_tab(div(), &self.focus)
             .capture_action(cx.listener(|this, _: &NextControl, window, cx| {
                 if this.next_answer(true, window, cx) {
                     cx.stop_propagation();
@@ -682,7 +683,27 @@ impl Render for SyncBridge {
             })
             .when(quit_hint > 0., |window| {
                 window.child(draw_hint(theme, PRESS_AGAIN.into(), quit_hint))
-            })
+            });
+        // On Windows the app draws the bar on top of its window itself, and everything else is
+        // under it. Elsewhere the system does, and nothing changes.
+        let Some(bar) = title_bar(theme, window) else {
+            return content.into_any_element();
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.frame)
+            .child(bar)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(div().absolute().size_full().child(content)),
+            )
+            .into_any_element()
     }
 }
 
@@ -734,7 +755,7 @@ impl SyncBridge {
     /// The signal, and the card on its way to becoming the phone.
     fn connecting(&self, connected: f32, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
         let theme = theme::of(window);
-        let size = window.viewport_size();
+        let size = room(window);
         // In the middle of a big window, at the top of a small one.
         let top = ((size.height / px(1.) - CONTENT) / 2.).max(0.);
         let middle = (
@@ -844,7 +865,7 @@ impl SyncBridge {
             .position(|(_, focus)| focus.contains_focused(window, cx));
         self.welcome_list.keep_in_sight(focused, window);
         let lines: Vec<_> = lines.into_iter().map(|(line, _)| line).collect();
-        let tallest = window.viewport_size().height - px(32.);
+        let tallest = room(window).height - px(32.);
         let done = on(theme.raised, theme, primary_button(theme, "Done"))
             .on_click(cx.listener(|this, _, _, cx| this.welcomed(cx)));
         over_window(

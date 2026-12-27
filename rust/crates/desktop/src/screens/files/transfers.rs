@@ -382,6 +382,9 @@ impl FilesScreen {
                 self.receive_problem = Some(reason);
                 self.send_next(cx);
             }
+            // Only here so that this still builds beside the engine's newer events. Whoever
+            // builds pictures, links and closing alerts puts their own lines in its place.
+            _ => {}
         }
     }
 

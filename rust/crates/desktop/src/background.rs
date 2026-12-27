@@ -93,8 +93,8 @@ impl Global for Running {}
 /// handed over along with starting the app, which get a small window of their own, and the
 /// computer starting the app by itself (`quietly`), when nobody asked to see it.
 pub fn start(cx: &mut App, handed: Handed, mut arrivals: Arrivals, quietly: bool) {
-    // The name on notifications. Only Linux needs it: GPUI does nothing with it on a Mac, where
-    // the app bundle says who's talking.
+    // The name on notifications. Linux and Windows need it: GPUI does nothing with it on a Mac,
+    // where the app bundle says who's talking.
     cx.set_app_identity("com.nascent.syncbridge", "SyncBridge");
     startup::catch_up();
     follow_reduce_motion(cx);
@@ -237,6 +237,11 @@ fn stop_remote(cx: &mut App) {
 fn let_go_when_quitting(cx: &mut App) {
     const LOOK_EVERY: Duration = Duration::from_millis(5);
     cx.on_app_quit(|cx| {
+        // Windows leaves an icon beside the clock when its program just ends, until the pointer
+        // passes over it. So it's taken away first.
+        if cfg!(windows) {
+            cx.global_mut::<Running>().tray = None;
+        }
         let files = cx.global::<Running>().app.read(cx).files.clone();
         let control = files.update(cx, |files, _| files.let_go_of_remote());
         let executor = cx.background_executor().clone();
@@ -360,9 +365,11 @@ fn send(paths: Vec<PathBuf>, cx: &mut App) {
 fn choose_files(cx: &mut App) {
     // The menu belongs to an app that isn't in front, and its picker would be behind the others.
     cx.activate(true);
+    // The pickers of Windows and of Linux can't offer files and folders together. Asked for
+    // both, they only offer folders, so there it's files, and a folder is dropped on the window.
     let choice = cx.prompt_for_paths(PathPromptOptions {
         files: true,
-        directories: true,
+        directories: cx.can_select_mixed_files_and_dirs(),
         multiple: true,
         prompt: Some("Send".into()),
     });
@@ -648,7 +655,9 @@ fn make_window(takes_focus: bool, cx: &mut App) {
         window_min_size: Some(size(px(760.), px(640.))),
         titlebar: Some(TitlebarOptions {
             title: Some(TITLE.into()),
-            appears_transparent: cfg!(target_os = "macos"),
+            // On a Mac the window buttons sit in the app's own colour. On Windows the app
+            // draws the whole bar itself (`ui::title_bar`). Elsewhere the desktop draws it.
+            appears_transparent: cfg!(any(target_os = "macos", windows)),
             traffic_light_position: Some(point(px(10.), px(12.))),
         }),
         focus: takes_focus,

@@ -1,8 +1,8 @@
 # The desktop app
 
-The desktop app is `rust/crates/desktop`, written in Rust with GPUI 0.3.0. It runs on macOS and Linux. It does not run on Windows: `core` is Unix-only, and the tray module exists only for macOS and Linux.
+The desktop app is `rust/crates/desktop`, written in Rust with GPUI 0.3.0. It runs on macOS and Linux, and it's written for Windows too: see [The Windows half](#the-windows-half).
 
-The notes say the app was tested on macOS. They list trying it on Linux as still to do, and say of the Linux half of `about.rs` that it was never run. Treat every Linux code path on this page as untested.
+The notes say the app was tested on macOS. They list trying it on Linux as still to do, and say of the Linux half of `about.rs` that it was never run. Treat every Linux code path on this page as untested. The Windows half was written on a Mac that can't build for Windows. It was never built there and never run: treat all of it as untried.
 
 To build and install it, see the [README at the top of the repository](../README.md).
 
@@ -30,13 +30,14 @@ All paths are under `rust/crates/desktop/src/`.
 | `settings.rs` | The choices remembered between runs, in a small text file |
 | `startup.rs` | Opening SyncBridge when the computer starts |
 | `permissions/` | What macOS has to allow: whether it does, and the page of System Settings for each. See [Permissions](#permissions) |
-| `remote/` | Moving the pointer, clicking, scrolling and turning slides. `mac.rs` tells macOS. See [The remote](#the-remote) |
+| `remote/` | Moving the pointer, clicking, scrolling and turning slides. `mac.rs` tells macOS and `windows.rs` tells Windows. See [The remote](#the-remote) |
 | `outside/` | Files handed in from outside the app. `mod.rs` turns every way in into paths on one channel. `service.rs` is the macOS Service |
-| `tray/` | The icon in the menu bar or system tray. `mac.rs` and `linux.rs` |
+| `tray/` | The icon in the menu bar or system tray. `mac.rs`, `linux.rs` and `windows.rs` |
+| `windows/` | What Windows is asked directly: the registry, the line that opens SyncBridge with Windows, and what the computer says about itself. `pretend.rs` stands in for Windows in the tests on other systems |
 | `small/` | The two small windows. `bubble.rs` hangs under the menu bar icon. `sending.rs` shows files handed in from outside |
 | `screens/` | One screen per feature. See below |
 | `sidebar/` | The column on the left. See below |
-| `ui/` | Shared pieces: what every control has in common (`control.rs`), buttons, switch, getting around with Tab (`keyboard.rs`), progress line, icon, QR code, the phone and laptop drawings, motion helpers and "Reduce motion", the area a window is dragged by |
+| `ui/` | Shared pieces: what every control has in common (`control.rs`), buttons, switch, getting around with Tab (`keyboard.rs`), progress line, icon, QR code, the phone and laptop drawings, motion helpers and "Reduce motion", the area a window is dragged by, the bar on top of the window on Windows (`title_bar.rs`) |
 | `assets.rs` | Builds the icons and artwork into the program, so nothing ships beside it |
 | `theme.rs` | Every colour, once for a light computer and once for a dark one. See [Light and dark](#light-and-dark) |
 | `pretend.rs` | A phone that lives inside the app, for trying transfers without a real one. Debug builds only |
@@ -46,7 +47,8 @@ Beside `src/`:
 | Path | What it is for |
 |---|---|
 | `assets/icons/`, `assets/art/` | SVG icons and drawings from Phosphor Icons. To add an icon, put the `.svg` in `assets/icons/` and add its path to the list in `assets.rs`. A few aren't in that list, because only the mockup scripts in `design/` draw them |
-| `assets/tray.png`, `assets/tray-linux.argb` | The tray icon for each system |
+| `assets/tray.png`, `assets/tray-linux.argb`, `assets/tray-windows.alpha` | The tray icon for each system. The one for Windows is the shape of `tray.png` without its colour: one byte for each of 36 by 36 pixels |
+| `assets/windows/` | The app's mark and the three window buttons, for the bar on top of the window on Windows. They're drawn as in round 13's picture, and aren't from Phosphor |
 | `assets/syncbridge.icns`, `assets/linux/` | App icons, and the Linux desktop entry. `branding/export.sh` regenerates the icons |
 | `share-extension/` | The macOS Share menu extension: `Share.swift`, `Info.plist`, `sandbox.entitlements` |
 | `bundle-mac.sh` | Puts the program, the `Info.plist` and the share extension together as `SyncBridge.app` |
@@ -64,7 +66,7 @@ Beside `src/`:
 | Remote | `screens/remote.rs` | A phone is paired | The switch that lets the phone control this computer, how macOS stands to that, and a drawing of this computer's screen whose pointer follows the real one while the phone moves it |
 | Settings | `screens/settings/` | Always. Without a phone they fill the window, over Connect | The choices, in groups. `abilities.rs` is "What you can do", and `screens/permissions.rs` the lines of Permissions |
 
-The phone's trackpad and its slides are one screen here, Remote. On Linux it only says that the remote doesn't work there yet, without a switch.
+The phone's trackpad and its slides are one screen here, Remote. On Linux it only says that the remote doesn't work there yet, without a switch (`remote::WORKS_HERE`).
 
 Changing screens takes 180 ms. The screens move 10 points the way you're going and fade, from wherever they are when someone clicks again halfway (`Stage` in `screens/mod.rs`). Under "Reduce motion" they only fade.
 
@@ -213,8 +215,8 @@ Everything that can be pressed is made by `control` in `ui/control.rs`, or `swit
 |---|---|
 | Tab, Shift+Tab | The next control, or the one before, in the order they're drawn: the sidebar first, then the screen. A list scrolls along |
 | Enter, Space | Presses the one it's at |
-| Cmd+1 to Cmd+4, or Ctrl on Linux | Files, Clipboard, Alerts, Remote. Also in the View menu. They need a phone |
-| Cmd+, or Ctrl+, on Linux | Settings. Also in the app's menu, and without a phone |
+| Cmd+1 to Cmd+4, or Ctrl on Linux and Windows | Files, Clipboard, Alerts, Remote. Also in the View menu. They need a phone |
+| Cmd+, or Ctrl+, on Linux and Windows | Settings. Also in the app's menu, and without a phone |
 | Enter or Escape while "Disconnect (name)?" is there | Stays connected, because the keyboard starts there. Tab goes between the two |
 
 A line of the menus that can't do anything is grey: the four screens without a phone, all five while a question is over the window, and "Close Window" without one (`can_open` in `background.rs`). GPUI's own way to disable a line does nothing on a Mac, because macOS asks whether anyone listens for its action. So a grey line has an action that nobody listens for, `NotNow`. The menus are drawn again when the app notifies, so whatever `can_open` depends on has to make it do that.
@@ -243,6 +245,18 @@ The page has a line for each, with what it's for, how it stands and one button. 
 The pages were looked up in macOS 27.3, without opening them: the name in each page's `Info.plist`, and the same address in macOS's own programs. One exception: the part of the address that leads to Local Network isn't in macOS 27.3 any more, so that button may stop at Privacy & Security. The line says where to go from there, on Connect too.
 
 macOS remembers Accessibility for one exact build, because the app is signed without a certificate. After building again, the switch still looks on and doesn't count.
+
+### On Windows
+
+Windows asks about less, and tells an app less, so the page has two lines there and the switch for opening with the computer (`there_are` in `screens/permissions.rs`). The line in Settings that leads to it has no count, because one that can never be known would always look missing.
+
+| Line | What Windows does | What the line shows | Its button opens |
+|---|---|---|---|
+| Local network | Its firewall asks once, when SyncBridge first listens | "Allowed" once a phone was heard. Until then, that Windows doesn't tell, and that the network has to be a private one | `ms-settings:network-status` |
+| Notifications | Asks nobody. They show until someone switches them off | That Windows doesn't tell | `ms-settings:notifications` |
+| Opening with the computer | Someone can switch SyncBridge's line off under Apps, Startup | "Switched off in Windows' Settings", when Windows noted that (`run_key::is_switched_off`) | `ms-settings:startupapps` |
+
+The remote has no line: Windows lets a program move the pointer without asking. There's no Share menu for a program that isn't packaged for the Store. The addresses are from Microsoft's list of the pages of Settings. Where Windows notes that a start-up line was switched off is described nowhere by Microsoft: it's what Settings and the Task Manager write.
 
 ## The remote
 
@@ -287,6 +301,18 @@ The pointer goes 2 points for each point of the finger (`SPEED`). It stays on th
 
 On Linux the line in Settings can't be switched on, and says that the remote doesn't work there yet.
 
+### On Windows
+
+`remote/windows.rs` hands the same events to Windows with `SendInput`: the pointer as a place across all screens together, the two buttons, the wheel, the two arrows, Enter and Backspace, and text as key presses that carry a letter instead of a key. What decides is the same code as on a Mac (`remote/mod.rs`), and the two threads are the same too.
+
+- There's nothing to allow. The line under the switch says "Windows has nothing to allow for this", and that it can't reach a window that runs as administrator, or the sign-in screen.
+- Places are counted in points, as on a Mac: pixels divided by how much Windows enlarges its main screen.
+- The fingers move a page in a browser as far as they went: Windows counts the wheel in notches of 120, and browsers move 100 points for one.
+- The lock, the sign-in screen and Windows' question about an administrator are on a desktop of their own. While that's in front nothing is done, and the remote ends as it does behind a Mac's lock.
+- Esc twice is looked for the same way. While a window that runs as administrator is in front, Windows says that no key is down, so there only the tray's "Stop the remote" and the switch stop it.
+- Enter and Backspace count together with a key that someone holds on the real keyboard. A Mac's don't.
+- Not built: media keys (`media_code` has Windows' numbers for them, and nothing sends them yet), the volume, and the spot around the pointer.
+
 ## Running in the background
 
 Source: `background.rs`, `main.rs`.
@@ -320,12 +346,14 @@ The two small windows do not count as "a window is open".
 
 ### The tray
 
-| | macOS (`tray/mac.rs`) | Linux (`tray/linux.rs`) |
-|---|---|---|
-| Made with | AppKit's status item, through `objc2` | The `ksni` crate |
-| Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same |
-| Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No |
-| Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open |
+| | macOS (`tray/mac.rs`) | Linux (`tray/linux.rs`) | Windows (`tray/windows.rs`) |
+|---|---|---|---|
+| Made with | AppKit's status item, through `objc2` | The `ksni` crate | `Shell_NotifyIconW`, declared by hand, with a window that's never shown, on a thread of its own |
+| Menu | A status line, "Open SyncBridge", "Quit SyncBridge" | The same | The same, on a click with the right button. A plain click opens the big window |
+| Says where the icon is | Yes, unless macOS hides it because the menu bar is full | No | No. Nothing hangs under it yet |
+| Can come and go while running | No | Yes, when the panel stops, or starts after SyncBridge. The app is told, and opens the big window if the icon went and none is open | Yes, when Windows starts its taskbar again, or starts it after SyncBridge. The app is told the same way |
+
+On Windows the icon is the app's mark in one colour: nearly black on a light taskbar and white on a dark one. It follows when someone changes that. A new icon is behind the arrow beside the clock until someone drags it out, which is Windows' doing. When SyncBridge quits it takes its icon away first, or Windows would leave it there until the pointer passes over it.
 
 The menu also has "Send files…" while there's a phone. It opens the file picker, and what's picked goes like files from the Finder.
 
@@ -435,8 +463,9 @@ The other choices are about this computer and stay with a new phone. What was co
 |---|---|
 | macOS | A LaunchAgent, `~/Library/LaunchAgents/com.nascent.syncbridge.plist` |
 | Linux | An autostart entry, `syncbridge.desktop` in `$XDG_CONFIG_HOME/autostart` or `~/.config/autostart` |
+| Windows | No file: a value named `SyncBridge` under `Software\Microsoft\Windows\CurrentVersion\Run` in the registry, in the part that belongs to the person who's logged in (`windows/run_key.rs`). It holds the program in quotes, and `--in-background` |
 
-Both start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If that program is gone when SyncBridge starts, the file gets the place where it is now (`catch_up`), and until then the switch shows off. A file that isn't there is never made, and debug builds leave it alone. The notes say logging in with the LaunchAgent in place has not been tried.
+All of them start the program with `--in-background`, and then no window opens. Without a tray icon the window opens anyway. The file names the program where it is at the moment the switch is flipped. If that program is gone when SyncBridge starts, the file gets the place where it is now (`catch_up`), and until then the switch shows off. A file that isn't there is never made, and debug builds leave it alone. The notes say logging in with the LaunchAgent in place has not been tried.
 
 ## What the computer says about itself
 
@@ -444,16 +473,18 @@ Source: `about.rs`, `app.rs`.
 
 `about::this_computer` builds a `Details` for the phone. What never changes (system, model, chip) is asked once and kept. The rest is asked each time. It runs on GPUI's background executor, because `system_profiler` takes a moment.
 
-| Detail | macOS | Linux |
-|---|---|---|
-| System | `sw_vers` | `/etc/os-release` |
-| Model | `system_profiler SPHardwareDataType` | `/sys/devices/virtual/dmi/id/product_name` |
-| Chip | `sysctl machdep.cpu.brand_string` | `/proc/cpuinfo` |
-| Memory | `sysctl hw.memsize` and `vm_stat` | `/proc/meminfo` |
-| Battery | `pmset -g batt` | `/sys/class/power_supply/BAT0` or `BAT1` |
-| Uptime | `sysctl kern.boottime` | `/proc/uptime` |
-| Disk | `df` | `df` |
-| Version | The crate's version | The same |
+| Detail | macOS | Linux | Windows (`windows/system.rs`) |
+|---|---|---|---|
+| System | `sw_vers` | `/etc/os-release` | `RtlGetVersion`. "Windows 11" from build 22000 on |
+| Model | `system_profiler SPHardwareDataType` | `/sys/devices/virtual/dmi/id/product_name` | Not said |
+| Chip | `sysctl machdep.cpu.brand_string` | `/proc/cpuinfo` | Not said |
+| Memory | `sysctl hw.memsize` and `vm_stat` | `/proc/meminfo` | `GlobalMemoryStatusEx` |
+| Battery | `pmset -g batt` | `/sys/class/power_supply/BAT0` or `BAT1` | `GetSystemPowerStatus` |
+| Uptime | `sysctl kern.boottime` | `/proc/uptime` | `GetTickCount64` |
+| Disk | `df` | `df` | `GetDiskFreeSpaceExW`, for the disk the home folder is on |
+| Version | The crate's version | The same | The same |
+
+Windows keeps the model and the chip in the part of the registry that's for the whole computer, which nothing here opens.
 
 `app.rs` sends it when the phone arrives and every 60 seconds while the phone is here.
 
@@ -469,17 +500,19 @@ The CLI can play the phone too. See [architecture.md](architecture.md#the-cli).
 
 ## What is macOS-only
 
+Windows has its own way for four of these, which is said in each line.
+
 | Thing | Why |
 |---|---|
 | The Dock rule | Only a Mac has a Dock |
 | The bubble under the tray icon | Only macOS says where the icon is |
 | "Send to phone", "Open With", dropping on the Dock icon, the Share menu | They come from the app bundle's `Info.plist`, a Service and a share extension |
 | Not reading the clipboard to see if it changed | Uses the pasteboard's change count |
-| Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer |
-| The remote, and asking about permissions | Uses CoreGraphics, and macOS's own permissions |
+| Following "Reduce motion" | Asks `NSWorkspace` (`ui/motion.rs`), when the app starts and when a window opens or comes to the front. Then nothing glides or repeats, and nothing follows the pointer. Windows is asked about its "Animation effects". Linux isn't asked |
+| The remote, and asking about permissions | Uses CoreGraphics, and macOS's own permissions. Windows has `SendInput` and nothing to ask |
 | Skipping what a password manager copied | Uses the `org.nspasteboard.ConcealedType` and `TransientType` marks |
-| Every "Open settings" | Opens a page of System Settings |
-| A transparent title bar on the big window | Elsewhere the desktop draws the title bar |
+| Every "Open settings" | Opens a page of System Settings. On Windows, a page of its Settings |
+| A transparent title bar on the big window | On Windows the app draws the whole bar itself. On Linux the desktop draws the title bar |
 
 ## The Linux half
 
@@ -495,6 +528,42 @@ What exists for Linux:
 - Quitting when the last window closes if there is no tray.
 
 What the notes say about it: it is still to be tried. They also expect two problems. GNOME needs an extension to show a tray icon at all. GNOME on Wayland does not draw a title bar, so SyncBridge will need its own there.
+
+## The Windows half
+
+None of this was built on Windows or run there. It was written on a Mac that can't build for Windows, so two things stand in for a compiler and a computer:
+
+- Everything written for Windows is also built into the tests on the other systems. There `windows/pretend.rs` has a function for each of Windows' own that's used, under the same name, which does what Microsoft's description says as far as the tests need it. So the Windows code is compiled, and its decisions are tried: what `SendInput` is handed for a letter, a click on the icon, the line in the registry.
+- Each of Windows' functions and structures is declared by hand, and was compared with the `windows-sys` crate, which Microsoft generates from its own description of Windows. The tests check that each structure is as big as Windows says. `pretend.rs` reads them by counting bytes itself, so a field in the wrong place fails a test.
+
+What exists for Windows:
+
+- `tray/windows.rs`, the icon beside the clock. See [The tray](#the-tray).
+- `ui/title_bar.rs`, the app's own bar on top of the big window: its mark and name at the left, the three buttons at the right, in the colour of the sidebar. Each part only says what it is (`window_control_area`), and Windows drags the window, closes it and arranges it. Under the pointer the buttons take the sidebar's own hover, also the one that closes. The small sending window has the bar that Windows draws.
+- `windows/run_key.rs`, opening with the computer. See [The login item](#the-login-item).
+- `windows/system.rs`, what the computer says about itself.
+- `remote/windows.rs`, the remote. See [The remote](#the-remote).
+- The two lines of Permissions. See [Permissions](#permissions).
+- "Animation effects" in Windows' settings, under Accessibility, is followed like "Reduce motion" on a Mac (`ui/motion.rs`).
+- Notifications are what Windows calls toasts, and opening a folder, a file or a web address goes through the shell with the item as one argument. GPUI does both (`show_system_notification`, `open_url`, `reveal_path`, `open_with_system`), so nothing is written for them here.
+- A release build opens no black window for text beside the app (`windows_subsystem` in `main.rs`).
+
+What isn't there on Windows, and what the app says instead:
+
+| Thing | What happens |
+|---|---|
+| A bubble or panel under the icon | A question about a file opens the big window, as on Linux |
+| "Send to", then "SyncBridge", in Explorer's right-click menu | Not built: making the shortcut needs more than is declared here. Nothing in the app mentions it |
+| "Open with", and files dropped on the program | The files arrive as arguments and are sent. As on Linux, that starts a second SyncBridge if one is running, which can't reach the phone |
+| The Share menu | Windows only lists apps that are packaged for the Store |
+| Picking folders with "Choose files" and "Send files…" | Windows' picker offers files or folders, never both, and so does Linux's. There the app asks for files (`can_select_mixed_files_and_dirs`), and a folder is dropped on the window |
+| Handing over to a SyncBridge that's already running | Not built. Starting the program a second time makes a second icon, and its link can't listen |
+| Media keys, the volume and the spot in the remote | Not built. Whoever tells the phone what this computer can do (`Link::set_can`) has to leave them out on Windows |
+| The window coming in front without taking the keyboard | It doesn't. `raise_window_called` does nothing, as on Linux |
+| Skipping what a password manager copied | Not done, as on Linux: the text is compared every half second |
+| An icon for the program, in the taskbar and on notifications | The program has none built in: that needs a resource compiler in the build. Windows shows its plain one |
+| The model and the chip on the phone's Home | Not said |
+| The tests that start the app (`testing.rs`) | They only know how to run before `main` on a Mac and on Linux |
 
 ## Not built
 

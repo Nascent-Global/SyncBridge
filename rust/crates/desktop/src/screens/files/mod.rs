@@ -29,7 +29,7 @@ use syncbridge_core::{Direction, Status, Transfer};
 use crate::screens::problem::{self, During};
 use crate::settings::{Allowed, Settings};
 use crate::theme::{self, Theme};
-use crate::ui::{Follows, Spring};
+use crate::ui::{Follows, Spring, room};
 use presence::Presence;
 use surroundings::Surroundings;
 
@@ -303,9 +303,11 @@ impl FilesScreen {
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
+        // The pickers of Windows and of Linux can't offer files and folders together. Asked for
+        // both, they only offer folders, so there it's files, and a folder is dropped here.
         let choice = cx.prompt_for_paths(PathPromptOptions {
             files: true,
-            directories: true,
+            directories: cx.can_select_mixed_files_and_dirs(),
             multiple: true,
             prompt: Some("Send".into()),
         });
@@ -438,9 +440,9 @@ impl Render for FilesScreen {
         let share = self.share.pull(wanted, window, cx);
 
         // This screen fills the pane, which ends 8px from the edges of the window.
-        let window_size = window.viewport_size();
+        let window_size = room(window);
         let width = window_size.width / px(1.) - theme::EXPANDED - 8.;
-        let height = window_size.height / px(1.) - 16.;
+        let height = window_size.height / px(1.) - super::PANE_TOP - 8.;
         let edge = width * share;
 
         let theme = theme::of(window);

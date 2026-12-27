@@ -32,6 +32,9 @@ pub use settings::{AskToDisconnect, GoTo, SettingsScreen, short};
 
 /// How long one screen takes to make room for another, and how far they move for it.
 const SWITCHING: Duration = Duration::from_millis(180);
+/// How far the pane is from what's above it. On Windows that's the app's own bar, which is room
+/// enough.
+pub const PANE_TOP: f32 = if cfg!(windows) { 0. } else { 8. };
 const DISTANCE: f32 = 10.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -204,7 +207,8 @@ impl SyncBridge {
             .relative()
             .flex_1()
             .min_w_0()
-            .my(px(8.))
+            .mt(px(PANE_TOP))
+            .mb(px(8.))
             .mr(px(8.))
             .rounded(px(12.))
             .bg(theme.pane)

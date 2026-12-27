@@ -73,10 +73,27 @@ impl Asked {
         }
     }
 
-    /// Nothing has to be allowed elsewhere.
-    #[cfg(not(target_os = "macos"))]
+    /// Nothing has to be allowed on Linux.
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn now() -> Self {
         Self::nothing()
+    }
+
+    #[cfg(windows)]
+    fn now() -> Self {
+        Self::on_windows()
+    }
+
+    /// Windows only says whether someone switched off opening SyncBridge when it starts. It's also
+    /// built for the tests elsewhere: see `crate::windows`.
+    #[cfg(any(windows, test))]
+    fn on_windows() -> Self {
+        use crate::windows::run_key;
+
+        Self {
+            login: super::login_on_windows(run_key::is_on(), run_key::is_switched_off()),
+            ..Self::nothing()
+        }
     }
 }
 
@@ -259,6 +276,16 @@ mod tests {
         // macOS couldn't say, but something came from it.
         assert_eq!(share_menu(State::Unknown, true), State::Granted);
         assert_eq!(share_menu(State::Unknown, false), State::Unknown);
+    }
+
+    /// With something that keeps values like the registry does in Windows' place.
+    #[cfg(not(windows))]
+    #[test]
+    fn windows_is_only_asked_about_opening_at_the_start() {
+        let asked = Asked::on_windows();
+        // SyncBridge's own line isn't there, and the rest can't be known.
+        assert!(asked.login == State::NotAsked);
+        assert!(asked.notifications == State::Unknown && asked.accessibility == State::Unknown);
     }
 
     #[test]

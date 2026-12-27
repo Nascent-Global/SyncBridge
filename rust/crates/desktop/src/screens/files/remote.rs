@@ -244,9 +244,9 @@ impl FilesScreen {
         if let Some(link) = &self.link {
             let may_start = may_start(self.controlled.is_on, self.controlled.is_allowed);
             link.allow_remote(may_start);
-            // Only a Mac can type what the phone sends, so only a Mac says so, and the phone
-            // offers its keyboard to nobody else.
-            link.set_takes_text(cfg!(target_os = "macos"));
+            // Linux can't type what the phone sends, so it doesn't say so, and the phone doesn't
+            // offer its keyboard there.
+            link.set_takes_text(remote::WORKS_HERE);
         }
     }
 
@@ -266,7 +266,7 @@ impl FilesScreen {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     fn permission_changed(&mut self, is_allowed: bool, cx: &mut Context<Self>) {
         self.controlled.is_allowed = Some(is_allowed);
         self.go_on_after_yes(cx);
@@ -316,7 +316,7 @@ impl FilesScreen {
                     at: self.next_id,
                     has_yes: false,
                 });
-                if self.is_controlled() || !cfg!(target_os = "macos") {
+                if self.is_controlled() || !remote::WORKS_HERE {
                     // There's nothing to ask, or nothing that a yes could do.
                     self.refuse_question();
                 } else {
@@ -381,10 +381,20 @@ fn watch(cx: &mut Context<FilesScreen>) -> Option<Task<()>> {
     Some(crate::permissions::accessibility::watch(cx, changed))
 }
 
-/// There's no remote on Linux yet, so there's nothing to allow.
+/// Windows asks nobody before a program moves the pointer, so it counts as allowed from the
+/// moment someone switches it on here. There's no remote on Linux yet, so there's nothing to
+/// allow.
 #[cfg(not(target_os = "macos"))]
-fn watch(_: &mut Context<FilesScreen>) -> Option<Task<()>> {
-    None
+fn watch(cx: &mut Context<FilesScreen>) -> Option<Task<()>> {
+    cfg!(windows).then(|| nothing_to_allow(cx))
+}
+
+/// Says that the system allows it, a moment later, like an answer from the system would come.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn nothing_to_allow(cx: &mut Context<FilesScreen>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        let _ = this.update(cx, |this, cx| this.permission_changed(true, cx));
+    })
 }
 
 #[cfg(test)]

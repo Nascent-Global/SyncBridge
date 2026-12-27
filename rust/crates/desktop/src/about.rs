@@ -2,7 +2,11 @@
 //! and disk are, its battery, how long it's been on.
 //!
 //! All of it is asked from the system's own small programs and files, so nothing is added to
-//! what SyncBridge is built from. That takes a moment, so it's done away from the screen.
+//! what SyncBridge is built from. That takes a moment, so it's done away from the screen. Windows
+//! is asked directly (`windows/system.rs`), and says nothing about the model or the chip that way.
+
+// A computer with Windows has none of these programs and files.
+#![cfg_attr(windows, allow(dead_code))]
 
 use std::fs;
 use std::process::Command;
@@ -20,6 +24,33 @@ struct Fixed {
 
 /// Everything that can be found out right now.
 pub fn this_computer() -> Details {
+    #[cfg(windows)]
+    return on_windows();
+    #[cfg(not(windows))]
+    on_a_mac_or_linux()
+}
+
+/// What Windows says. It's also built for the tests elsewhere, where something stands in for
+/// Windows.
+#[cfg(any(windows, test))]
+fn on_windows() -> Details {
+    use crate::windows::system;
+
+    // Where this person's files are, which may be another disk than the one Windows is on.
+    let home = std::env::home_dir();
+    let home = home.as_deref().and_then(|home| home.to_str());
+    Details {
+        os: system::version(),
+        memory: system::memory(),
+        disk: home.and_then(system::disk),
+        battery: system::battery(),
+        uptime: Some(system::uptime()),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        ..Details::default()
+    }
+}
+
+fn on_a_mac_or_linux() -> Details {
     static FIXED: OnceLock<Fixed> = OnceLock::new();
     let is_mac = cfg!(target_os = "macos");
     let fixed = FIXED.get_or_init(|| if is_mac { mac_fixed() } else { linux_fixed() });
@@ -269,6 +300,21 @@ mod tests {
         let boottime = "{ sec = 1766650000, usec = 123456 } Thu Dec 25 09:00:00 2026\n";
         assert_eq!(started_from_boottime(boottime), Some(1_766_650_000));
         assert_eq!(started_from_boottime("no idea"), None);
+    }
+
+    /// With made-up answers in Windows' place.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_computer_with_windows_says_what_it_can() {
+        let details = on_windows();
+        assert_eq!(details.os.as_deref(), Some("Windows 11"));
+        assert_eq!(details.memory, Some((10 << 30, 16 << 30)));
+        assert_eq!(details.disk, Some((200 << 30, 500 << 30)));
+        assert_eq!(details.battery, Some((72, true)));
+        assert_eq!(details.uptime, Some(3600));
+        assert_eq!(details.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        // Windows isn't asked for these.
+        assert_eq!((details.model, details.chip), (None, None));
     }
 
     /// Looks, and changes nothing: whatever this computer says, it has to make sense.

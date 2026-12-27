@@ -2,6 +2,10 @@
 //! asks or opens the exact page of System Settings. It's a page of Settings, and it's shown once over
 //! the window after the first pairing. Nothing on it asks by itself.
 //!
+//! Windows has two of them: its firewall, which asks once by itself, and notifications, which are
+//! on until someone switches them off. It tells SyncBridge about neither, so each line says what
+//! it's for and opens its page of Windows' Settings.
+//!
 //! Linux has nothing like it, so there's no such page there.
 
 use gpui::{AnyElement, App, Entity, FocusHandle, Hsla, SharedString, Window, div, prelude::*, px};
@@ -11,8 +15,12 @@ use crate::permissions::{Known, Permission, State};
 use crate::theme::Theme;
 use crate::ui::{bare_line, button, fit, focus_of, line_with, on, stands, switch_in};
 
-/// What macOS says when it says nothing.
-const CANNOT_KNOW: &str = "macOS doesn’t tell SyncBridge. Open settings to see";
+/// What the system says when it says nothing.
+const CANNOT_KNOW: &str = if cfg!(windows) {
+    "Windows doesn’t tell SyncBridge. Open settings to see"
+} else {
+    "macOS doesn’t tell SyncBridge. Open settings to see"
+};
 pub const AT_START: &str = if cfg!(target_os = "macos") {
     "Open when the Mac starts"
 } else {
@@ -21,6 +29,14 @@ pub const AT_START: &str = if cfg!(target_os = "macos") {
 /// Where the local network's switch is. This macOS has no address for the page itself, so its button
 /// only gets as far as Privacy & Security.
 const LOCAL_NETWORK_IS_IN: &str = "It’s in Privacy & Security, then Local Network";
+/// The page that opens on Windows is the one about networks. What matters is one step further.
+const NETWORK_HAS_TO_BE_PRIVATE: &str =
+    "If your phone isn’t found: under the network’s properties, choose Private network";
+/// What the local network is for, and what Windows does about it by itself.
+const NETWORK_IS_FOR: &str = "SyncBridge finds your phone on this network and moves files, copied \
+                              text and alerts between them.";
+const FIREWALL_ASKS: &str = "Windows’ firewall asks about it once, when SyncBridge first looks \
+                             for your phone.";
 /// Why the remote needs macOS's trust.
 pub const TRUST: &str = "To move the pointer, click and type for you, macOS has to trust SyncBridge. \
                          You switch it on in the list that opens.";
@@ -94,28 +110,89 @@ pub fn about_share_menu(state: State) -> (Says, Option<Does>) {
     }
 }
 
-/// The four that are allowed or not. Opening at the start is a switch of its own.
-fn all(known: &Known) -> [(Says, Option<Does>); 4] {
-    [
-        about_network(known.state(Permission::LocalNetwork)),
-        about_notifications(
-            known.state(Permission::Notifications),
-            known.state(Permission::Banners),
-            alerts::has_asked(),
-        ),
-        about_control(
+/// The ones this system has, in the order they're listed. Opening at the start is a switch of its
+/// own. Windows asks nobody about the remote, and has no Share menu for a program like this one.
+fn there_are(is_windows: bool) -> &'static [Permission] {
+    if is_windows {
+        &[Permission::LocalNetwork, Permission::Notifications]
+    } else {
+        &[
+            Permission::LocalNetwork,
+            Permission::Notifications,
+            Permission::Accessibility,
+            Permission::ShareMenu,
+        ]
+    }
+}
+
+/// Whether this system has such a page at all.
+pub fn has_page() -> bool {
+    cfg!(any(target_os = "macos", windows))
+}
+
+fn about(permission: Permission, known: &Known) -> (Says, Option<Does>) {
+    match permission {
+        Permission::LocalNetwork => about_network(known.state(Permission::LocalNetwork)),
+        Permission::Accessibility => about_control(
             known.state(Permission::Accessibility),
             known.has_asked_for_control(),
         ),
-        about_share_menu(known.state(Permission::ShareMenu)),
-    ]
+        Permission::ShareMenu => about_share_menu(known.state(Permission::ShareMenu)),
+        // Banners are a part of notifications, and opening at the start has its switch.
+        Permission::Notifications | Permission::Banners | Permission::OpenAtLogin => {
+            about_notifications(
+                known.state(Permission::Notifications),
+                known.state(Permission::Banners),
+                alerts::has_asked(),
+            )
+        }
+    }
 }
 
-/// "3 of 4 allowed", for the line that leads here.
-pub fn how_many(known: &Known) -> String {
+/// The ones that are allowed or not, with how each stands.
+fn all(known: &Known) -> Vec<(Permission, Says, Option<Does>)> {
+    let all = there_are(cfg!(windows)).iter();
+    all.map(|permission| {
+        let (says, does) = about(*permission, known);
+        (*permission, says, does)
+    })
+    .collect()
+}
+
+/// "3 of 4 allowed", for the line that leads here. Nothing on Windows, which tells too little to
+/// count: the line would say that something is missing when nothing is.
+pub fn how_many(known: &Known) -> Option<String> {
     let all = all(known);
-    let allowed = all.iter().filter(|(says, _)| *says == Says::Allowed);
-    format!("{} of {} allowed", allowed.count(), all.len())
+    let allowed = all.iter().filter(|(_, says, _)| *says == Says::Allowed);
+    (!cfg!(windows)).then(|| format!("{} of {} allowed", allowed.count(), all.len()))
+}
+
+/// What a line is called, and the sentence about what it's for.
+fn words_for(
+    permission: Permission,
+    phone: &str,
+    says: Says,
+    is_windows: bool,
+) -> (&'static str, String) {
+    match permission {
+        Permission::LocalNetwork if is_windows => {
+            ("Local network", format!("{NETWORK_IS_FOR} {FIREWALL_ASKS}"))
+        }
+        Permission::LocalNetwork => ("Local network", NETWORK_IS_FOR.into()),
+        Permission::Accessibility => ("Accessibility, for the remote", TRUST.into()),
+        Permission::ShareMenu => (
+            "“SyncBridge” in the Share menu",
+            "Send from the Share menu in the Finder and other apps.".into(),
+        ),
+        Permission::Notifications | Permission::Banners | Permission::OpenAtLogin => {
+            let name = if is_windows {
+                "Notifications"
+            } else {
+                "Notifications and banners"
+            };
+            (name, like_its_own_on(phone, says, is_windows))
+        }
+    }
 }
 
 /// How it stands, as an icon and in words.
@@ -160,6 +237,17 @@ pub fn does_button(
 
 /// The sentence about notifications. It only promises a question that's still to come.
 pub fn like_its_own(phone: &str, says: Says) -> String {
+    like_its_own_on(phone, says, cfg!(windows))
+}
+
+fn like_its_own_on(phone: &str, says: Says, is_windows: bool) -> String {
+    if is_windows {
+        // Windows asks nobody, so nothing is promised about a question.
+        return format!(
+            "Alerts from {phone} show like this computer’s own, until someone switches them off \
+             in Windows’ Settings."
+        );
+    }
     let what = format!("Alerts from {phone} show like this Mac’s own.");
     if says == Says::Nothing {
         format!("{what} macOS will ask once.")
@@ -169,9 +257,31 @@ pub fn like_its_own(phone: &str, says: Says) -> String {
 }
 
 /// Where to go from the page that opens, if that isn't the right one yet.
-fn from_there(does: Option<Does>) -> Option<&'static str> {
+fn from_there(does: Option<Does>, is_windows: bool) -> Option<&'static str> {
     let is_network = does == Some(Does::OpenSettings(Permission::LocalNetwork));
-    is_network.then_some(LOCAL_NETWORK_IS_IN)
+    is_network.then_some(if is_windows {
+        NETWORK_HAS_TO_BE_PRIVATE
+    } else {
+        LOCAL_NETWORK_IS_IN
+    })
+}
+
+/// What's said under the switch when the system doesn't go along with it.
+fn switched_off_by_system(is_windows: bool) -> &'static str {
+    if is_windows {
+        "Switched off in Windows’ Settings"
+    } else {
+        "Not allowed on this Mac yet"
+    }
+}
+
+/// What opening at the start is for, on the page of permissions.
+fn starts_with(is_windows: bool) -> &'static str {
+    if is_windows {
+        "SyncBridge starts with Windows, without a window, so files can arrive."
+    } else {
+        "SyncBridge starts with this Mac, without a window, so files can arrive."
+    }
 }
 
 /// A line, and the focus of what's in it, so that a list can scroll along with the keyboard.
@@ -186,26 +296,15 @@ pub fn lines(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<Row> {
+    let is_windows = cfg!(windows);
     let about = all(known.read(cx));
-    let names = [
-        (
-            "Local network",
-            "SyncBridge finds your phone on this network and moves files, copied text and alerts \
-             between them."
-                .into(),
-        ),
-        ("Notifications and banners", like_its_own(phone, about[1].0)),
-        ("Accessibility, for the remote", TRUST.into()),
-        (
-            "“SyncBridge” in the Share menu",
-            "Send from the Share menu in the Finder and other apps.".into(),
-        ),
-    ];
     let mut rows: Vec<Row> = Vec::new();
-    for ((name, sentence), (says, does)) in names.into_iter().zip(about) {
+    for (permission, says, does) in about {
+        let (name, sentence) = words_for(permission, phone, says, is_windows);
         let focus = focus_of(name, window, cx);
         let below = standing(theme, says).map(|stands| {
-            let from_there = from_there(does).map(|where_to| div().mt(px(2.)).child(where_to));
+            let from_there = from_there(does, is_windows);
+            let from_there = from_there.map(|where_to| div().mt(px(2.)).child(where_to));
             div().mt(px(6.)).child(stands).children(from_there)
         });
         let row = fit(line_with(theme, name, Some(sentence.into()), below))
@@ -216,7 +315,7 @@ pub fn lines(
     rows.extend(at_start(
         theme,
         known,
-        "SyncBridge starts with this Mac, without a window, so files can arrive.",
+        starts_with(is_windows),
         behind,
         window,
         cx,
@@ -260,7 +359,7 @@ pub fn at_start(
         let focus = focus_of("macos and the start", window, cx);
         let row = fit(bare_line(theme))
             .track_focus(&focus)
-            .child(stands(theme, Some("close"), "Not allowed on this Mac yet").flex_1())
+            .child(stands(theme, Some("close"), switched_off_by_system(cfg!(windows))).flex_1())
             .child(does_button(theme, does, AT_START, behind, known, ""));
         rows.push((row.into_any_element(), focus));
     }
@@ -275,7 +374,7 @@ fn missing_at_start(is_on: bool, state: State) -> Option<Does> {
 
 /// Whether the page comes up by itself: once, right after someone connected their first phone.
 pub fn comes_by_itself(has_seen: bool) -> bool {
-    cfg!(target_os = "macos") && !has_seen
+    has_page() && !has_seen
 }
 
 #[cfg(test)]
@@ -329,11 +428,18 @@ mod tests {
 
     #[test]
     fn only_the_local_network_needs_directions() {
-        let open = |permission| from_there(settings(permission));
+        let open = |permission| from_there(settings(permission), false);
         assert_eq!(open(Permission::LocalNetwork), Some(LOCAL_NETWORK_IS_IN));
         assert_eq!(open(Permission::Notifications), None);
         assert_eq!(open(Permission::Accessibility), None);
-        assert_eq!(from_there(None), None);
+        assert_eq!(from_there(None, false), None);
+        // On Windows the page that opens is one step away from the switch as well.
+        let open = |permission| from_there(settings(permission), true);
+        assert_eq!(
+            open(Permission::LocalNetwork),
+            Some(NETWORK_HAS_TO_BE_PRIVATE)
+        );
+        assert_eq!(open(Permission::Notifications), None);
         // Connect says it too.
         let place = LOCAL_NETWORK_IS_IN.trim_start_matches("It’s in ");
         assert!(!cfg!(target_os = "macos") || crate::screens::connect::BLOCKED.contains(place));
@@ -370,7 +476,57 @@ mod tests {
 
     #[test]
     fn the_page_comes_up_once() {
-        assert_eq!(comes_by_itself(false), cfg!(target_os = "macos"));
+        assert_eq!(
+            comes_by_itself(false),
+            cfg!(any(target_os = "macos", windows))
+        );
         assert!(!comes_by_itself(true));
+    }
+
+    #[test]
+    fn windows_only_lists_what_it_has() {
+        use Permission::{Accessibility, LocalNetwork, Notifications, ShareMenu};
+        assert_eq!(there_are(true), [LocalNetwork, Notifications]);
+        assert_eq!(
+            there_are(false),
+            [LocalNetwork, Notifications, Accessibility, ShareMenu]
+        );
+        // Each of those has a page of Windows' Settings to open.
+        for permission in there_are(true) {
+            assert!(permission.windows_settings().is_some(), "{permission:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_about_macos_is_said_on_windows() {
+        let phone = "Zoë’s phone";
+        for permission in there_are(true) {
+            for says in [Says::Allowed, Says::NotYet, Says::CannotKnow, Says::Nothing] {
+                let (name, sentence) = words_for(*permission, phone, says, true);
+                for words in [name, sentence.as_str()] {
+                    let is_about_a_mac = ["macOS", "Mac", "Finder", "banner"]
+                        .iter()
+                        .any(|word| words.contains(word));
+                    assert!(!is_about_a_mac, "{words}");
+                }
+            }
+        }
+        // Windows asks nobody about notifications, so no question is promised.
+        let alerts = like_its_own_on(phone, Says::Nothing, true);
+        assert!(!alerts.contains("will ask"), "{alerts}");
+        assert!(
+            words_for(Permission::LocalNetwork, phone, Says::Allowed, true)
+                .1
+                .contains("firewall asks about it once")
+        );
+        assert!(switched_off_by_system(true).contains("Windows"));
+        assert!(starts_with(true).contains("Windows") && starts_with(false).contains("Mac"));
+        // And a Mac's lines are as they were.
+        let (name, sentence) = words_for(Permission::Notifications, phone, Says::Allowed, false);
+        assert_eq!(name, "Notifications and banners");
+        assert_eq!(
+            sentence,
+            "Alerts from Zoë’s phone show like this Mac’s own."
+        );
     }
 }

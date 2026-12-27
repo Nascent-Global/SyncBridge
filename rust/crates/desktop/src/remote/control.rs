@@ -11,7 +11,9 @@ use futures_channel::oneshot;
 use syncbridge_core::net;
 
 #[cfg(target_os = "macos")]
-use super::mac::{self, Mac as Computer};
+use super::mac::{self as system, Mac as Computer};
+#[cfg(windows)]
+use super::windows::{self as system, Windows as Computer};
 use super::{Ending, Hand, Remote};
 
 /// How often to look whether Esc is down. Nobody taps a key shorter than this.
@@ -33,10 +35,10 @@ impl Control {
     /// Does what `phone` says from now on. What comes back hears when that's over, with yes if the
     /// guard ended it, and then the phone doesn't know it yet. `None` if it can't be done here, and
     /// then the phone hears that it's over.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub fn start(phone: net::Remote) -> Option<(Self, oneshot::Receiver<bool>)> {
         // The system is asked here, because AppKit wants to be asked on the main thread.
-        let hand = Hand::new(mac::double_click_time());
+        let hand = Hand::new(system::double_click_time());
         let remote = Arc::new(Remote::new(hand, Computer::new()));
         let (over, is_over) = oneshot::channel();
         // First, so that there's never a phone in control that can't be stopped.
@@ -67,7 +69,7 @@ impl Control {
     }
 
     /// Nothing to control yet.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     pub fn start(_: net::Remote) -> Option<(Self, oneshot::Receiver<bool>)> {
         None
     }
@@ -104,18 +106,18 @@ impl Drop for Control {
 }
 
 /// Stops the remote as soon as there's a reason, and says yes then. No once someone else did.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn watch(remote: &Remote<Computer>) -> bool {
-    let mut guard = Guard::new(mac::escape_is_down());
+    let mut guard = Guard::new(system::escape_is_down());
     let mut is_shut = false;
     for look in 0.. {
         if remote.is_stopped() {
             return false;
         }
         if look % LOOKS == 0 {
-            is_shut = is_locked() || mac::is_asleep();
+            is_shut = is_locked() || system::is_asleep();
         }
-        let is_down = mac::escape_is_down();
+        let is_down = system::escape_is_down();
         match guard.look(is_down, is_shut, Instant::now(), SystemTime::now()) {
             Some(Reason::Person) => remote.refuse(),
             Some(Reason::Screen) => remote.stop(),
@@ -192,17 +194,17 @@ impl Guard {
 
 /// Whether the login window or the lock is in front. Nobody controls anything then.
 pub fn is_locked() -> bool {
-    #[cfg(target_os = "macos")]
-    return mac::is_locked();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", windows))]
+    return system::is_locked();
+    #[cfg(not(any(target_os = "macos", windows)))]
     true
 }
 
 /// Stands in for a computer that can't be controlled.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 struct Computer;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 impl super::System for Computer {
     fn is_allowed(&mut self) -> bool {
         false

@@ -57,7 +57,12 @@ pub fn all(in_finder: bool, has_icon: bool, has_phone: bool) -> Vec<Ability> {
             } else {
                 "Send from the icon’s menu"
             },
-            "Click SyncBridge’s icon and choose “Send files…”",
+            // On Windows a plain click opens the window, and the menu is behind the other button.
+            if cfg!(windows) {
+                "Right-click SyncBridge’s icon and choose “Send files…”"
+            } else {
+                "Click SyncBridge’s icon and choose “Send files…”"
+            },
         ));
     }
     all.extend([
@@ -87,7 +92,7 @@ pub fn all(in_finder: bool, has_icon: bool, has_phone: bool) -> Vec<Ability> {
             Screen::Notifications,
         ),
     ]);
-    if is_mac {
+    if crate::remote::WORKS_HERE {
         all.push(there(
             "Use the phone as a trackpad and keyboard, and to turn slides",
             "Allow it once. Press Esc twice to stop it",
@@ -155,7 +160,7 @@ mod tests {
                 .any(|one| one.at == Some(screen));
             assert_eq!(
                 is_named,
-                screen != Screen::Remote || cfg!(target_os = "macos")
+                screen != Screen::Remote || crate::remote::WORKS_HERE
             );
         }
     }

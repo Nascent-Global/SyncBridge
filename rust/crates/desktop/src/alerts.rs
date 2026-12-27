@@ -1,5 +1,6 @@
 //! Notifications from the phone, shown the way this computer shows its own: in the notification
-//! centre on a Mac, and through the desktop's notification service on Linux. GPUI does both.
+//! centre on a Mac, through the desktop's notification service on Linux, and as what Windows
+//! calls a toast. GPUI does all three.
 //!
 //! The system asks once whether SyncBridge may show notifications. Outside an app bundle, as with
 //! `cargo run` on a Mac, nothing is shown.

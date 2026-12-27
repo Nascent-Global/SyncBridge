@@ -11,6 +11,7 @@ mod motion;
 mod progress_line;
 mod qr;
 mod switch;
+mod title_bar;
 
 pub use button::{button, danger_button, icon_button, on, pressed_button, primary_button};
 pub use control::{
@@ -27,3 +28,4 @@ pub use motion::{Glide, Motion, Spring, between, during, follow_reduce_motion};
 pub use progress_line::progress_line;
 pub use qr::Qr;
 pub use switch::{switch, switch_in, switch_out_of_reach};
+pub use title_bar::{room, title_bar};

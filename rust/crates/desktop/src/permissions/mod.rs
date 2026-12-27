@@ -1,6 +1,11 @@
 //! What SyncBridge needs to be allowed on a Mac: whether it is, as far as macOS lets an app know,
 //! and the exact page of System Settings for each. Nobody has to go and find a setting.
 //!
+//! Windows asks about less: its firewall asks once when SyncBridge first listens, notifications
+//! are on until someone switches them off, and it lets a program move the pointer without asking.
+//! What it tells an app without a library of its own is less still, so there this mostly knows the
+//! page of Windows' Settings for each.
+//!
 //! Linux has no such permissions, so there's nothing to ask or to know there.
 
 // Elsewhere nothing has to be allowed, so nobody asks.
@@ -93,10 +98,30 @@ impl Permission {
         }
     }
 
-    /// Only for a Mac. Elsewhere there's no such page.
+    /// The same on Windows, from Microsoft's list of the addresses of its Settings. `None` for
+    /// what Windows has no switch for.
+    pub fn windows_settings(self) -> Option<&'static str> {
+        match self {
+            // Where the network is marked as private or public. The firewall lets nothing in
+            // from a public one.
+            Permission::LocalNetwork => Some("ms-settings:network-status"),
+            Permission::Notifications | Permission::Banners => Some("ms-settings:notifications"),
+            Permission::OpenAtLogin => Some("ms-settings:startupapps"),
+            Permission::Accessibility | Permission::ShareMenu => None,
+        }
+    }
+
+    /// Only for a Mac and for Windows. Elsewhere there's no such page.
     pub fn open_settings(self, cx: &App) {
-        if cfg!(target_os = "macos") {
-            cx.open_url(self.settings());
+        let page = if cfg!(target_os = "macos") {
+            Some(self.settings())
+        } else if cfg!(windows) {
+            self.windows_settings()
+        } else {
+            None
+        };
+        if let Some(page) = page {
+            cx.open_url(page);
         }
     }
 }
@@ -185,6 +210,18 @@ fn banners(notifying: Option<Notifying>) -> State {
     }
 }
 
+/// The same on Windows. `is_switched_off` is what Windows noted when someone used the switch in
+/// its Settings, under Apps, Startup, and nothing until someone did.
+#[cfg(any(windows, test))]
+fn login_on_windows(is_on: bool, is_switched_off: Option<bool>) -> State {
+    match (is_on, is_switched_off) {
+        (false, _) => State::NotAsked,
+        (true, Some(true)) => State::Refused,
+        (true, Some(false)) => State::Granted,
+        (true, None) => State::Unknown,
+    }
+}
+
 /// `is_on` is SyncBridge's own switch, and `status` the number in `SMAppService.h`. Someone can
 /// switch it off in System Settings while SyncBridge's own entry is still there.
 fn login(is_on: bool, status: Option<isize>) -> State {
@@ -219,6 +256,29 @@ mod tests {
             );
             assert!(page.contains('?'), "{page} is only a front page");
         }
+    }
+
+    #[test]
+    fn windows_has_a_page_for_what_it_has_a_switch_for() {
+        for permission in ALL {
+            let page = permission.windows_settings();
+            let has_switch = !matches!(
+                permission,
+                Permission::Accessibility | Permission::ShareMenu
+            );
+            assert_eq!(page.is_some(), has_switch, "{permission:?}");
+            // Only ever a page of Windows' own Settings.
+            assert!(page.is_none_or(|page| page.starts_with("ms-settings:") && page.len() > 12));
+        }
+    }
+
+    #[test]
+    fn opening_with_windows_can_be_switched_off_in_its_settings() {
+        assert_eq!(login_on_windows(false, Some(true)), State::NotAsked);
+        assert_eq!(login_on_windows(true, Some(true)), State::Refused);
+        assert_eq!(login_on_windows(true, Some(false)), State::Granted);
+        // Nobody touched the switch there, so Windows noted nothing.
+        assert_eq!(login_on_windows(true, None), State::Unknown);
     }
 
     #[test]

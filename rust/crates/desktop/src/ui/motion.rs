@@ -26,9 +26,40 @@ fn reduces_motion() -> bool {
 }
 
 /// Linux desktops each keep this somewhere else, and nothing here can ask them yet.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn reduces_motion() -> bool {
     false
+}
+
+#[cfg(windows)]
+fn reduces_motion() -> bool {
+    !windows_animates()
+}
+
+/// Whether "Animation effects" is on in Windows' settings, under Accessibility. If Windows
+/// doesn't say, it is. It's also built for the tests elsewhere: see `crate::windows`.
+#[cfg(any(windows, test))]
+fn windows_animates() -> bool {
+    /// `SPI_GETCLIENTAREAANIMATION` from `winuser.h`.
+    const ANIMATES: u32 = 0x1042;
+
+    #[cfg_attr(windows, link(name = "user32"))]
+    unsafe extern "system" {
+        fn SystemParametersInfoW(
+            what: u32,
+            given: u32,
+            answer: *mut std::ffi::c_void,
+            tells_others: u32,
+        ) -> i32;
+    }
+
+    // Windows' yes or no, which is as big as a number of 32 bits.
+    let mut animates: i32 = 1;
+    // SAFETY: for this question Windows writes one yes or no where it's told, and there's room
+    // for that.
+    let has_answered =
+        unsafe { SystemParametersInfoW(ANIMATES, 0, (&raw mut animates).cast(), 0) != 0 };
+    !has_answered || animates != 0
 }
 
 /// Something that moves between off (0) and on (1).
@@ -232,6 +263,13 @@ mod tests {
     #[test]
     fn the_system_can_be_asked_about_motion() {
         let _ = reduces_motion();
+    }
+
+    /// With something in Windows' place that says its animations are on.
+    #[cfg(not(windows))]
+    #[test]
+    fn windows_is_asked_whether_it_animates() {
+        assert!(windows_animates());
     }
 
     #[test]

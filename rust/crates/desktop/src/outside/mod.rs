@@ -166,7 +166,24 @@ fn path_from_url(url: &str) -> Option<PathBuf> {
     if !host.is_empty() && host != "localhost" {
         return None;
     }
-    plain(path).map(PathBuf::from)
+    let path = plain(path)?;
+    Some(PathBuf::from(if cfg!(windows) {
+        without_slash_before_disk(&path)
+    } else {
+        &path
+    }))
+}
+
+/// On Windows the address of a file has a slash before the letter of its disk, like
+/// `/C:/Users/zoe`, and that slash isn't part of where the file is.
+fn without_slash_before_disk(path: &str) -> &str {
+    let mut letters = path.bytes();
+    let starts_with_disk = letters.next() == Some(b'/')
+        && letters
+            .next()
+            .is_some_and(|letter| letter.is_ascii_alphabetic())
+        && letters.next() == Some(b':');
+    if starts_with_disk { &path[1..] } else { path }
 }
 
 /// The files in an address from the Share menu, like
@@ -228,6 +245,23 @@ mod tests {
 
         let urls = ["file:///a/b".to_owned(), "mailto:someone".to_owned()];
         assert_eq!(from_urls(&urls), [PathBuf::from("/a/b")]);
+    }
+
+    #[test]
+    fn an_address_from_windows_names_its_disk() {
+        assert_eq!(
+            without_slash_before_disk("/C:/Users/zoe/a.txt"),
+            "C:/Users/zoe/a.txt"
+        );
+        assert_eq!(without_slash_before_disk("/d:/"), "d:/");
+        // Not a disk: a folder with a colon in its name, and a path as other systems write it.
+        assert_eq!(
+            without_slash_before_disk("/Users/zoe/a.txt"),
+            "/Users/zoe/a.txt"
+        );
+        assert_eq!(without_slash_before_disk("/10:30/a.txt"), "/10:30/a.txt");
+        assert_eq!(without_slash_before_disk("C:/a.txt"), "C:/a.txt");
+        assert_eq!(without_slash_before_disk(""), "");
     }
 
     #[test]
@@ -308,6 +342,8 @@ mod tests {
         assert!(!may(""));
     }
 
+    /// Shortcuts and sockets are made here the way only these systems make them.
+    #[cfg(unix)]
     #[test]
     fn a_shared_file_counts_by_where_it_really_is() {
         let folder = std::env::temp_dir().join(format!("syncbridge-shared-{}", std::process::id()));

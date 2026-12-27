@@ -40,6 +40,13 @@ files![
     "art/link.svg",
     "art/music-notes.svg",
     "art/text-aa.svg",
+    // Drawn for this app, as in round 13's picture: the app's own mark, and the three buttons on
+    // top of a window on Windows.
+    "windows/mark.svg",
+    "windows/minimize.svg",
+    "windows/maximize.svg",
+    "windows/restore.svg",
+    "windows/close.svg",
 ];
 
 /// Tells GPUI where to find the files that `svg().path(...)` asks for.

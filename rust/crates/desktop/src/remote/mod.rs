@@ -7,14 +7,18 @@
 //! anything.
 //!
 //! macOS only lets SyncBridge do this with the Accessibility permission (`permissions/`). Without
-//! it nothing happens, and what's held is still let go. Linux can't do it yet.
+//! it nothing happens, and what's held is still let go. Windows asks nobody, and `windows.rs`
+//! tells it. Linux can't do it yet.
 
-// What decides is the same everywhere, but only a Mac has anything to tell.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// What decides is the same everywhere, but Linux has nothing to tell.
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 mod control;
 #[cfg(target_os = "macos")]
 mod mac;
+// Built for the tests elsewhere too: see `crate::windows`.
+#[cfg(any(windows, test))]
+mod windows;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -23,6 +27,9 @@ use std::time::{Duration, Instant};
 use syncbridge_core::net::{RemoteButton as Button, RemoteInput, RemoteKey as Key, TypingKey};
 
 pub use control::{Control, is_locked};
+
+/// Whether a phone can control this kind of computer at all.
+pub const WORKS_HERE: bool = cfg!(any(target_os = "macos", windows));
 
 /// What to say where there's no remote. It's not shown as something that does nothing.
 pub const NOT_HERE: &str = "The remote doesn’t work on Linux yet";
@@ -72,6 +79,9 @@ fn act_for(input: &RemoteInput) -> Option<Act> {
         RemoteInput::Button { button, is_down } => Act::Button(button, is_down),
         RemoteInput::Key { key, is_down } => Act::Key(key, is_down),
         RemoteInput::Text(_) | RemoteInput::Typing { .. } => return None,
+        // Only here so that this still builds beside the engine's newer frames. Whoever builds
+        // media keys, the spot and the volume puts their own lines in its place.
+        _ => return None,
     })
 }
 

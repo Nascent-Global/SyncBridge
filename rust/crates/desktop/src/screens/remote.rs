@@ -57,7 +57,7 @@ pub fn control_line(
     let focus = focus_of("let the phone control", window, cx);
     let phone = files.read(cx).phone_name();
     let title = format!("Let {phone} control this computer");
-    if !cfg!(target_os = "macos") {
+    if !remote::WORKS_HERE {
         let row = fit(line(theme, title, Some(remote::NOT_HERE.into()))).track_focus(&focus);
         return (row.into_any_element(), focus);
     }
@@ -79,8 +79,23 @@ pub fn control_line(
     (row.into_any_element(), focus)
 }
 
-/// How macOS stands to it, under the switch, with the button that asks or opens its page. It's the
-/// same line here and in Settings.
+/// What Windows has in place of a permission, and what it keeps out of reach whatever anyone
+/// allows.
+const NOTHING_TO_ALLOW: &str = "Windows has nothing to allow for this";
+const OUT_OF_REACH: &str =
+    "It can’t reach a window that runs as administrator, or the sign-in screen.";
+
+/// The icon and the words for how the system stands to it, and what's under them.
+fn standing(says: Says, is_windows: bool) -> (&'static str, &'static str, Option<&'static str>) {
+    match says {
+        Says::Allowed if is_windows => ("check", NOTHING_TO_ALLOW, Some(OUT_OF_REACH)),
+        Says::Allowed => ("check", "Allowed", None),
+        _ => ("close", "Not allowed on this Mac yet", Some(TRUST)),
+    }
+}
+
+/// How the system stands to it, under the switch, with the button that asks or opens its page.
+/// It's the same line here and in Settings.
 pub fn permission_line(
     theme: &Theme,
     files: &Entity<FilesScreen>,
@@ -95,10 +110,7 @@ pub fn permission_line(
         files.is_control_allowed(),
         known.read(cx).has_asked_for_control(),
     )?;
-    let (icon_name, words, why) = match says {
-        Says::Allowed => ("check", "Allowed", None),
-        _ => ("close", "Not allowed on this Mac yet", Some(TRUST)),
-    };
+    let (icon_name, words, why) = standing(says, cfg!(windows));
     // The words of this line are a state, so the icon belongs in front of them.
     let line = fit(bare_line(theme))
         .track_focus(&focus)
@@ -195,7 +207,7 @@ impl Render for RemoteScreen {
         let phone = files.phone_name();
         let is_away = files.whereabouts() == Whereabouts::Away;
         let is_used = files.is_controlled();
-        let is_mac = cfg!(target_os = "macos");
+        let works = remote::WORKS_HERE;
         let (switch, _) = control_line(theme, &self.files, !is_away, window, cx);
 
         let permission = permission_line(theme, &self.files, &self.known, window, cx);
@@ -208,7 +220,7 @@ impl Render for RemoteScreen {
             .child(pane_header(theme, Screen::Remote.title()))
             .child(
                 list("remote")
-                    .when(is_away && is_mac, |list| {
+                    .when(is_away && works, |list| {
                         list.child(
                             fit(div())
                                 .py(px(12.))
@@ -220,7 +232,7 @@ impl Render for RemoteScreen {
                     })
                     .child(switch)
                     .children(permission)
-                    .child(self.drawing(theme, is_used, is_away || !is_mac)),
+                    .child(self.drawing(theme, is_used, is_away || !works)),
             )
     }
 }
@@ -229,6 +241,16 @@ impl Render for RemoteScreen {
 mod tests {
     use super::*;
     use crate::permissions::Permission;
+
+    #[test]
+    fn windows_says_what_it_keeps_out_of_reach() {
+        // Nothing was allowed, because nothing has to be.
+        let (icon, words, under) = standing(Says::Allowed, true);
+        assert_eq!((icon, words), ("check", NOTHING_TO_ALLOW));
+        assert!(under.is_some_and(|under| under.contains("administrator")));
+        assert_eq!(standing(Says::Allowed, false), ("check", "Allowed", None));
+        assert_eq!(standing(Says::NotYet, false).2, Some(TRUST));
+    }
 
     #[test]
     fn says_how_macos_stands_once_someone_said_yes_here() {

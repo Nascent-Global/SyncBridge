@@ -135,10 +135,10 @@ impl SettingsScreen {
             lines.add_with(row, &focus, window, cx);
         }
         // Nothing has to be allowed on Linux.
-        if cfg!(target_os = "macos") {
+        if permissions::has_page() {
             let focus = focus_of("to permissions", window, cx);
             let count = permissions::how_many(self.known.read(cx));
-            let way = way_to(theme, "permissions", "Permissions", Some(count.into()))
+            let way = way_to(theme, "permissions", "Permissions", count.map(Into::into))
                 .on_click(cx.listener(|this, _, _, cx| this.turn_to(Page::Permissions, cx)));
             lines.add_with(
                 fit(div()).track_focus(&focus).child(way),

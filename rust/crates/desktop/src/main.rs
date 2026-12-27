@@ -1,3 +1,6 @@
+// Without this, Windows opens a black window for text beside the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod about;
 mod alerts;
 mod app;
@@ -18,6 +21,10 @@ mod testing;
 mod theme;
 mod tray;
 mod ui;
+// What's written for Windows is also built for the tests elsewhere, against something that stands
+// in for Windows, so that it's compiled and tried on the computers it's written on.
+#[cfg(any(windows, test))]
+mod windows;
 
 use assets::Assets;
 

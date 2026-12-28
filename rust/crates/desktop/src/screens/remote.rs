@@ -13,7 +13,7 @@ use gpui::{
 use super::permissions::{Does, Row, Says, TRUST, about_control, does_button};
 use super::{FilesScreen, Screen, Whereabouts, pane_header};
 use crate::permissions::{Known, State};
-use crate::remote;
+use crate::remote::{self, Asks};
 use crate::theme::{self, Theme};
 use crate::ui::{
     RowKind, Type, bare_line, compact_line, fit, focus_of, icon, in_groups, laptop_showing, line,
@@ -132,13 +132,29 @@ fn macos_stands(says: Says) -> (&'static str, &'static str) {
     }
 }
 
-/// The icon and the words for how the system stands to it, and what's under them.
-fn standing(says: Says, is_windows: bool) -> (&'static str, &'static str, Option<&'static str>) {
-    if is_windows && says == Says::Allowed {
-        return ("check", NOTHING_TO_ALLOW, Some(OUT_OF_REACH));
+/// What Linux has in place of a permission: nothing where the desktop asks nobody, and the
+/// desktop's own question where it has one.
+const NOTHING_TO_ALLOW_HERE: &str = "Nothing to allow on this desktop";
+const DESKTOP_ASKS: &str = "Your desktop asks you the first time";
+
+/// The icon and the words for how the system stands to it, and what's under them. `is_windows`
+/// tells the two systems apart that ask nobody.
+fn standing(
+    says: Says,
+    asks: Asks,
+    is_windows: bool,
+) -> (&'static str, &'static str, Option<&'static str>) {
+    match (says, asks) {
+        (Says::Allowed, Asks::Nobody) if is_windows => {
+            ("check", NOTHING_TO_ALLOW, Some(OUT_OF_REACH))
+        }
+        (Says::Allowed, Asks::Nobody) => ("check", NOTHING_TO_ALLOW_HERE, None),
+        (Says::Allowed, Asks::Desktop) => ("check", DESKTOP_ASKS, None),
+        _ => {
+            let (icon, words) = macos_stands(says);
+            (icon, words, (says != Says::Allowed).then_some(TRUST))
+        }
     }
-    let (icon, words) = macos_stands(says);
-    (icon, words, (says != Says::Allowed).then_some(TRUST))
 }
 
 /// How the system stands to it, under the switch, with the button that asks or opens its page.
@@ -157,7 +173,7 @@ pub fn permission_line(
         files.is_control_allowed(),
         known.read(cx).has_asked_for_control(),
     )?;
-    let (icon_name, words, why) = standing(says, cfg!(windows));
+    let (icon_name, words, why) = standing(says, remote::asks(), cfg!(windows));
     // The words of this line are a state, so the icon belongs in front of them.
     let line = fit(bare_line(theme))
         .track_focus(&focus)
@@ -414,11 +430,23 @@ mod tests {
     #[test]
     fn windows_says_what_it_keeps_out_of_reach() {
         // Nothing was allowed, because nothing has to be.
-        let (icon, words, under) = standing(Says::Allowed, true);
+        let (icon, words, under) = standing(Says::Allowed, Asks::Nobody, true);
         assert_eq!((icon, words), ("check", NOTHING_TO_ALLOW));
         assert!(under.is_some_and(|under| under.contains("administrator")));
-        assert_eq!(standing(Says::Allowed, false), ("check", "Allowed", None));
-        assert_eq!(standing(Says::NotYet, false).2, Some(TRUST));
+        let on_a_mac = |says| standing(says, Asks::System, false);
+        assert_eq!(on_a_mac(Says::Allowed), ("check", "Allowed", None));
+        assert_eq!(on_a_mac(Says::NotYet).2, Some(TRUST));
+    }
+
+    #[test]
+    fn linux_says_who_asks() {
+        // X11, Sway and Hyprland ask nobody. GNOME and KDE ask the person themselves.
+        let on_linux = |asks| standing(Says::Allowed, asks, false);
+        assert_eq!(
+            on_linux(Asks::Nobody),
+            ("check", NOTHING_TO_ALLOW_HERE, None)
+        );
+        assert_eq!(on_linux(Asks::Desktop), ("check", DESKTOP_ASKS, None));
     }
 
     #[test]

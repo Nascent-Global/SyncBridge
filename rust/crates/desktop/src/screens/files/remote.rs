@@ -279,8 +279,8 @@ impl FilesScreen {
         if let Some(link) = &self.link {
             let may_start = may_start(self.controlled.is_on, self.controlled.is_allowed);
             link.allow_remote(may_start);
-            // Linux can't type what the phone sends, so it doesn't say so, and the phone doesn't
-            // offer its keyboard there.
+            // A computer that can't type what the phone sends doesn't say so, and the phone
+            // doesn't offer its keyboard there.
             link.set_takes_text(remote::WORKS_HERE);
         }
     }
@@ -420,11 +420,11 @@ fn watch(cx: &mut Context<FilesScreen>) -> Option<Task<()>> {
 }
 
 /// Windows asks nobody before a program moves the pointer, so it counts as allowed from the
-/// moment someone switches it on here. There's no remote on Linux yet, so there's nothing to
-/// allow.
+/// moment someone switches it on here. So does Linux: most of its desktops ask nobody, and the
+/// ones that ask do so themselves, when the phone first takes over.
 #[cfg(not(target_os = "macos"))]
 fn watch(cx: &mut Context<FilesScreen>) -> Option<Task<()>> {
-    cfg!(windows).then(|| nothing_to_allow(cx))
+    remote::WORKS_HERE.then(|| nothing_to_allow(cx))
 }
 
 /// Says that the system allows it, a moment later, like an answer from the system would come.

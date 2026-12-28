@@ -35,8 +35,15 @@ pub const PRESS_AGAIN: &str = if cfg!(target_os = "macos") {
 } else {
     "Press Ctrl+Q again to quit"
 };
-/// How to end the remote, which works in any app.
-const STOP_IT: &str = "Press Esc twice to stop";
+/// How to end the remote, which works in any app. Where no program can see Esc, as on Linux
+/// under Wayland, it's SyncBridge's own switch.
+fn stop_it() -> &'static str {
+    if crate::remote::esc_stops() {
+        "Press Esc twice to stop"
+    } else {
+        "Switch it off in SyncBridge to stop"
+    }
+}
 /// How long there is to read that the phone took over.
 const REMOTE_STAYS: Duration = Duration::from_secs(6);
 /// How long there is to read what went wrong.
@@ -473,9 +480,9 @@ impl SyncBridge {
         });
         if is_in_front {
             self.is_saying_who_controls = true;
-            self.say(format!("{who}. {STOP_IT}"), REMOTE_STAYS, cx);
+            self.say(format!("{who}. {}", stop_it()), REMOTE_STAYS, cx);
         } else {
-            alerts::remote_started(who, STOP_IT, cx);
+            alerts::remote_started(who, stop_it(), cx);
         }
     }
 

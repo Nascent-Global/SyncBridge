@@ -9,11 +9,14 @@
 //!
 //! macOS only lets SyncBridge do this with the Accessibility permission (`permissions/`). Without
 //! it nothing happens, and what's held is still let go. Windows asks nobody, and `windows.rs`
-//! tells it. Linux has three ways in, one for each kind of desktop (`linux.rs`). They're built
-//! and never ran, and nothing switches them on yet: `WORKS_HERE` still says no there.
+//! tells it. Linux has three ways in, one for each kind of desktop (`linux.rs`). Two of them ask
+//! nobody, and with the third the desktop asks the person itself.
 
-// Nothing switches it on on Linux yet, so not all of it is reached there.
-#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+// What decides is the same everywhere, but only these three have something to tell.
+#![cfg_attr(
+    not(any(target_os = "macos", windows, target_os = "linux")),
+    allow(dead_code)
+)]
 
 mod control;
 // What's there of it can be tried anywhere, so it's built for the tests elsewhere too.
@@ -38,10 +41,44 @@ use syncbridge_core::net::{
 pub use control::{Control, is_locked};
 
 /// Whether a phone can control this kind of computer at all.
-pub const WORKS_HERE: bool = cfg!(any(target_os = "macos", windows));
+pub const WORKS_HERE: bool = cfg!(any(target_os = "macos", windows, target_os = "linux"));
 
 /// What to say where there's no remote. It's not shown as something that does nothing.
-pub const NOT_HERE: &str = "The remote doesn’t work on Linux yet";
+pub const NOT_HERE: &str = "The remote doesn’t work on this kind of computer yet";
+
+/// Who has to allow the remote, besides the person who switches it on here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    /// macOS, with its Accessibility permission.
+    System,
+    /// Windows, and Linux on X11 and on the desktops built on wlroots.
+    Nobody,
+    /// GNOME and KDE under Wayland: the desktop asks the person itself, the first time.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Desktop,
+}
+
+/// Who asks on this computer. On Linux the desktop is asked what it offers, once.
+pub fn asks() -> Asks {
+    #[cfg(target_os = "linux")]
+    if linux::way_here() == Some(linux::Way::Portal) {
+        return Asks::Desktop;
+    }
+    if cfg!(target_os = "macos") {
+        Asks::System
+    } else {
+        Asks::Nobody
+    }
+}
+
+/// Whether pressing Esc twice ends the remote here. No Wayland desktop lets a program see a key
+/// that's meant for another one, so there it doesn't.
+pub fn esc_stops() -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::way_here() == Some(linux::Way::X11);
+    #[cfg(not(target_os = "linux"))]
+    true
+}
 
 /// How far the pointer goes for each point that the finger does. A finger has about 250 points of a
 /// phone's glass to move on comfortably, and a laptop's screen is about 1,500 wide: like this, three

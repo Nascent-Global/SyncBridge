@@ -242,6 +242,17 @@ fn remembered(
     }
 }
 
+/// The way in that this desktop has, without opening it. The desktop is asked once what it
+/// offers, which takes a moment the first time.
+pub(in crate::remote) fn way_here() -> Option<Way> {
+    static WAY: OnceLock<Option<Way>> = OnceLock::new();
+    *WAY.get_or_init(|| {
+        let mut session = Session::here();
+        session.makes_up_devices = session.has_wayland && Wlroots::offers();
+        session.way()
+    })
+}
+
 /// Linux desktops count a second click as a double click themselves, so nothing here depends on
 /// this. It's what most of them count by.
 pub(in crate::remote) fn double_click_time() -> Duration {
@@ -254,7 +265,7 @@ pub(in crate::remote) fn double_click_time() -> Duration {
 pub(in crate::remote) fn escape_is_down() -> bool {
     static EYES: OnceLock<Option<Eyes>> = OnceLock::new();
     let eyes = EYES.get_or_init(|| {
-        let is_x11 = Session::here().way() == Some(Way::X11);
+        let is_x11 = way_here() == Some(Way::X11);
         is_x11.then(Eyes::open).flatten()
     });
     eyes.as_ref().is_some_and(Eyes::escape_is_down)
@@ -320,11 +331,89 @@ mod tests {
         assert!(matches!(computer.door, Door::Shut(Shut::NoDoor)));
     }
 
+    /// Waits for the way in, as long as a person may take to answer the desktop's question.
+    fn opened() -> Linux {
+        let mut computer = Linux::new();
+        let until = Instant::now() + Duration::from_secs(120);
+        while !computer.is_allowed() && computer.ended().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("the way in here: {:?}", way_here());
+        assert!(computer.is_allowed(), "no way in: {:?}", computer.ended());
+        computer
+    }
+
+    /// The three below are for a real Linux desktop, one at a time and with someone looking:
+    /// `cargo test -p syncbridge-desktop on_a_real_desktop -- --ignored --nocapture --test-threads 1`.
+    /// This one moves the pointer in a square, 200 points a side, and ends where it began.
+    #[test]
+    #[ignore = "moves the real pointer"]
+    fn on_a_real_desktop_the_pointer_goes_round_a_square() {
+        use crate::remote::{Act, Hand};
+        let mut computer = opened();
+        let mut hand = Hand::new(double_click_time());
+        println!("starts at {:?}", computer.pointer());
+        for (x, y) in [(10., 0.), (0., 10.), (-10., 0.), (0., -10.)] {
+            for _ in 0..20 {
+                hand.act(Act::Move(Point { x, y }), Instant::now(), &mut computer);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            println!("a side later at {:?}", computer.pointer());
+        }
+        assert_eq!(computer.ended(), None);
+    }
+
+    /// Scrolls down and back up, turns the sound off and on again, and presses the arrow to the
+    /// right and the one to the left.
+    #[test]
+    #[ignore = "scrolls and presses keys on the real desktop"]
+    fn on_a_real_desktop_the_wheel_and_the_keys_work() {
+        use crate::remote::{Key, MediaKey};
+        let mut computer = opened();
+        for y in [-120, 120] {
+            computer.post(Event::Scroll { x: 0, y });
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        for _ in 0..2 {
+            for is_down in [true, false] {
+                let key = MediaKey::Mute;
+                computer.post(Event::Media { key, is_down });
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        for key in [Key::Next, Key::Back] {
+            for is_down in [true, false] {
+                computer.post(Event::Key { key, is_down });
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(computer.ended(), None);
+    }
+
+    /// Types a line into whatever has the keyboard, three seconds after it's ready, and rubs
+    /// out its last letter. It doesn't press Enter.
+    #[test]
+    #[ignore = "types into whatever has the keyboard"]
+    fn on_a_real_desktop_text_is_typed() {
+        let mut computer = opened();
+        std::thread::sleep(Duration::from_secs(3));
+        let text: Vec<u16> = "SyncBridge: Zoë’s 📷, grüß dich, žluťoučký, привет!?"
+            .encode_utf16()
+            .collect();
+        for piece in crate::remote::in_pieces(&String::from_utf16(&text).unwrap()) {
+            computer.type_text(&piece);
+        }
+        computer.tap(TypingKey::Backspace);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(computer.ended(), None);
+    }
+
     #[test]
     fn what_the_guard_asks_is_there() {
         let _: fn() -> Duration = double_click_time;
         let _: fn() -> bool = escape_is_down;
         let _: fn() -> bool = is_asleep;
         let _: fn() -> bool = is_locked;
+        let _: fn() -> Option<Way> = way_here;
     }
 }

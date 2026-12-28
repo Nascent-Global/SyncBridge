@@ -32,7 +32,9 @@ mod x11;
 use syncbridge_core::net::MediaKey;
 
 #[cfg(target_os = "linux")]
-pub(super) use computer::{Linux, double_click_time, escape_is_down, is_asleep, is_locked};
+pub(super) use computer::{
+    Linux, double_click_time, escape_is_down, is_asleep, is_locked, way_here,
+};
 
 use super::{Button, Key, TypingKey};
 

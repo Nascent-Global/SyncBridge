@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use wayland_client::backend::WaylandError;
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::globals::{Global, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_pointer, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
@@ -71,6 +71,21 @@ pub(in crate::remote) struct Wlroots {
 }
 
 impl Wlroots {
+    /// Whether the desktop offers both, without taking them.
+    pub fn offers() -> bool {
+        let Ok(desktop) = Connection::connect_to_env() else {
+            return false;
+        };
+        let Ok((offers, _)) = registry_queue_init::<Quiet>(&desktop) else {
+            return false;
+        };
+        let has = |name: &str| {
+            let named = |offered: &[Global]| offered.iter().any(|offer| offer.interface == name);
+            offers.contents().with_list(named)
+        };
+        has("zwlr_virtual_pointer_manager_v1") && has("zwp_virtual_keyboard_manager_v1")
+    }
+
     /// `None` on a desktop that doesn't offer both, or doesn't let this program have them.
     pub fn open() -> Option<Self> {
         let desktop = Connection::connect_to_env().ok()?;

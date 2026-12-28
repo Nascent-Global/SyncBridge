@@ -295,13 +295,15 @@ fn sane(dx: f32, dy: f32) -> Point {
 /// What the system is told.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
-    /// `held` makes it a drag.
+    /// `held` makes it a drag. A system that doesn't say where its pointer is goes by `by`, and
+    /// `to` means nothing there.
     Move {
         to: Point,
         by: Point,
         held: Option<Button>,
     },
-    /// `clicks` is 2 for the second one of a double click.
+    /// `clicks` is 2 for the second one of a double click. A system that doesn't say where its
+    /// pointer is clicks where that is, and counts double clicks by itself.
     Button {
         button: Button,
         is_down: bool,
@@ -327,6 +329,12 @@ enum Event {
 trait System {
     /// Whether it lets this app do anything.
     fn is_allowed(&mut self) -> bool;
+    /// Whether it says where its pointer and its screens are. A Wayland desktop tells no program
+    /// that. Then the pointer is only told how far to go, the desktop keeps it on its screens, and
+    /// nothing here knows or draws where it is.
+    fn knows_the_place(&mut self) -> bool {
+        true
+    }
     fn pointer(&mut self) -> Option<Point>;
     fn screens(&mut self) -> Vec<Screen>;
     fn post(&mut self, event: Event);
@@ -436,6 +444,12 @@ impl Hand {
     }
 
     fn go(&mut self, by: Point, now: Instant, system: &mut impl System) {
+        if !system.knows_the_place() {
+            (self.place, self.moved) = (None, None);
+            let (to, held) = (Point::default(), self.held());
+            system.post(Event::Move { to, by, held });
+            return;
+        }
         let Some(from) = self.pointer(now, system) else {
             return;
         };
@@ -449,11 +463,13 @@ impl Hand {
         };
         self.place = share_of_screen(to, &screens);
         self.moved = Some((to, now));
-        system.post(Event::Move {
-            to,
-            by,
-            held: self.buttons.first().map(|(button, _)| *button),
-        });
+        let held = self.held();
+        system.post(Event::Move { to, by, held });
+    }
+
+    /// The button that makes a move a drag.
+    fn held(&self) -> Option<Button> {
+        self.buttons.first().map(|(button, _)| *button)
     }
 
     fn press(&mut self, button: Button, now: Instant, system: &mut impl System) {
@@ -524,6 +540,10 @@ impl Hand {
     }
 
     fn pointer(&self, now: Instant, system: &mut impl System) -> Option<Point> {
+        if !system.knows_the_place() {
+            // Nobody knows, and nobody there wants to be told.
+            return Some(Point::default());
+        }
         let is_fresh = |(_, when): &(Point, Instant)| now.duration_since(*when) < FRESH;
         let own = self.moved.filter(is_fresh).map(|(place, _)| place);
         own.or_else(|| system.pointer())
@@ -587,6 +607,7 @@ mod tests {
 
     struct Pretend {
         is_allowed: bool,
+        knows_the_place: bool,
         pointer: Option<Point>,
         screens: Vec<Screen>,
         told: Vec<Event>,
@@ -598,6 +619,10 @@ mod tests {
     impl System for Pretend {
         fn is_allowed(&mut self) -> bool {
             self.is_allowed
+        }
+
+        fn knows_the_place(&mut self) -> bool {
+            self.knows_the_place
         }
 
         fn pointer(&mut self) -> Option<Point> {
@@ -632,6 +657,7 @@ mod tests {
     fn start() -> (Hand, Pretend, Instant) {
         let system = Pretend {
             is_allowed: true,
+            knows_the_place: true,
             pointer: Some(at(100., 100.)),
             screens: vec![LAPTOP, BIG],
             told: Vec::new(),
@@ -716,6 +742,39 @@ mod tests {
                 going(at(110., 110.), None),
             ]
         );
+    }
+
+    #[test]
+    fn a_pointer_nobody_can_place_is_told_how_far_to_go() {
+        let (hand, mut system, _) = start();
+        // As on Wayland: no place, no screens.
+        (system.knows_the_place, system.pointer) = (false, None);
+        system.screens.clear();
+        let remote = Remote::new(hand, system);
+        let far = at(9000., 0.);
+        assert!(remote.act(Act::Move(at(5., -3.))));
+        assert!(remote.act(PRESS));
+        // Further than any screen is wide. Keeping it on one is the desktop's business.
+        assert!(remote.act(Act::Move(far)));
+        assert!(remote.act(Act::Button(Button::Left, false)));
+        let nowhere = Point::default();
+        let going = |by, held| Event::Move {
+            to: nowhere,
+            by,
+            held,
+        };
+        assert_eq!(
+            told(&remote),
+            [
+                going(at(5., -3.), None),
+                button(Button::Left, true, nowhere, 1),
+                going(far, Some(Button::Left)),
+                button(Button::Left, false, nowhere, 1),
+            ]
+        );
+        // So nothing draws where the pointer is.
+        let place = *remote.place.lock().unwrap();
+        assert_eq!(place, None);
     }
 
     #[test]

@@ -15,6 +15,9 @@
 #![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 mod control;
+// What's there of it can be tried anywhere, so it's built for the tests elsewhere too.
+#[cfg(any(target_os = "linux", test))]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]

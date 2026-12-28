@@ -2,10 +2,13 @@
 //! `DESIGN.md` 5.2, where the dark one is set B. The app follows the
 //! computer's look by itself, so whatever is drawn asks for the theme of its own window: see `of`.
 //!
-//! There are two looks to choose from in Settings. Classic is the one above. Material is Material
-//! Design 3 in one of four sets of colours (`material.rs`), and it fills the same `Theme` from
-//! that set's roles, so every screen is in the chosen colours without knowing which look it's in.
-//! What a screen draws differently in Material, it asks `Theme::is_material` for.
+//! There are two looks. Classic is the one above. Material is Material Design 3 in one of four
+//! sets of colours (`material.rs`), and it fills the same `Theme` from that set's roles, so every
+//! screen is in the chosen colours without knowing which look it's in. What a screen draws
+//! differently in Material, it asks `Theme::is_material` for.
+//!
+//! Classic is switched off for now (`CLASSIC_IS_OFFERED`): every computer is drawn in Material,
+//! and Settings only has Material's colours to choose from. Classic's code stays as it is.
 //!
 //! The QR code is the one thing that isn't here (`ui/qr.rs`): it's dark on white in every look,
 //! because some phones can't read it the other way around.
@@ -247,6 +250,29 @@ static DARK: LazyLock<Theme> = LazyLock::new(|| Theme {
     material: None,
 });
 
+/// Whether the classic look can be chosen. The owner switched it off for now: every computer is
+/// drawn in Material whatever its file of choices says, and Settings has no "Theme", only
+/// "Colour". What was chosen before stays in the file, so with `true` here it's back.
+pub const CLASSIC_IS_OFFERED: bool = false;
+
+/// The looks someone can choose between in Settings. With one there's nothing to choose.
+pub fn looks_offered(classic_is_offered: bool) -> &'static [Look] {
+    if classic_is_offered {
+        &Look::ALL
+    } else {
+        &[Look::Material]
+    }
+}
+
+/// The look a computer is drawn in when `kept` is what was chosen for it.
+fn drawn(kept: Look, classic_is_offered: bool) -> Look {
+    if classic_is_offered {
+        kept
+    } else {
+        Look::Material
+    }
+}
+
 /// Which of the two looks the app is drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
@@ -331,11 +357,18 @@ pub fn at_first(had_choices: bool, had_phone: bool) -> Look {
 static LOOK: AtomicU8 = AtomicU8::new(Look::Classic as u8);
 static COLOUR: AtomicU8 = AtomicU8::new(Colour::SoftViolet as u8);
 
-/// The look and the colours the app is in right now.
-pub fn chosen() -> (Look, Colour) {
+/// The look and the colours that were chosen, as the file of choices has them. The look isn't
+/// the one that's drawn while Classic isn't offered: see `chosen`.
+fn kept() -> (Look, Colour) {
     let look = Look::ALL[usize::from(LOOK.load(Ordering::Relaxed)) % Look::ALL.len()];
     let colour = Colour::ALL[usize::from(COLOUR.load(Ordering::Relaxed)) % Colour::ALL.len()];
     (look, colour)
+}
+
+/// The look and the colours the app is in right now.
+pub fn chosen() -> (Look, Colour) {
+    let (look, colour) = kept();
+    (drawn(look, CLASSIC_IS_OFFERED), colour)
 }
 
 fn set(look: Look, colour: Colour) {
@@ -345,12 +378,14 @@ fn set(look: Look, colour: Colour) {
 
 /// Takes up what was chosen before, when the app starts and before anything is drawn. On a
 /// computer where nobody chose, `at_first` decides, and that's written down at once: pairing a
-/// phone a minute later mustn't make a new computer look like an old one.
+/// phone a minute later mustn't make a new computer look like an old one. While Classic isn't
+/// offered, nobody starts in it: Material is what's written down for a computer where nobody
+/// chose. What someone did choose is left as it is.
 pub fn start(had_phone: bool) {
     let had_choices = Settings::are_kept();
     let mut settings = Settings::load();
     let look = settings.look.unwrap_or_else(|| {
-        let look = at_first(had_choices, had_phone);
+        let look = drawn(at_first(had_choices, had_phone), CLASSIC_IS_OFFERED);
         settings.look = Some(look);
         // If it can't be saved, the same is decided at the next start.
         let _ = settings.save();
@@ -361,16 +396,17 @@ pub fn start(had_phone: bool) {
 
 /// Someone chose a look in Settings. Every open window is drawn again in it, and it's remembered.
 pub fn choose_look(look: Look, cx: &mut App) {
-    choose(look, chosen().1, cx);
+    choose(look, kept().1, cx);
 }
 
-/// The same for the colours of Material.
+/// The same for the colours of Material. The look that was chosen before stays in the file, also
+/// while it isn't the one that's drawn.
 pub fn choose_colour(colour: Colour, cx: &mut App) {
-    choose(chosen().0, colour, cx);
+    choose(kept().0, colour, cx);
 }
 
 fn choose(look: Look, colour: Colour, cx: &mut App) {
-    if chosen() == (look, colour) {
+    if kept() == (look, colour) {
         return;
     }
     set(look, colour);
@@ -1459,6 +1495,29 @@ mod tests {
         // And what a new one gets is Soft violet, unless the file says otherwise.
         assert_eq!(Settings::default().colour, Colour::SoftViolet);
         assert_eq!(Settings::default().look, None);
+    }
+
+    #[test]
+    fn everyone_is_in_material_while_classic_is_not_offered() {
+        // Whatever the file of choices says.
+        for kept in Look::ALL {
+            assert_eq!(drawn(kept, false), Look::Material);
+        }
+        // There's one look, so nothing to choose between.
+        assert_eq!(looks_offered(false), [Look::Material]);
+        // Offered again, what was chosen is back, and both can be chosen.
+        for kept in Look::ALL {
+            assert_eq!(drawn(kept, true), kept);
+        }
+        assert_eq!(looks_offered(true), Look::ALL);
+        // That's how it stands now: a saved "classic" is drawn in Material.
+        let saved = Look::from_word("classic").unwrap();
+        assert_eq!(drawn(saved, CLASSIC_IS_OFFERED), Look::Material);
+        // And an old computer where nobody chose starts in Material too.
+        assert_eq!(
+            drawn(at_first(true, true), CLASSIC_IS_OFFERED),
+            Look::Material
+        );
     }
 
     #[test]

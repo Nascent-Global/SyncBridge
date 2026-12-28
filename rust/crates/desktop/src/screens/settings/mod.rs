@@ -92,7 +92,7 @@ enum Piece {
     Start,
     /// The line that leads to Permissions.
     Permissions,
-    /// "Theme" and "Colour".
+    /// "Colour", and above it "Theme" while there's more than one look to choose from.
     Looks,
     /// The four choices about the phone.
     WithPhone,
@@ -604,7 +604,13 @@ impl SettingsScreen {
 /// How wide the choices of "How it looks" are in Material, where they fill their place.
 const CHOICES: f32 = 340.;
 
-/// "Theme", and under Material "Colour": the look, and the colours it's in.
+/// Whether there's a "Theme" to choose: only between more looks than one.
+fn has_theme_choice(offered: &[Look]) -> bool {
+    offered.len() > 1
+}
+
+/// "Theme", while there's more than one look to choose from, and under Material "Colour": the
+/// look, and the colours it's in.
 fn looks(theme: &Theme, place: Place, lines: &mut Lines, window: &mut Window, cx: &mut gpui::App) {
     let (look, colour) = theme::chosen();
     // In the window the choice is at the end of its line: in Material with the same room for
@@ -626,17 +632,21 @@ fn looks(theme: &Theme, place: Place, lines: &mut Lines, window: &mut Window, cx
         Place::Window => fit(line(theme, name, None)).child(div().flex_none().child(choice)),
     };
 
-    let focus = focus_of("the look", window, cx);
-    let names = Look::ALL.map(Look::name);
-    let choice = choices(
-        theme,
-        "Theme",
-        &names,
-        look as usize,
-        place.behind(theme),
-        |place, _, cx| theme::choose_look(Look::ALL[*place], cx),
-    );
-    lines.add_with(row("Theme", choice).track_focus(&focus), &focus, window, cx);
+    let offered = theme::looks_offered(theme::CLASSIC_IS_OFFERED);
+    if has_theme_choice(offered) {
+        let focus = focus_of("the look", window, cx);
+        let names: Vec<_> = offered.iter().map(|look| look.name()).collect();
+        let place_of_look = offered.iter().position(|one| *one == look);
+        let choice = choices(
+            theme,
+            "Theme",
+            &names,
+            place_of_look.unwrap_or(0),
+            place.behind(theme),
+            |place, _, cx| theme::choose_look(offered[*place], cx),
+        );
+        lines.add_with(row("Theme", choice).track_focus(&focus), &focus, window, cx);
+    }
 
     if let Some(roles) = theme.material {
         let focus = focus_of("the colours", window, cx);
@@ -767,6 +777,17 @@ mod tests {
             assert!(alone.contains(&Looks) && alone.contains(&Start) && alone.contains(&Updates));
             assert!(!pieces(place, true, false).contains(&Permissions));
         }
+    }
+
+    #[test]
+    fn there_is_no_theme_to_choose_while_classic_is_not_offered() {
+        // One look: "How it looks" only has "Colour".
+        assert!(!has_theme_choice(theme::looks_offered(false)));
+        assert!(!has_theme_choice(theme::looks_offered(
+            theme::CLASSIC_IS_OFFERED
+        )));
+        // Offered again, "Theme" is back above it.
+        assert!(has_theme_choice(theme::looks_offered(true)));
     }
 
     #[test]

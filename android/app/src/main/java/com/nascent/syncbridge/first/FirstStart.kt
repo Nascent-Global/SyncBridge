@@ -12,6 +12,9 @@ import com.nascent.syncbridge.link.Start
 /** The first start is over: "Find my computer" was tapped, or this phone had a computer before there was a first start. */
 private const val DONE = "first_done"
 
+/** The one page for someone who had a computer before they had a first start is still to be read. */
+private const val OWES_PAGE = "after_update_due"
+
 /** Where someone is in it, and the steps this phone had when "Start" was tapped. */
 private const val AT = "first_at"
 private const val STEPS = "first_steps"
@@ -26,6 +29,37 @@ class FirstStart(context: Context) {
 
   var isDone by mutableStateOf(kept.getBoolean(DONE, false))
     private set
+
+  /**
+   * The page after an update is still to be read: what this phone doesn't allow yet, once, for
+   * someone who has a computer and never went through the first start. It's kept until "Done" or
+   * Back, also when the app is closed in between, and after that it never comes again.
+   */
+  var owesPage by mutableStateOf(kept.getBoolean(OWES_PAGE, false))
+    private set
+
+  /**
+   * There's a computer. Someone who has one without having finished the first start made their
+   * choices before there was one, or got their computer by a link from outside before they were
+   * through. They don't get the sequence. If [isMissing] says that this phone doesn't allow
+   * something yet, they get the one page instead.
+   */
+  fun metComputer(isMissing: Boolean) {
+    if (isDone) return
+    if (isMissing) owe()
+    done()
+  }
+
+  internal fun owe() {
+    owesPage = true
+    kept.edit { putBoolean(OWES_PAGE, true) }
+  }
+
+  /** "Done" on that page, or Back. */
+  fun pageRead() {
+    owesPage = false
+    kept.edit { remove(OWES_PAGE) }
+  }
 
   /** The steps this phone has, from "Start" on. Until then they follow what the phone allows. */
   internal var steps by mutableStateOf(stepsFrom(kept.getString(STEPS, null)))

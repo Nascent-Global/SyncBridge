@@ -11,10 +11,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,11 +85,14 @@ fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Uni
         if (size < 0 || row.isNull(size)) 0L else row.getLong(size)
     } ?: ("File" to 0L)
   }
+  // The list can be taller than the screen. Then it scrolls, and it starts at its top each time it opens.
+  val scroll = rememberScrollState()
+  LaunchedEffect(isOpen, pretend == null) { scroll.scrollTo(0) }
   Box(Modifier.fillMaxSize()) {
     content(pretend ?: real)
     Column(
-      // At the side, clear of the bar at the bottom.
-      Modifier.align(Alignment.CenterStart).padding(12.dp),
+      // At the side, clear of the bars at the top and at the bottom.
+      Modifier.align(Alignment.CenterStart).systemBarsPadding().verticalScroll(scroll).padding(12.dp),
       Arrangement.spacedBy(6.dp),
     ) {
       if (isOpen) {
@@ -99,6 +106,12 @@ fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Uni
           // The first start as a phone sees it that never had SyncBridge: the real pages, and a
           // line's button really asks Android. Only the first start's own marks go back to the
           // beginning. The real computer, what was chosen for it and the engine aren't touched.
+          // The one page that someone gets who had a computer before there was a first start.
+          // Only with a real computer, because it's about what this phone doesn't allow yet.
+          if (real.computer != null) Chip("After an update") {
+            isOpen = false
+            first.owe()
+          }
           Chip("First start") {
             isOpen = false
             aside = settings.getString(START_CHOICES, null) to settings.getStringSet(TRIED, null)?.toSet()
@@ -146,6 +159,8 @@ fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Uni
           Chip("Stop the remote there") { now.allowsRemote = false; now.remote = Remote.Ended; isOpen = false }
           Chip("Can't start") { now.cannotStart = true; isOpen = false }
           Chip("Stop pretending") {
+            // What was begun with "First start" ends here. It isn't someone who has a computer and never finished it.
+            if (aside != null) first.done()
             pretend = null
             isOpen = false
             aside?.let { (start, tried) ->

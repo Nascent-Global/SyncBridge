@@ -52,7 +52,7 @@ private val Need.permission
   }
 
 /**
- * What this phone allows, and the way to change it. The Permissions page, the page after pairing
+ * What this phone allows, and the way to change it. The Permissions page, the page after an update
  * and Home's card all read this one, so they can't say different things. It never asks by itself:
  * [allow] is only called for a tap.
  */
@@ -82,7 +82,7 @@ class Permissions internal constructor(private val activity: Activity, private v
       readsAlerts = bridge.canReadAlerts,
     )
   internal val lines get() = permissions(phone)
-  internal val afterPairing get() = afterPairing(phone)
+  internal val afterUpdate get() = afterUpdate(phone)
   internal val missing get() = missing(phone)
 
   /** Whether Android won't ask about this any more, so that the way through its settings has to be said. */

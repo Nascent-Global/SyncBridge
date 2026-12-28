@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.nascent.syncbridge.R
 import com.nascent.syncbridge.shots.BeforePicker
 import com.nascent.syncbridge.shots.FolderLine
+import com.nascent.syncbridge.shots.ShotsFolder
 import com.nascent.syncbridge.ui.Cell
 import com.nascent.syncbridge.ui.Group
 import com.nascent.syncbridge.ui.Hairline
@@ -96,23 +97,38 @@ fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) 
 }
 
 /**
- * The same page once, for someone who paired before the first start asked for all of this. It has
- * only what staying connected and alerts need, which are both on from the start, and "Done" from
- * the first moment. A phone that went through the first start never sees it.
+ * The same page once, for someone who had a computer before SyncBridge asked for everything at
+ * the start: only the lines that this phone doesn't allow yet, the Screenshots folder if none is
+ * chosen, and "Done" from the first moment. Which lines those are is settled when the page opens,
+ * so a line that's allowed meanwhile stays, with its tick. If there's nothing to list, it's read
+ * at once and nothing shows. A phone that went through the first start never sees it.
  */
 @Composable
-fun AfterPairing(permissions: Permissions, name: String, onDone: () -> Unit) {
+fun AfterUpdate(permissions: Permissions, name: String, onDone: () -> Unit) = Box {
+  val listed = remember { permissions.afterUpdate.map { it.need }.toSet() }
+  val folder = ShotsFolder.of(LocalContext.current)
+  val asksFolder = remember { folder.tree == null }
+  if (listed.isEmpty() && !asksFolder) {
+    LaunchedEffect(Unit) { onDone() }
+    return@Box
+  }
+  var asksForFolder by remember { mutableStateOf(false) }
   // Material's groups reach nearer to the sides, and their names and the heading stand in from them.
   val material = isMaterial
   Column(Modifier.fillMaxSize().background(LocalLook.current.front).statusBarsPadding().navigationBarsPadding()) {
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = if (material) 16.dp else 24.dp)) {
       val inset = if (material) 8.dp else 0.dp
       Text(stringResource(R.string.permissions), Modifier.padding(start = inset, end = inset, top = 24.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-      Groups(permissions, name, permissions.afterPairing)
+      Text(stringResource(R.string.after_update), Modifier.padding(start = inset, end = inset, top = 6.dp), color = LocalLook.current.quiet, style = MaterialTheme.typography.bodyLarge)
+      Groups(permissions, name, permissions.lines.filter { it.need in listed })
+      if (asksFolder) {
+        if (material) Group(Modifier.padding(top = 20.dp)) { FolderLine { asksForFolder = true } } else FolderLine { asksForFolder = true }
+      }
       Label(stringResource(R.string.perm_later), Modifier.padding(start = inset * 2, end = inset * 2, top = 16.dp, bottom = 16.dp))
     }
-    PillButton(stringResource(R.string.done), Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth(), onClick = onDone)
+    PillButton(stringResource(R.string.done), Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp).fillMaxWidth(), onClick = onDone)
   }
+  BeforePicker(asksForFolder) { asksForFolder = false }
 }
 
 @Composable

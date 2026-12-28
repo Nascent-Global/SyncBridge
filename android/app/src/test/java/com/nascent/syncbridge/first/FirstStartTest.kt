@@ -208,6 +208,22 @@ class FirstStartTest {
   }
 
   @Test
+  fun `someone who had a computer before there was a first start gets one page, once, if something is missing`() {
+    assertTrue(seesPageAfterUpdate(isDone = false, owes = false, isMissing = true))
+    assertFalse("Nothing is missing, so it doesn't come at all", seesPageAfterUpdate(isDone = false, owes = false, isMissing = false))
+    // It's theirs until "Done" or Back, also when everything on it was allowed meanwhile.
+    assertTrue(seesPageAfterUpdate(isDone = true, owes = true, isMissing = true))
+    assertTrue(seesPageAfterUpdate(isDone = true, owes = true, isMissing = false))
+    // After "Done" it never comes again, whatever is taken away later.
+    assertFalse(seesPageAfterUpdate(isDone = true, owes = false, isMissing = true))
+  }
+
+  @Test
+  fun `someone who went through the first start never gets the page after an update`() {
+    for (isMissing in listOf(true, false)) assertFalse(seesPageAfterUpdate(isDone = true, owes = false, isMissing))
+  }
+
+  @Test
   fun `the drawing is large with one line under it, and smaller with more or with large text`() {
     assertEquals(200, drawingSize(1, isTextLarge = false))
     assertEquals(148, drawingSize(2, isTextLarge = false))

@@ -48,7 +48,9 @@ import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.answerLink
 import com.nascent.syncbridge.link.localHostOf
 import com.nascent.syncbridge.ring.RingScreen
-import com.nascent.syncbridge.settings.AfterPairing
+import com.nascent.syncbridge.first.seesPageAfterUpdate
+import com.nascent.syncbridge.settings.AfterUpdate
+import com.nascent.syncbridge.shots.ShotsFolder
 import com.nascent.syncbridge.settings.openAppPage
 import com.nascent.syncbridge.settings.rememberPermissions
 import com.nascent.syncbridge.ui.CoversTheRest
@@ -81,7 +83,7 @@ private const val TIME_TO_READ = 1_000L
 private const val LONGEST_OPENING = 7_000L
 
 /** What the app is showing. */
-private enum class Part { Starting, CannotStart, First, Connecting, Allowing, Home }
+private enum class Part { Starting, CannotStart, First, Connecting, Updated, Home }
 
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
@@ -149,9 +151,13 @@ class MainActivity : ComponentActivity() {
             onStopOrDispose { bridge.setLooking(false) }
           }
           val permissions = rememberPermissions(bridge)
-          // Someone who has a computer made their choices before there was a first start, and never gets it.
+          // Someone who has a computer without having finished the first start made their choices
+          // before there was one. They never get it. What this phone doesn't allow yet is on one
+          // page for them, once.
           val hasComputer = bridge.isReady && bridge.computer != null
-          LaunchedEffect(hasComputer) { if (hasComputer) first.done() }
+          val isMissing = permissions.afterUpdate.isNotEmpty() || ShotsFolder.of(this).tree == null
+          val seesPage = hasComputer && seesPageAfterUpdate(first.isDone, first.owesPage, isMissing)
+          LaunchedEffect(hasComputer) { if (hasComputer) first.metComputer(isMissing) }
           // A phone that never had a computer starts with the first start: everything it may have to
           // allow, and every switch. Then, until there's a computer, the app is all about connecting,
           // and after that it's the tabs: nothing is asked in between.
@@ -159,7 +165,7 @@ class MainActivity : ComponentActivity() {
           val part = when {
             !bridge.isReady -> Part.Starting
             bridge.cannotStart -> Part.CannotStart
-            bridge.computer != null && bridge.permissionsDue -> Part.Allowing
+            seesPage -> Part.Updated
             bridge.computer != null -> Part.Home
             !first.isDone -> Part.First
             else -> Part.Connecting
@@ -178,13 +184,13 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(isDark) { setDark(isDark) }
                 CannotStart(bridge::startAgain)
               }
-              Part.Allowing -> {
+              Part.Updated -> {
                 LaunchedEffect(isDark) { setDark(isDark) }
-                BackHandler { bridge.permissionsRead() }
+                BackHandler { first.pageRead() }
                 // Kept, so that the name stays while it fades out after a disconnect.
                 val name = remember { bridge.computer?.name.orEmpty() }
                 Box {
-                  AfterPairing(permissions, name, bridge::permissionsRead)
+                  AfterUpdate(permissions, name, first::pageRead)
                   FileQuestion(bridge)
                 }
               }
@@ -379,7 +385,7 @@ class MainActivity : ComponentActivity() {
     ) { rings -> if (rings) RingScreen(bridge) else Box(Modifier.fillMaxSize()) }
   }
 
-  /** While the page after pairing is open there's no Files to answer in, so a file's question comes up here. */
+  /** While the page after an update is open there's no Files to answer in, so a file's question comes up here. */
   @Composable
   private fun FileQuestion(bridge: Bridge) {
     if (bridge.transfers.none { it.status == Status.Offered }) return

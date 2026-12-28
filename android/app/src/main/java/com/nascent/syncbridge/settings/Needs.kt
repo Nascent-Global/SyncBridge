@@ -106,11 +106,13 @@ private fun button(need: Need, phone: Phone) = when (need) {
 }
 
 /**
- * What the page after pairing lists: what staying connected needs and what alerts need. Both are
- * on from the start. Whichever was switched off for this computer before is left out.
+ * What the page after an update lists: every line of this phone that isn't allowed yet. "Connect
+ * by itself" is never one of them: it's a switch that someone chose, not something the phone
+ * allows, and their switches stay as they left them. A page that can't be checked is one until it
+ * was opened once.
  */
-internal fun afterPairing(phone: Phone) = permissions(phone).filter {
-  it.need.purpose == Purpose.Closed && phone.connectsByItself || it.need.purpose == Purpose.Alerts && phone.wantsAlerts
+internal fun afterUpdate(phone: Phone) = permissions(phone).filter {
+  it.need != Need.ByItself && it.answer != Allowance.Allowed && (it.answer as? Allowance.Opened)?.at == null
 }
 
 /** How many are allowed, of how many. What the app can't know isn't in either number. */

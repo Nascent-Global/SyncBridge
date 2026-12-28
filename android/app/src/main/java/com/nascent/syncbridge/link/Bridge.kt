@@ -211,15 +211,6 @@ interface Bridge : Wire {
   val connectsByItself: Boolean?
 
   /**
-   * The page with what staying connected and alerts need is still to be read, until
-   * [permissionsRead]. It's only due for someone who paired before the first start asked for all
-   * of that. Pairing leads straight to Home now.
-   */
-  val permissionsDue: Boolean get() = false
-
-  fun permissionsRead() = Unit
-
-  /**
    * Whether files from this computer are taken without a question. On from the start. It belongs
    * to the computer, like every choice about one: switched off for this one, it's on for another,
    * and off again when this one is paired again.

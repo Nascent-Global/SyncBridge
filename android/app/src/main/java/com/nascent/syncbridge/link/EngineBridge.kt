@@ -98,9 +98,6 @@ private const val POINTER_SPEED = "pointer_speed"
 private const val MAY_RING = "may_ring"
 private const val LAST_ALERT = "last_alert"
 
-/** The page with what staying connected and alerts need is still to be read. */
-private const val PERMISSIONS_DUE = "permissions_due"
-
 /** What was chosen before everything was on from the start has been switched on, once. */
 private const val ON_FROM_START = "on_from_start"
 
@@ -146,8 +143,6 @@ class EngineBridge(private val context: Context) : Bridge {
   override var reach by mutableStateOf(Reach.Reconnecting)
     private set
   override var connectsByItself by mutableStateOf<Boolean?>(null)
-    private set
-  override var permissionsDue by mutableStateOf(false)
     private set
   override var transfers by mutableStateOf(emptyList<Transfer>())
     private set
@@ -374,7 +369,6 @@ class EngineBridge(private val context: Context) : Bridge {
     // nothing is kept there's no computer, and without one neither of these two is on. A computer
     // never starts from here. Its start is `Choices.forAnother`, with everything on.
     if (settings.contains(BY_ITSELF)) connectsByItself = settings.getBoolean(BY_ITSELF, true)
-    permissionsDue = settings.getBoolean(PERMISSIONS_DUE, false)
     syncsClipboard = settings.getBoolean(SYNCS_CLIPBOARD, true)
     takesWithoutAsking = settings.getBoolean(TAKES_WITHOUT_ASKING, false)
     wantsAlerts = settings.getBoolean(SHOWS_ALERTS, false)
@@ -743,14 +737,6 @@ class EngineBridge(private val context: Context) : Bridge {
     settings.edit().putBoolean(BY_ITSELF, always).apply()
   }
 
-  override fun permissionsRead() = duePermissions(false)
-
-  /** Kept, so that the page still comes when the app was closed before "Done". */
-  private fun duePermissions(isDue: Boolean) {
-    permissionsDue = isDue
-    settings.edit().putBoolean(PERMISSIONS_DUE, isDue).apply()
-  }
-
   /**
    * Once, on the first start of the version in which everything is on from the start: the computer
    * that's paired, and the ones that are remembered, have their files taken without asking from now
@@ -761,8 +747,6 @@ class EngineBridge(private val context: Context) : Bridge {
   private fun turnOnOnce(hasComputer: Boolean) {
     if (settings.getBoolean(ON_FROM_START, false)) return
     if (hasComputer) {
-      // Never answered: that's a yes now, and the page with what it needs comes as it did after one.
-      if (connectsByItself == null) duePermissions(true)
       val listener = AlertChoices(context)
       val now = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard, mayRing).turnedOn()
       connectsByItself = now.byItself

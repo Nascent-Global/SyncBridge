@@ -78,14 +78,30 @@ class NeedsTest {
   }
 
   @Test
-  fun `after pairing comes what staying connected and alerts need`() {
-    fun listed(phone: Phone) = afterPairing(phone).map { it.need }
-    val new = none.copy(connectsByItself = true)
-    assertEquals(listOf(Need.ByItself, Need.Notices, Need.Battery, Need.ReadAlerts), listed(new))
-    assertEquals(Permission(Need.ReadAlerts, Allowance.NotYet, R.string.go_on), afterPairing(new).last())
-    assertEquals("Only while it's open, as someone chose for it before", listOf(Need.ReadAlerts), listed(none))
-    assertEquals("Alerts were switched off for it before", listOf(Need.ByItself, Need.Notices, Need.Battery), listed(new.copy(wantsAlerts = false)))
-    assertEquals("Allowed for another computer before", Allowance.Allowed, afterPairing(all).last().answer)
+  fun `after an update comes only what this phone doesn't allow yet`() {
+    fun listed(phone: Phone) = afterUpdate(phone).map { it.need }
+    assertEquals("Nothing is missing, so there's no page", emptyList<Need>(), listed(all))
+    assertEquals(listOf(Need.Battery, Need.Over, Need.Usage), listed(all.copy(staysAwake = false, asksOver = false, seesWhatIsInFront = false)))
+    assertEquals(Permission(Need.Battery, Allowance.NotYet, R.string.allow), afterUpdate(all.copy(staysAwake = false)).single())
+    // Everything, on a phone where nothing is allowed. Each line has its button.
+    assertEquals(listOf(Need.Network, Need.Notices, Need.Battery, Need.ReadAlerts, Need.Camera, Need.Over, Need.Usage), listed(none))
+    assertTrue(afterUpdate(none).all { it.button != null })
+  }
+
+  @Test
+  fun `a switch that someone chose is never on the page after an update`() {
+    // "Only while SyncBridge is open" was their choice, and so was switching alerts off.
+    val chose = all.copy(connectsByItself = false, wantsAlerts = false)
+    assertEquals(emptyList<Permission>(), afterUpdate(chose))
+    // What the phone doesn't allow is listed whatever is switched on: everything is asked for now.
+    assertEquals(listOf(Need.Notices, Need.ReadAlerts), afterUpdate(chose.copy(notifies = false, readsAlerts = false)).map { it.need })
+  }
+
+  @Test
+  fun `a page that can't be checked is listed after an update until it was opened once`() {
+    val vivo = all.copy(hasAutostart = true)
+    assertEquals(listOf(Need.Autostart), afterUpdate(vivo).map { it.need })
+    assertEquals(emptyList<Permission>(), afterUpdate(vivo.copy(autostartOpened = 1)))
   }
 
   @Test

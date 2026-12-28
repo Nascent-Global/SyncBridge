@@ -136,6 +136,14 @@ internal fun drawingSize(lines: Int, isTextLarge: Boolean) = when {
   else -> 148
 }
 
+/**
+ * Whether someone who has a computer sees the page after an update. [isDone]: they finished the
+ * first start, so they were asked for everything, and pairing leads them straight to Home.
+ * [owes]: the page was begun and not read to its end. Otherwise it comes if this phone doesn't
+ * allow something yet, which [isMissing] says, and if nothing is missing it never comes.
+ */
+internal fun seesPageAfterUpdate(isDone: Boolean, owes: Boolean, isMissing: Boolean) = owes || !isDone && isMissing
+
 /** Where someone is in the first start. */
 internal sealed interface Place {
   data object Welcome : Place

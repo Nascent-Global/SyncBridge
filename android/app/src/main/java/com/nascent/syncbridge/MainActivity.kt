@@ -38,6 +38,8 @@ import com.nascent.syncbridge.alerts.answerAlerts
 import com.nascent.syncbridge.connect.CannotStart
 import com.nascent.syncbridge.connect.LinkQuestion
 import com.nascent.syncbridge.connect.StillPaired
+import com.nascent.syncbridge.first.FirstStart
+import com.nascent.syncbridge.first.FirstStartPages
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.OfferSheet
 import com.nascent.syncbridge.link.OpenQuestion
@@ -79,7 +81,7 @@ private const val TIME_TO_READ = 1_000L
 private const val LONGEST_OPENING = 7_000L
 
 /** What the app is showing. */
-private enum class Part { Starting, CannotStart, Connecting, Allowing, Home }
+private enum class Part { Starting, CannotStart, First, Connecting, Allowing, Home }
 
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
@@ -137,23 +139,29 @@ class MainActivity : ComponentActivity() {
         // What's behind everything, so that no moment without a screen is white in the dark.
         val back = LocalLook.current.front
         LaunchedEffect(back) { window.setBackgroundDrawable(back.toArgb().toDrawable()) }
-        TryOut((application as SyncBridgeApp).bridge) { bridge ->
-          val mayLook = access == Access.Allowed && bridge.isReady && !bridge.cannotStart && bridge.computer == null
+        val first = remember { FirstStart(this) }
+        TryOut((application as SyncBridgeApp).bridge, first) { bridge ->
+          // Not before the first start is over: until then nobody is looking for a computer.
+          val mayLook = access == Access.Allowed && bridge.isReady && !bridge.cannotStart && bridge.computer == null && first.isDone
           // Only while this screen can be seen: a phone that looks tells its name to whoever asks.
           LifecycleStartEffect(bridge, mayLook) {
             bridge.setLooking(mayLook)
             onStopOrDispose { bridge.setLooking(false) }
           }
           val permissions = rememberPermissions(bridge)
-          // Until there's a computer, the app is all about connecting. After that it's the tabs,
-          // and before them, once for a computer that was never here, the page with what staying
-          // connected and alerts need: both are on from the start, so nothing is asked in between.
+          // Someone who has a computer made their choices before there was a first start, and never gets it.
+          val hasComputer = bridge.isReady && bridge.computer != null
+          LaunchedEffect(hasComputer) { if (hasComputer) first.done() }
+          // A phone that never had a computer starts with the first start: everything it may have to
+          // allow, and every switch. Then, until there's a computer, the app is all about connecting,
+          // and after that it's the tabs: nothing is asked in between.
           // Nothing is shown before it's known which, or a paired phone would start with connecting.
           val part = when {
             !bridge.isReady -> Part.Starting
             bridge.cannotStart -> Part.CannotStart
             bridge.computer != null && bridge.permissionsDue -> Part.Allowing
             bridge.computer != null -> Part.Home
+            !first.isDone -> Part.First
             else -> Part.Connecting
           }
           val setDark = { isDark: Boolean ->
@@ -179,6 +187,10 @@ class MainActivity : ComponentActivity() {
                   AfterPairing(permissions, name, bridge::permissionsRead)
                   FileQuestion(bridge)
                 }
+              }
+              Part.First -> {
+                LaunchedEffect(isDark) { setDark(isDark) }
+                FirstStartPages(first, permissions)
               }
               Part.Home -> Shell(
                 bridge,

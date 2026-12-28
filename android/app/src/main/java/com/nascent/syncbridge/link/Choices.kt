@@ -7,6 +7,38 @@ package com.nascent.syncbridge.link
  */
 internal const val MOST_KNOWN = 5
 
+/** Where what was chosen on "All set" is kept, among the settings, until the first computer has it. */
+internal const val START_CHOICES = "start_choices"
+
+/**
+ * What the first computer starts with: the five switches of "All set", which someone sees before
+ * the phone has looked for a computer. Everything is on until it's switched off there. This is
+ * only a start. Nothing here is on while there's no computer: the choices that count then are
+ * [Choices.forNobody], and these wait beside them until [Choices.forAnother] takes them.
+ */
+internal data class Start(
+  val byItself: Boolean = true,
+  val takesWithoutAsking: Boolean = true,
+  val syncsClipboard: Boolean = true,
+  val showsAlerts: Boolean = true,
+  val mayRing: Boolean = true,
+) {
+  /** A letter for each that's on. */
+  fun toText() = buildString {
+    if (byItself) append('b')
+    if (takesWithoutAsking) append('t')
+    if (syncsClipboard) append('s')
+    if (showsAlerts) append('a')
+    if (mayRing) append('r')
+  }
+
+  companion object {
+    /** What was kept. Nothing kept, or something that isn't one of these, is the start everyone has: all of it on. */
+    fun from(text: String?) = if (text == null || !text.matches(Regex("b?t?s?a?r?"))) Start() else
+      Start('b' in text, 't' in text, 's' in text, 'a' in text, 'r' in text)
+  }
+}
+
 /** Everything someone chose about one computer. Only the choices: nothing that was sent, said or saved. */
 internal data class Choices(
   /** Whether this phone stays connected to it while the app is closed. Null only without a computer. */
@@ -25,8 +57,18 @@ internal data class Choices(
    * connected to it, takes its files without asking, shows it its alerts and lets it ring. Alerts
    * only leave once the phone lets the app read them, and only while it's locked. What was
    * forbidden stays so: apps that were told to keep quiet do, and a clipboard that wasn't synced isn't.
+   *
+   * The first computer after "All set" starts with what was left on there: [start]. A switch that
+   * was turned off there is off for it, and nothing can be on that wasn't on there.
    */
-  fun forAnother() = copy(byItself = true, takesWithoutAsking = true, showsAlerts = true, onlyLocked = true, mayRing = true)
+  fun forAnother(start: Start = Start()) = copy(
+    byItself = start.byItself,
+    takesWithoutAsking = start.takesWithoutAsking,
+    showsAlerts = start.showsAlerts,
+    onlyLocked = true,
+    syncsClipboard = syncsClipboard && start.syncsClipboard,
+    mayRing = start.mayRing,
+  )
 
   /**
    * Without a computer nothing is on that would do something: no files are taken, no alerts go, and
@@ -54,10 +96,11 @@ internal class Known(val all: List<Pair<String, Choices>> = emptyList()) {
 
   /**
    * What counts for the computer with this [fingerprint]: its own choices, or a clean start, and
-   * nothing without a computer. The fingerprint is all that's looked at. Any computer can carry any name.
+   * nothing without a computer. The fingerprint is all that's looked at. Any computer can carry any
+   * name. [start] is what a clean start is, when "All set" left something for the first computer.
    */
-  fun choicesFor(fingerprint: String?, before: Choices) =
-    if (fingerprint == null) before.forNobody() else all.firstOrNull { it.first == fingerprint }?.second ?: before.forAnother()
+  fun choicesFor(fingerprint: String?, before: Choices, start: Start = Start()) =
+    if (fingerprint == null) before.forNobody() else all.firstOrNull { it.first == fingerprint }?.second ?: before.forAnother(start)
 
   /** The same computers, each with [Choices.turnedOn]. */
   fun turnedOn() = Known(all.map { (fingerprint, its) -> fingerprint to its.turnedOn() })

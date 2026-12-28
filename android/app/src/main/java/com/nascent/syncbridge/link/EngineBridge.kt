@@ -480,7 +480,8 @@ class EngineBridge(private val context: Context) : Bridge {
         // What this phone copied before it knew this computer isn't for it, unless someone taps.
         copiedUpTo = System.currentTimeMillis()
         // Neither is anything that was shared with the one before, or allowed for it. A computer that
-        // was here before gets back what was chosen for it. Any other starts anew, with everything on.
+        // was here before gets back what was chosen for it. Any other starts anew, with everything on,
+        // or the first one with what "All set" left on. Either way it goes straight to Home.
         remember(null)
         forgetQuestions()
         chooseFor(event.computer.id)
@@ -873,15 +874,16 @@ class EngineBridge(private val context: Context) : Bridge {
    * From now on the choices are those for the computer with this [fingerprint], and the ones until
    * now are kept for theirs. Without a computer nothing is allowed. It's always the fingerprint that
    * pairing proved: the engine keeps it, and only connects to that. A computer that was never here
-   * starts with everything on, and the page with what that needs is due once.
+   * starts with everything on. The first one after "All set" starts with what was left on there,
+   * and then that's gone: it was this computer's start, and from here on the choices are its own.
    */
   private fun chooseFor(fingerprint: String?) {
     val listener = AlertChoices(context)
     val before = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard, mayRing)
     val owner = settings.getString(CHOICES_OF, null)
     val known = Known.from(settings.getString(KNOWN_COMPUTERS, null)).let { if (owner == null) it else it.with(owner, before) }
-    val now = if (fingerprint != null && fingerprint == owner) before else known.choicesFor(fingerprint, before)
-    if (fingerprint != null && fingerprint != owner && !known.knows(fingerprint)) duePermissions(true)
+    val isNew = fingerprint != null && fingerprint != owner && !known.knows(fingerprint)
+    val now = if (fingerprint != null && fingerprint == owner) before else known.choicesFor(fingerprint, before, Start.from(settings.getString(START_CHOICES, null)))
     connectsByItself = now.byItself
     takesWithoutAsking = now.takesWithoutAsking
     wantsAlerts = now.showsAlerts
@@ -897,6 +899,7 @@ class EngineBridge(private val context: Context) : Bridge {
       putBoolean(MAY_RING, now.mayRing)
       putString(CHOICES_OF, fingerprint)
       putString(KNOWN_COMPUTERS, known.toText())
+      if (isNew) remove(START_CHOICES)
     }.apply()
     // The engine forgets how alerts stand with every computer, so it's told anew, whatever it is.
     if (engine != null) {

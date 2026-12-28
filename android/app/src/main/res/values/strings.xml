@@ -265,6 +265,42 @@
     <string name="sheet_no_computer_detail">Open SyncBridge and connect to your computer first.</string>
     <string name="sheet_no_start_detail">Open SyncBridge to see what to do.</string>
 
+    <!-- The first start: a welcome, the steps, and every switch, before the phone looks for a computer -->
+    <string name="first_title">Your phone and your computer, like one device</string>
+    <string name="first_promise">On the same Wi‑Fi. No account, and nothing leaves your network.</string>
+    <string name="first_plan">Five things to allow first, so everything works from the start. Each says why, and you can say “Not now” to any.</string>
+    <!-- On a phone that has fewer than five of them -->
+    <plurals name="first_plan_fewer">
+        <item quantity="one">%d thing to allow first, so everything works from the start. It says why, and you can say “Not now”.</item>
+        <item quantity="other">%d things to allow first, so everything works from the start. Each says why, and you can say “Not now” to any.</item>
+    </plurals>
+    <string name="first_start">Start</string>
+    <!-- What each step is for -->
+    <string name="step_find">Find your computer</string>
+    <string name="step_closed">Stay connected while SyncBridge is closed</string>
+    <string name="step_alerts">This phone’s alerts on your computer</string>
+    <string name="step_over">Questions on your home screen</string>
+    <string name="step_shots">New screenshots</string>
+    <!-- Which step this is, of how many. The second is what a screen reader says -->
+    <string name="step_count">%1$d of %2$d</string>
+    <string name="step_count_spoken">Step %1$d of %2$d</string>
+    <string name="step_not_now">Not now</string>
+    <string name="step_next">Next</string>
+    <!-- What's off after a no -->
+    <string name="without_network">Without it nothing can connect, not even by scanning.</string>
+    <string name="without_camera">Without it you can’t scan the code. Looking nearby still works.</string>
+    <string name="without_notices">Without it you only see what arrived when you open SyncBridge.</string>
+    <string name="without_battery">Without it this phone may stop SyncBridge while it’s closed.</string>
+    <string name="without_read">Without it no alerts show on your computer.</string>
+    <string name="without_question">Without it a question waits in a notification.</string>
+    <!-- Every switch, before any computer is connected -->
+    <string name="all_set">All set</string>
+    <string name="all_set_detail">This is on from the start. Switch off what you don’t want.</string>
+    <string name="all_set_may_stop">This phone may stop SyncBridge while it’s closed</string>
+    <string name="all_set_missing">What isn’t allowed yet keeps its line in Settings, and a card on Home</string>
+    <string name="all_set_change">You can change this in Settings</string>
+    <string name="find_my_computer">Find my computer</string>
+
     <!-- Permissions. %1$s is the computer's name, except where it says otherwise -->
     <string name="permissions">Permissions</string>
     <string name="permissions_count">%1$d of %2$d allowed</string>
@@ -289,7 +325,7 @@
     <string name="perm_background">Run in the background</string>
     <string name="perm_background_why">This phone is set to stop SyncBridge in the background.</string>
     <string name="perm_notices">Notifications</string>
-    <string name="perm_notices_why">When SyncBridge is closed, a file from %1$s asks to be taken in a notification.</string>
+    <string name="perm_notices_why">While SyncBridge is closed, a notification says what arrived from %1$s, and asks before a link opens.</string>
     <string name="perm_battery">Not stopped to save battery</string>
     <string name="perm_battery_why">Some phones stop apps to save battery. This keeps %1$s connected. It costs a little battery.</string>
     <string name="perm_autostart">Start by itself</string>
@@ -328,7 +364,7 @@
     <string name="shots_offer_detail">%1$s, %2$s</string>
     <string name="shots_send">Send</string>
     <!-- Home, while something isn't allowed yet -->
-    <string name="missing_notices">Files from %1$s can’t ask while SyncBridge is closed</string>
+    <string name="missing_notices">SyncBridge can’t tell you what arrived from %1$s while it’s closed</string>
 
     <string name="offer_wants">Wants to send you something</string>
     <!-- Said once, under the file it's about -->

@@ -1,5 +1,6 @@
 package com.nascent.syncbridge
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -25,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.nascent.syncbridge.first.FirstStart
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Clip
 import com.nascent.syncbridge.link.Comparing
@@ -43,8 +45,12 @@ import com.nascent.syncbridge.link.RINGS_FOR
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.link.Remote
 import com.nascent.syncbridge.link.RingHow
+import com.nascent.syncbridge.link.SETTINGS
+import com.nascent.syncbridge.link.START_CHOICES
+import com.nascent.syncbridge.link.Start
 import com.nascent.syncbridge.link.Status
 import com.nascent.syncbridge.link.Transfer
+import com.nascent.syncbridge.settings.TRIED
 import com.nascent.syncbridge.link.Way
 import java.io.ByteArrayOutputStream
 import java.text.BreakIterator
@@ -58,11 +64,23 @@ import kotlinx.coroutines.launch
  * Nothing leaves the phone. Tap "Try" in the corner.
  */
 @Composable
-fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
+fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Unit) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
+  val settings = remember { context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE) }
   var pretend by remember { mutableStateOf<Pretend?>(null) }
   var isOpen by remember { mutableStateOf(false) }
+  // What "First start" put aside: the start for the next new computer, and what was tapped and
+  // not allowed. Both go back when the pretending stops.
+  var aside by remember { mutableStateOf<Pair<String?, Set<String>?>?>(null) }
+  fun pretendWith(count: Int) = Pretend(scope, count, real::copyPicture, { Start.from(settings.getString(START_CHOICES, null)) }) { uri ->
+    context.contentResolver.query(uri, null, null, null, null)?.use { row ->
+      row.moveToFirst()
+      val size = row.getColumnIndex(OpenableColumns.SIZE)
+      row.getString(row.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) to
+        if (size < 0 || row.isNull(size)) 0L else row.getLong(size)
+    } ?: ("File" to 0L)
+  }
   Box(Modifier.fillMaxSize()) {
     content(pretend ?: real)
     Column(
@@ -73,16 +91,21 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
       if (isOpen) {
         val now = pretend
         if (now == null) {
+          // A pretend computer starts with what "All set" left on, like a real one.
           for (count in listOf(0, 1, 3)) Chip("$count nearby") {
             isOpen = false
-            pretend = Pretend(scope, count, real::copyPicture) { uri ->
-              context.contentResolver.query(uri, null, null, null, null)?.use { row ->
-                row.moveToFirst()
-                val size = row.getColumnIndex(OpenableColumns.SIZE)
-                row.getString(row.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) to
-                  if (size < 0 || row.isNull(size)) 0L else row.getLong(size)
-              } ?: ("File" to 0L)
-            }
+            pretend = pretendWith(count)
+          }
+          // The first start as a phone sees it that never had SyncBridge: the real pages, and a
+          // line's button really asks Android. Only the first start's own marks go back to the
+          // beginning. The real computer, what was chosen for it and the engine aren't touched.
+          Chip("First start") {
+            isOpen = false
+            aside = settings.getString(START_CHOICES, null) to settings.getStringSet(TRIED, null)?.toSet()
+            // Before the pretend computer is there, because that's when the phone is looked at anew.
+            settings.edit().remove(TRIED).commit()
+            first.again()
+            pretend = pretendWith(0)
           }
         } else {
           Chip("Disconnect there") { now.disconnectThere(); isOpen = false }
@@ -122,7 +145,17 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
           Chip("Remote too old") { now.remote = Remote.TooOld; isOpen = false }
           Chip("Stop the remote there") { now.allowsRemote = false; now.remote = Remote.Ended; isOpen = false }
           Chip("Can't start") { now.cannotStart = true; isOpen = false }
-          Chip("Stop pretending") { pretend = null; isOpen = false }
+          Chip("Stop pretending") {
+            pretend = null
+            isOpen = false
+            aside?.let { (start, tried) ->
+              settings.edit().apply {
+                if (start == null) remove(START_CHOICES) else putString(START_CHOICES, start)
+                if (tried == null) remove(TRIED) else putStringSet(TRIED, tried)
+              }.apply()
+            }
+            aside = null
+          }
         }
       }
       Chip(if (isOpen) "Hide" else "Try") { isOpen = !isOpen }
@@ -147,6 +180,8 @@ private class Pretend(
   count: Int,
   /** Really puts it on this phone's clipboard. */
   private val copy: (Picture) -> Unit,
+  /** What was left on, on "All set". */
+  private val start: () -> Start,
   private val about: (Uri) -> Pair<String, Long>,
 ) : Bridge {
   override var cannotStart by mutableStateOf(false)
@@ -160,7 +195,6 @@ private class Pretend(
   override var computer by mutableStateOf<Computer?>(null)
   override var reach by mutableStateOf(Reach.Here)
   override var connectsByItself by mutableStateOf<Boolean?>(null)
-  override var permissionsDue by mutableStateOf(false)
   override var transfers by mutableStateOf(emptyList<Transfer>())
   override var clips by mutableStateOf(emptyList<Clip>())
   override val hereSince = System.currentTimeMillis() - 134 * 60_000
@@ -372,9 +406,8 @@ private class Pretend(
       if (number !== shown) return@launch
       reach = Reach.Here
       computer = to
-      // One that was never here starts with everything on, and with the page of what that needs.
-      permissionsDue = to.id !in known
-      val (byItself, takes, alerts) = known[to.id] ?: Triple(true, true, true)
+      // One that was never here starts with what was left on, on "All set".
+      val (byItself, takes, alerts) = known[to.id] ?: start().let { Triple(it.byItself, it.takesWithoutAsking, it.showsAlerts) }
       connectsByItself = byItself
       takesWithoutAsking = takes
       // Like a phone that doesn't let the app read notifications yet. "Allow" opens the real page, and "Alerts allowed" stands in for it.
@@ -390,10 +423,6 @@ private class Pretend(
 
   override fun setConnectsByItself(always: Boolean) {
     connectsByItself = always
-  }
-
-  override fun permissionsRead() {
-    permissionsDue = false
   }
 
   override fun disconnect() {

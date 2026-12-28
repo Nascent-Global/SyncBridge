@@ -115,8 +115,9 @@ class NeedsTest {
     assertEquals(Asked.Allowed, asked(isAllowed = true, before = false, after = false, took = 100))
     assertEquals("The first no", Asked.No, asked(isAllowed = false, before = false, after = true, took = 2_000))
     assertEquals("The second", Asked.NoForGood, asked(isAllowed = false, before = true, after = false, took = 2_000))
-    assertEquals("Put away without an answer", Asked.No, asked(isAllowed = false, before = false, after = false, took = 2_000))
-    assertEquals("The same after a no", Asked.No, asked(isAllowed = false, before = true, after = true, took = 2_000))
+    assertEquals("Put away without an answer, which isn't a no", Asked.PutAway, asked(isAllowed = false, before = false, after = false, took = 2_000))
+    assertEquals("The same after a no", Asked.PutAway, asked(isAllowed = false, before = true, after = true, took = 2_000))
+    assertEquals("However fast it was put away then", Asked.PutAway, asked(isAllowed = false, before = true, after = true, took = 50))
     assertEquals("Android didn't ask at all", Asked.Unseen, asked(isAllowed = false, before = false, after = false, took = 50))
   }
 }

@@ -146,6 +146,9 @@ internal enum class Asked {
 
   /** Android said no by itself, without a question on the screen. So the tap has done nothing yet. */
   Unseen,
+
+  /** The question was put away without an answer: going back, or a tap beside it. That isn't a no, and Android doesn't count it as one. */
+  PutAway,
 }
 
 /** Nobody reads a question and answers it faster than this, in milliseconds. */
@@ -154,11 +157,13 @@ private const val AT_ONCE = 400L
 /**
  * What an answer from Android means. It never says that it won't ask any more, only whether an
  * explanation is due, which is so after the first no and at no other time: [before] is that
- * before the question and [after] after it, and [took] how long the answer took.
+ * before the question and [after] after it, and [took] how long the answer took. A no changes
+ * that. A question that was only put away leaves it as it was.
  */
 internal fun asked(isAllowed: Boolean, before: Boolean, after: Boolean, took: Long) = when {
   isAllowed -> Asked.Allowed
   before && !after -> Asked.NoForGood
-  !before && !after && took < AT_ONCE -> Asked.Unseen
-  else -> Asked.No
+  !before && after -> Asked.No
+  !before && took < AT_ONCE -> Asked.Unseen
+  else -> Asked.PutAway
 }

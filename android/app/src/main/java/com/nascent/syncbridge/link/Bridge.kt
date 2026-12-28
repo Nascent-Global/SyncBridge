@@ -211,8 +211,9 @@ interface Bridge : Wire {
   val connectsByItself: Boolean?
 
   /**
-   * The page with what staying connected and alerts need is still to be read. It's due once, after
-   * a computer was paired that was never here, until [permissionsRead].
+   * The page with what staying connected and alerts need is still to be read, until
+   * [permissionsRead]. It's only due for someone who paired before the first start asked for all
+   * of that. Pairing leads straight to Home now.
    */
   val permissionsDue: Boolean get() = false
 

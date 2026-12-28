@@ -40,6 +40,48 @@ class ChoicesTest {
   }
 
   @Test
+  fun `the first computer starts with what was left on, on All set`() {
+    val known = Known()
+    assertEquals("Nothing was switched off", nothing.forAnother(), known.choicesFor(other, nothing, Start()))
+    val start = Start(byItself = false, takesWithoutAsking = false, syncsClipboard = false, showsAlerts = false, mayRing = false)
+    val its = known.choicesFor(other, everything, start)
+    assertEquals("Only while SyncBridge is open", false, its.byItself)
+    assertFalse(its.takesWithoutAsking)
+    assertFalse(its.syncsClipboard)
+    assertFalse(its.showsAlerts)
+    assertFalse(its.mayRing)
+    // One switch is one choice.
+    for (one in listOf(Start(byItself = false), Start(takesWithoutAsking = false), Start(syncsClipboard = false), Start(showsAlerts = false), Start(mayRing = false))) {
+      val got = known.choicesFor(other, everything, one)
+      assertEquals("$one", listOf(one.byItself, one.takesWithoutAsking, one.syncsClipboard, one.showsAlerts, one.mayRing), listOf(got.byItself, got.takesWithoutAsking, got.syncsClipboard, got.showsAlerts, got.mayRing))
+    }
+    // It can't switch on what was forbidden before, and it's nothing to a computer that's remembered.
+    assertFalse(known.choicesFor(other, everything.copy(syncsClipboard = false), Start()).syncsClipboard)
+    assertEquals(nothing, known.with(mac, nothing).choicesFor(mac, everything, Start()))
+  }
+
+  @Test
+  fun `what was chosen on All set is nothing while there's no computer`() {
+    val its = Known().choicesFor(null, everything, Start())
+    assertEquals(everything.forNobody(), its)
+    assertFalse(its.takesWithoutAsking)
+    assertFalse(its.showsAlerts)
+    assertNull(its.byItself)
+  }
+
+  @Test
+  fun `the start survives being written down, and nothing kept is everything on`() {
+    for (bits in 0..31) {
+      val start = Start(bits and 1 > 0, bits and 2 > 0, bits and 4 > 0, bits and 8 > 0, bits and 16 > 0)
+      assertEquals(start, Start.from(start.toText()))
+    }
+    assertEquals(Start(), Start.from(null))
+    assertEquals("All five on", "btsar", Start().toText())
+    assertEquals("Every switch off is kept as that, and isn't taken for nothing kept", Start(false, false, false, false, false), Start.from(""))
+    for (broken in listOf("x", "tb", "btsarr", "b t")) assertEquals(broken, Start(), Start.from(broken))
+  }
+
+  @Test
   fun `without a computer nothing is on`() {
     val its = Known().with(mac, everything).choicesFor(null, everything)
     assertFalse(its.showsAlerts)

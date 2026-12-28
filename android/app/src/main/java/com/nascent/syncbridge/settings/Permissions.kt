@@ -38,6 +38,9 @@ private const val AUTOSTART_OPENED = "autostart_opened"
 /** What was refused twice, by name. */
 private const val REFUSED = "refused_for_good"
 
+/** What someone tapped the button of and then didn't allow, by name. The first start says what's off without each of these. */
+internal const val TRIED = "tried"
+
 /** What Android calls the ones that it has a question of its own for. */
 private val Need.permission
   @SuppressLint("InlinedApi")
@@ -58,8 +61,21 @@ class Permissions internal constructor(private val activity: Activity, private v
   private val autostart = autostartPages(Build.MANUFACTURER, Build.BRAND)
   private var seen by mutableStateOf(look())
 
+  /**
+   * What someone was asked for and didn't allow: a no to Android's question, or one of Android's
+   * pages that was opened from here. A question that was only put away isn't one of them.
+   */
+  internal var tried by mutableStateOf(Need.entries.filter { it.name in kept.getStringSet(TRIED, null).orEmpty() }.toSet())
+    private set
+
+  private fun tried(need: Need) {
+    if (need in tried) return
+    tried = tried + need
+    kept.edit { putStringSet(TRIED, tried.map { it.name }.toSet()) }
+  }
+
   /** What the bridge knows is always up to date. The rest was asked the last time the app came to the front. */
-  private val phone
+  internal val phone
     get() = seen.copy(
       connectsByItself = bridge.connectsByItself == true,
       wantsAlerts = bridge.showsAlerts || bridge.alertsNeedAccess,
@@ -116,6 +132,8 @@ class Permissions internal constructor(private val activity: Activity, private v
       askedAt = SystemClock.uptimeMillis()
       ask(permission)
     } else {
+      // A switch and a page that can't be checked have no "not allowed" to come back with.
+      if (need != Need.ByItself && need != Need.Autostart) tried(need)
       open(need)
     }
   }
@@ -128,6 +146,7 @@ class Permissions internal constructor(private val activity: Activity, private v
     val isForGood = came == Asked.NoForGood || came == Asked.Unseen
     val refused = kept.getStringSet(REFUSED, null).orEmpty()
     kept.edit { putStringSet(REFUSED, if (isForGood) refused + need.name else refused - need.name) }
+    if (came == Asked.No || came == Asked.NoForGood) tried(need)
     lookAgain()
     // Android showed nothing, so the page is what the tap was for.
     if (came == Asked.Unseen) open(need)

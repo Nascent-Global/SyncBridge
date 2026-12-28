@@ -1,0 +1,91 @@
+package com.nascent.syncbridge.first
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
+import com.nascent.syncbridge.link.SETTINGS
+import com.nascent.syncbridge.link.START_CHOICES
+import com.nascent.syncbridge.link.Start
+
+/** The first start is over: "Find my computer" was tapped, or this phone had a computer before there was a first start. */
+private const val DONE = "first_done"
+
+/** Where someone is in it, and the steps this phone had when "Start" was tapped. */
+private const val AT = "first_at"
+private const val STEPS = "first_steps"
+
+/**
+ * Where someone is in the first start, kept among the settings, so that the app opens on the same
+ * step again. Once it's done it never comes back. It also keeps what was chosen on "All set": the
+ * start of the first computer (`Start`), which the bridge takes when that computer is paired.
+ */
+class FirstStart(context: Context) {
+  private val kept = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+
+  var isDone by mutableStateOf(kept.getBoolean(DONE, false))
+    private set
+
+  /** The steps this phone has, from "Start" on. Until then they follow what the phone allows. */
+  internal var steps by mutableStateOf(stepsFrom(kept.getString(STEPS, null)))
+    private set
+
+  internal var place by mutableStateOf(placeFrom(kept.getString(AT, null), steps.orEmpty()))
+    private set
+
+  /** Whether the last move was a step back, so that what comes in comes from the other side. */
+  internal var wentBack by mutableStateOf(false)
+    private set
+
+  /** What the first computer will start with. Everything, until something is switched off on "All set". */
+  internal var start by mutableStateOf(Start.from(kept.getString(START_CHOICES, null)))
+    private set
+
+  /** "Start" on Welcome. From here on the steps are these, whatever is allowed meanwhile, so the count stays what it was. */
+  internal fun begin(steps: List<Step>) {
+    this.steps = steps
+    kept.edit { putString(STEPS, steps.toText()) }
+    go(Place.Welcome.next(steps), back = false)
+  }
+
+  internal fun next() = go(place.next(steps.orEmpty()), back = false)
+
+  /** One step back, with what was answered still as it was. Says whether there was one to go back to. */
+  internal fun back(): Boolean {
+    go(place.back(steps.orEmpty()) ?: return false, back = true)
+    return true
+  }
+
+  private fun go(to: Place, back: Boolean) {
+    wentBack = back
+    place = to
+    kept.edit { putString(AT, to.toText()) }
+  }
+
+  /** A switch on "All set". It's kept at once. */
+  internal fun choose(start: Start) {
+    this.start = start
+    kept.edit { putString(START_CHOICES, start.toText()) }
+  }
+
+  /**
+   * Back to the very beginning, as on a phone that never had SyncBridge. Only "Try" in the debug
+   * app does this, to show the first start on a phone that's long past it.
+   */
+  internal fun again() {
+    kept.edit { remove(DONE).remove(AT).remove(STEPS).remove(START_CHOICES) }
+    isDone = false
+    steps = null
+    place = Place.Welcome
+    wentBack = false
+    start = Start()
+  }
+
+  /** From now on the app starts with looking for the computer, or with Home. */
+  fun done() {
+    if (isDone) return
+    isDone = true
+    kept.edit { putBoolean(DONE, true).remove(AT).remove(STEPS) }
+  }
+}

@@ -96,8 +96,9 @@ fun PermissionsPage(permissions: Permissions, name: String, onBack: () -> Unit) 
 }
 
 /**
- * The same page once, right after a computer was paired that was never here. It has only what
- * staying connected and alerts need, which are both on from the start, and "Done" from the first moment.
+ * The same page once, for someone who paired before the first start asked for all of this. It has
+ * only what staying connected and alerts need, which are both on from the start, and "Done" from
+ * the first moment. A phone that went through the first start never sees it.
  */
 @Composable
 fun AfterPairing(permissions: Permissions, name: String, onDone: () -> Unit) {

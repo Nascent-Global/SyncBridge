@@ -85,7 +85,6 @@ fun TryOut(real: Bridge, content: @Composable (Bridge) -> Unit) {
             }
           }
         } else {
-          Chip("A computer asks") { now.askThere(); isOpen = false }
           Chip("Disconnect there") { now.disconnectThere(); isOpen = false }
           Chip("Fail to connect") { now.fail(); isOpen = false }
           Chip("Offer a file") { now.offer("Pretend film.mov"); isOpen = false }
@@ -345,14 +344,6 @@ private class Pretend(
     leftBy = null
   }
 
-  /** Another computer than the ones nearby finds this phone. */
-  fun askThere() {
-    if (computer != null) return
-    forgetProblem()
-    asked = Computer("9", "Pretend desk computer", false)
-    number = Comparing("730164", "Pretend desk computer")
-  }
-
   fun disconnectThere() {
     val name = computer?.name ?: return
     disconnect()
@@ -364,35 +355,34 @@ private class Pretend(
     problem = Problem.entries[(problem?.ordinal ?: -1).plus(1) % Problem.entries.size]
   }
 
+  /** What was chosen for each pretend computer. It's back when the same one is paired again. */
+  private val known = mutableMapOf<String, Triple<Boolean?, Boolean, Boolean>>()
+
+  /** The one tap. The number comes, and the person at the pretend computer says that it matches. */
   override fun connect(to: Computer) {
     forgetProblem()
     asked = to
     scope.launch {
       delay(500)
-      number = Comparing("482915", to.name)
-    }
-  }
-
-  /** What was chosen for each pretend computer. It's back when the same one is paired again. */
-  private val known = mutableMapOf<String, Triple<Boolean?, Boolean, Boolean>>()
-
-  override fun answerNumber(number: String, matches: Boolean) {
-    if (this.number?.number != number) return
-    this.number = this.number?.answered(number, matches)
-    // The person at the pretend computer takes a moment.
-    if (matches) scope.launch {
+      val shown = Comparing("482915", to.name)
+      number = shown
+      // They take a moment. Meanwhile someone here can say no, or it can fail.
       delay(4_000)
-      if (this@Pretend.number?.saidYes != true || this@Pretend.number?.number != number) return@launch
+      if (number !== shown) return@launch
       reach = Reach.Here
-      computer = asked
-      val (byItself, takes, alerts) = known[asked?.id] ?: Triple(null, false, true)
+      computer = to
+      val (byItself, takes, alerts) = known[to.id] ?: Triple(null, false, true)
       connectsByItself = byItself
       takesWithoutAsking = takes
       // Like a phone that doesn't let the app read notifications yet. "Allow" opens the real page, and "Alerts allowed" stands in for it.
       showsAlerts = false
       alertsNeedAccess = alerts
-      this@Pretend.number = null
+      number = null
     }
+  }
+
+  override fun refuseNumber(number: String) {
+    this.number = this.number?.refused(number)
   }
 
   override fun setConnectsByItself(always: Boolean) {

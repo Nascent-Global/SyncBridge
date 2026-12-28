@@ -14,7 +14,7 @@ All paths are under `android/app/src/main/java/com/nascent/syncbridge/` unless t
 |---|---|
 | `SyncBridgeApp.kt` | The `Application`. Holds the one `EngineBridge`, counts the screens that are showing, and starts or stops the foreground service |
 | `MainActivity.kt` | The main screen. Asks for the local network before looking, picks between connecting, the Permissions page after pairing and the tabs, takes pairing links that opened the app, and shows the computer's questions about alerts and about a web address, and the screen while it rings, over whatever is open |
-| `Stage.kt` | Everything before there is a computer: looking, choosing, scanning, comparing the number. |
+| `Stage.kt` | Everything before there is a computer: looking, choosing, scanning, showing the number while the computer's person answers. |
 | `Shell.kt` | The app once there is a computer: one screen per tab, and a bar at the bottom |
 | `link/` | The bridge to the engine, the foreground service, start-up, notifications. `Questions.kt` decides what the computer hears about this phone's alerts, and when the remote can be asked for again. `HomeScreen.kt` decides whether a question opens in its sheet. `Choices.kt` keeps what was chosen for each computer. `WebQuestion.kt` and `OpenQuestion.kt` are the question about a web address from the computer. `Ringing.kt` rings. `Posted.kt` marks when a notification was posted, so a tap that came too soon doesn't count |
 | `connect/` | The screens for connecting, the camera and the QR code reader |
@@ -67,7 +67,7 @@ The screens only know `Bridge`. It has everything they can show and everything t
 | Function | What it asks for |
 |---|---|
 | `setLooking` | Start or stop looking for computers |
-| `connect`, `useCode`, `answerNumber`, `forgetProblem` | Pairing. `number` is a `Comparing`: the number, and the computer that shows it. An answer names the number it's about |
+| `connect`, `useCode`, `refuseNumber`, `forgetProblem` | Pairing. A tap on a computer is the phone's yes, and the engine says it. `number` is a `Comparing`: the number to show meanwhile, and the computer that shows it too. There is no yes to say here, and a no names the number it's about |
 | `problemWith`, `leftBy` | Which computer a failure is about, and which one disconnected this phone |
 | `isReady`, `cannotStart`, `startAgain` | Whether it's known yet if there is a computer, and what to do when the engine could not start |
 | `alertsNeedAccess` | Alerts are switched on here, and Android doesn't allow them yet |
@@ -203,7 +203,7 @@ Source: `android/app/src/main/AndroidManifest.xml`.
 | `PACKAGE_USAGE_STATS` | Tells whether the home screen is showing when a question arrives: the launcher was resumed last and not paused or stopped since. Nothing else is read, and nothing is kept | Only when the person opens Android's page for it, from the line "Usage access" on the Permissions page |
 | `VIBRATE` | Vibrates when the computer rings a phone that is set to vibrate. The app's light ticks in the hand don't need it | Granted at install |
 | `WAKE_LOCK` | Keeps the phone awake while a file is moving, and only then | Granted at install |
-| `HIDE_OVERLAY_WINDOWS` | Keeps other apps' windows from lying over a control that allows something: the pairing number, a pairing link's question, a file's or the alerts question, the Alerts tab, Settings and Permissions | Granted at install |
+| `HIDE_OVERLAY_WINDOWS` | Keeps other apps' windows from lying over a control that allows something: the computer that's tapped to connect, the pairing number, a pairing link's question, a file's or the alerts question, the Alerts tab, Settings and Permissions | Granted at install |
 
 Four more things are not permissions the app requests:
 
@@ -299,7 +299,7 @@ All five tabs are in the debug app and in the release app.
 
 **While it rings** (`ring/RingScreen.kt`): the phone's drawing with rings around it, "(name) is ringing this phone", why there is nothing to hear when the phone is on silent, on vibrate or in Do Not Disturb, "It stops by itself after a minute", and one button, "Stop". Nothing behind it can be tapped, and going back stops it too.
 
-**What lies over what.** A sheet or the ring's screen covers what is under it (`CoversTheRest` and `OnLayer` in `ui/InPlainSight.kt`). A yes to a question that comes unasked only counts once the question has been in sight for a second without anything of the app's own lying over it (`rememberInSight`). On a notification the second counts from when it was posted (`link/Posted.kt`).
+**What lies over what.** A sheet or the ring's screen covers what is under it (`CoversTheRest` and `OnLayer` in `ui/InPlainSight.kt`). A yes to a question that comes unasked only counts once the question has been in sight for a second without anything of the app's own lying over it (`rememberInSight`). The tap that connects is such a yes: "Connect" under a computer that was found, and each row of the list, which has a second of its own that starts anew when another computer takes that row (`rememberRowsInSight` in `connect/ConnectScreens.kt`). On a notification the second counts from when it was posted (`link/Posted.kt`).
 
 **The computer's question about alerts** (`alerts/AlertsQuestion.kt`): "Show this phone's alerts on (name)?", with "No thanks" and "Allow". With the app open it comes over whatever the app shows, and tapping beside it or going back means no. Otherwise it is a notification, and the offer sheet. A yes only counts once the question has been in sight for a second. After "Allow", Android's page for notification access opens if that is still missing.
 
@@ -337,7 +337,7 @@ The identity and the paired computer are in `engine/` in the app's private files
 
 Source: `android/app/src/debug/java/com/nascent/syncbridge/TryOut.kt`.
 
-The debug app has a "Try" chip at the side of the screen. It swaps the real bridge for `Pretend`, a `Bridge` with no network behind it, to see the screens and movements before there is a real computer. Nothing leaves the phone. Its chips: no, one or three computers nearby, a computer that asks, disconnecting there, fail to connect, offers of several kinds (also one that waited while the app was closed), copy on the computer, alerts (not allowed, the computer's question, a notification that went), reconnecting, away, here, the remote's answers, an engine that can't start, and stop pretending. Also: a picture copied on the computer, the question about a link (an ordinary one, a router's, a very long one), ringing with a sound and on silent, and a computer that does or doesn't take pictures, have media keys, say its volume and draw a spot.
+The debug app has a "Try" chip at the side of the screen. It swaps the real bridge for `Pretend`, a `Bridge` with no network behind it, to see the screens and movements before there is a real computer. Nothing leaves the phone. Its chips: no, one or three computers nearby (the pretend computer's person says yes four seconds after its number shows), disconnecting there, fail to connect, offers of several kinds (also one that waited while the app was closed), copy on the computer, alerts (not allowed, the computer's question, a notification that went), reconnecting, away, here, the remote's answers, an engine that can't start, and stop pretending. Also: a picture copied on the computer, the question about a link (an ordinary one, a router's, a very long one), ringing with a sound and on silent, and a computer that does or doesn't take pictures, have media keys, say its volume and draw a spot.
 
 The release app does not contain it. Its `TryOut` passes the real bridge straight through.
 

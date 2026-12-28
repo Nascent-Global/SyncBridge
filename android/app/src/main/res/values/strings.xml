@@ -72,12 +72,9 @@
     <string name="cannot_look_detail">Nothing can connect without access to nearby devices. You can turn it on in Android’s settings.</string>
     <string name="open_settings">Open settings</string>
 
-    <string name="same_number">Does %1$s show %2$s?</string>
-    <string name="same_number_detail">A match means nobody is in between.</string>
-    <!-- After "Yes, they match" here, until the computer's person says it too. The first is also for the remote -->
+    <!-- Under the number, until the computer's person says that it matches. The phone itself asks nothing. The first is also for the remote -->
     <string name="waiting_for">Waiting for %1$s</string>
-    <string name="waiting_for_detail">Tap “Yes, they match” there too</string>
-    <string name="they_match">Yes, they match</string>
+    <string name="waiting_for_detail">Click “Yes, they match” there</string>
     <string name="no">No</string>
 
     <string name="by_itself">Connect by itself from now on?</string>

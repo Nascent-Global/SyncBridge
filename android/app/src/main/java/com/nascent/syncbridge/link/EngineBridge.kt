@@ -334,7 +334,7 @@ class EngineBridge(private val context: Context) : Bridge {
   private var unlisted by mutableStateOf(emptyMap<Long, Long>())
   private var isLooking = false
 
-  /** Whether a pairing was started here, and isn't over. Otherwise a number means that a computer asks. */
+  /** Whether a pairing was started here, and isn't over. */
   private var isPairing = false
 
   /**
@@ -449,6 +449,8 @@ class EngineBridge(private val context: Context) : Bridge {
 
   private fun handle(event: EngineEvent) {
     when (event) {
+      // It only comes after a computer was tapped here, and the engine has said this phone's yes to
+      // it already. So it's shown as waiting for the computer's person, and no answer goes from here.
       is EngineEvent.Number -> {
         forgetProblem()
         number = Comparing(event.number, event.name)
@@ -477,7 +479,7 @@ class EngineBridge(private val context: Context) : Bridge {
         Log.w(TAG, "Pairing failed: ${event.reason}")
         number?.let { problemWith = it.name }
         number = null
-        // A computer asked, and the app left the screen meanwhile. That's no news to anyone here.
+        // It was over here already, and the app left the screen meanwhile. That's no news to anyone here.
         val endedHere = !isPairing && !isLooking
         isPairing = false
         // With a computer already, that one stays, and a sheet says what went wrong.
@@ -661,11 +663,7 @@ class EngineBridge(private val context: Context) : Bridge {
     if (on == isLooking) return
     isLooking = on
     holdMulticast()
-    if (!on) {
-      nearby = emptyList()
-      // A computer that was asking is turned away with it.
-      if (!isPairing) number = null
-    }
+    if (!on) nearby = emptyList()
     ask { if (on) it.look() else it.stopLooking() }
   }
 
@@ -718,14 +716,12 @@ class EngineBridge(private val context: Context) : Bridge {
     }
   }
 
-  override fun answerNumber(number: String, matches: Boolean) {
-    // By now another one can be there, and this answer isn't for that.
-    if (!matches && this.number?.number == number) {
-      this.number = null
-      isPairing = false
-    }
-    this.number = this.number?.answered(number, matches)
-    ask { it.answerNumber(number, matches) }
+  override fun refuseNumber(number: String) {
+    // By now another one can be there, and this no isn't for that.
+    if (this.number?.number == number) isPairing = false
+    this.number = this.number?.refused(number)
+    // A no is all the engine is ever told about a number. It said the yes itself when the number came.
+    ask { it.answerNumber(number, false) }
   }
 
   override fun setConnectsByItself(always: Boolean) {

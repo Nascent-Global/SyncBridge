@@ -67,12 +67,14 @@ import com.nascent.syncbridge.connect.MayLook
 import com.nascent.syncbridge.connect.NothingHere
 import com.nascent.syncbridge.connect.SameNumber
 import com.nascent.syncbridge.connect.ScanScreen
+import com.nascent.syncbridge.connect.rememberRowsInSight
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.Reach
 import com.nascent.syncbridge.ui.AppName
 import com.nascent.syncbridge.ui.Handset
 import com.nascent.syncbridge.ui.Icons
+import com.nascent.syncbridge.ui.InPlainSight
 import com.nascent.syncbridge.ui.LAPTOP_HEIGHT
 import com.nascent.syncbridge.ui.LAPTOP_WIDTH
 import com.nascent.syncbridge.ui.Laptop
@@ -80,6 +82,7 @@ import com.nascent.syncbridge.ui.Motion
 import com.nascent.syncbridge.ui.RoundButton
 import com.nascent.syncbridge.ui.Touch
 import com.nascent.syncbridge.ui.mix
+import com.nascent.syncbridge.ui.rememberInSight
 import com.nascent.syncbridge.ui.theme.DarkLook
 import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.isMaterial
@@ -100,7 +103,7 @@ internal fun scene(bridge: Bridge, access: Access, hasCandidate: Boolean, waited
   bridge.computer != null -> Scene.ByItself
   access == Access.NotAsked -> Scene.MayLook
   access == Access.Refused -> Scene.CannotLook
-  // Also when a computer asks that isn't listed here. After a yes it stays, until the computer answered too.
+  // It stays until the computer's person has answered, or someone here says no.
   bridge.number != null -> Scene.SameNumber
   bridge.leftBy != null -> Scene.Left
   bridge.problem != null -> Scene.Failed
@@ -196,7 +199,7 @@ fun Stage(
       isScanning = false
     } else {
       asked = null
-      bridge.number?.let { bridge.answerNumber(it.number, false) }
+      bridge.number?.let { bridge.refuseNumber(it.number) }
     }
   }
   LaunchedEffect(isScanning, look.isDark) { onDark(isScanning || look.isDark) }
@@ -282,11 +285,23 @@ fun Stage(
           Scene.CannotLook -> CannotLook(onOpenSettings)
           Scene.Looking -> Looking()
           Scene.Found -> {
+            // The tap on "Connect" is this phone's whole yes, so no other app may draw over it.
+            InPlainSight()
             var last by remember { mutableStateOf(candidate) }
             if (candidate != null) last = candidate
-            last?.let { Found(it, isAsked = asked != null) { ask(it) } }
+            last?.let {
+              // It comes up by itself when anything on the network calls itself a computer. A finger
+              // that was on its way to something else isn't a yes, so a tap this soon doesn't count.
+              val isInSight = rememberInSight(it.id)
+              Found(it, isAsked = asked != null) { if (isInSight()) ask(it) }
+            }
           }
-          Scene.Choose -> Choose(nearby, asked, ask)
+          Scene.Choose -> {
+            // The same goes for a tap on one of several, row by row.
+            InPlainSight()
+            val isInSight = rememberRowsInSight(nearby)
+            Choose(nearby, asked) { if (isInSight(it)) ask(it) }
+          }
           Scene.NothingHere -> NothingHere()
           Scene.Failed -> {
             var problem by remember { mutableStateOf(bridge.problem) }
@@ -304,10 +319,10 @@ fun Stage(
             var last by remember { mutableStateOf(bridge.number) }
             bridge.number?.let { last = it }
             last?.let { shown ->
-              SameNumber(shown) { matches ->
-                if (!matches) asked = null
-                // For the number that these buttons were drawn with, whatever has come since.
-                bridge.answerNumber(shown.number, matches)
+              SameNumber(shown) {
+                asked = null
+                // For the number that this button was drawn with, whatever has come since.
+                bridge.refuseNumber(shown.number)
               }
             }
           }

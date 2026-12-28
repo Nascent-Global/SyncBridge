@@ -37,10 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -184,6 +181,25 @@ fun Choose(nearby: List<Computer>, asked: String?, onPick: (Computer) -> Unit) =
   }
 }
 
+/**
+ * What's under a finger on each row of the list: which computer, and its place in the list. A row
+ * that moves, or that another computer takes, is another thing to tap. A row added below changes
+ * none of those above it.
+ */
+internal fun underFinger(nearby: List<Computer>) = nearby.mapIndexed { place, computer -> computer.id to place }
+
+/**
+ * Says whether a tap on a computer's row counts by now. The list comes up by itself, and anything
+ * on the network can add a row to it or take one away, so a finger that was already on its way must
+ * not be this phone's yes. Each row has a moment of its own, which starts anew when what's under
+ * the finger there is something else.
+ */
+@Composable
+internal fun rememberRowsInSight(nearby: List<Computer>): (Computer) -> Boolean {
+  val inSight = underFinger(nearby).map { rememberInSight(it) }
+  return { computer -> inSight.getOrNull(nearby.indexOf(computer))?.invoke() == true }
+}
+
 @Composable
 fun NothingHere() = if (isMaterial) MaterialNothingHere() else Under(.32f, SCAN_ROOM) {
   Heading(stringResource(R.string.nothing_here))
@@ -270,74 +286,50 @@ private fun Question(content: @Composable ColumnScope.() -> Unit) {
   Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { Sheet(content = content) }
 }
 
-/** What's said under the number: a question, or what this phone waits for once it was answered with yes. */
-internal data class UnderNumber(@param:StringRes val heading: Int, @param:StringRes val detail: Int, val canSayYes: Boolean)
-
-internal fun underNumber(shown: Comparing) =
-  if (shown.saidYes) UnderNumber(R.string.waiting_for, R.string.waiting_for_detail, canSayYes = false)
-  else UnderNumber(R.string.same_number, R.string.same_number_detail, canSayYes = true)
-
 /**
- * The number that the computer shows too, if it's really the one that's asking. [shown] has the
- * name that this computer gave itself, never the one of a computer that happens to be nearby.
+ * The number that the computer shows too. [shown] has the name that this computer gave itself,
+ * never the one of a computer that happens to be nearby.
  *
- * A yes shows at once that it was taken and what it waits for. The number stays, because it still
- * has to be compared on the computer, and "No" stays as the way out.
+ * The tap on the computer was this phone's yes, so there's none to give here. The number is there
+ * to be compared on the computer, with what this phone waits for, and "No" is the way out.
  */
 @Composable
-fun SameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = if (isMaterial) MaterialSameNumber(shown, onAnswer) else Under(.385f) {
-  val number = "${shown.number.take(3)} ${shown.number.drop(3)}"
+fun SameNumber(shown: Comparing, onNo: () -> Unit) = if (isMaterial) MaterialSameNumber(shown, onNo) else Under(.385f) {
+  // No other app may draw over it: the computer's person goes by the number that's really here.
   InPlainSight()
-  // It can come up by itself, under a finger that was on its way to something else. Nobody has
-  // compared anything that soon, so such a yes doesn't count.
-  val isInSight = rememberInSight(shown.number)
-  // As large as fits. It's never cut off and never on two lines: every digit counts.
-  BasicText(
-    number,
-    // Read one digit at a time, so it can be compared by ear.
-    Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = shown.number.toList().joinToString(" ") },
-    style = MaterialTheme.typography.headlineLarge.copy(
-      color = LocalLook.current.text,
-      lineHeight = 1.18.em,
-      fontWeight = FontWeight.Light,
-      fontFeatureSettings = "tnum",
-      textAlign = TextAlign.Center,
-    ),
-    maxLines = 1,
-    softWrap = false,
-    autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 66.sp, stepSize = 1.sp),
-  )
-  val says = underNumber(shown)
-  // The new words fade in. They're in the same place, so a screen reader hears them as a change.
-  val seen = remember { Animatable(1f) }
-  var before by remember { mutableStateOf(says) }
-  LaunchedEffect(says) {
-    if (before == says) return@LaunchedEffect
-    before = says
-    seen.snapTo(0f)
-    seen.animateTo(1f, Motion.fade)
-  }
+  // One thing for a screen reader, said when it comes up: the number, and what to do with it.
   Column(
-    Modifier.graphicsLayer { alpha = seen.value }.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    Heading(stringResource(says.heading, readable(shown.name), number), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
-    Detail(stringResource(says.detail), Modifier.padding(top = 6.dp))
+    // As large as fits. It's never cut off and never on two lines: every digit counts.
+    BasicText(
+      "${shown.number.take(3)} ${shown.number.drop(3)}",
+      // Read one digit at a time, so it can be compared by ear.
+      Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = shown.number.toList().joinToString(" ") },
+      style = MaterialTheme.typography.headlineLarge.copy(
+        color = LocalLook.current.text,
+        lineHeight = 1.18.em,
+        fontWeight = FontWeight.Light,
+        fontFeatureSettings = "tnum",
+        textAlign = TextAlign.Center,
+      ),
+      maxLines = 1,
+      softWrap = false,
+      autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 66.sp, stepSize = 1.sp),
+    )
+    Heading(stringResource(R.string.waiting_for, readable(shown.name)), Modifier.padding(top = 20.dp).widthIn(max = 290.dp))
+    Detail(stringResource(R.string.waiting_for_detail), Modifier.padding(top = 6.dp))
   }
-  Box(Modifier.heightIn(min = 44.dp), Alignment.Center) { if (!says.canSayYes) Waiting() }
-  PillButton(
-    stringResource(R.string.they_match),
-    Modifier.fillMaxWidth(),
-    icon = if (says.canSayYes) null else Icons.Check,
-    isOn = says.canSayYes,
-  ) { if (isInSight()) onAnswer(true) }
+  Box(Modifier.heightIn(min = 44.dp), Alignment.Center) { Waiting() }
   val look = LocalLook.current
   PillButton(
     stringResource(R.string.no),
     Modifier.padding(top = 10.dp).fillMaxWidth(),
     look.circle,
     look.text,
-  ) { onAnswer(false) }
+    onClick = onNo,
+  )
 }
 
 /** Three dots that light up one after the other while someone else has to act. When nothing should move, they fade in and stay. */

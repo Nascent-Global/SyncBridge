@@ -42,9 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -91,7 +89,6 @@ import com.nascent.syncbridge.ui.Shaped
 import com.nascent.syncbridge.ui.SoftButton
 import com.nascent.syncbridge.ui.SoftSquare
 import com.nascent.syncbridge.ui.inWords
-import com.nascent.syncbridge.ui.rememberInSight
 import com.nascent.syncbridge.ui.theme.nightLook
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -325,62 +322,42 @@ internal fun MaterialLeft(name: String, onAgain: () -> Unit) = Below(Scene.Left,
 }
 
 /**
- * The number that the computer shows too, on a ground of its own, and the question under it. The
- * two answers stay at the bottom, where the thumb is. A yes that comes before the number was in
- * sight for a moment doesn't count, and after a yes the screen says what it's waiting for.
+ * The number that the computer shows too, on a ground of its own, with what this phone waits for
+ * under it. The tap on the computer was this phone's yes, so the one button is the way out. It
+ * stays at the bottom, where the thumb is.
  */
 @Composable
-internal fun MaterialSameNumber(shown: Comparing, onAnswer: (Boolean) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+internal fun MaterialSameNumber(shown: Comparing, onNo: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
   val scheme = MaterialTheme.colorScheme
   val under = Scene.SameNumber.stand().room.place(maxHeight.value, statusTop()).under
-  val number = "${shown.number.take(3)} ${shown.number.drop(3)}"
+  // No other app may draw over it: the computer's person goes by the number that's really here.
   InPlainSight()
-  // It can come up by itself, under a finger that was on its way to something else. Nobody has
-  // compared anything that soon, so such a yes doesn't count.
-  val isInSight = rememberInSight(shown.number)
-  val says = underNumber(shown)
-  // The new words fade in. They're in the same place, so a screen reader hears them as a change.
-  val seen = remember { Animatable(1f) }
-  var before by remember { mutableStateOf(says) }
-  LaunchedEffect(says) {
-    if (before == says) return@LaunchedEffect
-    before = says
-    seen.snapTo(0f)
-    seen.animateTo(1f, Motion.fade)
-  }
   Column(Modifier.fillMaxSize().navigationBarsPadding()) {
     Spacer(Modifier.height(under.dp))
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      Box(Modifier.background(scheme.surfaceContainer, RoundedCornerShape(28.dp)).padding(horizontal = 28.dp, vertical = 8.dp)) {
-        // As large as fits. It's never cut off and never on two lines: every digit counts.
-        BasicText(
-          number,
-          // Read one digit at a time, so it can be compared by ear.
-          Modifier.clearAndSetSemantics { contentDescription = shown.number.toList().joinToString(" ") },
-          style = MaterialTheme.typography.displayLarge.copy(color = scheme.onSurface, fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
-          maxLines = 1,
-          softWrap = false,
-          autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 57.sp, stepSize = 1.sp),
-        )
-      }
+      // One thing for a screen reader, said when it comes up: the number, and what to do with it.
       Column(
-        Modifier.graphicsLayer { alpha = seen.value }.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Heading(stringResource(says.heading, readable(shown.name), number), Modifier.padding(top = 20.dp).widthIn(max = 300.dp))
-        Detail(stringResource(says.detail), Modifier.padding(top = 4.dp))
+        Box(Modifier.background(scheme.surfaceContainer, RoundedCornerShape(28.dp)).padding(horizontal = 28.dp, vertical = 8.dp)) {
+          // As large as fits. It's never cut off and never on two lines: every digit counts.
+          BasicText(
+            "${shown.number.take(3)} ${shown.number.drop(3)}",
+            // Read one digit at a time, so it can be compared by ear.
+            Modifier.clearAndSetSemantics { contentDescription = shown.number.toList().joinToString(" ") },
+            style = MaterialTheme.typography.displayLarge.copy(color = scheme.onSurface, fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 57.sp, stepSize = 1.sp),
+          )
+        }
+        Heading(stringResource(R.string.waiting_for, readable(shown.name)), Modifier.padding(top = 20.dp).widthIn(max = 300.dp))
+        Detail(stringResource(R.string.waiting_for_detail), Modifier.padding(top = 4.dp))
       }
-      Box(Modifier.heightIn(min = 44.dp), Alignment.Center) { if (!says.canSayYes) Waiting() }
+      Box(Modifier.heightIn(min = 44.dp), Alignment.Center) { Waiting() }
     }
-    Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp)) {
-      PillButton(
-        stringResource(R.string.they_match),
-        Modifier.fillMaxWidth(),
-        icon = if (says.canSayYes) null else Icons.Check,
-        isOn = says.canSayYes,
-      ) { if (isInSight()) onAnswer(true) }
-      SoftButton(stringResource(R.string.no), Modifier.padding(top = 8.dp).fillMaxWidth()) { onAnswer(false) }
-    }
+    SoftButton(stringResource(R.string.no), Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp).fillMaxWidth(), onClick = onNo)
   }
 }
 

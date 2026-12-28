@@ -9,16 +9,16 @@ import androidx.compose.runtime.Stable
 @Immutable
 data class Computer(val id: String, val name: String, val isMac: Boolean)
 
-/** A number to compare while connecting, and what the computer that shows it calls itself. */
+/**
+ * The number that this phone and a computer both show while they connect, and what that computer
+ * calls itself. It only comes after a computer was tapped here. That tap was this phone's yes, and
+ * the engine has said it by the time the number is here. So nothing is asked on the phone: the
+ * computer's person compares the two, and the way out here is a no.
+ */
 @Immutable
-data class Comparing(
-  val number: String,
-  val name: String,
-  /** Someone here said that it matches. Now the computer's person has to say it too. */
-  val saidYes: Boolean = false,
-) {
-  /** After an answer about [number]. Null once that was a no. An answer about another number changes nothing. */
-  fun answered(number: String, matches: Boolean) = if (number != this.number) this else if (matches) copy(saidYes = true) else null
+data class Comparing(val number: String, val name: String) {
+  /** After a no about [number]: null. A no about another number changes nothing. */
+  fun refused(number: String) = if (number == this.number) null else this
 }
 
 enum class Reach { Here, Reconnecting, Away }
@@ -191,10 +191,7 @@ interface Bridge : Wire {
   /** Computers that can be connected with, nearest first. */
   val nearby: List<Computer>
 
-  /**
-   * The number to compare with the computer's, while connecting. It can come by itself while this
-   * phone looks: then a computer found it, and asks.
-   */
+  /** The number that the computer shows too, from when it was tapped here until its person has answered. */
   val number: Comparing?
 
   /** Why the last try to connect didn't work, until it's been read. */
@@ -350,10 +347,10 @@ interface Bridge : Wire {
   fun useCode(code: String)
 
   /**
-   * Says whether the computer shows the same number. [number] is the one that was on the screen. After
-   * a yes it stays, as [Comparing.saidYes], until the computer's person answered too.
+   * The way out while the number shows: ends connecting. [number] is the one that was on the screen.
+   * There's no yes to say here. The tap on the computer was it.
    */
-  fun answerNumber(number: String, matches: Boolean)
+  fun refuseNumber(number: String)
 
   /** [problem], or that the computer disconnected, has been read. */
   fun forgetProblem()
@@ -453,7 +450,7 @@ object NoBridge : Bridge {
   override fun setLooking(on: Boolean) = Unit
   override fun connect(to: Computer) = Unit
   override fun useCode(code: String) = Unit
-  override fun answerNumber(number: String, matches: Boolean) = Unit
+  override fun refuseNumber(number: String) = Unit
   override fun forgetProblem() = Unit
   override fun setConnectsByItself(always: Boolean) = Unit
   override fun disconnect() = Unit

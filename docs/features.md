@@ -8,15 +8,17 @@ This page lists what a person can do with SyncBridge. For each feature it says h
 
 Pairing makes one phone and one computer trust each other. Each device keeps one partner. Pairing again replaces it.
 
-**On the computer.** Without a phone, the desktop app shows the Connect screen (`rust/crates/desktop/src/screens/connect/`), and Settings over it when someone opens them. Without a phone, the panel under its icon shows the same: the code, "Copy link", the phones nearby with "Connect", and the number to compare. While the window or the panel is open it does three things at once:
+Each device asks once. The phone finds the computer, and one tap on it connects. The computer then asks its person whether the phone that's connecting is the right one.
+
+**On the computer.** Without a phone, the desktop app shows the Connect screen (`rust/crates/desktop/src/screens/connect/`), and Settings over it when someone opens them. Without a phone, the panel under its icon shows the same: the code, "Copy link", and the number to compare when a phone asks. It lists no phones. While the window or the panel is open it does three things at once:
 
 - It shows a QR code. The code is a link, and "Copy link" copies it as text. A code works once and for five minutes, and a fresh one replaces it. A new code is also made when the computer's address changes.
 - It lets phones on the network find it. When a phone asks to pair, the screen shows "Does (the phone's name) show (number)?" with "Yes, they match" and "No".
-- It looks for phones on the network and lists up to three. Clicking one asks it to pair. The Android app answers while it looks for a computer and is on screen.
+- It listens for phones on the network, which is how it knows that it may use the local network. It doesn't list them and never asks one to pair. Under the code it says "Or open SyncBridge on your phone and tap (this computer's name)".
 
 They stop once neither the window nor the panel is open.
 
-**On the phone.** Until there is a computer, the app is all about connecting (`Stage.kt` and `connect/`). On Android 17 and later it first explains and asks for access to the local network. Then it looks for computers. One computer nearby gets the whole screen with a "Connect" button. Several are a plain list. Tapping one asks it to pair, and both show a number to compare. The round button opens the camera to scan the computer's code instead. The code is a `syncbridge://` link, so the phone's own camera app can open it too.
+**On the phone.** Until there is a computer, the app is all about connecting (`Stage.kt` and `connect/`). On Android 17 and later it first explains and asks for access to the local network. Then it looks for computers. One computer nearby gets the whole screen with a "Connect" button. Several are a plain list. Tapping one is the phone's yes, once it has been in sight for a second, so that a finger already on its way to something else doesn't count: both then show a number, the phone says "Waiting for (name)" and what to do there, and only the computer's person answers. "No" on the phone is the way out. The round button opens the camera to scan the computer's code instead. The code is a `syncbridge://` link, so the phone's own camera app can open it too.
 
 A link that opens the app from outside is not used right away, because any app or web page can make one. The phone asks "Connect to a computer?", says which address the link points at and, if a computer is paired, that it will take its place, and offers "Connect" and "No thanks". Every code, from a link or from the scanner, must point at a number address on a local network. One that points anywhere else is refused, and a name is never looked up.
 
@@ -24,7 +26,9 @@ When pairing fails, the phone has a screen for each reason: the computer said no
 
 Pairing with another computer empties the phone's lists, as disconnecting does. What was chosen for a device belongs to that device: each app keeps the choices for the last five under the fingerprint that pairing proved, never under a name, and they come back when that same device is paired again, also after "Disconnect". On the phone that's "Connect by itself", "Take files without asking", alerts with "Only while this phone is locked" and the apps switched off, clipboard sync, and "Let (name) ring this phone". On the computer it's "Take files without asking" and the remote's switch. A device that was never here starts with alerts, the remote and ringing on, and with a question before each file.
 
-After "Yes, they match" the screen shows at once that the yes was taken: the number stays, the button can't be pressed again, a mark moves, and it says "Waiting for (name)" and "Tap “Yes, they match” there too". "No" stays as the way out.
+On the computer, "Yes, they match" connects at once, because the phone has said yes already. With a phone that still runs an older SyncBridge, which asks its person too, the screen shows that the yes was taken: the number stays, the button can't be pressed again, and it says "Waiting for (name)" and "Tap “Yes, they match” there too".
+
+Nothing on the network can start a pairing with the phone. A computer that asks one is told no, and the phone shows nothing. What this way of pairing checks, and what it doesn't, is in [privacy-and-security.md](privacy-and-security.md#limits).
 
 After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Only while SyncBridge is open" does not. Staying connected comes with a small notification, and the question says so. After "Yes, every time" the phone shows its Permissions page once, with what staying connected needs, and "Done". On a Mac, Permissions comes up once over the window after the first phone was connected. See [Permissions](#permissions).
 
@@ -307,7 +311,7 @@ The phone is the computer's trackpad and keyboard, turns its slides, and presses
 
 - **With a phone.** The phone is on top with "Ring my phone" and "Disconnect". "Disconnect" asks first, in the panel, and "Stay connected" is the main answer. Under it is a row of four icons with their names (Files, Clipboard, Alerts, Remote) and the chosen part. Each part is its screen's whole list, scrolling inside the part, with what a row can do in the window: stopping a file, "Try again", "Show", "Clear", pictures and "Send as a file" on the clipboard, closing a notification, the switches. Files can be dropped onto the panel.
 - **While the phone is away.** The row and the part are greyed and take no clicks and no keys, and a cover says "(phone) is away" and "Nothing is kept for later", with "Try again". "Disconnect", "Open SyncBridge", "Settings" and "Quit" still work. The cover lifts by itself when the phone is back. When the link itself can't start, the cover says why.
-- **Without a phone.** The panel shows the code, "Copy link", the phones nearby with "Connect", and then the number to compare, as the Connect screen does. Neither answer about the number has the keyboard by itself.
+- **Without a phone.** The panel shows the code, "Copy link", the line that says how a phone connects by itself, and then the number to compare, as the Connect screen does. Neither answer about the number has the keyboard by itself.
 - **Settings.** "Settings" at the bottom opens the settings inside the panel, with the theme and its colours, the permission lines, "Check for updates" and "What you can do". The permissions that are asked for after the first pairing come up in the panel too.
 
 A question from the phone sits above the row, and right after what's shown changes nothing in the panel takes a press for a moment, so a click that was on its way can't answer. A right-click on the icon shows the plain menu. Started with the computer, no window opens; a hint from the icon says once that it's there. On Linux a tray icon can only show a plain menu, so there the menu has ticks and a submenu, and "Open the panel" opens the panel as a small window. On Windows the panel opens upwards from the icon beside the clock.

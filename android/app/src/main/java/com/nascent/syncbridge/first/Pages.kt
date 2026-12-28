@@ -142,7 +142,7 @@ fun FirstStartPages(first: FirstStart, permissions: Permissions) {
           var step by remember { mutableStateOf((first.place as? Place.At)?.step) }
           (first.place as? Place.At)?.let { step = it.step }
           step?.let { now ->
-            Steps(now, steps, first.wentBack, permissions, hasFolder, (chosen as? Chosen.There)?.name, onBack = { first.back() }, onNext = first::next) { asksForFolder = true }
+            Steps(now, steps, first.wentBack, permissions, hasFolder, (chosen as? Chosen.There)?.name, onBack = { first.back() }, onNext = { first.next(Place.At(now)) }) { asksForFolder = true }
           }
         }
         Kind.AllSet -> AllSet(first.start, first::choose, permissions, onBack = { first.back() }, onFind = first::done)

@@ -186,6 +186,21 @@ class FirstStartTest {
   }
 
   @Test
+  fun `going on twice from the same step goes on once`() {
+    val steps = listOf(Step.Closed, Step.Over, Step.Shots)
+    val from = Place.At(Step.Closed)
+    // A tap on "Next" in the moment the app goes on by itself.
+    val once = onward(from, from, steps)
+    assertEquals(Place.At(Step.Over), once)
+    assertEquals("The second one finds the step left already", once, onward(once, from, steps))
+    // The same at the end, and on Welcome.
+    assertEquals(Place.AllSet, onward(Place.AllSet, Place.At(Step.Shots), steps))
+    assertEquals(Place.At(Step.Closed), onward(Place.At(Step.Closed), Place.Welcome, steps))
+    // Each step's own way on still works after it.
+    assertEquals(Place.At(Step.Shots), onward(once, once, steps))
+  }
+
+  @Test
   fun `Back is one step back, and on Welcome it leaves the app`() {
     val steps = listOf(Step.Closed, Step.Over)
     assertNull(Place.Welcome.back(steps))

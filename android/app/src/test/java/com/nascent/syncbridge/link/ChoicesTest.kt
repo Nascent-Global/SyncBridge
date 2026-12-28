@@ -55,9 +55,46 @@ class ChoicesTest {
       val got = known.choicesFor(other, everything, one)
       assertEquals("$one", listOf(one.byItself, one.takesWithoutAsking, one.syncsClipboard, one.showsAlerts, one.mayRing), listOf(got.byItself, got.takesWithoutAsking, got.syncsClipboard, got.showsAlerts, got.mayRing))
     }
-    // It can't switch on what was forbidden before, and it's nothing to a computer that's remembered.
+    // It can't switch on what was forbidden before.
     assertFalse(known.choicesFor(other, everything.copy(syncsClipboard = false), Start()).syncsClipboard)
-    assertEquals(nothing, known.with(mac, nothing).choicesFor(mac, everything, Start()))
+  }
+
+  @Test
+  fun `what was switched off on All set is off for a remembered computer too, and nothing of its own comes on`() {
+    val known = Known().with(mac, everything)
+    assertEquals("Nothing was switched off there, so it has what it had", everything, known.choicesFor(mac, nothing, Start()))
+    // One switch off there is that one thing off for it, and the rest as it was.
+    assertEquals(everything.copy(takesWithoutAsking = false), known.choicesFor(mac, nothing, Start(takesWithoutAsking = false)))
+    assertEquals(everything.copy(byItself = false), known.choicesFor(mac, nothing, Start(byItself = false)))
+    assertEquals(everything.copy(syncsClipboard = false), known.choicesFor(mac, nothing, Start(syncsClipboard = false)))
+    assertEquals(everything.copy(showsAlerts = false), known.choicesFor(mac, nothing, Start(showsAlerts = false)))
+    assertEquals(everything.copy(mayRing = false), known.choicesFor(mac, nothing, Start(mayRing = false)))
+    // What was off for this computer stays off, whatever was left on there.
+    assertEquals(nothing, Known().with(mac, nothing).choicesFor(mac, everything, Start()))
+    // Both together: on only where both say on. Its quiet apps and "Only while locked" are its own.
+    val its = everything.copy(takesWithoutAsking = false, onlyLocked = true)
+    assertEquals(its.copy(showsAlerts = false), Known().with(mac, its).choicesFor(mac, nothing, Start(showsAlerts = false)))
+    // With nothing switched off there, every remembered choice is exactly what it was.
+    for (byItself in listOf(true, false, null)) assertEquals(everything.copy(byItself = byItself), everything.copy(byItself = byItself).without(Start()))
+    assertEquals(false, everything.copy(byItself = null).without(Start(byItself = false)).byItself)
+  }
+
+  @Test
+  fun `the app can start into a pairing that it didn't live to see`() {
+    assertTrue("The engine has a computer, the choices have no owner", isUnseenPairing(hasComputer = true, hasOwner = false, wasTurnedOn = true, isLeaving = false))
+    assertFalse("A phone from before choices had an owner: they're this computer's", isUnseenPairing(hasComputer = true, hasOwner = false, wasTurnedOn = false, isLeaving = false))
+    assertFalse("The usual start", isUnseenPairing(hasComputer = true, hasOwner = true, wasTurnedOn = true, isLeaving = false))
+    assertFalse("No computer", isUnseenPairing(hasComputer = false, hasOwner = false, wasTurnedOn = true, isLeaving = false))
+    // Someone disconnected it, and the app died before the engine heard: that's a leaving to finish.
+    assertFalse("A disconnect that wasn't finished", isUnseenPairing(hasComputer = true, hasOwner = false, wasTurnedOn = true, isLeaving = true))
+    for (hasComputer in listOf(true, false)) for (hasOwner in listOf(true, false)) for (wasTurnedOn in listOf(true, false))
+      assertFalse(isUnseenPairing(hasComputer, hasOwner, wasTurnedOn, isLeaving = true))
+    // Then the computer gets what pairing would have given it: nobody's choices, and what "All set" left on.
+    val nobodys = everything.forNobody()
+    val start = Start(takesWithoutAsking = false)
+    assertEquals(nobodys.forAnother(start), Known().choicesFor(other, nobodys, start))
+    assertFalse(Known().choicesFor(other, nobodys, start).takesWithoutAsking)
+    assertEquals(true, Known().choicesFor(other, nobodys, start).byItself)
   }
 
   @Test

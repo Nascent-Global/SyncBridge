@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +74,7 @@ import kotlinx.coroutines.delay
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 private const val HELD_CODE = "held_code"
+private const val HELD_AT = "held_at"
 
 /** A real code is about 100 letters. Something much longer isn't one, and isn't worth keeping. */
 private const val LONGEST_CODE = 200
@@ -83,7 +86,25 @@ private const val TIME_TO_READ = 1_000L
 private const val LONGEST_OPENING = 7_000L
 
 /** What the app is showing. */
-private enum class Part { Starting, CannotStart, First, Connecting, Updated, Home }
+internal enum class Part { Starting, CannotStart, First, Connecting, Updated, Home }
+
+/**
+ * Whether a link from outside has to wait: while it isn't known yet what the app shows, and
+ * while that's the first start. Its question, or the word that it was refused, comes when the
+ * first start is over, where connecting begins. So a yes can't cut the first start off.
+ */
+internal fun linkWaits(showing: Part?) = showing == null || showing == Part.Starting || showing == Part.First
+
+/** How long the computer's code works, in milliseconds: `CODE_LASTS` in the engine. A link is that code. */
+internal const val CODE_LASTS = 5 * 60_000L
+
+/**
+ * The link to ask about once its wait is over, [now]. One that [arrived] longer ago than a code
+ * works is dropped without a word: its question would come up long after it was fired, where it
+ * reads as the next step, and a yes to it couldn't connect anything any more. Both are on the
+ * clock that counts since the phone started.
+ */
+internal fun stillAsked(link: String?, arrived: Long, now: Long) = link.takeIf { now - arrived in 0..CODE_LASTS }
 
 class MainActivity : ComponentActivity() {
   private var access by mutableStateOf(Access.NotAsked)
@@ -105,6 +126,18 @@ class MainActivity : ComponentActivity() {
    */
   private var heldCode by mutableStateOf<String?>(null)
 
+  /** When the held link arrived, on the clock that counts since the phone started. */
+  private var heldAt = 0L
+
+  /**
+   * A link came that points outside the network, or isn't a code, and when. That's said like a held
+   * one is asked about: not before the first start is over, and not at all if that was too long ago.
+   */
+  private var refusedAt by mutableStateOf<Long?>(null)
+
+  /** What the app is showing, once that's decided. A link from outside goes by it. */
+  private var showing by mutableStateOf<Part?>(null)
+
   /** The held link that a yes counts for by now. */
   private var readyFor by mutableStateOf<String?>(null)
 
@@ -125,7 +158,12 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     // Android hands a rebuilt screen the same intent again. Its link was held or answered before,
     // so only one that's still waiting for its answer comes back.
-    if (savedInstanceState == null) holdCodeFrom(intent) else heldCode = savedInstanceState.getString(HELD_CODE)
+    if (savedInstanceState == null) {
+      holdCodeFrom(intent)
+    } else {
+      heldCode = savedInstanceState.getString(HELD_CODE)
+      heldAt = savedInstanceState.getLong(HELD_AT)
+    }
     window.isNavigationBarContrastEnforced = false
     val settings = getSharedPreferences(SETTINGS, MODE_PRIVATE)
     theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }
@@ -170,6 +208,7 @@ class MainActivity : ComponentActivity() {
             !first.isDone -> Part.First
             else -> Part.Connecting
           }
+          SideEffect { showing = part }
           val setDark = { isDark: Boolean ->
             WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
           }
@@ -267,7 +306,10 @@ class MainActivity : ComponentActivity() {
 
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
-    outState.putString(HELD_CODE, heldCode)
+    // A link that waits for the first start to end is kept for a screen that's only drawn anew.
+    // If Android ends the app meanwhile, it's gone: nobody should be asked about it days later.
+    outState.putString(HELD_CODE, heldCode.takeIf { !linkWaits(showing) || isChangingConfigurations })
+    outState.putLong(HELD_AT, heldAt)
   }
 
   /**
@@ -278,21 +320,35 @@ class MainActivity : ComponentActivity() {
   private fun ConnectQuestion() {
     // The real one, also while the debug app pretends: the link came from outside.
     val bridge = (application as SyncBridgeApp).bridge
-    BackHandler(heldCode != null) { heldCode = null }
+    // While the first start shows, the link is kept and nothing is asked. Only the newest one is kept.
+    val waits = linkWaits(showing)
+    // When the wait is over, only a link that could still connect is asked about, or spoken of.
+    // That's decided once for a link, so a question that's showing doesn't go away by itself.
+    val asked = remember(heldCode, waits) { if (waits) null else stillAsked(heldCode, heldAt, SystemClock.elapsedRealtime()) }
+    // One that isn't asked about is let go of, or it would hold up every other question.
+    LaunchedEffect(asked, waits) { if (!waits && asked == null) heldCode = null }
+    LaunchedEffect(refusedAt, waits) {
+      val at = refusedAt
+      if (at != null && !waits) {
+        refusedAt = null
+        if (stillAsked("", at, SystemClock.elapsedRealtime()) != null) bridge.refuseCode()
+      }
+    }
+    BackHandler(asked != null) { heldCode = null }
     // Whoever made the link may also try to get a tap onto "Connect" that was meant for something
     // else: with a second link just before it, or by covering or hiding this screen. So a yes only
     // counts once this very question has been in plain sight for a moment.
-    if (heldCode != null) InPlainSight()
+    if (asked != null) InPlainSight()
     val isInFront = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(heldCode, isOpening, isInFront) {
+    LaunchedEffect(asked, isOpening, isInFront) {
       readyFor = null
-      if (heldCode == null || !isInFront) return@LaunchedEffect
+      if (asked == null || !isInFront) return@LaunchedEffect
       // Android may not say when the opening is over. Then this waits as long as one can take.
       delay(if (isOpening) LONGEST_OPENING else TIME_TO_READ)
-      readyFor = heldCode
+      readyFor = asked
     }
     AnimatedContent(
-      heldCode,
+      asked,
       transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) },
       label = "link",
     ) { code ->
@@ -427,7 +483,13 @@ class MainActivity : ComponentActivity() {
     // Opened again from the list of recent apps. That link is an old one.
     if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
     // One that points outside the local network, or isn't a code, gets no question at all.
-    if (code.length > LONGEST_CODE || localHostOf(code) == null) (application as SyncBridgeApp).bridge.refuseCode() else heldCode = code
+    val now = SystemClock.elapsedRealtime()
+    if (code.length > LONGEST_CODE || localHostOf(code) == null) {
+      refusedAt = now
+    } else {
+      heldCode = code
+      heldAt = now
+    }
   }
 
   /** It may have been changed in Android's settings meanwhile. */

@@ -161,6 +161,13 @@ internal fun Place.next(steps: List<Step>): Place = when (this) {
   Place.AllSet -> Place.AllSet
 }
 
+/**
+ * Where someone is after the way on was taken [from] a place, when they're at [now]. Going on
+ * names the place it leaves: a tap on "Next" and the app going on by itself can come in the same
+ * moment, and the second of them finds that the step is left already, and does nothing.
+ */
+internal fun onward(now: Place, from: Place, steps: List<Step>): Place = if (now == from) now.next(steps) else now
+
 /** One back from here. Null on Welcome, where going back leaves the app. */
 internal fun Place.back(steps: List<Step>): Place? = when (this) {
   Place.Welcome -> null

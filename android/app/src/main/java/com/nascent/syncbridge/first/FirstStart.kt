@@ -12,6 +12,9 @@ import com.nascent.syncbridge.link.Start
 /** The first start is over: "Find my computer" was tapped, or this phone had a computer before there was a first start. */
 private const val DONE = "first_done"
 
+/** The first start's own marks, by name. For "Try" in the debug app, which puts them aside. */
+internal val FIRST_MARKS get() = listOf(DONE, AT, STEPS)
+
 /** The one page for someone who had a computer before they had a first start is still to be read. */
 private const val OWES_PAGE = "after_update_due"
 
@@ -83,7 +86,11 @@ class FirstStart(context: Context) {
     go(Place.Welcome.next(steps), back = false)
   }
 
-  internal fun next() = go(place.next(steps.orEmpty()), back = false)
+  /** The way on, from the place it was taken on. If that's been left already, nothing happens. */
+  internal fun next(from: Place) {
+    val to = onward(place, from, steps.orEmpty())
+    if (to != place) go(to, back = false)
+  }
 
   /** One step back, with what was answered still as it was. Says whether there was one to go back to. */
   internal fun back(): Boolean {
@@ -104,16 +111,16 @@ class FirstStart(context: Context) {
   }
 
   /**
-   * Back to the very beginning, as on a phone that never had SyncBridge. Only "Try" in the debug
-   * app does this, to show the first start on a phone that's long past it.
+   * Reads everything anew from what's kept. Only "Try" in the debug app does this, after it has
+   * put the first start's marks aside or back, to show the first start on a phone that's long past it.
    */
-  internal fun again() {
-    kept.edit { remove(DONE).remove(AT).remove(STEPS).remove(START_CHOICES) }
-    isDone = false
-    steps = null
-    place = Place.Welcome
+  internal fun readAgain() {
+    isDone = kept.getBoolean(DONE, false)
+    owesPage = kept.getBoolean(OWES_PAGE, false)
+    steps = stepsFrom(kept.getString(STEPS, null))
+    place = placeFrom(kept.getString(AT, null), steps.orEmpty())
     wentBack = false
-    start = Start()
+    start = Start.from(kept.getString(START_CHOICES, null))
   }
 
   /** From now on the app starts with looking for the computer, or with Home. */

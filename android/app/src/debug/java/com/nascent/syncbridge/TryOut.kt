@@ -1,6 +1,7 @@
 package com.nascent.syncbridge
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.nascent.syncbridge.first.FIRST_MARKS
 import com.nascent.syncbridge.first.FirstStart
 import com.nascent.syncbridge.link.Bridge
 import com.nascent.syncbridge.link.Clip
@@ -74,9 +76,9 @@ fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Uni
   val settings = remember { context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE) }
   var pretend by remember { mutableStateOf<Pretend?>(null) }
   var isOpen by remember { mutableStateOf(false) }
-  // What "First start" put aside: the start for the next new computer, and what was tapped and
-  // not allowed. Both go back when the pretending stops.
-  var aside by remember { mutableStateOf<Pair<String?, Set<String>?>?>(null) }
+  // If the app was killed or drawn anew while "First start" was being tried, what it had put
+  // aside is still in the settings. It goes back before anything is shown.
+  remember { putBack(settings, first) }
   fun pretendWith(count: Int) = Pretend(scope, count, real::copyPicture, { Start.from(settings.getString(START_CHOICES, null)) }) { uri ->
     context.contentResolver.query(uri, null, null, null, null)?.use { row ->
       row.moveToFirst()
@@ -114,10 +116,8 @@ fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Uni
           }
           Chip("First start") {
             isOpen = false
-            aside = settings.getString(START_CHOICES, null) to settings.getStringSet(TRIED, null)?.toSet()
             // Before the pretend computer is there, because that's when the phone is looked at anew.
-            settings.edit().remove(TRIED).commit()
-            first.again()
+            putAside(settings, first)
             pretend = pretendWith(0)
           }
         } else {
@@ -159,17 +159,11 @@ fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Uni
           Chip("Stop the remote there") { now.allowsRemote = false; now.remote = Remote.Ended; isOpen = false }
           Chip("Can't start") { now.cannotStart = true; isOpen = false }
           Chip("Stop pretending") {
-            // What was begun with "First start" ends here. It isn't someone who has a computer and never finished it.
-            if (aside != null) first.done()
+            // What was begun with "First start" ends here, and everything it put aside is back
+            // before the real computer is: nobody then looks like someone who never finished it.
+            putBack(settings, first)
             pretend = null
             isOpen = false
-            aside?.let { (start, tried) ->
-              settings.edit().apply {
-                if (start == null) remove(START_CHOICES) else putString(START_CHOICES, start)
-                if (tried == null) remove(TRIED) else putStringSet(TRIED, tried)
-              }.apply()
-            }
-            aside = null
           }
         }
       }
@@ -178,6 +172,54 @@ fun TryOut(real: Bridge, first: FirstStart, content: @Composable (Bridge) -> Uni
       pretend?.typed?.takeIf { it.isNotEmpty() }?.let { Chip(it) { pretend?.typed = "" } }
     }
   }
+}
+
+/** The marks that "First start" puts back to the beginning: the first start's own, the start for the next computer, and what was tapped and not allowed. */
+private val triedMarks get() = FIRST_MARKS + START_CHOICES + TRIED
+
+/** Says that something is put aside, and what each mark is kept under meanwhile. Both only ever exist in the debug app. */
+private const val ASIDE = "try_aside"
+private fun aside(mark: String) = "try_aside_$mark"
+
+private fun SharedPreferences.Editor.write(mark: String, value: Any?) {
+  when (value) {
+    is Boolean -> putBoolean(mark, value)
+    is String -> putString(mark, value)
+    is Set<*> -> putStringSet(mark, value.filterIsInstance<String>().toSet())
+    else -> remove(mark)
+  }
+}
+
+/**
+ * Puts the marks aside, in the settings themselves, so that they're still there if the app is
+ * killed or drawn anew before the pretending stops. Then the first start begins as on a phone that
+ * never had SyncBridge. Nothing about the real computer, its choices or the engine is touched.
+ */
+private fun putAside(settings: SharedPreferences, first: FirstStart) {
+  val now = settings.all
+  // What's aside already is the real thing. A second try must not put the first try's marks in its place.
+  if (!settings.getBoolean(ASIDE, false)) {
+    settings.edit().apply {
+      putBoolean(ASIDE, true)
+      for (mark in triedMarks) write(aside(mark), now[mark])
+    }.commit()
+  }
+  settings.edit().apply { for (mark in triedMarks) remove(mark) }.commit()
+  first.readAgain()
+}
+
+/** Puts back what was put aside, if anything is, exactly as it was. */
+private fun putBack(settings: SharedPreferences, first: FirstStart) {
+  if (!settings.getBoolean(ASIDE, false)) return
+  val now = settings.all
+  settings.edit().apply {
+    for (mark in triedMarks) {
+      write(mark, now[aside(mark)])
+      remove(aside(mark))
+    }
+    remove(ASIDE)
+  }.commit()
+  first.readAgain()
 }
 
 @Composable
@@ -421,8 +463,12 @@ private class Pretend(
       if (number !== shown) return@launch
       reach = Reach.Here
       computer = to
-      // One that was never here starts with what was left on, on "All set".
-      val (byItself, takes, alerts) = known[to.id] ?: start().let { Triple(it.byItself, it.takesWithoutAsking, it.showsAlerts) }
+      // One that was never here starts with what was left on, on "All set". One that's remembered
+      // keeps what was chosen for it, less what was switched off there.
+      val left = start()
+      val (byItself, takes, alerts) = known[to.id].let { its ->
+        Triple((its?.first ?: true) && left.byItself, (its?.second ?: true) && left.takesWithoutAsking, (its?.third ?: true) && left.showsAlerts)
+      }
       connectsByItself = byItself
       takesWithoutAsking = takes
       // Like a phone that doesn't let the app read notifications yet. "Allow" opens the real page, and "Alerts allowed" stands in for it.

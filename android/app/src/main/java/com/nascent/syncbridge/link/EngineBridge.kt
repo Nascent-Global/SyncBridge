@@ -98,6 +98,12 @@ private const val POINTER_SPEED = "pointer_speed"
 private const val MAY_RING = "may_ring"
 private const val LAST_ALERT = "last_alert"
 
+/**
+ * The computer that's being disconnected, by its fingerprint: written down before its choices lose
+ * their owner, and cleared once the engine was told. A start that finds it finishes the leaving.
+ */
+private const val LEAVING = "leaving"
+
 /** What was chosen before everything was on from the start has been switched on, once. */
 private const val ON_FROM_START = "on_from_start"
 
@@ -403,9 +409,31 @@ class EngineBridge(private val context: Context) : Bridge {
         return@launch
       }
       this@EngineBridge.engine = engine
-      val paired = withContext(work) { engine.computer() }
-      // Without a name on them, the choices are from before they had one, and so they're this computer's.
-      if (settings.contains(CHOICES_OF)) chooseFor(paired?.id) else if (paired != null) settings.edit().putString(CHOICES_OF, paired.id).apply()
+      var paired = withContext(work) { engine.computer() }
+      // Someone disconnected this computer, and the app ended before the engine heard of it. The
+      // leaving is finished now. If that doesn't work, it's still leaving, and gets nothing.
+      val leaving = settings.getString(LEAVING, null)
+      var isLeaving = false
+      if (leaving != null) {
+        if (paired?.id == leaving) {
+          paired = withContext(work) {
+            runCatching { engine.disconnect() }.onFailure { Log.w(TAG, "The engine couldn't forget the computer", it) }
+            // It forgot this with the computer.
+            runCatching { engine.setAlertsOn(false) }
+            engine.computer()
+          }
+          isLeaving = paired?.id == leaving
+        }
+        if (!isLeaving) settings.edit().remove(LEAVING).apply()
+      }
+      val hasOwner = settings.contains(CHOICES_OF)
+      when {
+        // Also when the app died right after the engine had paired: then the choices are still
+        // nobody's, and the computer gets now what it would have got then, "All set" included.
+        hasOwner || isUnseenPairing(paired != null, hasOwner, settings.getBoolean(ON_FROM_START, false), isLeaving) -> chooseFor(paired?.id)
+        // Without a name on them, on a phone from before they had one, the choices are this computer's.
+        paired != null -> settings.edit().putString(CHOICES_OF, paired.id).apply()
+      }
       turnOnOnce(hasComputer = paired != null)
       belongTo(paired?.let(::computerOf))
       isReady = true
@@ -467,6 +495,8 @@ class EngineBridge(private val context: Context) : Bridge {
       is EngineEvent.Paired -> {
         number = null
         isPairing = false
+        // Whatever was being disconnected, this one is here to stay.
+        isGone()
         forgetProblem()
         // The engine counts files from 0 again for each pairing. What's on the list belongs to
         // the computer before, and would be mistaken for this one's.
@@ -646,6 +676,7 @@ class EngineBridge(private val context: Context) : Bridge {
   private fun wasLeft() {
     val gone = computer ?: return
     val engine = engine ?: return
+    leaving(gone)
     forgetComputer()
     leftBy = gone.name
     if (!isWatched) Notices(context).left(gone.name)
@@ -655,11 +686,16 @@ class EngineBridge(private val context: Context) : Bridge {
         // A computer may have been paired in the meantime, also the same one once more. The engine
         // only knows once its events are read, and that pairing must stay.
         val events = engine.events()
-        if (events.any { it is EngineEvent.Paired }) return@withContext events
+        if (events.any { it is EngineEvent.Paired }) {
+          isGone()
+          return@withContext events
+        }
         if (engine.computer()?.id == gone.id) {
-          runCatching { engine.disconnect() }.onFailure { Log.w(TAG, "The engine couldn't forget the computer", it) }
+          runCatching { engine.disconnect() }.onSuccess { isGone() }.onFailure { Log.w(TAG, "The engine couldn't forget the computer", it) }
           // It forgot this with the computer.
           runCatching { engine.setAlertsOn(false) }
+        } else {
+          isGone()
         }
         emptyList()
       }
@@ -858,15 +894,17 @@ class EngineBridge(private val context: Context) : Bridge {
    * From now on the choices are those for the computer with this [fingerprint], and the ones until
    * now are kept for theirs. Without a computer nothing is allowed. It's always the fingerprint that
    * pairing proved: the engine keeps it, and only connects to that. A computer that was never here
-   * starts with everything on. The first one after "All set" starts with what was left on there,
-   * and then that's gone: it was this computer's start, and from here on the choices are its own.
+   * starts with everything on. What "All set" left on counts for the next computer that's paired,
+   * whichever it is: one that was never here starts with it, and one that's remembered has what
+   * was switched off there switched off. Then it's used up: from here on the choices are that computer's.
    */
   private fun chooseFor(fingerprint: String?) {
     val listener = AlertChoices(context)
     val before = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard, mayRing)
     val owner = settings.getString(CHOICES_OF, null)
     val known = Known.from(settings.getString(KNOWN_COMPUTERS, null)).let { if (owner == null) it else it.with(owner, before) }
-    val isNew = fingerprint != null && fingerprint != owner && !known.knows(fingerprint)
+    // Another computer than the one these choices were: that's a pairing.
+    val isPaired = fingerprint != null && fingerprint != owner
     val now = if (fingerprint != null && fingerprint == owner) before else known.choicesFor(fingerprint, before, Start.from(settings.getString(START_CHOICES, null)))
     connectsByItself = now.byItself
     takesWithoutAsking = now.takesWithoutAsking
@@ -883,7 +921,7 @@ class EngineBridge(private val context: Context) : Bridge {
       putBoolean(MAY_RING, now.mayRing)
       putString(CHOICES_OF, fingerprint)
       putString(KNOWN_COMPUTERS, known.toText())
-      if (isNew) remove(START_CHOICES)
+      if (isPaired) remove(START_CHOICES)
     }.apply()
     // The engine forgets how alerts stand with every computer, so it's told anew, whatever it is.
     if (engine != null) {
@@ -1026,10 +1064,28 @@ class EngineBridge(private val context: Context) : Bridge {
   }
 
   override fun disconnect() {
+    computer?.let(::leaving)
     forgetComputer()
-    ask { it.disconnect() }
+    ask {
+      it.disconnect()
+      isGone()
+    }
     // It forgot this with the computer.
     ask { it.setAlertsOn(false) }
+  }
+
+  /**
+   * Writes down that this computer is being disconnected, at once and before its choices lose
+   * their owner. If the app dies before the engine was told, the next start finds a computer
+   * without an owner, and this says that it isn't a pairing nobody saw.
+   */
+  private fun leaving(gone: Computer) {
+    settings.edit().putString(LEAVING, gone.id).commit()
+  }
+
+  /** The engine was told, or has nothing left to be told. */
+  private fun isGone() {
+    settings.edit().remove(LEAVING).apply()
   }
 
   /** Forgets the computer and everything that was about it, except in the engine. */

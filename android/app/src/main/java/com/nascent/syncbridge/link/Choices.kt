@@ -14,7 +14,9 @@ internal const val START_CHOICES = "start_choices"
  * What the first computer starts with: the five switches of "All set", which someone sees before
  * the phone has looked for a computer. Everything is on until it's switched off there. This is
  * only a start. Nothing here is on while there's no computer: the choices that count then are
- * [Choices.forNobody], and these wait beside them until [Choices.forAnother] takes them.
+ * [Choices.forNobody], and these wait beside them for the next computer that's paired. One that
+ * was never here starts with them ([Choices.forAnother]). One that's remembered keeps what was
+ * chosen for it, less what was switched off here ([Choices.without]). Then they're used up.
  */
 internal data class Start(
   val byItself: Boolean = true,
@@ -38,6 +40,19 @@ internal data class Start(
       Start('b' in text, 't' in text, 's' in text, 'a' in text, 'r' in text)
   }
 }
+
+/**
+ * Whether the app starts into a pairing that it didn't live to see: the engine has a computer,
+ * the choices have no owner, and this isn't a phone from before choices had one ([wasTurnedOn]
+ * says that this version has started before, and from its first start on every computer's choices
+ * have their owner). The app died between the engine's pairing and the choices being made for it.
+ * So they're made now, as they would have been then.
+ *
+ * It isn't one when that computer [isLeaving]: someone disconnected it, the owner was taken away,
+ * and the app died before the engine heard. That's a leaving to finish, with nothing on.
+ */
+internal fun isUnseenPairing(hasComputer: Boolean, hasOwner: Boolean, wasTurnedOn: Boolean, isLeaving: Boolean) =
+  hasComputer && !hasOwner && wasTurnedOn && !isLeaving
 
 /** Everything someone chose about one computer. Only the choices: nothing that was sent, said or saved. */
 internal data class Choices(
@@ -71,6 +86,20 @@ internal data class Choices(
   )
 
   /**
+   * What was chosen for a computer that's remembered, when it's paired again after "All set": a
+   * thing is on only if it was on for this computer and was left on there. So a switch that was
+   * turned off there is off, and nothing that was off for this computer comes on. With nothing
+   * switched off there, it has exactly what it had.
+   */
+  fun without(start: Start) = copy(
+    byItself = if (start.byItself) byItself else false,
+    takesWithoutAsking = takesWithoutAsking && start.takesWithoutAsking,
+    showsAlerts = showsAlerts && start.showsAlerts,
+    syncsClipboard = syncsClipboard && start.syncsClipboard,
+    mayRing = mayRing && start.mayRing,
+  )
+
+  /**
    * Without a computer nothing is on that would do something: no files are taken, no alerts go, and
    * there's nothing to stay connected to. So what one computer was allowed never counts in the
    * moment before the next one's own start is set. Ringing gives nothing away, and stays as it starts.
@@ -91,16 +120,14 @@ internal class Known(val all: List<Pair<String, Choices>> = emptyList()) {
   fun with(fingerprint: String, choices: Choices) =
     Known((listOf(fingerprint to choices) + all.filter { it.first != fingerprint }).take(MOST_KNOWN))
 
-  /** Whether the computer with this [fingerprint] is one of them. */
-  fun knows(fingerprint: String) = all.any { it.first == fingerprint }
-
   /**
-   * What counts for the computer with this [fingerprint]: its own choices, or a clean start, and
-   * nothing without a computer. The fingerprint is all that's looked at. Any computer can carry any
-   * name. [start] is what a clean start is, when "All set" left something for the first computer.
+   * What counts for the computer with this [fingerprint] when it's paired: its own choices, or a
+   * clean start, and nothing without a computer. The fingerprint is all that's looked at. Any
+   * computer can carry any name. [start] is what "All set" left on for the next computer that's
+   * paired, whichever it is: a clean start is that, and a remembered one's choices are narrowed by it.
    */
   fun choicesFor(fingerprint: String?, before: Choices, start: Start = Start()) =
-    if (fingerprint == null) before.forNobody() else all.firstOrNull { it.first == fingerprint }?.second ?: before.forAnother(start)
+    if (fingerprint == null) before.forNobody() else all.firstOrNull { it.first == fingerprint }?.second?.without(start) ?: before.forAnother(start)
 
   /** The same computers, each with [Choices.turnedOn]. */
   fun turnedOn() = Known(all.map { (fingerprint, its) -> fingerprint to its.turnedOn() })

@@ -7,6 +7,7 @@ import com.nascent.syncbridge.link.Computer
 import com.nascent.syncbridge.link.NoBridge
 import com.nascent.syncbridge.link.Problem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,6 +48,28 @@ class PairingTest {
     assertEquals("The one that stayed where it was keeps its moment", before[2], underFinger(listOf(desk, mac, other))[2])
     // Another computer where one was.
     assertNotEquals(before[1], underFinger(listOf(mac, other))[1])
+  }
+
+  @Test
+  fun `a link from outside waits until the first start is over`() {
+    assertTrue("Not decided yet what shows", linkWaits(null))
+    assertTrue(linkWaits(Part.Starting))
+    assertTrue(linkWaits(Part.First))
+    // Where connecting begins, and everywhere after it, it's asked about as before.
+    for (part in listOf(Part.Connecting, Part.Home, Part.Updated, Part.CannotStart)) assertFalse("$part", linkWaits(part))
+  }
+
+  @Test
+  fun `a link that waited longer than a code works is dropped without a word`() {
+    val arrived = 1_000_000L
+    assertEquals("link", stillAsked("link", arrived, arrived))
+    assertEquals("A long first start", "link", stillAsked("link", arrived, arrived + 4 * 60_000))
+    assertEquals("To the last moment", "link", stillAsked("link", arrived, arrived + CODE_LASTS))
+    assertNull(stillAsked("link", arrived, arrived + CODE_LASTS + 1))
+    assertNull("Hours later", stillAsked("link", arrived, arrived + 3 * 60 * 60_000))
+    assertNull("A time from before the phone restarted", stillAsked("link", arrived, 5_000))
+    assertNull("There was none", stillAsked(null, arrived, arrived))
+    assertEquals("As long as the engine's own", 5 * 60_000L, CODE_LASTS)
   }
 
   @Test

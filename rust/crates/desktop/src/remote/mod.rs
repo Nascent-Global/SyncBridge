@@ -27,7 +27,7 @@ pub mod sound;
 mod windows;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use syncbridge_core::net::{
@@ -174,7 +174,18 @@ impl<S: System> Remote<S> {
         if matches!(act, Act::Move(_)) {
             *self.place.lock().unwrap_or_else(PoisonError::into_inner) = hand.place;
         }
-        true
+        self.goes_on(locked)
+    }
+
+    /// No if someone ended it through the system itself, as a Linux desktop lets them, or said no
+    /// when the desktop asked. That counts like Esc twice: the phone can't just start again.
+    fn goes_on(&self, mut locked: MutexGuard<'_, (Hand, S)>) -> bool {
+        let was_ended = locked.1.was_ended();
+        drop(locked);
+        if was_ended {
+            self.refuse();
+        }
+        !was_ended
     }
 
     /// Does what the phone said, whatever it was. False once it's stopped.
@@ -217,7 +228,7 @@ impl<S: System> Remote<S> {
         if system.is_allowed() {
             system.set_sound(sound);
         }
-        true
+        self.goes_on(locked)
     }
 
     /// Types it where the computer is typing. False once it's stopped, and then nothing is typed.
@@ -242,7 +253,7 @@ impl<S: System> Remote<S> {
                 }
             }
         }
-        true
+        self.goes_on(locked)
     }
 
     /// From now on nothing is done any more. It never waits. Letting go of what's held follows in
@@ -337,6 +348,11 @@ trait System {
     /// nothing here knows or draws where it is.
     fn knows_the_place(&mut self) -> bool {
         true
+    }
+    /// Whether someone at the computer ended it through the system itself. Only some Linux
+    /// desktops have a way for that.
+    fn was_ended(&mut self) -> bool {
+        false
     }
     fn pointer(&mut self) -> Option<Point>;
     fn screens(&mut self) -> Vec<Screen>;
@@ -611,6 +627,7 @@ mod tests {
     struct Pretend {
         is_allowed: bool,
         knows_the_place: bool,
+        was_ended: bool,
         pointer: Option<Point>,
         screens: Vec<Screen>,
         told: Vec<Event>,
@@ -626,6 +643,10 @@ mod tests {
 
         fn knows_the_place(&mut self) -> bool {
             self.knows_the_place
+        }
+
+        fn was_ended(&mut self) -> bool {
+            self.was_ended
         }
 
         fn pointer(&mut self) -> Option<Point> {
@@ -661,6 +682,7 @@ mod tests {
         let system = Pretend {
             is_allowed: true,
             knows_the_place: true,
+            was_ended: false,
             pointer: Some(at(100., 100.)),
             screens: vec![LAPTOP, BIG],
             told: Vec::new(),
@@ -921,6 +943,30 @@ mod tests {
         ended.refuse();
         ended.let_go();
         assert!(is_refused(&ended));
+    }
+
+    #[test]
+    fn ending_it_through_the_system_counts_like_esc_twice() {
+        let (hand, system, _) = start();
+        let remote = Remote::new(hand, system);
+        assert!(remote.act(PRESS));
+        remote.hand.lock().unwrap().1.was_ended = true;
+        // Whatever the phone does next is the last thing, and it hears that it's over.
+        assert!(!remote.take(&RemoteInput::Move { dx: 1., dy: 0. }));
+        assert!(remote.is_stopped() && remote.is_refused.load(Ordering::SeqCst));
+        assert!(!remote.take(&text("no")));
+        remote.let_go();
+        let last = told(&remote).last().copied();
+        assert!(matches!(last, Some(Event::Button { is_down: false, .. })));
+
+        // Typing and the volume notice it too.
+        for input in [text("no"), RemoteInput::Volume { level: 40 }] {
+            let (hand, mut system, _) = start();
+            system.was_ended = true;
+            let remote = Remote::new(hand, system);
+            assert!(!remote.take(&input));
+            assert!(remote.is_refused.load(Ordering::SeqCst));
+        }
     }
 
     #[test]

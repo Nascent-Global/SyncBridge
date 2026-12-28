@@ -537,21 +537,26 @@ fn one_tap_pairs_when_the_computer_says_yes() {
     });
 
     // The phone's person wants out while the number shows. Nobody has to be told what they just
-    // did, and a yes at the computer comes too late.
+    // did. The computer hears that the phone left without its person doing anything, so the
+    // number goes from its screen, and a yes there comes too late.
     tap(&engine, &found);
     let (at_phone, _) = number_at_phone(&engine);
     number_at_computer(&waiting);
     engine.answer_number(at_phone, false);
-    waiting.answer(true);
     failed_at_computer(&waiting);
+    waiting.answer(true);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(engine.events(), []);
     assert_eq!((engine.computer(), names_on_disk(&engine)), (None, vec![]));
 
-    // The computer says yes, and that's all it takes: the app never answers.
+    // The phone taps again right away and is answered. The yes that came too late doesn't count
+    // for the new number: the computer's person has to say it for this one.
     tap(&engine, &found);
     let (at_phone, _) = number_at_phone(&engine);
     assert_eq!(at_phone, number_at_computer(&waiting));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!((engine.events(), engine.computer()), (vec![], None));
+    // The computer says yes, and that's all it takes: the app never answers.
     waiting.answer(true);
     let paired = wait_for(|| {
         engine.events().into_iter().find_map(|event| match event {

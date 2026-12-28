@@ -177,6 +177,8 @@ One device picks the other from a list of devices found on the network. Both scr
 7. Both show the number. Each sends YES or NO when its person has answered. One NO is enough to stop, with `Error::Declined`.
 8. If both said YES, both save the other device, each as soon as it knows.
 
+A device that has said YES and then leaves takes its YES with it. The other one keeps listening after that YES, hears the connection end, and stops with `Error::Cancelled`, so the number goes from its screen and the next device can ask. If the goodbye gets lost, that takes up to 15 seconds.
+
 A session can be ended at any moment, also just after that. If this device has already saved the other one, the session still delivers its YES first, so that both have the same idea. `Session::finish` ends a session and returns its last events, which can include `Paired`.
 
 The number is made from both certificates. Someone in the middle would have to use a different certificate towards each side, and that produces two different numbers. Because the random values are locked in first, nobody can pick a value that makes the numbers match, and each try has a chance of one in a million.

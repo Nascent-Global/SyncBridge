@@ -228,7 +228,7 @@ async fn compare(
     save: impl FnOnce() -> std::io::Result<()>,
 ) -> Result<()> {
     let both = async {
-        let (mut agree, mut their_answer) = (pin!(agree), pin!(protocol::read_answer(&mut from)));
+        let mut agree = pin!(agree);
         let (mut we_agree, mut they_agree) = (false, false);
         while !(we_agree && they_agree) {
             tokio::select! {
@@ -239,8 +239,17 @@ async fn compare(
                         break;
                     }
                 }
-                yes = &mut their_answer, if !they_agree => {
-                    they_agree = yes?;
+                // An answer is one byte, so nothing is lost when the other arm wins and this
+                // starts to read anew.
+                answer = protocol::read_answer(&mut from) => {
+                    // It goes on listening after their yes. Nothing more is due then, so the only
+                    // thing to hear is that they left. Without this, the yes of a device that's
+                    // gone would stay good for as long as our person takes, and its number would
+                    // stay on the screen.
+                    if they_agree {
+                        return Err(Error::Cancelled);
+                    }
+                    they_agree = answer?;
                     if !they_agree {
                         break;
                     }
@@ -338,6 +347,26 @@ mod tests {
         let seen = seen.into_inner().unwrap();
         assert_eq!(seen[0], seen[1]);
         assert_eq!(seen[0].len(), 7);
+    }
+
+    /// A phone says yes by itself as soon as it has the number. If it then leaves, that yes must
+    /// not wait for the computer's person: the number has to go, so that the next one can ask.
+    #[tokio::test]
+    async fn a_yes_ends_when_its_device_leaves() {
+        let (laptop, phone) = (Me::test("Laptop"), Me::test("Phone"));
+        let (_a, _b, to_phone, to_laptop) = connect(&laptop, &phone).await;
+        let leaving = async {
+            // It says yes at once, waits a moment for the other person, and hangs up.
+            let waiting = ask(&to_phone, &laptop, |_, _| (), ready(true));
+            assert!(timeout(Duration::from_millis(300), waiting).await.is_err());
+            to_phone.0.close(0u32.into(), b"");
+        };
+        // The other person never answers. It ends anyway, and long before the two minutes.
+        let staying = answer(&to_laptop, &phone, |_, _| (), pending());
+        let staying = timeout(Duration::from_secs(5), staying);
+        let ((), stayed) = tokio::join!(leaving, staying);
+        let ended = stayed.expect("the yes of a device that left was still good");
+        assert!(matches!(ended, Err(Error::Cancelled)), "{ended:?}");
     }
 
     #[tokio::test]

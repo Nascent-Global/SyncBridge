@@ -114,10 +114,21 @@ impl SyncBridge {
         )
         .child(flat_handset(30., body, screen));
         let stands = about_ring.or(stands(whereabouts).filter(|_| battery.is_none()));
+        // Words in a row can only go onto a second line inside something that may get
+        // narrower than they are. Bare in the row, "Nothing is kept for later" ran out over
+        // the card's edge in a font that's wider than a Mac's.
+        let wraps = |words: gpui::SharedString| div().min_w_0().child(words);
         let words = div()
             .flex_1()
             .min_w_0()
-            .child(Type::TitleMedium.of(self.about_phone(phone, cx)).truncate())
+            // "(name) is away" has room for a second line, so those words aren't lost. A
+            // name that's longer than that is cut at its end.
+            .child(
+                Type::TitleMedium
+                    .of(self.about_phone(phone, cx))
+                    .line_clamp(2)
+                    .text_ellipsis(),
+            )
             .child(
                 Type::BodyMedium
                     .on(div())
@@ -126,9 +137,9 @@ impl SyncBridge {
                     .items_center()
                     .gap(px(6.))
                     .text_color(state_color)
-                    .children(stands)
+                    .children(stands.map(|stands| wraps(stands.into())))
                     .children(battery.map(|(percent, _)| drawn_battery(state_color, percent)))
-                    .children(battery.map(battery_says)),
+                    .children(battery.map(|battery| wraps(battery_says(battery).into()))),
             );
 
         let ring = self.has_ring_button(cx).then(|| {

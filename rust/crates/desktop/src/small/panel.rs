@@ -77,6 +77,8 @@ use crate::ui::{
 /// How wide it is under the icon, like the bubble, and as a window of its own.
 const WIDTH: f32 = 320.;
 const OWN_WIDTH: f32 = 348.;
+/// The narrowest it counts itself as, however narrow a tiling window manager makes it.
+const NARROWEST: f32 = 200.;
 /// The bar that the app draws on a window of its own, with the line under it.
 const BAR: f32 = 36. + 1.;
 /// The phone on top, the row of icons, the chosen part, and what's at the bottom, each with the
@@ -532,6 +534,13 @@ fn keyboard_goes_to<T>(closed_by_hand: bool, had_it: Option<T>) -> Option<T> {
     had_it.filter(|_| closed_by_hand)
 }
 
+/// How wide the panel counts itself as a window of its own, in a window that's really this
+/// wide. Never so narrow that no word has room: then it's counted as that wide, and what's
+/// in it is cut at its end.
+fn own_width(window: f32) -> f32 {
+    window.max(NARROWEST)
+}
+
 /// Whether a click on the icon opens the panel. Not when that same click just closed it.
 fn may_open(closed_ago: Option<Duration>) -> bool {
     closed_ago.is_none_or(|ago| ago >= SAME_CLICK)
@@ -575,6 +584,9 @@ pub struct Panel {
     height: f32,
     /// Where the tail points, from the left of the window.
     tail: f32,
+    /// How wide it really is as a window of its own. It asks for `OWN_WIDTH`, and a tiling
+    /// window manager gives it whatever it likes.
+    own_width: f32,
     /// On Windows: how many pixels a point is on the screen that the panel is on.
     scale: f32,
     /// When a click outside last closed it.
@@ -645,6 +657,7 @@ impl Panel {
             place: None,
             window: None,
             height: 0.,
+            own_width: OWN_WIDTH,
             tail: 0.,
             scale: 1.,
             closed: None,
@@ -945,10 +958,15 @@ impl Panel {
         }
     }
 
+    /// Whether it's a window of its own, which a tiling window manager can make any size.
+    fn is_own_window(&self) -> bool {
+        matches!(self.place, Some(PanelPlace::Window))
+    }
+
     /// How much room there is across for what's in it.
     fn room(&self) -> f32 {
         let width = match self.place {
-            Some(PanelPlace::Window) => OWN_WIDTH,
+            Some(PanelPlace::Window) => self.own_width,
             _ => WIDTH,
         };
         width - 2. - PADDING * 2.
@@ -1122,6 +1140,11 @@ impl Panel {
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::of(window);
+        // Words are counted in lines for the width the window really has, or they'd be cut
+        // where a tiling window manager made it narrower than it asked to be.
+        if self.is_own_window() {
+            self.own_width = own_width(window.viewport_size().width / px(1.));
+        }
         let app = self.app.read(cx);
         let (phone, wants_first) = (app.phone.clone(), app.wants_welcome());
         let said = said_above_foot(self.quit_hint, app.problem_said());
@@ -1344,7 +1367,17 @@ impl Panel {
             .bg(theme.raised)
             .overflow_hidden()
             .child(bar)
-            .child(inside.p(px(PADDING)))
+            // In a window lower than what's in it, everything can still be scrolled to, down
+            // to "Settings" and "Quit". The window asks for the height it needs, and a tiling
+            // window manager may give it less.
+            .child(
+                div()
+                    .id("panel in its window")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(inside.p(px(PADDING))),
+            )
     }
 
     /// The phone on top, in the look that's chosen.
@@ -2282,6 +2315,18 @@ mod tests {
         let asks = Some((PRESS_AGAIN.into(), false));
         assert_eq!(said_above_foot(true, None), asks);
         assert_eq!(said_above_foot(true, Some(problem)), asks);
+    }
+
+    #[test]
+    fn a_window_of_its_own_counts_lines_for_the_width_it_really_has() {
+        // As wide as it asked to be.
+        assert_eq!(own_width(OWN_WIDTH), OWN_WIDTH);
+        // A tiling window manager made it narrower, or wider: words wrap for that width.
+        assert_eq!(own_width(236.), 236.);
+        assert_eq!(own_width(620.), 620.);
+        // Never for less room than a word needs.
+        assert_eq!(own_width(40.), NARROWEST);
+        assert_eq!(own_width(0.), NARROWEST);
     }
 
     #[test]

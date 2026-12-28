@@ -258,7 +258,7 @@ impl Panel {
                 .gap(px(8.))
                 .opacity(clear)
                 .children(is_waiting.then(|| waiting_mark(theme)))
-                .child(centered(12., 16.).child(says.caption.clone()))
+                .child(centered(12., 16.).min_w_0().child(says.caption.clone()))
         });
         let what_to_do = (!says.what_to_do.is_empty()).then(|| {
             centered(12., 16.)
@@ -498,7 +498,7 @@ impl Panel {
                 .gap(px(8.))
                 .opacity(clear)
                 .children(is_waiting.then(|| waiting_mark(theme)))
-                .child(div().max_w_full().text_center().child(says.caption.clone()))
+                .child(div().min_w_0().text_center().child(says.caption.clone()))
         });
         let what_to_do = (!says.what_to_do.is_empty()).then(|| {
             div()

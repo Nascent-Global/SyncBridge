@@ -206,10 +206,17 @@ impl FilesScreen {
                 .mt(px(6.))
                 .child(wavy_line(theme.accent, track, transfer.progress(), window))
         });
+        // In a card too narrow for both, "Show" goes under the words, or they'd have no room.
+        // The words keep less beside it than in Classic: as much as they have in the two even
+        // cards of a window at its smallest size, so only a narrower card has "Show" under
+        // them.
+        const BESIDE_SHOW: f32 = 60.;
+        let has_show = saved_at(transfer).is_some();
         div()
             .id(("file", transfer.id))
             .min_h(px(tall))
             .flex()
+            .when(has_show, |row| row.flex_wrap())
             .items_center()
             .gap(px(12.))
             .child(shaped(Shape::Cookie4, across, square).child(artwork(
@@ -220,7 +227,7 @@ impl FilesScreen {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(if has_show { BESIDE_SHOW } else { 0. }))
                     .child(name.of(transfer.name.clone()).truncate().text_color(ink))
                     .child(
                         about
@@ -228,6 +235,7 @@ impl FilesScreen {
                             // What's said about a file is never heavier than its name.
                             .font_weight(gpui::FontWeight::NORMAL)
                             .line_clamp(3)
+                            .text_ellipsis()
                             .text_color(soft)
                             .child(detail(transfer)),
                     )

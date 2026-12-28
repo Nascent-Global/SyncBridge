@@ -182,5 +182,6 @@ pub fn stands(theme: &Theme, icon_name: Option<&str>, words: impl Into<SharedStr
             };
             icon(name, color).size(px(16.))
         }))
-        .child(words.into())
+        // Where there's less room than the words take, they go onto a second line.
+        .child(div().min_w_0().child(words.into()))
 }

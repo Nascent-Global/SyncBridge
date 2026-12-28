@@ -985,9 +985,11 @@ impl SyncBridge {
     ) -> impl IntoElement + use<> {
         let name = self.last_phone.as_ref().map(|phone| phone.name.clone());
         let (title, means) = before_disconnecting(&name.unwrap_or("this phone".into()));
+        // In a window too narrow for both, one answer goes under the other.
         let answers = div()
             .mt(px(20.))
             .flex()
+            .flex_wrap()
             .justify_end()
             .gap(px(8.))
             .child(
@@ -1080,6 +1082,7 @@ impl SyncBridge {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .text_color(theme.muted)
                                 .child("You’ll find this in Settings"),
                         )
@@ -1094,6 +1097,8 @@ fn over_window(theme: &Theme, progress: f32, card: impl IntoElement) -> Div {
     div()
         .absolute()
         .inset_0()
+        // The card keeps this far from the window's edges, also in a window narrower than it.
+        .p(px(16.))
         .flex()
         .items_center()
         .justify_center()
@@ -1119,6 +1124,9 @@ fn question_card(theme: &Theme, progress: f32, width: f32) -> Div {
         .top(px(between(14., 0., progress)))
         .opacity(progress)
         .w(px(width))
+        // In a window narrower than that it's as wide as the window lets it be, and its words
+        // go onto more lines.
+        .max_w_full()
         .rounded(px(if theme.is_material() { 28. } else { 16. }))
         .bg(theme.raised)
         .shadow_xl()
@@ -1151,11 +1159,14 @@ fn draw_hint(theme: &Theme, words: String, progress: f32) -> impl IntoElement + 
         .absolute()
         .bottom(px(between(16., 28., progress)))
         .w_full()
+        // A long sentence goes onto more lines inside the window. It ran out at both sides.
+        .px(px(16.))
         .flex()
         .justify_center()
         .opacity(progress)
         .child(
             div()
+                .min_w_0()
                 .px(px(18.))
                 .py(px(9.))
                 .rounded_full()

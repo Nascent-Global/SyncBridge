@@ -193,10 +193,12 @@ impl FilesScreen {
                         .flex_1()
                         .min_w(px(96.))
                         .child(Type::BodyLarge.of(title).truncate())
-                        .children(
-                            (!hint.is_empty() && hint != "or")
-                                .then(|| Type::BodyMedium.of(hint.clone()).line_clamp(2)),
-                        ),
+                        .children((!hint.is_empty() && hint != "or").then(|| {
+                            Type::BodyMedium
+                                .of(hint.clone())
+                                .line_clamp(2)
+                                .text_ellipsis()
+                        })),
                 )
                 .children(choose)
         } else {
@@ -224,6 +226,7 @@ impl FilesScreen {
                         .mt(px(2.))
                         .mb(px(8.))
                         .line_clamp(3)
+                        .text_ellipsis()
                 }))
                 .children(choose)
         };
@@ -402,7 +405,12 @@ impl FilesScreen {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(Type::BodyLarge.of(offer.name.clone()).line_clamp(2))
+                        .child(
+                            Type::BodyLarge
+                                .of(offer.name.clone())
+                                .line_clamp(2)
+                                .text_ellipsis(),
+                        )
                         .child(Type::BodyMedium.of(hint).text_color(theme.muted)),
                 );
             return asks(row).when(is_asked, |asks| {
@@ -445,7 +453,9 @@ impl FilesScreen {
                     }
                 }
             }));
-        says.child(Type::TitleMedium.of(title).max_w_full().truncate())
+        // "(name) is away" goes onto a second line in a narrow card: there's room under it,
+        // and cut at the card's edge it would lose what it says.
+        says.child(Type::TitleMedium.of(title).max_w_full())
             .child(Type::BodyMedium.of(hint).text_color(theme.muted))
             .child(folder)
     }

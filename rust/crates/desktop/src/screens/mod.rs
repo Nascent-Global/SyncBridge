@@ -277,7 +277,8 @@ fn pane_corners(theme: &Theme) -> f32 {
 /// What a screen is called, at its top: in Material in the size it has for a screen's title.
 fn title_of(theme: &Theme, title: &'static str) -> Div {
     if theme.is_material() {
-        Type::TitleLarge.of(title).flex_1()
+        // Never wider than the pane: in one that's narrower, the title goes onto two lines.
+        Type::TitleLarge.of(title).flex_1().max_w_full()
     } else {
         div().flex_1().child(title)
     }
@@ -303,12 +304,16 @@ pub fn page_header(
 
 fn bare_header(theme: &Theme) -> Div {
     if theme.is_material() {
-        // Taller, and with nothing under it: the groups below keep themselves apart.
+        // Taller, and with nothing under it: the groups below keep themselves apart. In a
+        // pane too narrow for the title and what's beside it, the switch and the button go
+        // under the title, and the top is as much taller.
         return window_drag_area()
             .flex_none()
-            .h(px(72.))
+            .min_h(px(72.))
+            .py(px(16.))
             .px(px(24.))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(16.));
     }

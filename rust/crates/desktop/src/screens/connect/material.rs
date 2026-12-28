@@ -30,6 +30,21 @@ pub(super) fn shape_while_asking(has_number: bool) -> Shape {
     }
 }
 
+/// What's on the page, in the middle of the room under the window's name. In a window too low
+/// for it, it starts at the top and the page scrolls, so the answers can always be reached.
+fn in_the_middle(id: &'static str, page: Div) -> Div {
+    // The room around it is shared out above and below only while there is some.
+    let page = page.flex_none().w_full().my_auto();
+    let scrolls = div()
+        .id(id)
+        .size_full()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .child(page);
+    div().flex_1().min_h_0().child(scrolls)
+}
+
 impl ConnectScreen {
     pub(super) fn in_material(
         &mut self,
@@ -141,15 +156,16 @@ impl ConnectScreen {
             )
             .child(div().flex().children(copy))
             .child(under);
-        div()
-            .flex_1()
-            .min_h_0()
+        // In a window too narrow for both, the words go under the code.
+        let page = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_center()
             .gap(px(40.))
             .child(code)
-            .child(beside)
+            .child(beside);
+        in_the_middle("code page", page)
     }
 
     /// The shape behind the phone that's being connected, this big, on its way from the plain
@@ -206,6 +222,7 @@ impl ConnectScreen {
         let caption = (!says.caption.is_empty()).then(|| {
             div()
                 .mt(px(4.))
+                .max_w_full()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -213,7 +230,8 @@ impl ConnectScreen {
                 .opacity(clear)
                 .text_color(theme.muted)
                 .children(is_waiting.then(|| waiting_mark(theme)))
-                .child(Type::BodyLarge.of(says.caption.clone()))
+                // Beside the mark the words can go onto a second line.
+                .child(Type::BodyLarge.of(says.caption.clone()).min_w_0())
         });
         let what_to_do = (!says.what_to_do.is_empty()).then(|| {
             Type::BodyLarge
@@ -239,20 +257,28 @@ impl ConnectScreen {
             }
             Step::Waiting => pressed_button(theme, "Yes, they match").into_any_element(),
         };
-        div()
-            .flex_1()
-            .min_h_0()
+        // In a window too narrow for both answers, one goes under the other.
+        let answers = div()
+            .mt(px(28.))
+            .max_w_full()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(8.))
+            .child(no)
+            .child(yes);
+        let page = div()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .text_center()
             .child(phone)
             .children(number)
             .child(Type::HeadlineSmall.of(says.title).mt(px(20.)).max_w_full())
             .children(caption)
             .children(what_to_do)
-            .child(div().mt(px(28.)).flex().gap(px(8.)).child(no).child(yes))
+            .child(answers);
+        in_the_middle("number page", page)
     }
 }
 

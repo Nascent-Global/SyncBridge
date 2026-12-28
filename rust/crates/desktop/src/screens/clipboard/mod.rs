@@ -36,7 +36,7 @@ use super::{ForPanel, Whereabouts, nothing_here, opens_there, pane_header};
 use crate::settings::Settings;
 use crate::theme::{self, Theme, role};
 use crate::ui::{
-    Follows, Type, button, focus_of, icon_button, round_button, round_word, round_word_plain,
+    Follows, Type, button, focus_of, icon_button, room, round_button, round_word, round_word_plain,
     switch,
 };
 use address::web_address;
@@ -1163,6 +1163,15 @@ const WIDEST: f32 = 640. + 2. * 20.;
 /// How long what's listed stays, under the list.
 const FORGOTTEN: &str = "What’s copied is forgotten after 3 hours";
 
+/// A pane narrower than this has its cards' buttons that are words under what was copied, as
+/// the panel under the icon has them: beside it they'd leave it no room. The window at its
+/// smallest size is wider.
+const NARROW: f32 = 500.;
+
+fn is_narrow(pane: f32) -> bool {
+    pane < NARROW
+}
+
 /// Where a card's buttons that are words go: under what was copied where the card is narrow,
 /// and beside it otherwise. First what's under, then what's beside.
 fn words_go<T>(is_narrow: bool, words: Vec<T>) -> (Vec<T>, Vec<T>) {
@@ -1273,7 +1282,9 @@ impl Render for ClipboardScreen {
 
         let note = nothing_is_sent(self.phone_name(), self.syncs, self.whereabouts);
         let above = usize::from(note.is_some());
-        let (cards, focused) = self.cards(theme, false, window, cx);
+        // This screen fills the pane, which ends 8 from the edges of the window.
+        let pane = room(window).width / px(1.) - theme::EXPANDED - 8.;
+        let (cards, focused) = self.cards(theme, is_narrow(pane), window, cx);
         self.list
             .keep_in_sight(focused.map(|card| card + above), window);
         screen
@@ -1318,6 +1329,11 @@ mod tests {
         let words = vec!["Open", "Open on my phone", "Send as a file"];
         // In the window they're beside it, in the order they always were.
         assert_eq!(words_go(false, words.clone()), (vec![], words.clone()));
+        // Also in the window at its smallest size: 760 wide, less the sidebar and the edge.
+        assert!(!is_narrow(760. - theme::EXPANDED - 8.));
+        // A window that a tiling window manager made narrower has them under it too.
+        assert!(is_narrow(683. - theme::EXPANDED - 8.));
+        assert!(is_narrow(0.));
         // In the panel under the icon they're under it. None is left out.
         assert_eq!(words_go(true, words.clone()), (words, vec![]));
         assert_eq!(words_go::<&str>(true, vec![]), (vec![], vec![]));

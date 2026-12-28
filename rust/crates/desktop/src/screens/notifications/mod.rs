@@ -530,7 +530,13 @@ impl NotificationsScreen {
     ) -> impl IntoElement + use<> {
         const SAYS: &str = SWITCHED_OFF;
         let focus = focus_of(SAYS, window, cx);
-        let row = div().flex().items_center().gap(px(12.)).child(SAYS);
+        // The sentence goes onto a second line in a narrow pane, beside the switch.
+        let row = div()
+            .max_w_full()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(div().min_w_0().child(SAYS));
         let set = cx.listener(|this, on: &bool, _, cx| this.show(*on, cx));
         middle()
             .child(switch_in(theme, row, SAYS, self.shows, &focus, window, set).aria_label(SWITCH))
@@ -671,6 +677,7 @@ impl NotificationsScreen {
             let ink = role(roles.on_tertiary_container);
             let ground = role(roles.tertiary_container);
             let does = does_main_button(theme, does, "notifications", ground, &self.known, phone);
+            // In a narrow pane the button goes under the words, or they'd have no room.
             let card = div()
                 .flex_none()
                 .mx(px(inset))
@@ -679,13 +686,14 @@ impl NotificationsScreen {
                 .pl(px(16.))
                 .pr(px(12.))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(12.))
                 .rounded(px(20.))
                 .bg(ground)
                 .text_color(ink)
                 .child(icon(icon_name, ink))
-                .child(Type::BodyMedium.of(words).flex_1().min_w_0())
+                .child(Type::BodyMedium.of(words).flex_1().min_w(px(WORDS)))
                 .child(does);
             return Some(card);
         }
@@ -811,6 +819,9 @@ fn across(theme: &Theme) -> Div {
                 .child(artwork("notifications", 34., theme.accent)),
         )
 }
+
+/// How much room words keep beside a button. With less, the button goes under them.
+const WORDS: f32 = 160.;
 
 /// The room below the header, with something in the middle of it.
 fn middle() -> Div {
@@ -942,6 +953,7 @@ fn row(theme: &Theme, arrived: &Arrived, cross: Option<AnyElement>) -> impl Into
                         Type::BodyMedium
                             .on(div())
                             .line_clamp(2)
+                            .text_ellipsis()
                             .text_color(theme.muted)
                             .child(text.replace('\n', " ")),
                     ),

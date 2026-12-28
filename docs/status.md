@@ -143,6 +143,7 @@ Builds for every system are on the GitHub releases page.
 - **Speed depends on the Wi-Fi band.** With the phone on 2.4 GHz and the computer on 5 GHz of the same router, 2.5 MB took about 20 seconds to the phone and 1 second back. With both on 5 GHz it took under a second each way.
 - **The Play Store restricts apps that ask for the battery exemption**, which SyncBridge does.
 - **On GNOME under Wayland the window may have no title bar.** The desktop draws none there, and the app draws its own only on Windows.
+- **A window smaller than the app asks for has not been seen.** In a tiled window words now wrap or end in an ellipsis and things go under each other. That was worked out from the layout code and not looked at on a screen, on any system. A window narrower than about 600 is still not usable.
 - **The Material theme has hardly been seen.** On the phone it was looked at on an emulator, screen by screen, and not on a real phone, with large text, with a screen reader or in a right-to-left language. On the computer nobody has seen it at all: its shapes are drawn by hand, and a wrong one would only show on a screen.
 - **The magnifying glass in the phone's Apps search** was typed in from memory and still has to be compared with Phosphor's own file.
 - **On Windows, three things only a real machine can show:** whether the lock check can read what it needs (if not, the remote never starts), whether Windows drops injected input behind its lock and its administrator prompts, and whether notifications show for a program that isn't installed from the Store.

@@ -626,9 +626,11 @@ fn looks(theme: &Theme, place: Place, lines: &mut Lines, window: &mut Window, cx
             let under = div().mt(px(8.)).flex().child(choice.flex_1());
             fit(line_with(theme, name, None, Some(under)))
         }
-        Place::Window if theme.is_material() => {
-            fit(line(theme, name, None)).child(div().w(px(CHOICES)).child(choice))
-        }
+        // In a pane too narrow for the name and the choice side by side, the choice goes
+        // under its name, and is never wider than the line.
+        Place::Window if theme.is_material() => fit(line(theme, name, None))
+            .flex_wrap()
+            .child(div().w(px(CHOICES)).max_w_full().child(choice)),
         Place::Window => fit(line(theme, name, None)).child(div().flex_none().child(choice)),
     };
 

@@ -412,7 +412,11 @@ pub fn at_start(
         let focus = focus_of("macos and the start", window, cx);
         let row = fit(bare_line(theme))
             .track_focus(&focus)
-            .child(stands(theme, Some("close"), switched_off_by_system(cfg!(windows))).flex_1())
+            .child(
+                stands(theme, Some("close"), switched_off_by_system(cfg!(windows)))
+                    .flex_1()
+                    .min_w_0(),
+            )
             .child(does_button(theme, does, AT_START, behind, known, ""));
         rows.push((row.into_any_element(), focus));
     }

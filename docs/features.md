@@ -277,6 +277,8 @@ A card from the phone whose whole text is one plain web address has "Open", by t
 
 The small sending window can be hidden while the files go on. It comes back if one of them fails, and "Try again" sends only those.
 
+The window asks for at least 760 by 640, but a tiling window manager can make it any size. Words then wrap inside their place or end in an ellipsis, and are never drawn over what's beside them. When there's no room side by side, a switch and "Clear" go under a screen's title, a card's buttons go under its words, and the colours go under "Colour". The Connect page and the panel in a window of its own scroll when they're lower than what they hold. A window narrower than about 600 still isn't usable, because the drawer on the side keeps its width.
+
 ## The remote
 
 The phone is the computer's trackpad and keyboard, turns its slides, and presses its media keys.

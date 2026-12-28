@@ -81,8 +81,11 @@ impl Panel {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_color(theme.muted);
+        // The line has one line's height. Words that are longer than it end in an ellipsis,
+        // and aren't cut off in the middle of a letter.
+        let cut = |words: gpui::SharedString| div().min_w_0().truncate().child(words);
         let line = match says {
-            HeadSays::Words(words) => line.child(words),
+            HeadSays::Words(words) => line.child(cut(words.into())),
             HeadSays::Away => line.child("Away"),
             HeadSays::InUse => line
                 .text_color(theme.accent)
@@ -92,12 +95,18 @@ impl Panel {
                 let color = if is_low { theme.danger } else { theme.muted };
                 line.text_color(color)
                     .children(battery.map(|(percent, _)| drawn_battery(color, percent)))
-                    .children(battery.map(battery_says))
+                    .children(battery.map(|battery| cut(battery_says(battery).into())))
             }
         };
 
         // Narrower at their sides than a button is elsewhere, so both fit beside each other.
-        let narrow = |button: Stateful<Div>| button.flex_1().min_w_0().px(px(10.)).gap(px(6.));
+        // In a window of its own that's too narrow for both, each keeps its words whole and
+        // the second goes under the first.
+        let wraps = self.is_own_window();
+        let narrow = move |button: Stateful<Div>| {
+            let button = button.flex_1().px(px(10.)).gap(px(6.));
+            if wraps { button } else { button.min_w_0() }
+        };
         let ring_button = files.ring_button();
         let ring = app.has_ring_button(cx).then(|| {
             let name = ring_button.name();
@@ -159,6 +168,7 @@ impl Panel {
             div()
                 .mt(px(sizes.actions - sizes.button))
                 .flex()
+                .when(wraps, |buttons| buttons.flex_wrap())
                 .gap(px(8.))
                 .children(ring)
                 .child(leave),
@@ -368,9 +378,12 @@ impl Panel {
         sizes: Sizes,
         cx: &mut Context<Self>,
     ) -> Div {
+        // In a window of its own that's too narrow for all three, "Open SyncBridge" keeps
+        // its words whole, and "Settings" and "Quit" go under it.
+        let wraps = self.is_own_window();
         let open = on(theme.raised, theme, button(theme, "Open SyncBridge"))
             .flex_1()
-            .min_w_0()
+            .when(!wraps, |open| open.min_w_0())
             .px(px(12.))
             .on_click(cx.listener(move |this, _, _, cx| this.go_to(screen, cx)));
         let settings = on(theme.raised, theme, text_button(theme, "Settings"))
@@ -382,6 +395,7 @@ impl Panel {
             .flex_none()
             .mt(px(sizes.foot - sizes.button))
             .flex()
+            .when(wraps, |foot| foot.flex_wrap())
             .gap(px(8.))
             .child(open)
             .child(settings)

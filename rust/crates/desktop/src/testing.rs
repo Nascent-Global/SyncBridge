@@ -37,14 +37,21 @@ const WENT_WELL: &str = "the inside went well";
 
 /// A Mac calls these places in the order they stand in the program, and they stand in the order
 /// in which the program's pieces first name them. So the usual place, where GPUI gets itself
-/// ready, is named here first, with something that does nothing, and the place of `BEFORE_MAIN`
+/// ready, is named here first, with something that does nothing, and the place of `PLACE_2_AFTER`
 /// below can only come after it. Without this it was luck which of the two came first, and the
 /// luck changed with the app's version number.
+///
+/// Within this piece the compiler puts the two in the order of their names, not in the order
+/// they're written in. So they're called `PLACE_1_USUAL` and `PLACE_2_AFTER`, as long as each
+/// other, and are written in that order too. Called `USUAL_PLACE_FIRST` and `BEFORE_MAIN`, the
+/// second stood first, and it was luck again: it only went well while another piece of the
+/// program that names the usual place happened to come before this one, which any change
+/// anywhere could end.
 // SAFETY: it takes nothing and returns nothing, which is what's called there.
 #[cfg(target_os = "macos")]
 #[used]
 #[unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs")]
-static USUAL_PLACE_FIRST: extern "C" fn() = nothing_before_main;
+static PLACE_1_USUAL: extern "C" fn() = nothing_before_main;
 
 #[cfg(target_os = "macos")]
 extern "C" fn nothing_before_main() {}
@@ -58,7 +65,7 @@ extern "C" fn nothing_before_main() {}
     unsafe(link_section = "__DATA,__after,mod_init_funcs")
 )]
 #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
-static BEFORE_MAIN: extern "C" fn() = before_main;
+static PLACE_2_AFTER: extern "C" fn() = before_main;
 
 extern "C" fn before_main() {
     let Ok(name) = std::env::var(INSIDE) else {

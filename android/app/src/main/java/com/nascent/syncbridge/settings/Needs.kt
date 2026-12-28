@@ -106,8 +106,8 @@ private fun button(need: Need, phone: Phone) = when (need) {
 }
 
 /**
- * What the page after pairing lists: what staying connected needs, if that was chosen, and what
- * alerts need, because they're on from the start.
+ * What the page after pairing lists: what staying connected needs and what alerts need. Both are
+ * on from the start. Whichever was switched off for this computer before is left out.
  */
 internal fun afterPairing(phone: Phone) = permissions(phone).filter {
   it.need.purpose == Purpose.Closed && phone.connectsByItself || it.need.purpose == Purpose.Alerts && phone.wantsAlerts

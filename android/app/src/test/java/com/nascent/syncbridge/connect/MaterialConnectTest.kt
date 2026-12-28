@@ -25,11 +25,11 @@ class MaterialConnectTest {
 
   @Test
   fun `a computer that's found is filled in on its own colour, and only a connected one is lit`() {
-    for (scene in listOf(Scene.Found, Scene.SameNumber, Scene.ByItself)) {
+    for (scene in listOf(Scene.Found, Scene.SameNumber, Scene.Connected)) {
       assertEquals("$scene", Form.Cookie9, scene.stand().form)
       assertTrue("$scene", scene.stand().isFound)
     }
-    for (scene in Scene.entries) assertEquals("$scene", scene == Scene.ByItself, scene.stand().drawn == Drawn.Lit)
+    for (scene in Scene.entries) assertEquals("$scene", scene == Scene.Connected, scene.stand().drawn == Drawn.Lit)
   }
 
   @Test

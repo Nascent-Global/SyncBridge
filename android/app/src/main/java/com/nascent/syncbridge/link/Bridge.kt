@@ -207,13 +207,21 @@ interface Bridge : Wire {
   val computer: Computer?
   val reach: Reach
 
-  /** Null until it has been asked. */
+  /** Whether this phone stays connected while the app is closed. On from the start, and null only without a computer. */
   val connectsByItself: Boolean?
 
   /**
-   * Whether files from this computer are taken without a question. It belongs to the computer
-   * it was turned on for, like every choice about one: another computer starts without it, and it's
-   * back when this one is paired again.
+   * The page with what staying connected and alerts need is still to be read. It's due once, after
+   * a computer was paired that was never here, until [permissionsRead].
+   */
+  val permissionsDue: Boolean get() = false
+
+  fun permissionsRead() = Unit
+
+  /**
+   * Whether files from this computer are taken without a question. On from the start. It belongs
+   * to the computer, like every choice about one: switched off for this one, it's on for another,
+   * and off again when this one is paired again.
    */
   val takesWithoutAsking: Boolean
 

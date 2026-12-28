@@ -7,7 +7,7 @@ This page says what leaves each device and when, where it goes, what is kept and
 - There is no account and no server. SyncBridge only talks to the one device it is paired with, and to devices on the local network while it is looking for one to pair with. The one exception is "Check for updates", which asks GitHub for the newest release when its button is pressed.
 - Everything a person sends goes over the link: one QUIC connection, encrypted with TLS 1.3, where both sides show a certificate and each accepts only the fingerprint it saved at pairing (`rust/crates/core/src/net/trust.rs`, `net/node.rs`).
 - Questions for finding devices are plain text on the local network. They are sent with a time-to-live of 1, so they do not pass a router (`net/nearby.rs`).
-- Files are asked about before they are saved, unless "Take files without asking" was switched on. A web address is asked about before it is opened, always. Copied text, copied pictures, notifications and device details arrive without a question, and so does the request to ring the phone, which has a switch. Each has its own rules below.
+- Files from the paired device are saved without a question, because "Take files without asking" is on from the start. Switched off, each file is asked about before it is saved. A web address is asked about before it is opened, always. Copied text, copied pictures, notifications and device details arrive without a question, and so does the request to ring the phone, which has a switch. Each has its own rules below.
 - Nothing is queued for later. What cannot be delivered now fails or is dropped.
 
 ## What leaves the computer
@@ -65,7 +65,7 @@ The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own no
 |---|---|---|
 | Identity: certificate and private key | `identity` in the data folder, readable only by the user | Until the file is deleted |
 | The paired phone: fingerprint, last address, name, model | `paired` in the data folder | Until "Disconnect" |
-| The switches, whether macOS was already asked about the remote, and whether Permissions came up after the first pairing | `settings` in the data folder | Until changed. "Take files without asking" and the remote's switch are kept for each phone, under its fingerprint. Another phone starts with a question before each file and the remote on |
+| The switches, whether macOS was already asked about the remote, and whether Permissions came up after the first pairing | `settings` in the data folder | Until changed. "Take files without asking" and the remote's switch are kept for each phone, under its fingerprint. Another phone starts with everything on: its files are taken without a question, and it may use the remote |
 | Received files | `Downloads/SyncBridge` | Until the person deletes them |
 | Copied text, from both devices | Memory only, at most 50 | Three hours each, or until the app quits |
 | Copied pictures, from both devices, each with a small preview | Memory only, in the same list, at most 64 MB together. The newest always stays | Three hours each, or until the app quits |
@@ -103,7 +103,7 @@ What the receiving device asks its person about, and what arrives without a ques
 
 | Thing | Is the receiver asked? |
 |---|---|
-| A file or folder | Yes, each time, unless "Take files without asking" is on for this partner. That switch is off at first and goes off again when the partner changes |
+| A file or folder | No, while "Take files without asking" is on for this partner, which it is from the start: pairing is the yes. Switched off, each one asks. The choice is kept for that partner, and another partner starts with it on |
 | Copied text | No. With sync on, it is placed on the clipboard directly. With sync off, it is only listed, and a tap copies it |
 | A copied picture | No, by the same rule as text. Each app first reads how large the picture says it is, and one that can't be opened is not listed and not put on the clipboard |
 | A web address | Yes, each time, on the device where it would open: "Open (site) from (name)?" with the whole address. "Take files without asking" doesn't answer it. After a no, every offer gets a no for 30 seconds without a question |

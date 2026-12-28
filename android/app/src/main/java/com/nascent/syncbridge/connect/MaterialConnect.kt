@@ -126,7 +126,7 @@ internal fun Scene.stand() = when (this) {
   // At rest: nothing was found, or it didn't work.
   Scene.NothingHere, Scene.Failed, Scene.Left -> Stand(Form.Square, turns = false, Drawn.Outline, Room.Small)
   Scene.SameNumber -> Stand(Form.Cookie9, turns = false, Drawn.Dark, Room.Small)
-  Scene.ByItself -> Stand(Form.Cookie9, turns = false, Drawn.Lit, Room.AboveSheet)
+  Scene.Connected -> Stand(Form.Cookie9, turns = false, Drawn.Lit, Room.AboveSheet)
 }
 
 /** How large the computer's shape is, where its middle is from the top, and where the words under it start. All in dp. */
@@ -361,9 +361,9 @@ internal fun MaterialSameNumber(shown: Comparing, onNo: () -> Unit) = BoxWithCon
   }
 }
 
-/** The moment it connects: the computer's name and how things stand, under its lit shape. The question about connecting by itself lies over it. */
+/** The moment it connects: the computer's name and how things stand, under its lit shape. */
 @Composable
-internal fun MaterialConnected(computer: Computer?, reach: Reach) = Below(Scene.ByItself) {
+internal fun MaterialConnected(computer: Computer?, reach: Reach) = Below(Scene.Connected) {
   Text(
     computer?.name.orEmpty(),
     Modifier.semantics { heading() },

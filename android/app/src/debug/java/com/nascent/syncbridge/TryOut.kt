@@ -160,6 +160,7 @@ private class Pretend(
   override var computer by mutableStateOf<Computer?>(null)
   override var reach by mutableStateOf(Reach.Here)
   override var connectsByItself by mutableStateOf<Boolean?>(null)
+  override var permissionsDue by mutableStateOf(false)
   override var transfers by mutableStateOf(emptyList<Transfer>())
   override var clips by mutableStateOf(emptyList<Clip>())
   override val hereSince = System.currentTimeMillis() - 134 * 60_000
@@ -371,7 +372,9 @@ private class Pretend(
       if (number !== shown) return@launch
       reach = Reach.Here
       computer = to
-      val (byItself, takes, alerts) = known[to.id] ?: Triple(null, false, true)
+      // One that was never here starts with everything on, and with the page of what that needs.
+      permissionsDue = to.id !in known
+      val (byItself, takes, alerts) = known[to.id] ?: Triple(true, true, true)
       connectsByItself = byItself
       takesWithoutAsking = takes
       // Like a phone that doesn't let the app read notifications yet. "Allow" opens the real page, and "Alerts allowed" stands in for it.
@@ -387,6 +390,10 @@ private class Pretend(
 
   override fun setConnectsByItself(always: Boolean) {
     connectsByItself = always
+  }
+
+  override fun permissionsRead() {
+    permissionsDue = false
   }
 
   override fun disconnect() {

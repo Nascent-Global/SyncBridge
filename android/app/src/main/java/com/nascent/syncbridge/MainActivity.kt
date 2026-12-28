@@ -67,8 +67,6 @@ import com.nascent.syncbridge.ui.theme.theme
 import kotlinx.coroutines.delay
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
-/** Whether the page with what "Connect by itself" needs is still to be read. */
-private const val PERMISSIONS_DUE = "permissions_due"
 private const val HELD_CODE = "held_code"
 
 /** A real code is about 100 letters. Something much longer isn't one, and isn't worth keeping. */
@@ -118,12 +116,6 @@ class MainActivity : ComponentActivity() {
    */
   var onVolume: ((isUp: Boolean) -> Unit)? = null
 
-  /**
-   * After pairing, and after the answer to "Connect by itself?", the page with what that and alerts
-   * need is shown once. It's remembered until "Done", also if the app is closed in between.
-   */
-  private var isPermissionsDue by mutableStateOf(false)
-
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
@@ -135,11 +127,6 @@ class MainActivity : ComponentActivity() {
     theme = ThemeChoice.entries.getOrElse(settings.getInt(THEME_SETTING, 0)) { ThemeChoice.System }
     kind = settings.theme()
     colours = settings.colours()
-    isPermissionsDue = settings.getBoolean(PERMISSIONS_DUE, false)
-    fun permissionsDue(isDue: Boolean) {
-      isPermissionsDue = isDue
-      settings.edit { putBoolean(PERMISSIONS_DUE, isDue) }
-    }
     show {
       val isDark = when (theme) {
         ThemeChoice.System -> isSystemInDarkTheme()
@@ -158,14 +145,15 @@ class MainActivity : ComponentActivity() {
             onStopOrDispose { bridge.setLooking(false) }
           }
           val permissions = rememberPermissions(bridge)
-          // Until there's a computer, and the question about connecting by itself is answered,
-          // the app is all about connecting. After that it's the tabs.
+          // Until there's a computer, the app is all about connecting. After that it's the tabs,
+          // and before them, once for a computer that was never here, the page with what staying
+          // connected and alerts need: both are on from the start, so nothing is asked in between.
           // Nothing is shown before it's known which, or a paired phone would start with connecting.
           val part = when {
             !bridge.isReady -> Part.Starting
             bridge.cannotStart -> Part.CannotStart
-            bridge.computer != null && bridge.connectsByItself != null && isPermissionsDue -> Part.Allowing
-            bridge.computer != null && bridge.connectsByItself != null -> Part.Home
+            bridge.computer != null && bridge.permissionsDue -> Part.Allowing
+            bridge.computer != null -> Part.Home
             else -> Part.Connecting
           }
           val setDark = { isDark: Boolean ->
@@ -184,11 +172,11 @@ class MainActivity : ComponentActivity() {
               }
               Part.Allowing -> {
                 LaunchedEffect(isDark) { setDark(isDark) }
-                BackHandler { permissionsDue(false) }
+                BackHandler { bridge.permissionsRead() }
                 // Kept, so that the name stays while it fades out after a disconnect.
                 val name = remember { bridge.computer?.name.orEmpty() }
                 Box {
-                  AfterPairing(permissions, name) { permissionsDue(false) }
+                  AfterPairing(permissions, name, bridge::permissionsRead)
                   FileQuestion(bridge)
                 }
               }
@@ -217,11 +205,6 @@ class MainActivity : ComponentActivity() {
                 access,
                 onAskAccess = { askAccess.launch(LOCAL_NETWORK) },
                 onOpenSettings = ::openAppPage,
-                onByItself = { always ->
-                  // Alerts are on from the start, and need something of their own.
-                  permissionsDue(always || bridge.showsAlerts || bridge.alertsNeedAccess)
-                  bridge.setConnectsByItself(always)
-                },
                 onDark = setDark,
               )
             }

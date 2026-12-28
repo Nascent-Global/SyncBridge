@@ -77,12 +77,6 @@
     <string name="waiting_for_detail">Click “Yes, they match” there</string>
     <string name="no">No</string>
 
-    <string name="by_itself">Connect by itself from now on?</string>
-    <string name="by_itself_detail">Come home, sit down, and your phone and %1$s already know each other. A small notification stays while it does.</string>
-    <string name="every_time_yes">Yes, every time</string>
-    <string name="only_open">Only while SyncBridge is open</string>
-    <string name="change_later">You can change this in Settings</string>
-
     <string name="point">Point at the code</string>
     <string name="point_detail">It’s on your computer, in SyncBridge</string>
     <string name="close">Close</string>
@@ -454,6 +448,7 @@
     <string name="back">Back</string>
     <string name="setting_by_itself">Connect by itself</string>
     <string name="every_time">Every time</string>
+    <string name="only_open">Only while SyncBridge is open</string>
     <string name="setting_received">Received files</string>
     <string name="setting_received_detail">Saved in Download/SyncBridge</string>
     <string name="setting_phone_name">This phone’s name</string>

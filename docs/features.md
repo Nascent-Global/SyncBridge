@@ -24,13 +24,13 @@ A link that opens the app from outside is not used right away, because any app o
 
 When pairing fails, the phone has a screen for each reason: the computer said no, it took too long, the code is spent, or it cannot be reached (`Failed` in `connect/ConnectScreens.kt`). A code that was refused for pointing outside the network has a sentence of its own: "That code points outside your network, so SyncBridge won't use it."
 
-Pairing with another computer empties the phone's lists, as disconnecting does. What was chosen for a device belongs to that device: each app keeps the choices for the last five under the fingerprint that pairing proved, never under a name, and they come back when that same device is paired again, also after "Disconnect". On the phone that's "Connect by itself", "Take files without asking", alerts with "Only while this phone is locked" and the apps switched off, clipboard sync, and "Let (name) ring this phone". On the computer it's "Take files without asking" and the remote's switch. A device that was never here starts with alerts, the remote and ringing on, and with a question before each file.
+Pairing with another computer empties the phone's lists, as disconnecting does. What was chosen for a device belongs to that device: each app keeps the choices for the last five under the fingerprint that pairing proved, never under a name, and they come back when that same device is paired again, also after "Disconnect". On the phone that's "Connect by itself", "Take files without asking", alerts with "Only while this phone is locked" and the apps switched off, clipboard sync, and "Let (name) ring this phone". On the computer it's "Take files without asking" and the remote's switch. A device that was never here starts with everything on: alerts, the remote, ringing, staying connected, and its files taken without a question. A broken line among the phone's remembered computers counts as a computer that was never here.
 
 On the computer, "Yes, they match" connects at once, because the phone has said yes already. With a phone that still runs an older SyncBridge, which asks its person too, the screen shows that the yes was taken: the number stays, the button can't be pressed again, and it says "Waiting for (name)" and "Tap “Yes, they match” there too".
 
 Nothing on the network can start a pairing with the phone. A computer that asks one is told no, and the phone shows nothing. What this way of pairing checks, and what it doesn't, is in [privacy-and-security.md](privacy-and-security.md#limits).
 
-After pairing, the phone asks "Connect by itself from now on?". "Yes, every time" keeps the connection alive while the app is closed. "Only while SyncBridge is open" does not. Staying connected comes with a small notification, and the question says so. After "Yes, every time" the phone shows its Permissions page once, with what staying connected needs, and "Done". On a Mac, Permissions comes up once over the window after the first phone was connected. See [Permissions](#permissions).
+After pairing, nothing more is asked. The phone stays connected by itself from the start, also while the app is closed, with a small notification that says how things stand. "Connect by itself" in Settings can be set to "Only while SyncBridge is open" instead. After the first pairing with a computer the phone shows its Permissions page once, with what staying connected needs, and "Done". On a Mac, Permissions comes up once over the window after the first phone was connected. See [Permissions](#permissions).
 
 When a code fails while the phone has a computer, that one stays, and a sheet says what went wrong and that it's still there.
 
@@ -62,7 +62,7 @@ A file that arrived opens after a tap on its row, in whatever app shows that kin
 
 | Switch | Where | Default | What it does |
 |---|---|---|---|
-| Take files without asking | Settings, on each device | Off | Answers yes to everything the paired device offers. It belongs to the device it was switched on for: after disconnecting, or with another device, it is off again. On the phone, with the app closed, one quiet notification says what was saved, and counts the files when there are several |
+| Take files without asking | Settings, on each device | On | Answers yes to everything the paired device offers. Switched off, each file asks first: "Take it" or "No thanks". The choice belongs to the device it was made for, and another device starts with it on. On the phone, with the app closed, one quiet notification says what was saved, and counts the files when there are several |
 
 **Limits and behaviour.**
 
@@ -332,7 +332,7 @@ The last line is "Screenshots folder". It isn't one of Android's permissions, an
 
 Ringing needs no line: `VIBRATE` is granted at install, and the switch for it is in Settings.
 
-The page also comes once after "Yes, every time", with only what staying connected needs. While something that is switched on isn't allowed, Home has a card that names the most important one with its button, and "And 2 more" leads to the page. More in [android.md](android.md#the-permissions-page).
+The page also comes once after the first pairing with a computer, with only what staying connected needs. While something that is switched on isn't allowed, Home has a card that names the most important one with its button, and "And 2 more" leads to the page. More in [android.md](android.md#the-permissions-page).
 
 **On the computer**, on a Mac. In Settings, "Permissions" says how many of four are allowed: the local network, notifications, controlling this computer (Accessibility), and the Share menu. The page comes up once by itself after the first phone was connected, with "Done". "Start with this Mac" is a switch of its own. On Windows the page has two lines, the local network and notifications, because Windows asks about less. Linux has no such page. More in [desktop.md](desktop.md#permissions).
 

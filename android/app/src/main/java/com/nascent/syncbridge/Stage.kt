@@ -54,9 +54,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.unit.dp
-import com.nascent.syncbridge.connect.ByItself
 import com.nascent.syncbridge.connect.CannotLook
 import com.nascent.syncbridge.connect.Choose
+import com.nascent.syncbridge.connect.Connected
 import com.nascent.syncbridge.connect.Failed
 import com.nascent.syncbridge.connect.Found
 import com.nascent.syncbridge.connect.Left
@@ -92,15 +92,18 @@ import kotlinx.coroutines.delay
 enum class Access { Allowed, NotAsked, Refused }
 
 internal enum class Scene {
-  MayLook, CannotLook, Looking, Found, Choose, NothingHere, Failed, Left, SameNumber, ByItself;
+  MayLook, CannotLook, Looking, Found, Choose, NothingHere, Failed, Left, SameNumber,
 
-  val hasRings get() = this in setOf(MayLook, CannotLook, Looking, Found, Choose, ByItself)
+  /** There's a computer. Nothing is asked then, so this only shows while the screen makes way for what comes next. */
+  Connected;
+
+  val hasRings get() = this in setOf(MayLook, CannotLook, Looking, Found, Choose, Connected)
   val canScan get() = this in setOf(Looking, Found, Choose, NothingHere, Failed, Left)
 }
 
 /** What to show now. [hasCandidate] is whether there's one computer to offer, and [waitedLong] whether it's time to help. */
 internal fun scene(bridge: Bridge, access: Access, hasCandidate: Boolean, waitedLong: Boolean) = when {
-  bridge.computer != null -> Scene.ByItself
+  bridge.computer != null -> Scene.Connected
   access == Access.NotAsked -> Scene.MayLook
   access == Access.Refused -> Scene.CannotLook
   // It stays until the computer's person has answered, or someone here says no.
@@ -118,7 +121,7 @@ private fun Scene.place() = when (this) {
   Scene.NothingHere, Scene.Failed, Scene.Left -> Triple(.5f, .215f, 180)
   Scene.Choose -> Triple(.5f, .185f, 104)
   Scene.SameNumber -> Triple(.5f, .247f, 220)
-  Scene.ByItself -> Triple(.41f, .275f, 232)
+  Scene.Connected -> Triple(.41f, .275f, 232)
   else -> Triple(.5f, .364f, 270)
 }
 
@@ -137,8 +140,6 @@ fun Stage(
   access: Access,
   onAskAccess: () -> Unit,
   onOpenSettings: () -> Unit,
-  /** The answer to "Connect by itself from now on?". */
-  onByItself: (Boolean) -> Unit,
   onDark: (Boolean) -> Unit,
 ) {
   val look = LocalLook.current
@@ -233,7 +234,7 @@ fun Stage(
     val rings = glide(if (scene.hasRings) 1f else 0f, if (scene.hasRings) Motion.fade else Motion.connect)
     // Where the rings fade out: above the list when there's one, else under the computer.
     val ringsEnd = glide(height * if (scene == Scene.Choose) .3f else .55f)
-    val together = glide(if (scene == Scene.ByItself) 1f else 0f, if (Motion.isStill) Motion.fade else Motion.pop)
+    val together = glide(if (scene == Scene.Connected) 1f else 0f, if (Motion.isStill) Motion.fade else Motion.pop)
     val scan = glide(if (isScanning) 1f else 0f, Motion.connect)
 
     if (material) MaterialComputer(scene, isHere, maxHeight)
@@ -326,7 +327,7 @@ fun Stage(
               }
             }
           }
-          Scene.ByItself -> ByItself(computer, onByItself, bridge.reach)
+          Scene.Connected -> Connected(computer, bridge.reach)
         }
       }
     }

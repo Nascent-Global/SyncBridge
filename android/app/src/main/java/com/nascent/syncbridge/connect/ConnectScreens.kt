@@ -1,6 +1,5 @@
 package com.nascent.syncbridge.connect
 
-import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -78,8 +77,6 @@ import com.nascent.syncbridge.ui.OFF
 import com.nascent.syncbridge.ui.PillButton
 import com.nascent.syncbridge.ui.Sheet
 import com.nascent.syncbridge.ui.SheetQuestion
-import com.nascent.syncbridge.ui.SoftButton
-import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.rememberInSight
 import com.nascent.syncbridge.ui.theme.LocalLook
 import com.nascent.syncbridge.ui.theme.isMaterial
@@ -352,29 +349,13 @@ internal fun Waiting() {
   }
 }
 
+/**
+ * The moment it connects. Nothing is asked here, so it only shows while this screen makes way for
+ * what comes next. In Material the computer's name stands under its lit shape.
+ */
 @Composable
-fun ByItself(computer: Computer?, onAnswer: (Boolean) -> Unit, reach: Reach = Reach.Here) {
-  // In Material the computer's name stands under its shape, and the question lies over that.
+fun Connected(computer: Computer?, reach: Reach) {
   if (isMaterial) MaterialConnected(computer, reach)
-  ByItselfQuestion(computer, onAnswer)
-}
-
-@Composable
-private fun ByItselfQuestion(computer: Computer?, onAnswer: (Boolean) -> Unit) = Question {
-  Heading(stringResource(R.string.by_itself), Modifier.widthIn(max = 260.dp))
-  Detail(
-    stringResource(R.string.by_itself_detail, computer.inWords()),
-    Modifier.padding(16.dp, 10.dp, 16.dp, 28.dp),
-  )
-  PillButton(stringResource(R.string.every_time_yes), Modifier.fillMaxWidth()) { onAnswer(true) }
-  SoftButton(stringResource(R.string.only_open), Modifier.padding(top = 10.dp).fillMaxWidth()) { onAnswer(false) }
-  Text(
-    stringResource(R.string.change_later),
-    Modifier.padding(top = 16.dp),
-    color = LocalLook.current.quiet,
-    style = MaterialTheme.typography.bodySmall,
-    textAlign = TextAlign.Center,
-  )
 }
 
 /**

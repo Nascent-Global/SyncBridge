@@ -21,17 +21,22 @@ class ChoicesTest {
     assertEquals("Also after the app was closed", everything, Known.from(Known().with(mac, everything).toText()).choicesFor(mac, after))
   }
 
+  /** Someone switched everything off for one computer. */
+  private val nothing = everything.copy(byItself = false, takesWithoutAsking = false, showsAlerts = false, mayRing = false)
+
   @Test
-  fun `another one starts with alerts on, and nothing else allowed`() {
-    val known = Known().with(mac, everything)
+  fun `another one starts with everything on, whatever the last one had`() {
+    val known = Known().with(mac, nothing)
     // One letter off, cut short, longer, in capitals, or none at all.
     for (fingerprint in listOf(other, "b" + mac.drop(1), mac.dropLast(1), mac + "a", mac.uppercase(), "")) {
-      val its = known.choicesFor(fingerprint, everything)
-      assertNull(its.byItself)
-      assertFalse(its.takesWithoutAsking)
+      val its = known.choicesFor(fingerprint, nothing)
+      assertEquals("Stays connected", true, its.byItself)
+      assertTrue("Takes files without asking", its.takesWithoutAsking)
       assertTrue(its.showsAlerts)
+      assertTrue(its.mayRing)
       assertTrue("Only while the phone is locked", its.onlyLocked)
     }
+    assertEquals("And the one it was switched off for still has it off", nothing, known.choicesFor(mac, everything))
   }
 
   @Test
@@ -39,8 +44,37 @@ class ChoicesTest {
     val its = Known().with(mac, everything).choicesFor(null, everything)
     assertFalse(its.showsAlerts)
     assertFalse(its.takesWithoutAsking)
+    assertNull("Nothing to stay connected to", its.byItself)
     // And the next new one starts like any other.
-    assertTrue(Known().choicesFor(other, its).showsAlerts)
+    val next = Known().choicesFor(other, its)
+    assertTrue(next.showsAlerts)
+    assertTrue(next.takesWithoutAsking)
+    assertEquals(true, next.byItself)
+  }
+
+  @Test
+  fun `once, what was chosen before is switched on, and only while it's open stays`() {
+    val old = Choices(byItself = null, takesWithoutAsking = false, showsAlerts = false, onlyLocked = true, quiet = setOf("org.bank"), syncsClipboard = false, mayRing = false)
+    assertEquals("Never answered is a yes now", old.copy(byItself = true, takesWithoutAsking = true), old.turnedOn())
+    val onlyOpen = old.copy(byItself = false)
+    assertEquals("Only while SyncBridge is open was an answer", onlyOpen.copy(takesWithoutAsking = true), onlyOpen.turnedOn())
+    assertEquals("What was on already stays as it is", everything, everything.turnedOn())
+  }
+
+  @Test
+  fun `that goes for every computer that's remembered, and for nothing else about it`() {
+    val old = nothing.copy(byItself = null)
+    val known = Known.from(Known().with(mac, nothing).with(other, old).toText()).turnedOn()
+    assertEquals(listOf(other, mac), known.all.map { it.first })
+    assertEquals(nothing.copy(takesWithoutAsking = true), known.choicesFor(mac, everything))
+    assertEquals(old.copy(byItself = true, takesWithoutAsking = true), known.choicesFor(other, everything))
+    assertEquals("It's written down as it is", known.all, Known.from(known.toText()).all)
+  }
+
+  @Test
+  fun `switched off after that, it stays off when it's read again`() {
+    val off = everything.turnedOn().copy(byItself = false, takesWithoutAsking = false)
+    assertEquals(off, Known.from(Known().with(mac, off).toText()).choicesFor(mac, everything))
   }
 
   @Test
@@ -70,10 +104,10 @@ class ChoicesTest {
   @Test
   fun `only the last few are kept`() {
     var known = Known()
-    for (i in 0..MOST_KNOWN) known = known.with("computer$i", everything)
+    for (i in 0..MOST_KNOWN) known = known.with("computer$i", nothing)
     assertEquals(MOST_KNOWN, known.all.size)
-    assertFalse("The oldest is gone", known.choicesFor("computer0", everything).takesWithoutAsking)
-    assertTrue(known.choicesFor("computer1", everything.forAnother()).takesWithoutAsking)
+    assertTrue("The oldest is gone, and starts like one that was never here", known.choicesFor("computer0", nothing).takesWithoutAsking)
+    assertFalse(known.choicesFor("computer1", everything).takesWithoutAsking)
   }
 
   @Test
@@ -94,8 +128,15 @@ class ChoicesTest {
   }
 
   @Test
-  fun `a broken line allows nothing`() {
-    for (text in listOf(null, "", "\n", mac, "$mac bta", "$mac bat org.bank", "$mac ta org.bank", "$mac  btals", " btals ", "$mac btals a b"))
-      assertFalse("$text", Known.from(text).choicesFor(mac, everything).takesWithoutAsking)
+  fun `a broken line is no line, and its computer starts like one that was never here`() {
+    val broken = listOf(
+      null, "", "\n", mac, "$mac bta", "$mac bat org.bank", "$mac ta org.bank", "$mac  btals", " btals ", "$mac btals a b",
+      // The same with what would switch something off, if it were read.
+      "$mac o", "$mac lo org.bank", "$mac  o", " o ", "$mac o a b",
+    )
+    for (text in broken) {
+      assertTrue("$text", Known.from(text).all.isEmpty())
+      assertEquals("$text", nothing.forAnother(), Known.from(text).choicesFor(mac, nothing))
+    }
   }
 }

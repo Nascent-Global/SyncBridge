@@ -70,11 +70,11 @@ class PairingTest {
   @Test
   fun `then the computer's answer shows`() {
     assertEquals("It said no, or nothing came", Scene.Failed, shows(null, problem = Problem.Declined))
-    assertEquals("It said yes", Scene.ByItself, shows(null, computer = Computer("1", "Mac", true)))
+    assertEquals("It said yes", Scene.Connected, shows(null, computer = Computer("1", "Mac", true)))
   }
 
   @Test
   fun `a number that's still there doesn't hide that it worked`() {
-    assertEquals(Scene.ByItself, shows(number, computer = Computer("1", "Mac", true)))
+    assertEquals(Scene.Connected, shows(number, computer = Computer("1", "Mac", true)))
   }
 }

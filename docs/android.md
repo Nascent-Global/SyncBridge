@@ -45,8 +45,9 @@ The screens only know `Bridge`. It has everything they can show and everything t
 | `problem` | Why the last try to pair failed: `Declined`, `NoAnswer`, `BadCode`, `Outside`, `Unreachable`, `Other` |
 | `computer` | The one computer this phone belongs to |
 | `reach` | `Here`, `Reconnecting` or `Away` |
-| `connectsByItself` | Whether to stay connected while the app is closed. Null until the person has been asked |
-| `takesWithoutAsking` | Whether files from this computer are taken without a question |
+| `connectsByItself` | Whether to stay connected while the app is closed. On for a computer that was just paired, and null without a computer |
+| `permissionsDue`, `permissionsRead()` | Whether the Permissions page is still to come by itself, once, for a computer that was never here, and that it was read |
+| `takesWithoutAsking` | Whether files from this computer are taken without a question. On for a computer that was just paired, off without a computer |
 | `showsAlerts` | Whether notifications go to the computer. True only when the switch is on and Android allows it |
 | `canReadAlerts` | Whether Android lets SyncBridge read notifications, switched on here or not |
 | `alertsAsked` | The computer asked for this phone's alerts, and nobody here has answered yet |
@@ -165,7 +166,7 @@ Compose only tells listeners about changed state while a screen is showing. `Syn
 | It stays stopped when someone stopped it on purpose | `Stopped.kt`. When the app starts, it looks up how its last run ended. After a force stop, "Stop" in the list of active apps, or a kill while it was at work, it connects to nothing, shows nothing, lets go of the notification listener and leaves after 15 seconds. Opening the app ends that. Swiping the app away doesn't count |
 | The person exempts the app from battery saving, and allows it to start by itself | The Permissions page, `settings/PermissionsPage.kt` |
 
-With "Only while SyncBridge is open" chosen instead of "Yes, every time", the service does not run, and nothing happens once the app is closed.
+With "Only while SyncBridge is open" chosen in Settings, the service does not run, and nothing happens once the app is closed.
 
 What the service needs is the group "While SyncBridge is closed" on the Permissions page: "Connect by itself", "Notifications", "Not stopped to save battery", "Run in the background" while someone has set the phone to stop the app, and "Start by itself" on phones whose maker is known to have such a page. See [The Permissions page](#the-permissions-page).
 
@@ -197,7 +198,7 @@ Source: `android/app/src/main/AndroidManifest.xml`.
 | `CHANGE_WIFI_MULTICAST_STATE` | To hear the computer asking where this phone is | Granted at install |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Staying connected while the app is closed | Granted at install |
 | `RECEIVE_BOOT_COMPLETED` | Starting with the phone | Granted at install |
-| `POST_NOTIFICATIONS` | The question about a file, and the other notifications | Only after a tap: "Continue" on its line of the Permissions page, which comes once after "Yes, every time", or "Allow" on Home's card. Without it, files still arrive and wait in the app |
+| `POST_NOTIFICATIONS` | The question about a file, and the other notifications | Only after a tap: "Continue" on its line of the Permissions page, which comes once after the first pairing with a computer, or "Allow" on Home's card. Without it, files still arrive and wait in the app |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | To ask not to be put to sleep with the phone | Only when the person taps "Allow" on the line "Not stopped to save battery", on the Permissions page or on Home's card |
 | `SYSTEM_ALERT_WINDOW` | Lets the question about a file, or about alerts, come up by itself over the home screen | Only when the person opens Android's page for it: from the line "Questions over your home screen" on the Permissions page, or from the hint under a file that waited in a notification |
 | `PACKAGE_USAGE_STATS` | Tells whether the home screen is showing when a question arrives: the launcher was resumed last and not paused or stopped since. Nothing else is read, and nothing is kept | Only when the person opens Android's page for it, from the line "Usage access" on the Permissions page |
@@ -237,7 +238,7 @@ It is reached from "Permissions" in Settings, which says how many are allowed, l
 - **What each line says is decided in `Needs.kt`,** without Android, so a test can go through it. `Permissions.kt` looks at the phone, again each time the app comes to the front. The page, its count in Settings, the page after pairing and Home's card all read the same one.
 - **Refused twice, Android does not ask again,** and does not say so. The app works it out from whether an explanation is due before and after the question (`asked` in `Needs.kt`), keeps it as `refused_for_good`, and the button then says "Open settings". If Android said no within 0.4 seconds without having shown anything, the settings page opens at once.
 - **"Start by itself" cannot be checked.** It says "Opened on (date)" after a visit and never "Allowed", and it is not in the count. If the maker's page does not open, Android's page for the app does.
-- **After "Yes, every time"** the same page comes once, with only the group "While SyncBridge is closed", "You'll find this in Settings" and "Done" (`AfterPairing`). It is remembered until "Done" or going back. A file that is offered meanwhile asks on top of it.
+- **After pairing with a computer that was never here** the same page comes once, with only the group "While SyncBridge is closed", "You'll find this in Settings" and "Done" (`AfterPairing`). It is remembered until "Done" or going back. A file that is offered meanwhile asks on top of it.
 - **"Screenshots folder" is not one of Android's permissions,** and it is not in the count (`shots/FolderLine.kt`). "Choose folder" first shows a sheet that says where to go in Android's picker: "Pictures", "Screenshots", "Use this folder", and that on some phones "Screenshots" is inside DCIM. The picker opens at the folder this phone most likely keeps them in. Chosen, the line says "Chosen: (name)". If the folder is not the screenshots' own, it adds that only screenshots in it are offered. "Remove" gives the folder back to Android. If it was renamed or deleted, or the access was taken away in Android's settings, the line says "The folder isn't there any more".
 - **Home's card** is there while something that is switched on is not allowed (`missing` in `Needs.kt`): the local network, then, with "Connect by itself" on, running in the background, notifications and the battery, then reading notifications if alerts are switched on. It names the first with its sentence and its button, and "And 2 more" leads to the page. For notifications it says "Files from (name) can't ask while SyncBridge is closed". The camera, the two lines for a question that opens by itself and the Screenshots folder are never on it.
 
@@ -267,7 +268,7 @@ There are two aliases over selected text because Android only takes the name of 
 
 ## The screens
 
-**Before there is a computer** (`Stage.kt`, `connect/`). The states: asking for local network access, access refused, looking, nothing found, one computer found, several to choose from, the number to compare, pairing failed, and "Connect by itself from now on?". After "Yes, every time" the Permissions page comes once, with what that answer needs. The round button opens the camera (`connect/ScanScreen.kt`). `connect/Camera.kt` shows the back camera with CameraX and hands each picture's brightness to `connect/CodeReader.kt`, which finds the code with ZXing. ZXing is open source, which Google's ML Kit is not, so the app can be built for F-Droid.
+**Before there is a computer** (`Stage.kt`, `connect/`). The states: asking for local network access, access refused, looking, nothing found, one computer found, several to choose from, the number while the computer's person answers, and pairing failed. Nothing is asked after pairing: the phone stays connected by itself from the start, and the Permissions page comes once, with what that needs. The round button opens the camera (`connect/ScanScreen.kt`). `connect/Camera.kt` shows the back camera with CameraX and hands each picture's brightness to `connect/CodeReader.kt`, which finds the code with ZXing. ZXing is open source, which Google's ML Kit is not, so the app can be built for F-Droid.
 
 **Once there is a computer** (`Shell.kt`). One bar at the bottom, always there.
 
@@ -311,9 +312,10 @@ The app goes to the Files tab when something is offered. It vibrates when a file
 
 | Key | Default | Meaning |
 |---|---|---|
-| `connects_by_itself` | Not set until asked | Stay connected while the app is closed. Removed on disconnect |
+| `connects_by_itself` | On for a computer that was just paired | Stay connected while the app is closed. Not set without a computer, and removed on disconnect |
 | `syncs_clipboard` | On | Copied text goes across by itself |
-| `takes_without_asking` | Off | Take files from this computer without a question. Off without a computer and for a new one |
+| `takes_without_asking` | On for a computer that was just paired | Take files from this computer without a question. Off without a computer |
+| `on_from_start` | Off | Set once the choices from before everything started switched on were brought along: on the first start of that version, the paired computer and the remembered ones got "Take files without asking", and "Connect by itself" unless "Only while SyncBridge is open" had been chosen |
 | `shows_alerts` | Off without a computer, on for a computer that was just paired | Send notifications to the computer |
 | `may_ring` | On | "Let (name) ring this phone" |
 | `natural_scrolling` | On | Two fingers move the page as on the phone. It belongs to the phone, not to one computer |
@@ -322,7 +324,7 @@ The app goes to the Files tab when something is offered. It vibrates when a file
 | `has_pointed` | Off | The circle on Slides was held once, so the line that teaches it doesn't come again |
 | `choices_of`, `known_computers` | Not set | Whose choices the switches above are, by fingerprint, and the choices kept for the last five computers. "Connect by itself", "Take files without asking", alerts, clipboard sync and ringing come back from there when the same computer is paired again |
 | `last_alert`, `last_alert_app` | Not set | When the last notification went to the computer, and from which app. Removed on disconnect and on pairing with a new computer |
-| `permissions_due` | Off | The Permissions page after "Yes, every time" is still to be shown |
+| `permissions_due` | Off | The Permissions page after the first pairing with a computer is still to be shown |
 | `refused_for_good` | Empty | Which of local network, notifications and camera Android no longer asks about |
 | `autostart_opened` | Not set | When the phone maker's "start by itself" page was last opened from the app |
 | `hints_seen` | Empty | Which lines of help under a file were shown |
@@ -331,7 +333,7 @@ The app goes to the Files tab when something is offered. It vibrates when a file
 
 A second file named `alerts` holds two choices of the Alerts tab: "Only while this phone is locked" and the apps told to keep quiet. `link/AlertChoices.kt` reads and writes it. The tab's main switch is `shows_alerts` in the first file.
 
-The identity and the paired computer are in `engine/` in the app's private files. The backup rules (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`) leave that folder out of cloud backups and device transfers, because a copy could pretend to be this phone. They leave out both preference files too. A restored phone has no computer, so it is asked "Connect by itself from now on?" again, sees the Permissions page after a yes, and starts with the alert switches as they are on a new phone. The "Look" choice is in the same file and is not restored either.
+The identity and the paired computer are in `engine/` in the app's private files. The backup rules (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`) leave that folder out of cloud backups and device transfers, because a copy could pretend to be this phone. They leave out both preference files too. A restored phone has no computer, so the next one starts like a new one, with the Permissions page after pairing, and it starts with the alert switches as they are on a new phone. The "Look" choice is in the same file and is not restored either.
 
 ## The pretend computer
 

@@ -98,6 +98,12 @@ private const val POINTER_SPEED = "pointer_speed"
 private const val MAY_RING = "may_ring"
 private const val LAST_ALERT = "last_alert"
 
+/** The page with what staying connected and alerts need is still to be read. */
+private const val PERMISSIONS_DUE = "permissions_due"
+
+/** What was chosen before everything was on from the start has been switched on, once. */
+private const val ON_FROM_START = "on_from_start"
+
 /** Whose choices the settings above are, by its fingerprint, and those of the computers that were here before. */
 private const val CHOICES_OF = "choices_of"
 private const val KNOWN_COMPUTERS = "known_computers"
@@ -140,6 +146,8 @@ class EngineBridge(private val context: Context) : Bridge {
   override var reach by mutableStateOf(Reach.Reconnecting)
     private set
   override var connectsByItself by mutableStateOf<Boolean?>(null)
+    private set
+  override var permissionsDue by mutableStateOf(false)
     private set
   override var transfers by mutableStateOf(emptyList<Transfer>())
     private set
@@ -362,7 +370,11 @@ class EngineBridge(private val context: Context) : Bridge {
     context.getSystemService(WifiManager::class.java).createMulticastLock("syncbridge").apply { setReferenceCounted(false) }
 
   init {
+    // What's kept is the paired computer's, written when it was paired: see `chooseFor`. Where
+    // nothing is kept there's no computer, and without one neither of these two is on. A computer
+    // never starts from here. Its start is `Choices.forAnother`, with everything on.
     if (settings.contains(BY_ITSELF)) connectsByItself = settings.getBoolean(BY_ITSELF, true)
+    permissionsDue = settings.getBoolean(PERMISSIONS_DUE, false)
     syncsClipboard = settings.getBoolean(SYNCS_CLIPBOARD, true)
     takesWithoutAsking = settings.getBoolean(TAKES_WITHOUT_ASKING, false)
     wantsAlerts = settings.getBoolean(SHOWS_ALERTS, false)
@@ -400,6 +412,7 @@ class EngineBridge(private val context: Context) : Bridge {
       val paired = withContext(work) { engine.computer() }
       // Without a name on them, the choices are from before they had one, and so they're this computer's.
       if (settings.contains(CHOICES_OF)) chooseFor(paired?.id) else if (paired != null) settings.edit().putString(CHOICES_OF, paired.id).apply()
+      turnOnOnce(hasComputer = paired != null)
       belongTo(paired?.let(::computerOf))
       isReady = true
       running.complete(engine)
@@ -467,7 +480,7 @@ class EngineBridge(private val context: Context) : Bridge {
         // What this phone copied before it knew this computer isn't for it, unless someone taps.
         copiedUpTo = System.currentTimeMillis()
         // Neither is anything that was shared with the one before, or allowed for it. A computer that
-        // was here before gets back what was chosen for it. Any other starts anew, with alerts on and files asked about.
+        // was here before gets back what was chosen for it. Any other starts anew, with everything on.
         remember(null)
         forgetQuestions()
         chooseFor(event.computer.id)
@@ -514,7 +527,7 @@ class EngineBridge(private val context: Context) : Bridge {
         transfers = listOf(
           Transfer(event.id, event.name, event.size.toLong(), Direction.ToPhone, Status.Offered, files = event.files?.toInt(), way = wayNow()),
         ) + transfers
-        // The yes was given once, for everything from this computer.
+        // Everything from this computer is taken, unless that was switched off for it.
         if (takesWithoutAsking) answerOffer(event.id, true)
       }
       is EngineEvent.Progress -> {
@@ -729,6 +742,38 @@ class EngineBridge(private val context: Context) : Bridge {
     settings.edit().putBoolean(BY_ITSELF, always).apply()
   }
 
+  override fun permissionsRead() = duePermissions(false)
+
+  /** Kept, so that the page still comes when the app was closed before "Done". */
+  private fun duePermissions(isDue: Boolean) {
+    permissionsDue = isDue
+    settings.edit().putBoolean(PERMISSIONS_DUE, isDue).apply()
+  }
+
+  /**
+   * Once, on the first start of the version in which everything is on from the start: the computer
+   * that's paired, and the ones that are remembered, have their files taken without asking from now
+   * on, and the phone stays connected to them unless someone had chosen "Only while SyncBridge is
+   * open". It's written down that this was done, so it never happens again, and whatever someone
+   * switches off afterwards stays off. Without a computer the choices here are nobody's, and stay.
+   */
+  private fun turnOnOnce(hasComputer: Boolean) {
+    if (settings.getBoolean(ON_FROM_START, false)) return
+    if (hasComputer) {
+      // Never answered: that's a yes now, and the page with what it needs comes as it did after one.
+      if (connectsByItself == null) duePermissions(true)
+      val listener = AlertChoices(context)
+      val now = Choices(connectsByItself, takesWithoutAsking, wantsAlerts, listener.onlyLocked, listener.quiet, syncsClipboard, mayRing).turnedOn()
+      connectsByItself = now.byItself
+      takesWithoutAsking = now.takesWithoutAsking
+    }
+    settings.edit().apply {
+      if (hasComputer) putBoolean(BY_ITSELF, connectsByItself == true).putBoolean(TAKES_WITHOUT_ASKING, takesWithoutAsking)
+      putString(KNOWN_COMPUTERS, Known.from(settings.getString(KNOWN_COMPUTERS, null)).turnedOn().toText())
+      putBoolean(ON_FROM_START, true)
+    }.apply()
+  }
+
   override fun takeWithoutAsking(on: Boolean) {
     takesWithoutAsking = on
     settings.edit().putBoolean(TAKES_WITHOUT_ASKING, on).apply()
@@ -827,7 +872,8 @@ class EngineBridge(private val context: Context) : Bridge {
   /**
    * From now on the choices are those for the computer with this [fingerprint], and the ones until
    * now are kept for theirs. Without a computer nothing is allowed. It's always the fingerprint that
-   * pairing proved: the engine keeps it, and only connects to that.
+   * pairing proved: the engine keeps it, and only connects to that. A computer that was never here
+   * starts with everything on, and the page with what that needs is due once.
    */
   private fun chooseFor(fingerprint: String?) {
     val listener = AlertChoices(context)
@@ -835,6 +881,7 @@ class EngineBridge(private val context: Context) : Bridge {
     val owner = settings.getString(CHOICES_OF, null)
     val known = Known.from(settings.getString(KNOWN_COMPUTERS, null)).let { if (owner == null) it else it.with(owner, before) }
     val now = if (fingerprint != null && fingerprint == owner) before else known.choicesFor(fingerprint, before)
+    if (fingerprint != null && fingerprint != owner && !known.knows(fingerprint)) duePermissions(true)
     connectsByItself = now.byItself
     takesWithoutAsking = now.takesWithoutAsking
     wantsAlerts = now.showsAlerts

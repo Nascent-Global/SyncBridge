@@ -1360,7 +1360,7 @@ pub mod tests {
             // A phone asks to connect, and goes away again.
             connect.update(cx, |connect, cx| connect.is_asked("Zoë’s phone", cx));
             check((false, true), cx);
-            connect.update(cx, |connect, cx| connect.refuse(None, cx));
+            connect.update(cx, |connect, cx| connect.refuse("123 456", cx));
             check((false, false), cx);
         }
         // The window closes with the question on it.

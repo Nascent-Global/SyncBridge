@@ -66,7 +66,7 @@ Beside `src/`:
 
 | Screen | Folder | Shown when | What it does |
 |---|---|---|---|
-| Connect | `screens/connect/` | No phone is paired | Shows the QR code (`code.rs`), lists phones on the network (`nearby.rs`), draws the signal (`radar.rs`), and runs the pairing sessions (`mod.rs`) |
+| Connect | `screens/connect/` | No phone is paired | Shows the QR code (`code.rs`), says under it how a phone connects by itself (`nearby.rs`), draws the signal (`radar.rs`), and runs the pairing sessions (`mod.rs`) |
 | Files | `screens/files/` | A phone is paired | Send and Receive share one picture with a slanted edge between them. `mod.rs` decides where the edge goes, `send.rs` and `receive.rs` draw the sides, `item.rs` draws one file, `presence.rs` knows if the phone is here |
 | Clipboard | `screens/clipboard/` | A phone is paired | One list of cards, for text and pictures. `watch.rs` notices new copies. `picture.rs` reads how big a picture says it is, makes its preview, and turns it into a file. `address.rs` decides which card gets "Open". `empty.rs` is the empty screen |
 | Alerts | `screens/notifications/` | A phone is paired | Lists the notifications that arrived on the phone, newest first, each with a cross that closes it here and on the phone. The code still calls it `Notifications` |
@@ -79,12 +79,11 @@ Changing screens takes 180 ms. The screens move 10 points in the direction of th
 
 ### The Connect screen
 
-A phone can be found and asked from here, and it can find this computer and ask. Each side runs in a `Session` from `core`.
+A phone finds this computer and asks, and this screen answers. It lists no phones and asks none. The waiting runs in a `Session` from `core`, and a search runs beside it only to tell whether the local network may be used. Under the code a line says "Or open SyncBridge on your phone and tap (this computer's name)", with a mark that turns while a phone can ask.
 
 - An answer goes to the number that was on the screen when its button was drawn (`answer_to`). If another one took its place, nothing happens.
-- A session is let go away from the screen with `finish` (`let_go` in `mod.rs`). If it turns out that the phone said yes just then, the two are paired and that counts. It doesn't when someone here pressed "No" or "Cancel", disconnected since, or another phone was quicker. Then the phone is taken off the list again (`late`).
+- A session is let go away from the screen with `finish` (`let_go` in `mod.rs`). If it turns out that the phone said yes just then, the two are paired and that counts. It doesn't when someone here pressed "No", disconnected since, or another phone was quicker. Then the phone is taken off the list again (`late`).
 - When too many devices asked to pair, `core` makes the next ones wait, and the screen suggests scanning the code.
-- Three phones nearby fit beside each other. After them it says how many more there are.
 
 ### Disconnecting
 
@@ -495,7 +494,7 @@ The panel is the bubble grown: 320 wide, the same raised card with its tail at t
 | Remote | The switch, "Allowed" or "Not allowed on this Mac yet" with its button, this computer's screen with the pointer, and "Stop the remote" while it's used. On Linux only the sentence that it doesn't work there yet | `FilesScreen::let_phone_control`, `stop_remote`, `screens::remote::macos_says`, `does_button` |
 | The bottom | "Open SyncBridge", which opens the big window on the chosen part, "Settings" and "Quit" | `background::show`, `cx.quit` |
 
-Without a phone there's "No phone yet", one sentence and "Connect a phone", which opens the window on its code. "Disconnect" isn't in the panel.
+Without a phone the panel shows the code, "Copy link", the line that says how a phone connects by itself, and the number to compare when one asks.
 
 - **One truth.** The panel keeps no list and decides nothing. It reads the screens, which live outside any window, and every control calls what the big window's same control calls: `ClipboardScreen::press`, `NotificationsScreen::press_cross` (the only place that tells the phone to close a notification), `FilesScreen::ring_button` and `press_ring_button` with `Ring::says` for the line about ringing, and `control_switch`, `control_title` and `macos_stands` in `screens/remote.rs` for the Remote switch and its line about macOS. The small battery and its words are `ui::drawn_battery` and `alerts::battery_says`. There's one `READABLE_AFTER`, in `screens/files/remote.rs`.
 - **It takes the keyboard**, which the bubble never does. It's a pop-up that doesn't bring SyncBridge to the front, so when it closes the keyboard is back in whatever app had it. It starts on the row of icons and never on an answer.

@@ -1,18 +1,17 @@
 //! The Connect screen in Material. Everything it says and does is the screen's own: only how
 //! it's drawn is different. The code is on white inside a scalloped shape, with what to do
-//! beside it and the phones nearby as rows of a group. While a phone is being connected by
-//! comparing a number, the phone in its shape with the number under it, and the two answers.
+//! beside it. While a phone is being connected by comparing a number, the phone in its shape
+//! with the number under it, and the two answers.
 
 use gpui::{Context, Div, SharedString, Window, div, prelude::*, px, svg};
-use syncbridge_core::net::Found;
 
 use super::{ConnectScreen, Pairing, Step, waiting_mark};
 use crate::material::Roles;
 use crate::permissions::Permission;
 use crate::theme::{Theme, role};
 use crate::ui::{
-    RowKind, Shape, Type, behind_code, button, button_with_icon, flat_handset, group, in_groups,
-    line, on, pressed_button, primary_button, shaped, turning, window_drag_area,
+    Shape, Type, behind_code, button, button_with_icon, flat_handset, on, pressed_button,
+    primary_button, shaped, turning, window_drag_area,
 };
 
 /// How big the code is here, and the shape around its white card.
@@ -86,7 +85,7 @@ impl ConnectScreen {
         screen
     }
 
-    /// The code, and beside it what to do with it and the phones nearby.
+    /// The code, and beside it what to do with it.
     fn code_page(
         &self,
         theme: &'static Theme,
@@ -115,33 +114,17 @@ impl ConnectScreen {
             let settings = on(theme.pane, theme, button(theme, "Open settings"))
                 .on_click(|_, _, cx| Permission::LocalNetwork.open_settings(cx));
             div().mt(px(12.)).flex().child(settings)
-        } else if says.is_looking {
-            let mut lines = vec![(group(theme, "Nearby").into_any_element(), RowKind::Label)];
-            for phone in &says.found {
-                let row = self.nearby_row(theme, roles, phone, cx);
-                lines.push((row.into_any_element(), RowKind::Row));
-            }
-            let looking = says.found.is_empty().then(|| {
-                div()
-                    .px(px(16.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_color(theme.muted)
-                    .child(waiting_mark(theme))
-                    .child("Looking for phones nearby")
-            });
-            let more = says.more.map(|more| {
-                div()
-                    .mt(px(8.))
-                    .px(px(16.))
-                    .text_color(theme.muted)
-                    .child(more)
-            });
+        } else if let Some(way) = says.other_way {
+            // Where the phones nearby were listed: how the other way works. The mark turns
+            // beside it, because this computer listens for a phone for as long as it says so.
             div()
-                .children(in_groups(theme, lines))
-                .children(looking)
-                .children(more)
+                .mt(px(20.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_color(theme.muted)
+                .child(waiting_mark(theme))
+                .child(div().min_w_0().child(way))
         } else {
             div()
         };
@@ -167,34 +150,6 @@ impl ConnectScreen {
             .gap(px(40.))
             .child(code)
             .child(beside)
-    }
-
-    /// One phone nearby as a row: the phone in its shape, its name, and the button that asks.
-    fn nearby_row(
-        &self,
-        theme: &Theme,
-        roles: &Roles,
-        phone: &Found,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let asked = phone.clone();
-        let shape = shaped(Shape::Cookie9, 44., role(roles.primary_container)).child(flat_handset(
-            26.,
-            role(roles.on_primary_container),
-            theme.accent,
-        ));
-        let connect = on(theme.frame, theme, button(theme, "Connect"))
-            .id(SharedString::from(format!("connect {}", phone.fingerprint)))
-            .aria_label(format!("Connect to {}", phone.name))
-            .on_click(cx.listener(move |this, _, _, cx| this.ask(&asked, cx)));
-        let here = Some("Right here, on this Wi-Fi".into());
-        // The shape goes in front of the words, so the row is put together here.
-        div().flex().items_center().gap(px(16.)).child(shape).child(
-            line(theme, phone.name.clone(), here)
-                .flex_1()
-                .min_w_0()
-                .child(connect),
-        )
     }
 
     /// The shape behind the phone that's being connected, this big, on its way from the plain
@@ -269,28 +224,20 @@ impl ConnectScreen {
 
         // What's on the screen now is what the answers are about. The number is part of what
         // "Yes, they match" is called, so that a yes to one is never a yes to the next.
-        let seen = says.number.clone();
-        let named = seen.clone().unwrap_or_default();
-        let leave = if step == Step::Connecting {
-            "Cancel"
-        } else {
-            "No"
-        };
-        let no = on(theme.pane, theme, button(theme, leave))
+        let named = says.number.clone().unwrap_or_default();
+        let seen = named.clone();
+        let no = on(theme.pane, theme, button(theme, "No"))
             .min_w(px(120.))
-            .on_click(cx.listener(move |this, _, _, cx| this.refuse(seen.as_deref(), cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.refuse(&seen, cx)));
         let yes = match step {
-            Step::Connecting => None,
             Step::Comparing => {
                 let agreed = named.clone();
-                Some(
-                    on(theme.pane, theme, primary_button(theme, "Yes, they match"))
-                        .id(SharedString::from(format!("yes to {named}")))
-                        .on_click(cx.listener(move |this, _, _, cx| this.agree(&agreed, cx)))
-                        .into_any_element(),
-                )
+                on(theme.pane, theme, primary_button(theme, "Yes, they match"))
+                    .id(SharedString::from(format!("yes to {named}")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.agree(&agreed, cx)))
+                    .into_any_element()
             }
-            Step::Waiting => Some(pressed_button(theme, "Yes, they match").into_any_element()),
+            Step::Waiting => pressed_button(theme, "Yes, they match").into_any_element(),
         };
         div()
             .flex_1()
@@ -305,7 +252,7 @@ impl ConnectScreen {
             .child(Type::HeadlineSmall.of(says.title).mt(px(20.)).max_w_full())
             .children(caption)
             .children(what_to_do)
-            .child(div().mt(px(28.)).flex().gap(px(8.)).child(no).children(yes))
+            .child(div().mt(px(28.)).flex().gap(px(8.)).child(no).child(yes))
     }
 }
 

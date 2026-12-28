@@ -1,8 +1,8 @@
 //! The panel under the menu bar icon: everything the app does, without the big window. With a
 //! phone: the phone on top with "Ring my phone" and "Disconnect", a row of four icons for Files,
 //! Clipboard, Alerts and Remote, the chosen part, and "Open SyncBridge", "Settings" and "Quit" at
-//! the bottom. Without one: the code to scan and the phones nearby (`panel/pairing.rs`). And
-//! Settings are a page inside it (`panel/pages.rs`). `shows` says which of these it is.
+//! the bottom. Without one: the code to scan, and the number to compare when a phone asks
+//! (`panel/pairing.rs`). And Settings are a page inside it (`panel/pages.rs`). `shows` says which of these it is.
 //!
 //! Each part is its screen's whole list, made by that screen for this narrower place, and it
 //! scrolls inside the part (`panel/parts.rs`). So nothing is only in the window.
@@ -301,7 +301,7 @@ enum Page {
 /// What the panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shows {
-    /// No phone: the code to scan, and the phones nearby.
+    /// No phone: the code to scan.
     Code,
     /// No phone, and one is being connected: the number to compare.
     Number,
@@ -897,9 +897,9 @@ impl Panel {
         self.files.update(cx, |files, cx| files.look_again(cx));
     }
 
-    /// An answer about the number, or "Cancel" before there's one. `seen` is the number that
-    /// was there when the button was drawn. It goes where the window's answers go, which only
-    /// take it for the number that's asked about by then.
+    /// An answer about the number. `seen` is the number that was there when the button was
+    /// drawn. It goes where the window's answers go, which only take it for the number that's
+    /// asked about by then.
     fn answer_number(&mut self, agrees: bool, seen: Option<String>, cx: &mut Context<Self>) {
         let is_asked = self.showed.as_ref() == Some(&(Shows::Number, seen.clone()));
         if !may_answer(is_asked, self.since_moved()) {
@@ -908,9 +908,9 @@ impl Panel {
         self.connect
             .update(cx, |connect, cx| match (agrees, &seen) {
                 (true, Some(number)) => connect.agree(number, cx),
-                // There's nothing to agree to yet.
-                (true, None) => {}
-                (false, _) => connect.refuse(seen.as_deref(), cx),
+                (false, Some(number)) => connect.refuse(number, cx),
+                // No number is on the panel, so there's nothing to answer.
+                (_, None) => {}
             });
     }
 
@@ -1975,7 +1975,7 @@ mod tests {
         // The same one grew by the line that says another waits.
         assert!(has_moved(Some((file, plain + 116.)), (file, plain + 139.)));
         // The phone is gone, and the code is there with the bottom somewhere else.
-        let code = pairing::code_height(1., pairing::Under::Looking, 0, false) + FOOT;
+        let code = pairing::code_height(1., pairing::Under::OtherWay, 1.) + FOOT;
         assert!(code != plain);
         assert!(has_moved(Some((None, plain)), (None, code)));
         // Nothing moved: another part was chosen, a file went on, a copy arrived.
@@ -2222,39 +2222,29 @@ mod tests {
     fn materials_pages_without_a_phone_are_as_tall_as_what_is_on_them() {
         use pairing::{Under, material_code_height, material_number_height};
         let pretend = if cfg!(debug_assertions) { 50. } else { 0. };
-        let looking = material_code_height(1., Under::Looking, 0, false);
-        // The title, one line, the code on its card, "Copy link", and the line that it looks.
+        let plain = material_code_height(1., Under::OtherWay, 1.);
+        // The title, one line, the code on its card, "Copy link", and the shape that turns
+        // beside the line that says how a phone connects without scanning. No phones are
+        // listed, so nothing else is under it.
         assert_eq!(
-            looking,
+            plain,
             24. + 20. + 12. + 200. + 10. + 40. + 12. + 22. + pretend
         );
-        // Phones nearby are rows of one group: 60 each, 2 between them, 12 above.
+        // A long name for this computer takes the line onto a second one, beside the shape.
+        assert_eq!(material_code_height(1., Under::OtherWay, 2.), plain + 18.);
+        // The button to the settings in place of the line, under a longer sentence.
         assert_eq!(
-            material_code_height(1., Under::Looking, 1, false),
-            looking + 12. + 60.
+            material_code_height(3., Under::OpenSettings, 0.),
+            plain + 2. * 20. - 34. + 52.
         );
-        assert_eq!(
-            material_code_height(1., Under::Looking, 3, true),
-            looking + 12. + 3. * 60. + 2. * 2. + 26.
-        );
-        // The button to the settings in place of the search, under a longer sentence.
-        assert_eq!(
-            material_code_height(3., Under::OpenSettings, 0, false),
-            looking + 2. * 20. - 34. + 52.
-        );
-        assert_eq!(
-            material_code_height(1., Under::Nothing, 0, false),
-            looking - 34.
-        );
+        // No network, or too many asked: no line, and no gap where it was.
+        assert_eq!(material_code_height(1., Under::Nothing, 0.), plain - 34.);
 
-        // Connecting: the phone in its shape, one line, and "Cancel". Then the number comes.
-        let connecting = material_number_height(false, 1., 0.);
-        assert_eq!(connecting, 56. + 12. + 24. + 16. + 40.);
-        assert_eq!(material_number_height(true, 1., 1.), connecting + 60. + 20.);
-        assert_eq!(
-            material_number_height(true, 2., 2.),
-            connecting + 60. + 24. + 40.
-        );
+        // A phone asks: the phone in its shape, the number, the question, one line, the answers.
+        let comparing = material_number_height(1., 1.);
+        assert_eq!(comparing, 56. + 12. + 48. + 12. + 24. + 20. + 16. + 40.);
+        // Waiting for the phone's yes has a line more, also under a question on two lines.
+        assert_eq!(material_number_height(2., 2.), comparing + 24. + 20.);
     }
 
     #[test]
@@ -2314,10 +2304,8 @@ mod tests {
         let (code, parts) = (page(Shows::Code, None), page(Shows::Parts, None));
         let asks = page(Shows::Number, Some("123 456"));
 
-        // A phone asks, and its answers come up where "Copy link" and "Connect" were.
+        // A phone asks, and its answers come up where "Copy link" was.
         assert!(turned(&code, &asks));
-        // Still connecting, and then the number is there: "Cancel" turns into "No".
-        assert!(turned(&page(Shows::Number, None), &asks));
         // Another number, which nobody has compared yet.
         assert!(turned(&asks, &page(Shows::Number, Some("654 321"))));
         // "Disconnect" under the phone's name was pressed, and the question came up under it:
@@ -2341,36 +2329,31 @@ mod tests {
         // What's under the code: the way to the settings before anything else.
         assert_eq!(under(true, true), Under::OpenSettings);
         assert_eq!(under(true, false), Under::OpenSettings);
-        assert_eq!(under(false, true), Under::Looking);
-        // No network, or too many asked: the sentence says it, and nothing is looked for.
+        assert_eq!(under(false, true), Under::OtherWay);
+        // No network, or too many asked: the sentence says it, and no phone can ask.
         assert_eq!(under(false, false), Under::Nothing);
 
         // In a build that isn't for trying things out, without the button of those that are.
         let pretend = if cfg!(debug_assertions) { 38. } else { 0. };
-        let looking = code_height(1., Under::Looking, 0, false);
+        // The mark that turns, beside the line that says how a phone connects without
+        // scanning. No phones are listed, so nothing else is under it.
+        let plain = code_height(1., Under::OtherWay, 1.);
         assert_eq!(
-            looking,
+            plain,
             20. + 2. + 16. + 12. + 192. + 10. + 28. + 28. + pretend
         );
-        // Each phone nearby is a row, and the words for those there's no room for a line.
-        assert_eq!(
-            code_height(1., Under::Looking, 2, false),
-            looking + 2. * 48.
-        );
-        assert_eq!(
-            code_height(1., Under::Looking, 3, true),
-            looking + 3. * 48. + 21.
-        );
-        // A longer sentence, and the button to the settings in place of the search.
-        let blocked = code_height(3., Under::OpenSettings, 0, false);
-        assert_eq!(blocked, looking + 2. * 16. - 28. + 40.);
-        assert_eq!(code_height(1., Under::Nothing, 0, false), looking - 28.);
+        // A long name for this computer takes the line onto a second one.
+        assert_eq!(code_height(1., Under::OtherWay, 2.), plain + 16.);
+        // A longer sentence, and the button to the settings in place of the line.
+        let blocked = code_height(3., Under::OpenSettings, 0.);
+        assert_eq!(blocked, plain + 2. * 16. - 28. + 40.);
+        // No network, or too many asked: no line, and no gap where it was.
+        assert_eq!(code_height(1., Under::Nothing, 0.), plain - 28.);
 
-        // Connecting: the phone, one line, and "Cancel". Then the number comes.
-        let connecting = number_height(false, 1., 0.);
-        assert_eq!(connecting, 44. + 12. + 20. + 2. + 16. + 32.);
-        assert_eq!(number_height(true, 1., 1.), connecting + 52. + 16.);
+        // A phone asks: the phone, the number, the question, one line, and the answers.
+        let comparing = number_height(1., 1.);
+        assert_eq!(comparing, 44. + 52. + 12. + 20. + 2. + 16. + 16. + 32.);
         // Waiting for the phone's yes has a line more.
-        assert_eq!(number_height(true, 1., 2.), connecting + 52. + 32.);
+        assert_eq!(number_height(1., 2.), comparing + 16.);
     }
 }

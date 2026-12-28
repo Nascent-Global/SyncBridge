@@ -1,4 +1,6 @@
-//! The only screen until a phone is connected: a QR code to scan, and phones on this network.
+//! The only screen until a phone is connected: a QR code to scan, and the question whether the
+//! phone that's connecting is the right one. The phone finds this computer and asks. This computer
+//! lists no phones and asks none.
 
 mod code;
 mod material;
@@ -16,7 +18,7 @@ use gpui::{
     prelude::*, px,
 };
 use syncbridge_core::net::{
-    Device, Error, Event, Fingerprint, Found, Identity, Me, Paired, Search, Session, Side,
+    Device, Error, Event, Fingerprint, Identity, Me, Paired, Search, Session, Side,
 };
 use syncbridge_core::{folders, user};
 
@@ -80,11 +82,15 @@ pub struct NotSaved(pub String);
 
 pub struct ConnectScreen {
     title: String,
-    /// Only while the window is open and no phone is connected.
+    /// Only while the window is open and no phone is connected. What it finds is shown nowhere:
+    /// it's how the app knows whether the local network may be used.
     search: Option<Search>,
-    found: Vec<Found>,
+    /// The search heard a phone, which says that the local network can be used.
+    has_found: bool,
     /// Lets phones find this computer, just as long.
     findable: Option<Session>,
+    /// What this computer told phones it's called, once it let itself be found.
+    name: Option<String>,
     /// Knows whether the network can be searched, from what `check` tells it.
     known: Entity<Known>,
     /// Too many devices asked to pair, so for now nobody can by comparing a number.
@@ -128,19 +134,24 @@ fn late(paired: Fingerprint, connected: Option<Fingerprint>, was_refused: bool) 
 }
 
 /// Whether an answer still counts. `seen` is the number that was on the screen when the button was
-/// drawn, and `asked` the one that's asked about by now. Without a number the button says
-/// "Cancel", which is about whatever is going on.
-fn is_about(seen: Option<&str>, asked: Option<&str>) -> bool {
-    seen.is_none() || seen == asked
+/// drawn, and `asked` the one that's asked about by now.
+fn is_about(seen: &str, asked: Option<&str>) -> bool {
+    asked == Some(seen)
 }
 
-/// Pairing with a phone by comparing a number.
+/// How the other way of connecting works, under the code: the phone finds this computer, and one
+/// tap there asks. `name` is what this computer tells phones it's called.
+fn other_way(name: Option<&str>) -> String {
+    let name = name.unwrap_or("this computer");
+    format!("Or open SyncBridge on your phone and tap {name}")
+}
+
+/// A phone found this computer and asks to connect, by comparing a number. `ConnectScreen::findable`
+/// does the talking.
 struct Asking {
     name: String,
-    /// `None` when the phone found us and asked. Then `ConnectScreen::findable` does the talking.
-    session: Option<Session>,
     /// To compare with the phone.
-    number: Option<String>,
+    number: String,
     /// We said yes, and now it's up to the phone.
     we_agree: bool,
 }
@@ -148,8 +159,6 @@ struct Asking {
 /// How far that is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// There's no number yet.
-    Connecting,
     /// Someone here has to compare the numbers.
     Comparing,
     /// Someone here said yes, and the phone's person hasn't yet.
@@ -158,25 +167,19 @@ pub enum Step {
 
 impl Asking {
     fn step(&self) -> Step {
-        match (&self.number, self.we_agree) {
-            (None, _) => Step::Connecting,
-            (Some(_), false) => Step::Comparing,
-            (Some(_), true) => Step::Waiting,
+        if self.we_agree {
+            Step::Waiting
+        } else {
+            Step::Comparing
         }
     }
 
     /// The title, and up to two lines under it. The number stays until it's over, because the
     /// phone's person may still be comparing.
     fn words(&self) -> [String; 3] {
-        let name = &self.name;
-        let number = self.number.as_deref().unwrap_or_default();
+        let (name, number) = (&self.name, &self.number);
         let compare = format!("Does {name} show {number}?");
         match self.step() {
-            Step::Connecting => [
-                format!("Connecting to {name}"),
-                String::new(),
-                String::new(),
-            ],
             Step::Comparing => [
                 compare,
                 "So nobody else can pretend to be your phone".into(),
@@ -213,8 +216,9 @@ impl ConnectScreen {
                 None => SCAN.into(),
             },
             search: None,
-            found: Vec::new(),
+            has_found: false,
             findable: None,
+            name: None,
             known,
             is_paused: false,
             asking: None,
@@ -257,9 +261,9 @@ impl ConnectScreen {
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.search = None;
         self.checking = None;
-        self.found.clear();
-        let asking = self.asking.take().and_then(|asking| asking.session);
-        for session in asking.into_iter().chain(self.findable.take()) {
+        self.has_found = false;
+        self.asking = None;
+        if let Some(session) = self.findable.take() {
             self.let_go(session, false, cx);
         }
         self.is_paused = false;
@@ -317,9 +321,16 @@ impl ConnectScreen {
         }
         // Any free port will do, because the answer says which one it is.
         let anywhere = ([0, 0, 0, 0], 0).into();
-        let session = me().and_then(|me| Session::be_found(me, Side::Computer, anywhere, list()?));
+        let session = me().and_then(|me| {
+            let name = me.name.clone();
+            let session = Session::be_found(me, Side::Computer, anywhere, list()?)?;
+            Ok((session, name))
+        });
         match session {
-            Ok(session) => self.findable = Some(session),
+            Ok((session, name)) => {
+                self.findable = Some(session);
+                self.name = Some(name);
+            }
             Err(error) => self.went_wrong(error, None),
         }
     }
@@ -334,7 +345,7 @@ impl ConnectScreen {
     fn tell_how_the_search_goes(&self, cx: &mut Context<Self>) {
         // Without a search there's nothing to ask with, which is the same as a no.
         let is_blocked = self.search.as_ref().is_none_or(Search::is_blocked);
-        let (has_network, has_found) = (self.has_network, !self.found.is_empty());
+        let (has_network, has_found) = (self.has_network, self.has_found);
         self.known.update(cx, |known, cx| {
             let seen = known.seen().searched(has_network, is_blocked, has_found);
             known.network(seen, cx);
@@ -346,8 +357,7 @@ impl ConnectScreen {
     pub fn is_asked(&mut self, name: &str, cx: &mut Context<Self>) {
         self.asking = Some(Asking {
             name: name.into(),
-            session: None,
-            number: Some("123 456".into()),
+            number: "123 456".into(),
             we_agree: false,
         });
         cx.notify();
@@ -360,11 +370,9 @@ impl ConnectScreen {
 
     /// Catches up with what happened in the background.
     fn check(&mut self, cx: &mut Context<Self>) {
-        let found = self.search.as_ref().map(Search::devices);
-        if let Some(found) = found.filter(|found| *found != self.found) {
-            self.found = found;
-            cx.notify();
-        }
+        // Nobody is shown what was found. That something was heard is all that counts.
+        let has_found = |search: &Search| !search.devices().is_empty();
+        self.has_found = self.search.as_ref().is_some_and(has_found);
         let is_paused = self.findable.as_ref().is_some_and(Session::is_paused);
         if is_paused != self.is_paused {
             self.is_paused = is_paused;
@@ -376,41 +384,15 @@ impl ConnectScreen {
         }
         self.tell_how_the_search_goes(cx);
 
-        let asking = self
-            .asking
-            .iter()
-            .filter_map(|asking| asking.session.as_ref())
-            .flat_map(Session::events);
-        let asking: Vec<_> = asking.collect();
-        for event in asking {
-            match event {
-                Event::Number { number, .. } => {
-                    if let Some(asking) = &mut self.asking {
-                        asking.number = Some(number);
-                    }
-                }
-                Event::Paired(phone) => self.set_phone(phone, cx),
-                Event::Failed(error) => {
-                    let name = self.asking.as_ref().map(|asking| asking.name.clone());
-                    self.end_asking(false, cx);
-                    self.went_wrong(error, name.as_deref());
-                }
-                _ => {}
-            }
-            cx.notify();
-        }
-
         let findable: Vec<_> = self.findable.iter().flat_map(Session::events).collect();
         for event in findable {
-            let is_theirs = |asking: &Asking| asking.session.is_none();
             match event {
                 Event::Number { number, name } => {
                     if self.asking.is_none() {
                         self.problem = None;
                         self.asking = Some(Asking {
                             name,
-                            session: None,
-                            number: Some(number),
+                            number,
                             we_agree: false,
                         });
                     } else if let Some(findable) = &self.findable {
@@ -420,7 +402,7 @@ impl ConnectScreen {
                 }
                 Event::Paired(phone) => self.set_phone(phone, cx),
                 // Someone can knock and leave again before there was anything to see.
-                Event::Failed(error) if self.asking.as_ref().is_some_and(is_theirs) => {
+                Event::Failed(error) if self.asking.is_some() => {
                     let name = self.asking.take().map(|asking| asking.name);
                     self.went_wrong(error, name.as_deref());
                 }
@@ -430,8 +412,7 @@ impl ConnectScreen {
         }
 
         // In Material the phone's shape turns when there's a number to compare.
-        let has_number = |asking: &Asking| asking.number.is_some();
-        self.shape.set(self.asking.as_ref().is_some_and(has_number));
+        self.shape.set(self.asking.is_some());
 
         let showing = self
             .showing
@@ -468,32 +449,13 @@ impl ConnectScreen {
         cx.emit(PhoneChanged::Connected);
     }
 
-    /// Someone pressed "Connect" beside a phone nearby.
-    pub fn ask(&mut self, phone: &Found, cx: &mut Context<Self>) {
-        self.end_asking(true, cx);
-        self.problem = None;
-        let session = me().and_then(|me| Session::ask(me, phone.clone(), list()?));
-        match session {
-            Ok(session) => {
-                self.asking = Some(Asking {
-                    name: phone.name.clone(),
-                    session: Some(session),
-                    number: None,
-                    we_agree: false,
-                });
-            }
-            Err(error) => self.went_wrong(error, Some(&phone.name)),
-        }
-        cx.notify();
-    }
-
     /// Yes, the phone shows `number` too: the one that was there when the button was drawn. By now
     /// there can be another one, which nobody compared.
     pub fn agree(&mut self, number: &str, cx: &mut Context<Self>) {
         if let Some(asking) = &mut self.asking
-            && is_about(Some(number), asking.number.as_deref())
+            && is_about(number, Some(&asking.number))
         {
-            if let Some(session) = asking.session.as_ref().or(self.findable.as_ref()) {
+            if let Some(session) = &self.findable {
                 session.answer_to(number, true);
             }
             asking.we_agree = true;
@@ -503,27 +465,22 @@ impl ConnectScreen {
         }
     }
 
-    /// Someone pressed "No" or "Cancel". `number` is the one that was on the screen, if any.
-    pub fn refuse(&mut self, number: Option<&str>, cx: &mut Context<Self>) {
-        let asked = self.asking.as_ref().and_then(|ask| ask.number.as_deref());
+    /// Someone pressed "No". `number` is the one that was on the screen.
+    pub fn refuse(&mut self, number: &str, cx: &mut Context<Self>) {
+        let asked = self.asking.as_ref().map(|asking| asking.number.as_str());
         if is_about(number, asked) {
-            self.end_asking(true, cx);
+            self.end_asking(cx);
         }
     }
 
-    /// Stops pairing by number, whoever started it. `was_refused` says that someone here wanted
-    /// that.
-    fn end_asking(&mut self, was_refused: bool, cx: &mut Context<Self>) {
+    /// Stops pairing by number, because someone here said no.
+    fn end_asking(&mut self, cx: &mut Context<Self>) {
         match self.asking.take() {
-            Some(Asking {
-                session: Some(session),
-                ..
-            }) => self.let_go(session, was_refused, cx),
             // A yes can't be taken back, except by hanging up.
             Some(asking) if asking.we_agree => self.be_findable(cx),
             Some(asking) => {
-                if let (Some(findable), Some(number)) = (&self.findable, &asking.number) {
-                    findable.answer_to(number, false);
+                if let Some(findable) = &self.findable {
+                    findable.answer_to(&asking.number, false);
                 }
             }
             None => {}
@@ -612,8 +569,14 @@ impl ConnectScreen {
 
     /// Whether anything is being looked for right now. With a number on the screen, it was found.
     fn is_looking(&self, is_blocked: bool) -> bool {
-        let has_number = |asking: &Asking| asking.number.is_some();
-        self.has_network && !is_blocked && !self.asking.as_ref().is_some_and(has_number)
+        self.has_network && !is_blocked && self.asking.is_none()
+    }
+
+    /// The line that says how the other way works, while a phone can find this computer and ask.
+    /// Not while those who ask have to wait: then the sentence above says to scan the code.
+    fn other_way(&self, is_blocked: bool) -> Option<String> {
+        let can_ask = self.is_looking(is_blocked) && !self.is_paused;
+        can_ask.then(|| other_way(self.name.as_deref()))
     }
 
     /// The title, and the lines under it.
@@ -832,12 +795,23 @@ mod tests {
 
     #[test]
     fn an_answer_only_counts_for_the_number_that_was_seen() {
-        assert!(is_about(Some("123 456"), Some("123 456")));
+        assert!(is_about("123 456", Some("123 456")));
         // Another phone asked just before the click, or the first one is gone.
-        assert!(!is_about(Some("123 456"), Some("654 321")));
-        assert!(!is_about(Some("123 456"), None));
-        // "Cancel", while it was still connecting.
-        assert!(is_about(None, None) && is_about(None, Some("123 456")));
+        assert!(!is_about("123 456", Some("654 321")));
+        assert!(!is_about("123 456", None));
+    }
+
+    #[test]
+    fn the_other_way_names_this_computer() {
+        assert_eq!(
+            other_way(Some("Zoë’s MacBook")),
+            "Or open SyncBridge on your phone and tap Zoë’s MacBook"
+        );
+        // Before it let itself be found, nobody was told a name.
+        assert_eq!(
+            other_way(None),
+            "Or open SyncBridge on your phone and tap this computer"
+        );
     }
 
     #[test]
@@ -864,12 +838,9 @@ mod tests {
     fn a_yes_shows_at_once_that_it_was_taken() {
         let mut asking = Asking {
             name: "Zoë’s phone".into(),
-            session: None,
-            number: None,
+            number: "123 456".into(),
             we_agree: false,
         };
-        assert_eq!(asking.step(), Step::Connecting);
-        asking.number = Some("123 456".into());
         assert_eq!(asking.step(), Step::Comparing);
         let compare = asking.words();
         // Nobody answered over there yet.

@@ -1,12 +1,10 @@
 //! What the panel under the icon asks of this screen, so that a phone can be connected from there
 //! without the big window. The panel draws it in its own shape. What it says is said here, from
 //! what the screen itself goes by, and every button there calls what the screen's own button
-//! calls: `ask`, `agree`, `refuse` and `copy_link`.
+//! calls: `agree`, `refuse` and `copy_link`.
 
 use gpui::Window;
-use syncbridge_core::net::Found;
 
-use super::nearby::{MOST, more};
 use super::{ConnectScreen, SCAN, Step, caption, has_a_page};
 
 /// How connecting a phone stands right now.
@@ -15,19 +13,17 @@ pub struct Pairing {
     pub title: String,
     pub caption: String,
     pub what_to_do: String,
-    /// While a phone is asked, or asks: how far that is.
+    /// While a phone asks: how far that is.
     pub step: Option<Step>,
     /// The number to compare, once there's one. It's also what an answer is about.
     pub number: Option<String>,
-    /// Whether phones are being looked for at this moment.
-    pub is_looking: bool,
     /// The network can't be searched, and there's a page of settings where that's allowed.
     pub opens_settings: bool,
     /// There's a link to copy. True while it says that it was copied.
     pub link: Option<bool>,
-    /// The phones nearby that there's room for, and how many more there are, in words.
-    pub found: Vec<Found>,
-    pub more: Option<String>,
+    /// How the other way works, while a phone can find this computer and ask: "Or open
+    /// SyncBridge on your phone and tap (this computer)".
+    pub other_way: Option<String>,
 }
 
 impl ConnectScreen {
@@ -49,12 +45,10 @@ impl ConnectScreen {
             caption,
             what_to_do,
             step: asking.map(|asking| asking.step()),
-            number: asking.and_then(|asking| asking.number.clone()),
-            is_looking: self.is_looking(is_blocked),
+            number: asking.map(|asking| asking.number.clone()),
             opens_settings: opens_settings(asking.is_some(), is_blocked, has_a_page()),
             link: drawing.map(|drawing| drawing.copied.is_some()),
-            found: self.found.iter().take(MOST).cloned().collect(),
-            more: more(self.found.len()),
+            other_way: self.other_way(is_blocked),
         }
     }
 

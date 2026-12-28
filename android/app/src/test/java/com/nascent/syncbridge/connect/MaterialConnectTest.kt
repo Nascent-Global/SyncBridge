@@ -40,9 +40,32 @@ class MaterialConnectTest {
   }
 
   @Test
-  fun `the big shape is 232 on a usual phone, and the one above the number 132`() {
+  fun `the big shape is 232 on a usual phone, the one above a list 132, and the one that shows the number 200`() {
     assertEquals(232f, Room.Big.place(height = 780f, top = 24f).size, 0f)
     assertEquals(132f, Room.Small.place(height = 780f, top = 24f).size, 0f)
+    assertEquals(200f, Room.WithNumber.place(height = 780f, top = 24f).size, 0f)
+  }
+
+  @Test
+  fun `while it shows the number the computer is found, at rest, and has a room of its own`() {
+    assertEquals(Stand(Form.Cookie9, turns = false, Drawn.Dark, Room.WithNumber), Scene.SameNumber.stand())
+  }
+
+  @Test
+  fun `the dots, the number, the words and the way out fit under the computer that shows the number`() {
+    // From 640 high on it's 200. Lower, it's smaller, down to 112, and then the words scroll.
+    for (height in 560..1100 step 20) {
+      val place = Room.WithNumber.place(height.toFloat(), 24f)
+      // What's under it starts 12 below the shape, and that's counted in what it takes.
+      assertTrue("$height", place.under - 12f + UNDER_NUMBER + WAY_OUT_AND_BAR <= height)
+      assertEquals("$height", height >= 640, place.size == 200f)
+    }
+    assertEquals(112f, Room.WithNumber.place(height = 480f, top = 24f).size, 0f)
+  }
+
+  @Test
+  fun `the number is written in two halves that stay on one line`() {
+    assertEquals("482\u00A0913", inTwo("482913"))
   }
 
   @Test
@@ -53,7 +76,9 @@ class MaterialConnectTest {
           val place = room.place(height.toFloat(), top)
           val what = "$room on $height with $top"
           assertTrue(what, place.middle - place.size / 2 >= top + 48f)
-          assertTrue(what, place.under >= place.middle + place.size / 2 + 16f)
+          // The dots under the computer that shows the number are 12 below it, as drawn. Words are 16 or more.
+          val gap = if (room == Room.WithNumber) 12f else 16f
+          assertTrue(what, place.under >= place.middle + place.size / 2 + gap)
         }
       }
     }

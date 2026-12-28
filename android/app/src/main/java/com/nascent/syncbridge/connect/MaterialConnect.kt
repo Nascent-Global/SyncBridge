@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -32,6 +31,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -42,7 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -100,8 +103,8 @@ import kotlin.math.roundToInt
 /** How the computer is drawn: not found yet, found, or connected. */
 internal enum class Drawn { Outline, Dark, Lit }
 
-/** How much room the computer has: nearly all of it, a little on top of a list or a question, or what a sheet leaves. */
-internal enum class Room { Big, Small, AboveSheet }
+/** How much room the computer has: nearly all of it, a little on top of a list, what the number under it leaves, or what a sheet leaves. */
+internal enum class Room { Big, Small, WithNumber, AboveSheet }
 
 /** How the computer stands on one of the connecting screens. */
 internal data class Stand(
@@ -125,7 +128,7 @@ internal fun Scene.stand() = when (this) {
   Scene.Choose -> Stand(Form.Cookie6, turns = false, Drawn.Outline, Room.Small)
   // At rest: nothing was found, or it didn't work.
   Scene.NothingHere, Scene.Failed, Scene.Left -> Stand(Form.Square, turns = false, Drawn.Outline, Room.Small)
-  Scene.SameNumber -> Stand(Form.Cookie9, turns = false, Drawn.Dark, Room.Small)
+  Scene.SameNumber -> Stand(Form.Cookie9, turns = false, Drawn.Dark, Room.WithNumber)
   Scene.Connected -> Stand(Form.Cookie9, turns = false, Drawn.Lit, Room.AboveSheet)
 }
 
@@ -140,6 +143,19 @@ private const val SCAN_AND_BAR = 184f
 
 /** What a name, a sentence and a button under the big shape take. */
 private const val WORDS = 150f
+
+/** What stands under the computer while it shows the number: the dots, the number, a heading of one line and a sentence of two, and the room between them. */
+internal const val UNDER_NUMBER = 248f
+
+/** What "Don't connect" and the room around it take at the bottom, with the bar for going back. */
+internal const val WAY_OUT_AND_BAR = 112f
+
+/** How much of its shape's width the computer takes, and while it shows the number, when it's the thing to look at. */
+private const val LAPTOP_SHARE = .57f
+private const val SHOWING_SHARE = .7f
+
+/** The number as it's written: in two halves, with a space between them that never breaks a line. */
+internal fun inTwo(number: String) = "${number.take(3)}\u00A0${number.drop(3)}"
 
 /**
  * Where the computer goes on a screen that's [height] high, with [top] taken by the status bar. A
@@ -159,6 +175,12 @@ internal fun Room.place(height: Float, top: Float): Place = when (this) {
     val middle = top + NAME_ROOM + 8f + size / 2
     Place(size, middle, middle + size / 2 + 20f)
   }
+  // 200 where there's room for it. A low screen gets a smaller one, so that what's under it fits.
+  Room.WithNumber -> {
+    val size = (height - top - NAME_ROOM - 8f - UNDER_NUMBER - WAY_OUT_AND_BAR).coerceIn(112f, 200f)
+    val middle = top + NAME_ROOM + 8f + size / 2
+    Place(size, middle, middle + size / 2 + 12f)
+  }
   Room.AboveSheet -> {
     val size = (height * .24f).coerceIn(112f, 184f)
     val middle = top + NAME_ROOM + 12f + size / 2
@@ -172,11 +194,18 @@ private fun statusTop() = WindowInsets.statusBars.asPaddingValues().calculateTop
 /**
  * The computer on the connecting screens, drawn once. Its shape turns into the next one as things
  * go on, and it moves to where the next screen has it, while the words around it fade. The shape
- * turns only while the phone is looking, and stands still when nothing should move.
+ * turns only while the phone is looking, and stands still when nothing should move. While it asks
+ * its person, its screen shows the [number] too, so the drawing says where the answer is given.
  */
 @Composable
-internal fun MaterialComputer(scene: Scene, isHere: Boolean, height: Dp) {
+internal fun MaterialComputer(scene: Scene, isHere: Boolean, height: Dp, number: String?) {
   val scheme = MaterialTheme.colorScheme
+  val shows = scene == Scene.SameNumber
+  val share by animateFloatAsState(if (shows) SHOWING_SHARE else LAPTOP_SHARE, Motion.travel, label = "share")
+  val showing by animateFloatAsState(if (shows) 1f else 0f, Motion.fade, label = "showing")
+  // Kept, so that it stays while it fades out.
+  var last by remember { mutableStateOf(number) }
+  if (number != null) last = number
   val stand = scene.stand()
   val place = stand.room.place(height.value, statusTop())
   val size by animateFloatAsState(place.size, Motion.travel, label = "size")
@@ -208,12 +237,40 @@ internal fun MaterialComputer(scene: Scene, isHere: Boolean, height: Dp) {
     ) {
       AnimatedContent(stand.isFound, transitionSpec = { fadeIn(Motion.fade) togetherWith fadeOut(Motion.fade) }, label = "found") { isFound ->
         if (isFound) {
-          FlatLaptop((size * .57f).dp, screen = lerp(scheme.surface, scheme.primary, lit), lit = lit)
+          Box {
+            FlatLaptop((size * share).dp, screen = lerp(scheme.surface, scheme.primary, lit), lit = lit)
+            if (showing > .01f) OnItsScreen((size * share).dp, last.orEmpty(), showing)
+          }
         } else {
-          FlatLaptop((size * .57f).dp, body = scheme.outline, isOutline = true)
+          FlatLaptop((size * LAPTOP_SHARE).dp, body = scheme.outline, isOutline = true)
         }
       }
     }
+  }
+}
+
+/**
+ * What the computer's screen shows while it asks its person: the same number, and the button that's
+ * clicked there. [width] is the laptop's, whose screen is 76 by 48 of its 120. It's a drawing, so it
+ * keeps its size when the phone's text is set larger.
+ */
+@Composable
+private fun OnItsScreen(width: Dp, number: String, alpha: Float) {
+  val scheme = MaterialTheme.colorScheme
+  val unit = width / 120f
+  val (size, line) = with(LocalDensity.current) { (unit * 13f).toSp() to (unit * 15f).toSp() }
+  Column(
+    Modifier.offset(unit * 22f, unit * 10f).size(unit * 76f, unit * 48f).alpha(alpha),
+    Arrangement.spacedBy(unit * 5f, Alignment.CenterVertically),
+    Alignment.CenterHorizontally,
+  ) {
+    BasicText(
+      inTwo(number),
+      style = MaterialTheme.typography.labelLarge.copy(color = scheme.onSurface, fontSize = size, lineHeight = line, fontFeatureSettings = "tnum"),
+      maxLines = 1,
+      softWrap = false,
+    )
+    Box(Modifier.size(unit * 34f, unit * 9f).background(scheme.primary, CircleShape))
   }
 }
 
@@ -322,42 +379,58 @@ internal fun MaterialLeft(name: String, onAgain: () -> Unit) = Below(Scene.Left,
 }
 
 /**
- * The number that the computer shows too, on a ground of its own, with what this phone waits for
- * under it. The tap on the computer was this phone's yes, so the one button is the way out. It
- * stays at the bottom, where the thumb is.
+ * After the tap on a computer: what to do, which is to look at the computer. Its drawing above
+ * shows the same number on its screen, the dots rise from the number here towards it, and they're
+ * the one thing that goes on moving. The tap was this phone's yes, so the one button is the way
+ * out, called what it does. It stays at the bottom, where the thumb is.
  */
 @Composable
 internal fun MaterialSameNumber(shown: Comparing, onNo: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
   val scheme = MaterialTheme.colorScheme
   val under = Scene.SameNumber.stand().room.place(maxHeight.value, statusTop()).under
+  val digits = shown.number.toList().joinToString(" ")
   // No other app may draw over it: the computer's person goes by the number that's really here.
   InPlainSight()
+  // The number's ground grows from its middle as it comes. When nothing should move, it's there.
+  val grown = remember { Animatable(if (Motion.isStill) 1f else .6f) }
+  LaunchedEffect(Unit) { grown.animateTo(1f, tween(200)) }
   Column(Modifier.fillMaxSize().navigationBarsPadding()) {
     Spacer(Modifier.height(under.dp))
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-      // One thing for a screen reader, said when it comes up: the number, and what to do with it.
+      Waiting(upward = true)
+      Box(
+        Modifier
+          .padding(top = 12.dp)
+          .graphicsLayer {
+            scaleX = grown.value
+            scaleY = grown.value
+          }
+          .background(scheme.surfaceContainer, RoundedCornerShape(28.dp))
+          .padding(horizontal = 28.dp, vertical = 8.dp),
+      ) {
+        // As large as fits. It's never cut off and never on two lines: every digit counts.
+        BasicText(
+          inTwo(shown.number),
+          // Read one digit at a time, so it can be compared by ear.
+          Modifier.clearAndSetSemantics { contentDescription = digits },
+          style = MaterialTheme.typography.displayLarge.copy(color = scheme.onSurface, fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
+          maxLines = 1,
+          softWrap = false,
+          autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 57.sp, stepSize = 1.sp),
+        )
+      }
+      // One thing for a screen reader, said when it comes up: what to do, with the number in it.
       Column(
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Box(Modifier.background(scheme.surfaceContainer, RoundedCornerShape(28.dp)).padding(horizontal = 28.dp, vertical = 8.dp)) {
-          // As large as fits. It's never cut off and never on two lines: every digit counts.
-          BasicText(
-            "${shown.number.take(3)} ${shown.number.drop(3)}",
-            // Read one digit at a time, so it can be compared by ear.
-            Modifier.clearAndSetSemantics { contentDescription = shown.number.toList().joinToString(" ") },
-            style = MaterialTheme.typography.displayLarge.copy(color = scheme.onSurface, fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
-            maxLines = 1,
-            softWrap = false,
-            autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 57.sp, stepSize = 1.sp),
-          )
-        }
-        Heading(stringResource(R.string.waiting_for, readable(shown.name)), Modifier.padding(top = 20.dp).widthIn(max = 300.dp))
-        Detail(stringResource(R.string.waiting_for_detail), Modifier.padding(top = 4.dp))
+        // A name in a sentence is never cut: it wraps.
+        Heading(stringResource(R.string.look_at, readable(shown.name)), Modifier.padding(top = 20.dp))
+        val spoken = stringResource(R.string.look_at_detail, digits)
+        Detail(stringResource(R.string.look_at_detail, inTwo(shown.number)), Modifier.padding(top = 4.dp).clearAndSetSemantics { contentDescription = spoken })
       }
-      Box(Modifier.heightIn(min = 44.dp), Alignment.Center) { Waiting() }
     }
-    SoftButton(stringResource(R.string.no), Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp).fillMaxWidth(), onClick = onNo)
+    SoftButton(stringResource(R.string.dont_connect), Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp).fillMaxWidth(), onClick = onNo)
   }
 }
 

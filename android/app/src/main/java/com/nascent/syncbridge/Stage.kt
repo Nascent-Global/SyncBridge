@@ -237,7 +237,7 @@ fun Stage(
     val together = glide(if (scene == Scene.Connected) 1f else 0f, if (Motion.isStill) Motion.fade else Motion.pop)
     val scan = glide(if (isScanning) 1f else 0f, Motion.connect)
 
-    if (material) MaterialComputer(scene, isHere, maxHeight)
+    if (material) MaterialComputer(scene, isHere, maxHeight, bridge.number?.number)
     if (!material && rings.isSeen()) Rings({ Offset(laptopX.value, laptopY.value) }, { rings.value }) { ringsEnd.value }
     if (!material) Canvas(Modifier.fillMaxSize()) {
       val size = 165.dp.toPx() * laptopWidth.value / (300.dp.toPx() * fit)

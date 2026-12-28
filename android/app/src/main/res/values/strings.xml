@@ -76,6 +76,10 @@
     <string name="waiting_for">Waiting for %1$s</string>
     <string name="waiting_for_detail">Click “Yes, they match” there</string>
     <string name="no">No</string>
+    <!-- The same screen in Material: what to do, with the number in it, and the way out, called what it does -->
+    <string name="look_at">Look at %1$s</string>
+    <string name="look_at_detail">If it shows %1$s too, click “Yes, they match” there</string>
+    <string name="dont_connect">Don’t connect</string>
 
     <string name="point">Point at the code</string>
     <string name="point_detail">It’s on your computer, in SyncBridge</string>

@@ -329,9 +329,13 @@ fun SameNumber(shown: Comparing, onNo: () -> Unit) = if (isMaterial) MaterialSam
   )
 }
 
-/** Three dots that light up one after the other while someone else has to act. When nothing should move, they fade in and stay. */
+/**
+ * Three dots that light up one after the other while someone else has to act. When nothing should
+ * move, they fade in and stay. [upward]: one above the other, lighting from the lowest up, towards
+ * the computer that's drawn over them.
+ */
 @Composable
-internal fun Waiting() {
+internal fun Waiting(upward: Boolean = false) {
   val ink = LocalLook.current.accent
   val seen = remember { Animatable(0f) }
   LaunchedEffect(Unit) { seen.animateTo(1f, Motion.fade) }
@@ -340,11 +344,13 @@ internal fun Waiting() {
   } else {
     rememberInfiniteTransition(label = "waiting").animateFloat(0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "time")
   }
-  Canvas(Modifier.clearAndSetSemantics {}.size(40.dp, 8.dp)) {
+  Canvas(Modifier.clearAndSetSemantics {}.size(if (upward) 8.dp else 40.dp, if (upward) 40.dp else 8.dp)) {
     for (i in 0..2) {
       // Each is brightest a third of the way after the one before it.
       val away = time?.let { ((it.value - i / 3f + 1f) % 1f).let { along -> minOf(along, 1f - along) * 2f } } ?: 0f
-      drawCircle(ink, 4.dp.toPx(), Offset(size.width / 2 + (i - 1) * 16.dp.toPx(), size.height / 2), (1f - .7f * away) * seen.value)
+      val along = (i - 1) * 16.dp.toPx()
+      val place = if (upward) Offset(size.width / 2, size.height / 2 - along) else Offset(size.width / 2 + along, size.height / 2)
+      drawCircle(ink, 4.dp.toPx(), place, (1f - .7f * away) * seen.value)
     }
   }
 }

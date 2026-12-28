@@ -5,13 +5,17 @@
 
 use gpui::Window;
 
-use super::{ConnectScreen, SCAN, Step, caption, has_a_page};
+use super::{ConnectScreen, ON_THE_SAME_WIFI, SCAN, Step, caption, has_a_page};
 
 /// How connecting a phone stands right now.
 pub struct Pairing {
     /// What the screen says: the title, and up to two lines under it.
     pub title: String,
     pub caption: String,
+    /// The sentence under the title says nothing but how to connect: nothing went wrong, and
+    /// nobody asks. The compact panel leaves it out then, because the line under the code
+    /// says the same.
+    pub is_plain: bool,
     pub what_to_do: String,
     /// While a phone asks: how far that is.
     pub step: Option<Step>,
@@ -41,6 +45,7 @@ impl ConnectScreen {
         let has_code = self.showing.is_some();
         let drawing = self.drawing.as_ref().filter(|_| has_code);
         Pairing {
+            is_plain: asking.is_none() && caption == ON_THE_SAME_WIFI,
             title,
             caption,
             what_to_do,

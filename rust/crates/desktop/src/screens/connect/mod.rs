@@ -59,6 +59,9 @@ const NO_NETWORK: &str = "This computer isn’t on a network";
 /// What there is to do without a phone, wherever the code is shown.
 pub const SCAN: &str = "Scan to connect your phone";
 
+/// The sentence under that while there's nothing else to say.
+const ON_THE_SAME_WIFI: &str = "Open SyncBridge on your phone, on the same Wi-Fi";
+
 /// The white card behind the QR code. It becomes the phone, so the window draws it.
 pub const CARD: f32 = 224.;
 /// From the top of this screen to the middle of the card.
@@ -629,7 +632,7 @@ fn caption(has_network: bool, is_blocked: bool, is_paused: bool, problem: Option
     } else if is_blocked {
         BLOCKED
     } else {
-        "Open SyncBridge on your phone, on the same Wi-Fi"
+        ON_THE_SAME_WIFI
     }
 }
 
@@ -903,6 +906,9 @@ mod tests {
         assert_eq!(caption(true, true, false, None), BLOCKED);
         assert_eq!(caption(true, false, true, left), PAUSED);
         assert_eq!(caption(true, false, false, left), words);
+        // Nothing went wrong: only how to connect, which the compact panel leaves out,
+        // because its line under the code says the same.
+        assert_eq!(caption(true, false, false, None), ON_THE_SAME_WIFI);
     }
 
     #[test]

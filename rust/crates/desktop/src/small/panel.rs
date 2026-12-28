@@ -2462,30 +2462,37 @@ mod tests {
     #[test]
     fn materials_pages_without_a_phone_are_as_tall_as_what_is_on_them() {
         use pairing::{Under, material_code_height, material_number_height};
-        let pretend = if cfg!(debug_assertions) { 50. } else { 0. };
-        let plain = material_code_height(1., Under::OtherWay, 1.);
-        // The title, one line, the code on its card, "Copy link", and the shape that turns
-        // beside the line that says how a phone connects without scanning. No phones are
-        // listed, so nothing else is under it.
+        // The compact panel's measures. A build for trying things out has its button under
+        // everything, 10 under the rest and 32 high.
+        let pretend = if cfg!(debug_assertions) { 42. } else { 0. };
+        // The title, the code on its card 8 under it, "Copy link" 8 under that, and the line
+        // that says how a phone connects without scanning, with the shape that turns. No
+        // phones are listed, and no sentence repeats what that line says.
+        let plain = material_code_height(0., Under::OtherWay, 1.);
+        assert_eq!(plain, 24. + 8. + 188. + 8. + 32. + 8. + 20. + pretend);
+        // A long name for this computer takes the line onto a second one.
+        assert_eq!(material_code_height(0., Under::OtherWay, 2.), plain + 20.);
+        // Something has to be said, like that this computer isn't on a network: it's under
+        // the title, and there's no line about a way that doesn't work then, and no gap.
         assert_eq!(
-            plain,
-            24. + 20. + 12. + 200. + 10. + 40. + 12. + 22. + pretend
+            material_code_height(1., Under::Nothing, 0.),
+            plain - 28. + 22.
         );
-        // A long name for this computer takes the line onto a second one, beside the shape.
-        assert_eq!(material_code_height(1., Under::OtherWay, 2.), plain + 18.);
-        // The button to the settings in place of the line, under a longer sentence.
+        // The local network isn't allowed: that sentence is the title, on two lines, and the
+        // one button opens the settings.
         assert_eq!(
-            material_code_height(3., Under::OpenSettings, 0.),
-            plain + 2. * 20. - 34. + 52.
+            material_code_height(2., Under::OpenSettings, 0.),
+            40. + 8. + 188. + 8. + 32. + pretend
         );
-        // No network, or too many asked: no line, and no gap where it was.
-        assert_eq!(material_code_height(1., Under::Nothing, 0.), plain - 34.);
 
-        // A phone asks: the phone in its shape, the number, the question, one line, the answers.
+        // A phone asks: the phone beside the number, the question, one line under it, and
+        // the answers.
         let comparing = material_number_height(1., 1.);
-        assert_eq!(comparing, 56. + 12. + 48. + 12. + 24. + 20. + 16. + 40.);
-        // Waiting for the phone's yes has a line more, also under a question on two lines.
-        assert_eq!(material_number_height(2., 2.), comparing + 24. + 20.);
+        assert_eq!(comparing, 44. + 10. + 24. + 16. + 12. + 32.);
+        // A name of 40 letters takes the question onto more lines, and nothing else moves.
+        assert_eq!(material_number_height(3., 1.), comparing + 48.);
+        // After the yes there's as much: "Waiting for (name)" takes the place of the line.
+        assert_eq!(material_number_height(1., 1.), comparing);
     }
 
     #[test]

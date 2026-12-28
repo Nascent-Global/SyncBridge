@@ -292,8 +292,10 @@ impl Panel {
             Shows::Leaving => HEAD + 10. + 24. + 20. + 2. + 48. + 10. + BUTTON + foot,
             Shows::Settings => BUTTON + PAGE_MOST + foot,
             Shows::FirstPermissions => BUTTON + PAGE_MOST + 8. + BUTTON + foot,
+            // The line about the other way has this computer's name in it, and takes two
+            // lines with most names.
             Shows::Code => {
-                super::pairing::material_code_height(1., super::pairing::Under::OtherWay, 1.) + foot
+                super::pairing::material_code_height(0., super::pairing::Under::OtherWay, 2.) + foot
             }
             Shows::Number => super::pairing::material_number_height(1., 1.) + foot,
         }

@@ -66,7 +66,7 @@ impl FilesScreen {
 
     /// What was allowed belongs to the phone it was allowed for. It has that again whenever it's
     /// connected, also after "Disconnect". The fingerprint is the one that pairing proved, so
-    /// another phone starts with nothing, whatever it calls itself.
+    /// another phone starts with what every phone starts with, whatever it calls itself.
     fn restore_what_is_allowed(&mut self) {
         let phone = self.phone.as_ref().map(|phone| phone.fingerprint);
         let allowed = phone.map(|phone| Settings::load().allowed(phone));

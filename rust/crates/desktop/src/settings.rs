@@ -9,8 +9,8 @@ use syncbridge_core::net::Fingerprint;
 use crate::theme::{Colour, Look};
 
 /// How many phones are remembered. Only one is connected at a time, so this is for a household whose
-/// phones take turns, or someone's old and new one. It isn't more, because each is a yes that's
-/// still good.
+/// phones take turns, or someone's old and new one. It isn't more, because each is a choice
+/// that still counts.
 const MOST_PHONES: usize = 5;
 
 /// What one phone may do here.
@@ -30,12 +30,13 @@ impl Allowed {
     };
 }
 
-/// What a phone has that nobody chose anything for. The remote is on from the start, as the owner
-/// ruled: pairing is the yes, and macOS asks for Accessibility on top of it. Files still ask.
+/// What a phone has that nobody chose anything for. Everything is on from the start, as the owner
+/// ruled: pairing is the yes. Its files are taken without a question, and it may use the remote,
+/// for which macOS asks for Accessibility on top. Either can be switched off for it.
 impl Default for Allowed {
     fn default() -> Self {
         Self {
-            take_without_asking: false,
+            take_without_asking: true,
             let_phone_control: true,
         }
     }
@@ -151,7 +152,7 @@ impl Settings {
                 Some(("allowed", line)) => phones.extend(read_phone(line)),
                 // From before there was one line for each phone. Then these two named one. Even
                 // earlier there was a plain "yes", and nobody knows which phone that was meant
-                // for, so it counts for none.
+                // for, so it counts for none. By now every phone starts with it.
                 Some(("take-without-asking", phone)) => {
                     if let Ok(phone) = phone.parse() {
                         settings.change(phone, |allowed| allowed.take_without_asking = true);
@@ -203,8 +204,19 @@ impl Settings {
 const TAKE: &str = "take-without-asking";
 const NO_CONTROL: &str = "phone-control-off";
 
-/// One phone's line: its fingerprint and where it differs from what every phone starts with, and
-/// nothing more about it.
+/// What a line says that has the fingerprint and no word after it: the phone's files ask first,
+/// and it may use the remote. That's what the words always meant, so a phone that was written
+/// down before everything started switched on keeps what it had: only one that says
+/// `take-without-asking` has its files taken without a question.
+const NO_WORDS: Allowed = Allowed {
+    take_without_asking: false,
+    let_phone_control: true,
+};
+
+/// One phone's line: its fingerprint, `take-without-asking` if its files are taken without a
+/// question, and `phone-control-off` if someone switched the remote off for it. Only a phone
+/// that differs from what every phone starts with has a line (`Settings::allow`), so one whose
+/// files ask first is written down, by a line without `take-without-asking`.
 fn write_phone((phone, allowed): &(Fingerprint, Allowed)) -> String {
     let choices = [
         (TAKE, allowed.take_without_asking),
@@ -218,7 +230,7 @@ fn write_phone((phone, allowed): &(Fingerprint, Allowed)) -> String {
 fn read_phone(line: &str) -> Option<(Fingerprint, Allowed)> {
     let mut words = line.split_whitespace();
     let phone = words.next()?.parse().ok()?;
-    let mut allowed = Allowed::default();
+    let mut allowed = NO_WORDS;
     for word in words {
         match word {
             TAKE => allowed.take_without_asking = true,
@@ -237,8 +249,14 @@ fn file() -> io::Result<PathBuf> {
 mod tests {
     use super::*;
 
-    const BOTH: Allowed = Allowed {
+    /// What a phone starts with: everything.
+    const AT_FIRST: Allowed = Allowed {
         take_without_asking: true,
+        let_phone_control: true,
+    };
+    /// Someone switched "Take files without asking" off for it.
+    const ASKS: Allowed = Allowed {
+        take_without_asking: false,
         let_phone_control: true,
     };
     /// Its files are taken, and someone switched the remote off for it.
@@ -246,10 +264,10 @@ mod tests {
         take_without_asking: true,
         let_phone_control: false,
     };
-    /// What a phone starts with.
-    const AT_FIRST: Allowed = Allowed {
+    /// Someone switched both off for it.
+    const NEITHER: Allowed = Allowed {
         take_without_asking: false,
-        let_phone_control: true,
+        let_phone_control: false,
     };
 
     fn phone(number: u8) -> Fingerprint {
@@ -259,15 +277,18 @@ mod tests {
     #[test]
     fn each_phone_has_its_own_choices() {
         let mut settings = Settings::default();
-        settings.allow(phone(1), BOTH);
+        settings.allow(phone(1), ASKS);
         settings.allow(phone(2), TAKES);
+        settings.allow(phone(4), NEITHER);
         let settings_again = Settings::read(&settings.write());
         assert_eq!(settings_again, settings);
-        assert_eq!(settings.allowed(phone(1)), BOTH);
+        assert_eq!(settings.allowed(phone(1)), ASKS);
         assert_eq!(settings.allowed(phone(2)), TAKES);
-        // One that was never here: the remote, and a question before each file.
+        assert_eq!(settings.allowed(phone(4)), NEITHER);
+        // One that was never here: its files are taken, and it may use the remote.
         assert_eq!(settings.allowed(phone(3)), AT_FIRST);
         assert_eq!(Allowed::default(), AT_FIRST);
+        assert!(AT_FIRST.take_without_asking && AT_FIRST.let_phone_control);
 
         // Back to what every phone starts with, nothing about it stays in the file.
         settings.allow(phone(1), AT_FIRST);
@@ -277,14 +298,60 @@ mod tests {
     }
 
     #[test]
+    fn what_was_switched_off_for_a_phone_is_written_down_and_stays_off() {
+        let again = |settings: &Settings| Settings::read(&settings.write());
+        for off in [ASKS, TAKES, NEITHER] {
+            let mut settings = Settings::default();
+            settings.allow(phone(1), off);
+            // It's in the file, or the next start would switch it back on.
+            assert!(settings.write().contains(&phone(1).to_string()), "{off:?}");
+            assert_eq!(again(&settings).allowed(phone(1)), off);
+            // Also after the file was read and written once more.
+            assert_eq!(again(&again(&settings)).allowed(phone(1)), off);
+        }
+        // "Take files without asking" switched off is a line without that word.
+        let mut settings = Settings::default();
+        settings.allow(phone(1), ASKS);
+        assert!(
+            settings
+                .write()
+                .ends_with(&format!("allowed {}\n", phone(1)))
+        );
+    }
+
+    #[test]
+    fn a_phone_that_was_written_down_before_keeps_what_it_had() {
+        // From before everything started switched on. Its files asked first then, and they
+        // still do: someone only switched the remote off for it.
+        let old = format!("allowed {} phone-control-off\n", phone(1));
+        assert_eq!(Settings::read(&old).allowed(phone(1)), NEITHER);
+        let old = format!(
+            "allowed {} take-without-asking phone-control-off\n",
+            phone(1)
+        );
+        assert_eq!(Settings::read(&old).allowed(phone(1)), TAKES);
+        // Someone switched taking on for it then. That's what every phone starts with now.
+        let old = format!("allowed {} take-without-asking\n", phone(1));
+        let read = Settings::read(&old);
+        assert_eq!(read.allowed(phone(1)), AT_FIRST);
+        assert!(read.phones.is_empty());
+        // One that wasn't in the file gets what every phone starts with now.
+        assert_eq!(Settings::read(&old).allowed(phone(2)), AT_FIRST);
+        assert_eq!(
+            Settings::read("sync-clipboard yes\n").allowed(phone(1)),
+            AT_FIRST
+        );
+    }
+
+    #[test]
     fn only_a_few_phones_are_remembered() {
         let mut settings = Settings::default();
         let count = MOST_PHONES as u8 + 2;
         for number in 1..=count {
-            settings.allow(phone(number), BOTH);
+            settings.allow(phone(number), NEITHER);
         }
         let known = |settings: &Settings| -> Vec<bool> {
-            let all = (1..=count).map(|number| settings.allowed(phone(number)) == BOTH);
+            let all = (1..=count).map(|number| settings.allowed(phone(number)) == NEITHER);
             all.collect()
         };
         // The ones that were changed longest ago are gone.
@@ -295,7 +362,7 @@ mod tests {
         // Also from a file with too many lines in it.
         let long: String = (1..=count)
             .rev()
-            .map(|number| write_phone(&(phone(number), BOTH)))
+            .map(|number| write_phone(&(phone(number), NEITHER)))
             .collect();
         assert_eq!(known(&Settings::read(&long)), known(&settings));
     }
@@ -311,10 +378,12 @@ mod tests {
                 "take-without-asking {take}\nlet-phone-control {control}\n"
             ))
         };
-        assert_eq!(named(1, 1).allowed(phone(1)), BOTH);
-        assert_eq!(named(1, 2).allowed(phone(1)), BOTH);
+        // Each of them has what every phone starts with now, the named one and any other, and
+        // nothing is written down for them.
+        assert_eq!(named(1, 1).allowed(phone(1)), AT_FIRST);
+        assert_eq!(named(1, 2).allowed(phone(1)), AT_FIRST);
         assert_eq!(named(1, 2).allowed(phone(2)), AT_FIRST);
-        assert!(!named(1, 2).allowed(phone(2)).take_without_asking);
+        assert!(named(1, 2).phones.is_empty());
         // Half a line, or something else in it, allows nothing.
         for line in [
             "allowed",
@@ -347,7 +416,7 @@ mod tests {
             look: Some(Look::Material),
             colour: Colour::Plum,
         };
-        off.allow(phone(1), BOTH);
+        off.allow(phone(1), ASKS);
         off.allow(phone(2), TAKES);
         off.save_to(&file).unwrap();
         assert_eq!(Settings::load_from(&file), off);

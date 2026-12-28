@@ -1231,10 +1231,16 @@ pub mod tests {
     }
 
     fn allow_both(app: &Entity<SyncBridge>, cx: &mut App) {
+        switch_both(app, true, cx);
+    }
+
+    /// Both switches, for the phone that's connected: taking its files without asking, and
+    /// the remote.
+    fn switch_both(app: &Entity<SyncBridge>, on: bool, cx: &mut App) {
         let files = app.read(cx).files.clone();
         files.update(cx, |files, cx| {
-            files.take_without_asking(true, cx);
-            files.let_phone_control(true, cx);
+            files.take_without_asking(on, cx);
+            files.let_phone_control(on, cx);
         });
     }
 
@@ -1251,11 +1257,14 @@ pub mod tests {
         let (ab, cd) = (fingerprint("ab"), fingerprint("cd"));
         let named = format!("take-without-asking {cd}\nlet-phone-control {cd}\n");
         let now = format!("allowed {cd} take-without-asking let-phone-control\n");
+        // Someone switched things off for that other phone.
+        let asks = format!("allowed {cd}\n");
+        let off = format!("allowed {cd} phone-control-off\n");
         let file = folders::data().unwrap().join("settings");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        // What every phone starts with: the remote, and a question before each file.
-        let at_first = (false, true);
-        for saved in [old, named, now] {
+        // What every phone starts with: its files are taken, and it may use the remote.
+        let at_first = (true, true);
+        for saved in [old, named, now, asks, off] {
             std::fs::write(&file, &saved).unwrap();
             let app = start(cx);
             assert_eq!(allowed(&app, cx), (false, false), "{saved}");
@@ -1274,8 +1283,8 @@ pub mod tests {
         pair(&app, "ef", cx);
         assert_eq!(allowed(&app, cx), at_first);
         // What was switched off for one isn't off for the next either.
-        let files = app.read(cx).files.clone();
-        files.update(cx, |files, cx| files.let_phone_control(false, cx));
+        switch_both(&app, false, cx);
+        assert_eq!(allowed(&app, cx), (false, false));
         disconnect(&app, cx);
         pair(&app, "0a", cx);
         assert_eq!(allowed(&app, cx), at_first);
@@ -1285,7 +1294,7 @@ pub mod tests {
         let paired = folders::data().unwrap().join("paired");
         let list = std::fs::read_to_string(&paired).unwrap();
         std::fs::write(&paired, list.replace(&ab.to_string(), &cd.to_string())).unwrap();
-        std::fs::write(&file, format!("allowed {ab} take-without-asking\n")).unwrap();
+        std::fs::write(&file, format!("allowed {ab} phone-control-off\n")).unwrap();
         assert_eq!(allowed(&start(cx), cx), at_first);
 
         // Without a phone there's nobody to allow anything.
@@ -1302,28 +1311,36 @@ pub mod tests {
     pub fn the_same_phone_has_its_choices_again_inside(cx: &mut App) {
         let app = cx.new(SyncBridge::new);
         pair(&app, "ab", cx);
-        assert_eq!(allowed(&app, cx), (false, true));
-        allow_both(&app, cx);
+        // Everything is on from the start.
+        assert_eq!(allowed(&app, cx), (true, true));
+        // Someone wants to be asked before each of its files.
+        let files = app.read(cx).files.clone();
+        files.update(cx, |files, cx| files.take_without_asking(false, cx));
         // After a restart.
         let again = cx.new(SyncBridge::new);
-        assert_eq!(allowed(&again, cx), (true, true));
+        assert_eq!(allowed(&again, cx), (false, true));
 
         // After "Disconnect", with another phone in between that has a choice of its own.
         disconnect(&app, cx);
         assert_eq!(allowed(&app, cx), (false, false));
         pair(&app, "cd", cx);
-        let files = app.read(cx).files.clone();
-        files.update(cx, |files, cx| files.take_without_asking(true, cx));
+        assert_eq!(allowed(&app, cx), (true, true));
+        files.update(cx, |files, cx| files.let_phone_control(false, cx));
         disconnect(&app, cx);
         pair(&app, "ab", cx);
-        assert_eq!(allowed(&app, cx), (true, true));
+        assert_eq!(allowed(&app, cx), (false, true));
 
         // Also after the phone disconnected this computer, and what was taken back stays so.
         files.update(cx, |files, cx| files.let_phone_control(false, cx));
         let connect = app.read(cx).connect.clone();
         connect.update(cx, |connect, cx| connect.forgotten(cx));
         pair(&app, "ab", cx);
+        assert_eq!(allowed(&app, cx), (false, false));
+        disconnect(&app, cx);
+        pair(&app, "cd", cx);
         assert_eq!(allowed(&app, cx), (true, false));
+        // Switched back on, it's what every phone starts with, and that stays too.
+        allow_both(&app, cx);
         disconnect(&app, cx);
         pair(&app, "cd", cx);
         assert_eq!(allowed(&app, cx), (true, true));

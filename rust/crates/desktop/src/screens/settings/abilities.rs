@@ -80,7 +80,7 @@ pub fn all(in_finder: bool, has_icon: bool, has_phone: bool, in_panel: bool) -> 
     all.extend([
         there(
             "Get files from the phone",
-            "They ask first, and are saved in Downloads/SyncBridge",
+            "They’re saved in Downloads/SyncBridge",
             Screen::Files,
         ),
         there(

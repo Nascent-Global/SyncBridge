@@ -28,8 +28,7 @@ Between an Android phone and a Mac.
 | Feature | State |
 |---|---|
 | Pairing by scanning the computer's code, or by opening its link | Works |
-| Pairing by picking the computer and comparing a number | Works |
-| The computer finding the phone and asking to pair | Built, untested |
+| Pairing by tapping the computer on the phone, and saying yes at the computer | Built, untested |
 | Disconnecting from either device | Works |
 | Files, both ways | Works |
 | A folder from the computer to the phone | Works |
@@ -137,6 +136,7 @@ Builds for every system are on the GitHub releases page.
 
 ## Known risks
 
+- **Pairing by tapping the computer is checked at the computer only.** The phone says yes by itself, so something on the same network that pretends to be a computer, and gets tapped, is paired with the phone. Scanning the code doesn't have this gap. More in [privacy-and-security.md](privacy-and-security.md).
 - **Some phone brands stop background apps** whatever an app does. The phone's Permissions page has a line for the battery exemption and, on phones whose maker is known to have one, for the maker's own "start by itself" page.
 - **Battery.** A quiet connection still sends a keep-alive every 5 seconds. What that costs on a phone has not been measured.
 - **Some Wi-Fi networks stop devices from finding each other.** Scanning the code can still work, unless the network blocks all traffic between devices.

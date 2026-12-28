@@ -197,7 +197,11 @@ The device that waits listens to everyone who connects at the same time (`greet`
 
 The interface hears `Failed` only about a visitor whose number was shown. An answer from the person counts only for the last number the interface has read, never for the next one. `Session::answer_to` also takes the number that was on the screen, for when another one arrived just before the person tapped.
 
-The protocol lets either kind of device ask. In the apps, both do both. The computer waits while its Connect screen is open, and the phone's engine waits while the app is looking for a computer and nothing is paired (`Engine::look`). When a phone is busy with a pairing it started itself, it says NO to a computer that asks.
+The protocol lets either kind of device ask, and lets each wait for its person before it says YES. The apps use less of it. The phone is always the one that asks, and the computer the one that waits, while its Connect screen or its panel is open. The tap on the computer's name is the phone's yes: its engine sends YES as soon as it has the number (`pairing_events` in `mobile/src/events.rs`), and the phone shows the number while it waits. So the comparing is done by one person, at the computer, who says "Yes, they match" or "No".
+
+What that gives up: the computer is still safe from a phone that isn't the right one, because its person compares. The phone is not safe from a computer that isn't the right one. Whatever the phone was tapped on can answer YES by itself, and nobody at the phone has compared anything. Pairing with a code doesn't have this gap, because the code carries the computer's fingerprint. See [privacy-and-security.md](privacy-and-security.md).
+
+The phone's engine still answers computers that look for phones while the app is looking and nothing is paired (`Engine::look`), so that a computer can tell the local network works. A computer that asks to pair that way gets a NO at once, and the phone shows nothing.
 
 ## The link
 

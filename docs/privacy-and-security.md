@@ -161,7 +161,7 @@ A fuller account is in [protocol.md](protocol.md).
 - Pairing with a code: the phone sends the secret only to a device that shows the fingerprint from the code, so nobody in between can learn it. The secret works once.
 - A code can reach the phone as a `syncbridge://` link, which any app or web page can open. The phone never uses such a link by itself. It asks "Connect to a computer?", shows the address the link points at and the name of the computer it would replace, and pairs only after "Connect" (`MainActivity.kt`).
 - The phone refuses every code, scanned or from a link, that does not point at a number address on a local network (`localHostOf` in `link/LocalAddress.kt`, called from `EngineBridge.useCode`). It does not look up names.
-- Pairing by number: the number is made from both certificates and two random values that are locked in before either side sees the other's. Someone in the middle would cause two different numbers.
+- Pairing by number: the number is made from both certificates and two random values that are locked in before either side sees the other's. Someone in the middle would cause two different numbers. The person at the computer compares them. The phone has said yes already, by the tap on the computer's name.
 - A device's name is whatever it calls itself. It is shown to people and never used to recognise a device.
 
 ## How received files are handled
@@ -184,7 +184,7 @@ Source: `rust/crates/core/src/net/receive.rs`.
 
 **A pairing code is a key for five minutes.** Anyone who sees the code can pair, once. "Copy link" puts the same code on the clipboard as text.
 
-**Pairing by number depends on people comparing.** If both people say yes without looking, someone in the middle can pair. The chance of the numbers matching by luck is one in a million per try, and a device answers at most five such visits in three minutes, whatever becomes of them. A stranger can use those five up and block pairing by number meanwhile. The code still works.
+**Pairing by number is checked at the computer only.** The tap on the computer's name is the phone's yes, so nobody compares anything at the phone. That keeps a wrong phone off the computer, as long as its person looks at the number before saying "Yes, they match". It doesn't keep the phone from a wrong computer. Anything on the same network can call itself a computer, by any name, and if it's the one that gets tapped it can say yes by itself. The phone is then paired with it: it takes its files without asking, and sends it the phone's notifications where Android allows reading them, until someone disconnects. The sign is a phone that says it's connected while the real computer never asked anything. On a network with strangers on it, scan the code instead: it carries the computer's fingerprint, so only that computer can answer. The chance of the numbers matching by luck is one in a million per try, and a device answers at most five such visits in three minutes, whatever becomes of them. A stranger can use those five up and block pairing by number meanwhile. The code still works.
 
 **Strangers can get in the way while a device waits to be paired.** They get 16 KB each and 128 connections in all, so they can't fill its memory. But with enough silent connections they can hold up pairing for about 10 seconds at a time.
 

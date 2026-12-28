@@ -18,9 +18,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use syncbridge_core::net::{
-    self, Alert, Can, Code, Details, Device, Error, Event, FileToSend, Found, Identity, Link, Me,
-    Paired, Picture, PictureKind, PictureProblem, RemoteInput, Save, Search, Session, Side,
-    WebAddress,
+    self, Alert, Can, Code, Details, Device, Event, FileToSend, Found, Identity, Link, Me, Paired,
+    Picture, PictureKind, PictureProblem, RemoteInput, Save, Search, Session, Side, WebAddress,
 };
 
 pub use events::{
@@ -46,10 +45,15 @@ struct State {
     search: Option<Search>,
     /// The pairing that was started here.
     pairing: Option<Session>,
-    /// Waits for a computer that starts one. Only while the app is looking and nothing is paired.
+    /// Answers computers that look for phones, so they can tell that this one is near. Only while
+    /// the app is looking and nothing is paired. A computer that asks to pair this way is told no:
+    /// the phone is the one that asks.
     findable: Option<Session>,
-    /// The number that's on the screen, if any.
-    number: Option<Shown>,
+    /// Where it answers, in a test that has to reach it without searching the network.
+    #[cfg(test)]
+    findable_at: Option<std::net::SocketAddr>,
+    /// The number that's on the screen, if any. It's always from the pairing that was started here.
+    number: Option<String>,
     link: Option<Link>,
     /// Whether this phone's notifications are shown on the computer, once the app has said.
     alerts_on: Option<bool>,
@@ -75,27 +79,7 @@ struct State {
     unread: Vec<EngineEvent>,
 }
 
-/// A number that people are comparing.
-struct Shown {
-    number: String,
-    by: By,
-}
-
-/// Who started the pairing. The answer has to go back to the same session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum By {
-    /// This phone asked a computer.
-    Us,
-    /// A computer asked this phone.
-    Them { said_yes: bool },
-}
-
 impl State {
-    /// Forgets the number, if it's one of these. True if it was.
-    fn take_number_if(&mut self, is_one: impl Fn(By) -> bool) -> bool {
-        self.number.take_if(|shown| is_one(shown.by)).is_some()
-    }
-
     /// Call this when a link is dropped here. It can't say any more that its questions are over
     /// or that the phone should stop ringing, and the app may still be doing both.
     fn end_question(&mut self) {
@@ -156,8 +140,8 @@ impl Engine {
     }
 
     /// Starts looking for computers on this network. Android must have allowed that. While nothing
-    /// is paired, computers can find this phone too, and ask to pair with it. Then there's an
-    /// `EngineEvent::Number` that nobody here asked for.
+    /// is paired, computers that look for phones hear that this one is near. They can't pair with
+    /// it that way: one that asks is told no, and the app never hears of it.
     pub fn look(&self) -> Result<()> {
         let mut state = self.lock();
         if state.search.is_none() {
@@ -167,9 +151,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Computers can't find this phone any more either. Call it when the app leaves the screen,
-    /// and `look` when it's back: both are quick, and doing them twice does no harm. If a computer
-    /// was asking, that ends, with `EngineEvent::PairingFailed`.
+    /// Computers don't hear of this phone any more either. Call it when the app leaves the screen,
+    /// and `look` when it's back: both are quick, and doing them twice does no harm. A pairing
+    /// that was started here goes on.
     pub fn stop_looking(&self) {
         let mut state = self.lock();
         state.search = None;
@@ -191,7 +175,9 @@ impl Engine {
         self.lock().search.as_ref().is_some_and(Search::is_blocked)
     }
 
-    /// Asks a computer from `nearby` to pair. Both then show a number: see `EngineEvent::Number`.
+    /// Asks a computer from `nearby` to pair: the one tap. Both then show a number, and the
+    /// engine says yes for the phone by itself, so only the computer's person answers: see
+    /// `EngineEvent::Number`.
     /// It ends a pairing that's under way. If that one had just worked, it counts, and nothing new
     /// starts: `EngineEvent::Paired` follows. The same goes for `use_code`.
     pub fn connect(&self, id: String) -> Result<()> {
@@ -202,10 +188,7 @@ impl Engine {
             .into_iter()
             .find(|found| found.fingerprint.to_string() == id);
         let found = found.ok_or_else(|| EngineError::new("That computer is gone"))?;
-        if !self.end_pairing(&mut state) {
-            state.pairing = Some(Session::ask(self.me()?, found, self.list())?);
-        }
-        Ok(())
+        self.ask(&mut state, found)
     }
 
     /// Pairs with the computer whose QR code said `code`.
@@ -218,40 +201,18 @@ impl Engine {
         Ok(())
     }
 
-    /// Says whether the computer shows the same number. `number` is the one that was on the screen,
-    /// from `EngineEvent::Number`. By now there can be another one that the person hasn't seen, and
-    /// the answer never counts for that. A no ends the pairing without an event, also after a yes,
-    /// so there's no need for `stop_pairing`.
+    /// The way out while a number is showing: `matches` false ends the pairing without an event.
+    /// `number` is the one that was on the screen, from `EngineEvent::Number`. By now there can be
+    /// another one that the person hasn't seen, and a no never counts for that. A yes does
+    /// nothing, because the engine has said it already.
     pub fn answer_number(&self, number: String, matches: bool) {
         let mut state = self.lock();
-        let state = &mut *state;
-        match &mut state.number {
-            Some(shown) if shown.number == number => {
-                if !matches {
-                    self.end_pairing(state);
-                    return;
-                }
-                let session = match &mut shown.by {
-                    By::Us => &state.pairing,
-                    By::Them { said_yes } => {
-                        *said_yes = true;
-                        &state.findable
-                    }
-                };
-                if let Some(session) = session {
-                    session.answer_to(&number, true);
-                }
-            }
-            // The app is still showing one that's over, so this takes it off the screen.
-            None if matches && state.computer.is_none() => {
-                let event = EngineEvent::pairing_failed(&Error::NoAnswer);
-                state.unread.push(event);
-            }
-            _ => {}
+        if !matches && state.number.as_deref() == Some(number.as_str()) {
+            self.end_pairing(&mut state);
         }
     }
 
-    /// Ends the pairing that's under way, whoever started it. If it had just worked, it counts, and
+    /// Ends the pairing that's under way. If it had just worked, it counts, and
     /// `EngineEvent::Paired` follows.
     pub fn stop_pairing(&self) {
         self.end_pairing(&mut self.lock());
@@ -660,20 +621,16 @@ impl Engine {
         })
     }
 
-    /// Starts or stops waiting to be found, whichever is right now.
+    /// Starts or stops answering computers that look for phones, whichever is right now.
     fn update_findable(&self, state: &mut State) {
         if state.search.is_none() || state.computer.is_some() {
-            let was_shown = state.take_number_if(|by| by != By::Us);
-            let session = state.findable.take();
-            if !self.end(state, session) && was_shown {
-                // Something has to take the number off the screen.
-                state
-                    .unread
-                    .push(EngineEvent::pairing_failed(&Error::NoAnswer));
-            }
+            // It never says yes to anyone, so there's nothing it could have paired.
+            state.findable = None;
         } else if state.findable.is_none() {
             // Any free port will do, because the answer to a computer says which one it is.
             let anywhere = ([0, 0, 0, 0], 0).into();
+            #[cfg(test)]
+            let anywhere = state.findable_at.unwrap_or(anywhere);
             let session = self
                 .me()
                 .and_then(|me| Session::be_found(me, Side::Phone, anywhere, self.list()));
@@ -682,36 +639,24 @@ impl Engine {
         }
     }
 
-    /// Ends the pairing that's under way, whoever started it, but keeps waiting to be found. True
-    /// if it had just worked.
-    fn end_pairing(&self, state: &mut State) -> bool {
-        let by = state.number.take().map(|shown| shown.by);
-        let session = state.pairing.take();
-        if self.end(state, session) {
-            return true;
+    /// Asks this computer to pair, however it was found.
+    fn ask(&self, state: &mut State, computer: Found) -> Result<()> {
+        if !self.end_pairing(state) {
+            state.pairing = Some(Session::ask(self.me()?, computer, self.list())?);
         }
-        match by {
-            Some(By::Them { said_yes: true }) => {
-                // A yes can't be taken back, except by hanging up.
-                let session = state.findable.take();
-                let has_paired = self.end(state, session);
-                if !has_paired {
-                    self.update_findable(state);
-                }
-                has_paired
-            }
-            Some(By::Them { said_yes: false }) => {
-                if let Some(findable) = &state.findable {
-                    findable.answer(false);
-                }
-                false
-            }
-            Some(By::Us) | None => false,
-        }
+        Ok(())
     }
 
-    /// Ends a session. Both people may have said yes just before, and then the computer counts the
-    /// two as paired. So this phone does too, and the app hears about it. True if that's so.
+    /// Ends the pairing that's under way. True if it had just worked.
+    fn end_pairing(&self, state: &mut State) -> bool {
+        state.number = None;
+        let session = state.pairing.take();
+        self.end(state, session)
+    }
+
+    /// Ends a session. The computer's person may have said yes just before, and then the computer
+    /// counts the two as paired. So this phone does too, and the app hears about it. True if
+    /// that's so.
     fn end(&self, state: &mut State, session: Option<Session>) -> bool {
         let last = session.into_iter().flat_map(Session::finish);
         let computer = last.filter_map(|event| match event {

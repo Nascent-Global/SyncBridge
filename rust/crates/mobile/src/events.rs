@@ -7,7 +7,7 @@ use syncbridge_core::net::{
     RemoteEvent, RemoteRefusal, RingEvent, Session,
 };
 
-use crate::{By, Engine, Shown, State};
+use crate::{Engine, State};
 
 /// A computer nearby, or the one this phone belongs to.
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -58,9 +58,9 @@ pub struct CopiedPicture {
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum EngineEvent {
-    /// Ask if the computer shows the same number. Reply with `Engine::answer_number`, and
-    /// say which number it was. This can
-    /// also come by itself while the app is looking: then a computer found this phone, and asks.
+    /// The number to show after `Engine::connect`, while the computer's person compares it with
+    /// theirs. The engine has said yes for the phone already. `Paired` or `PairingFailed` follows.
+    /// `Engine::answer_number` with a no is the way out.
     Number {
         number: String,
         /// What the computer calls itself.
@@ -68,7 +68,7 @@ pub enum EngineEvent {
     },
     /// Both trust each other from now on, and the engine starts connecting.
     Paired { computer: Computer },
-    /// Whoever started it. The phone can still be found, as long as the app is looking.
+    /// The pairing that was started here came to nothing: the computer said no, or didn't answer.
     PairingFailed {
         why: Problem,
         /// In English, for the log and for problems that have no words of their own.
@@ -391,10 +391,13 @@ impl Engine {
         for event in news {
             match event {
                 Event::Number { number, name } => {
-                    state.number = Some(Shown {
-                        number: number.clone(),
-                        by: By::Us,
-                    });
+                    // The tap on the computer was this phone's yes. So the engine says it, for
+                    // this number and for this session only, and the computer's person is the one
+                    // who compares.
+                    if let Some(pairing) = &state.pairing {
+                        pairing.answer_to(&number, true);
+                    }
+                    state.number = Some(number.clone());
                     events.push(EngineEvent::Number { number, name });
                 }
                 Event::Paired(computer) => events.push(self.keep_or_fail(state, computer)),
@@ -407,38 +410,17 @@ impl Engine {
             }
         }
 
-        // After a pairing that was started here, this is gone already, and has no events.
-        let news: Vec<Event> = state.findable.iter().flat_map(Session::events).collect();
-        for event in news {
-            match event {
-                Event::Number { number, name } => {
-                    if state.pairing.is_none() {
-                        state.number = Some(Shown {
-                            number: number.clone(),
-                            by: By::Them { said_yes: false },
-                        });
-                        events.push(EngineEvent::Number { number, name });
-                    } else if let Some(findable) = &state.findable {
-                        // Busy with a pairing that was started here. Two numbers at once would
-                        // only confuse people.
-                        findable.answer(false);
-                    }
-                }
-                Event::Paired(computer) => {
-                    events.push(self.keep_or_fail(state, computer));
-                    return;
-                }
-                // That computer left or said no. The session goes on, for the next one.
-                Event::Failed(error) if state.take_number_if(|by| by != By::Us) => {
-                    events.push(EngineEvent::pairing_failed(&error));
-                }
-                // It was turned away here, so nobody is waiting to hear about it.
-                Event::Failed(_) | Event::Waiting | Event::Code(_) => {}
+        // A computer that found this phone and asks to pair is told no, and nothing is shown: the
+        // phone's person hasn't tapped anything. Only a tap here starts a pairing.
+        let asked: Vec<Event> = state.findable.iter().flat_map(Session::events).collect();
+        for event in asked {
+            if let (Event::Number { number, .. }, Some(findable)) = (event, &state.findable) {
+                findable.answer_to(&number, false);
             }
         }
     }
 
-    /// Pairing worked, whoever started it. That ends every other way to pair.
+    /// Pairing worked. That ends every other way to pair.
     pub(crate) fn keep_or_fail(&self, state: &mut State, computer: Device) -> EngineEvent {
         // Before the list is saved, because these sessions write to it too. And before the link
         // starts, because it answers questions on the same port.

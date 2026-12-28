@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::os::fd::IntoRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -40,12 +41,21 @@ fn wait_for<T>(mut look: impl FnMut() -> Option<T>) -> T {
 }
 
 fn phone(folder: &Path) -> Arc<Engine> {
-    Engine::new(
+    let engine = Engine::new(
         folder.display().to_string(),
         "Test phone".into(),
         "Phone".into(),
     )
-    .unwrap()
+    .unwrap();
+    // So that a test computer can ask it without searching the network first.
+    engine.lock().findable_at = Some(free_address());
+    engine
+}
+
+/// A port on this computer that nothing uses right now.
+fn free_address() -> SocketAddr {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.local_addr().unwrap()
 }
 
 /// The whole way, as the app goes it: pair with a code, connect, and a file in each direction.
@@ -378,11 +388,37 @@ impl TestComputer {
         (showing, code)
     }
 
-    /// Finds the phone on the network, and asks to pair with it.
-    fn ask(&self, phone: &Engine) -> Session {
-        Session::ask(self.me(), self.find(phone), self.list()).unwrap()
+    /// Lets phones ask it, as the desktop app does while its Connect screen is open. Also gives
+    /// what a phone that found it on the network would know about it.
+    fn wait(&self) -> (Session, Found) {
+        let address = free_address();
+        let waiting = Session::be_found(self.me(), Side::Computer, address, self.list()).unwrap();
+        wait_for(|| {
+            let mut events = waiting.events();
+            events.find(|event| matches!(event, Event::Waiting))
+        });
+        let found = Found {
+            fingerprint: self.me().identity.fingerprint(),
+            address,
+            name: self.name.into(),
+            model: "Mac".into(),
+        };
+        (waiting, found)
     }
 
+    /// Asks the phone to pair. The apps don't do that any more, but anything on the network can
+    /// that heard where the phone answers.
+    fn ask(&self, phone: &Engine) -> Session {
+        let found = Found {
+            fingerprint: phone.identity().unwrap().fingerprint(),
+            address: phone.lock().findable_at.unwrap(),
+            name: "Test phone".into(),
+            model: "Phone".into(),
+        };
+        Session::ask(self.me(), found, self.list()).unwrap()
+    }
+
+    /// Finds the phone by searching the network, which needs one that carries multicast.
     fn find(&self, phone: &Engine) -> Found {
         let id = phone.fingerprint().unwrap();
         // A search asks right away and then every 2 seconds. Starting over is quicker, when the
@@ -461,24 +497,33 @@ fn failed_at_computer(session: &Session) {
     });
 }
 
-/// The other way round: the computer finds the phone and starts the pairing.
+/// The one tap on a computer that the phone found. What `Engine::connect` does once it has looked
+/// the computer up in its search, which isn't used here so that this runs on any network.
+fn tap(engine: &Engine, computer: &Found) {
+    engine.ask(&mut engine.lock(), computer.clone()).unwrap();
+}
+
+/// The way the apps pair: the phone finds the computer, one tap asks it, and only the computer's
+/// person answers.
 #[test]
-fn a_computer_finds_the_phone_and_asks() {
+fn one_tap_pairs_when_the_computer_says_yes() {
     let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let folder = Folder::new("mobile-found");
+    let folder = Folder::new("mobile-tap");
     let engine = phone(&folder.0.join("phone"));
     let computer = TestComputer::new(&folder, "Test Mac");
+    let (waiting, found) = computer.wait();
     assert!(engine.lock().findable.is_none());
     engine.look().unwrap();
 
-    // The computer says no. The phone hears why, and can still be found.
-    let asking = computer.ask(&engine);
+    // The computer says no. The phone hears why.
+    tap(&engine, &found);
     let (at_phone, name) = number_at_phone(&engine);
     assert_eq!(
         (at_phone, &*name),
-        (number_at_computer(&asking), "Test Mac")
+        (number_at_computer(&waiting), "Test Mac")
     );
-    asking.answer(false);
+    waiting.answer(false);
+    failed_at_computer(&waiting);
     wait_for(|| {
         engine.events().into_iter().find(|event| {
             matches!(
@@ -491,23 +536,23 @@ fn a_computer_finds_the_phone_and_asks() {
         })
     });
 
-    // The phone says no, the way the app does it. Nobody has to be told what they just did.
-    let asking = computer.ask(&engine);
+    // The phone's person wants out while the number shows. Nobody has to be told what they just
+    // did, and a yes at the computer comes too late.
+    tap(&engine, &found);
     let (at_phone, _) = number_at_phone(&engine);
-    number_at_computer(&asking);
-    asking.answer(true);
+    number_at_computer(&waiting);
     engine.answer_number(at_phone, false);
-    engine.stop_pairing();
-    failed_at_computer(&asking);
+    waiting.answer(true);
+    failed_at_computer(&waiting);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(engine.events(), []);
+    assert_eq!((engine.computer(), names_on_disk(&engine)), (None, vec![]));
 
-    // Both say yes.
-    let asking = computer.ask(&engine);
+    // The computer says yes, and that's all it takes: the app never answers.
+    tap(&engine, &found);
     let (at_phone, _) = number_at_phone(&engine);
-    assert_eq!(at_phone, number_at_computer(&asking));
-    asking.answer(true);
-    engine.answer_number(at_phone, true);
+    assert_eq!(at_phone, number_at_computer(&waiting));
+    waiting.answer(true);
     let paired = wait_for(|| {
         engine.events().into_iter().find_map(|event| match event {
             EngineEvent::Paired { computer } => Some(computer),
@@ -516,13 +561,10 @@ fn a_computer_finds_the_phone_and_asks() {
         })
     });
     assert_eq!((&*paired.name, paired.is_mac), ("Test Mac", true));
-    wait_for(|| {
-        let mut events = asking.events();
-        events.find(|event| matches!(event, Event::Paired(_)))
-    });
-    drop(asking);
+    paired_at_computer(&waiting);
+    drop(waiting);
 
-    // Nobody else can find it now, not even when the app looks again, and the link works.
+    // Computers don't hear of it now, not even when the app looks again, and the link works.
     engine.look().unwrap();
     assert!(engine.lock().findable.is_none());
     let link = computer.link();
@@ -532,64 +574,76 @@ fn a_computer_finds_the_phone_and_asks() {
         events.find(|event| matches!(event, LinkEvent::Here { .. }))
     });
 
-    // After disconnecting it can be found again, until the app stops looking.
+    // After disconnecting they hear of it again, until the app stops looking.
     engine.disconnect().unwrap();
     assert!(engine.lock().findable.is_some());
-    computer.find(&engine);
     engine.stop_looking();
     assert!(engine.lock().findable.is_none());
 }
 
-/// Two pairings at the same time, one started on each side. Every answer has to reach its own.
+/// A computer that searches the network hears of the phone while the app looks, and the phone
+/// hears of a computer that lets itself be found. This is the one test that needs a network that
+/// carries multicast.
 #[test]
-fn the_phone_asks_while_a_computer_asks_too() {
+fn they_hear_of_each_other_on_the_network() {
     let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let folder = Folder::new("mobile-both-ask");
+    let folder = Folder::new("mobile-heard");
+    let engine = phone(&folder.0.join("phone"));
+    let computer = TestComputer::new(&folder, "Test Mac");
+    let (_waiting, found) = computer.wait();
+    engine.look().unwrap();
+    computer.find(&engine);
+    let id = found.fingerprint.to_string();
+    let heard = wait_for(|| engine.nearby().into_iter().find(|found| found.id == id));
+    assert_eq!(heard.name, "Test Mac");
+    // The tap, the way the app does it.
+    engine.connect(id).unwrap();
+    number_at_phone(&engine);
+}
+
+/// Nothing on the network can make the phone pair: only a tap on the phone starts it. A computer
+/// that asks is told no, and the phone shows nothing.
+#[test]
+fn a_computer_that_asks_is_turned_away() {
+    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = Folder::new("mobile-asked");
     let engine = phone(&folder.0.join("phone"));
     let (wanted, other) = (
         TestComputer::new(&folder, "Wanted"),
         TestComputer::new(&folder, "Other"),
     );
-    let anywhere = ([0, 0, 0, 0], 0).into();
-    let waiting = Session::be_found(wanted.me(), Side::Computer, anywhere, wanted.list()).unwrap();
+    let (waiting, found) = wanted.wait();
     engine.look().unwrap();
-    let id = wanted.me().identity.fingerprint().to_string();
-    wait_for(|| engine.nearby().into_iter().find(|found| found.id == id));
 
-    // Another computer asks first, and even gets a yes. Then the person picks one themselves, so
-    // that yes must not count any more.
-    let asking = other.ask(&engine);
-    let (at_phone, name) = number_at_phone(&engine);
-    assert_eq!(name, "Other");
-    number_at_computer(&asking);
-    engine.answer_number(at_phone, true);
-    engine.connect(id).unwrap();
-    asking.answer(true);
-    failed_at_computer(&asking);
+    // It asks while nothing is going on, and says yes to its own number.
+    let turned_away = |asking: Session| {
+        asking.answer(true);
+        let mut events = Vec::new();
+        wait_for(|| {
+            events.extend(engine.events());
+            asking.events().find(|event| {
+                assert!(!matches!(event, Event::Paired(_)));
+                matches!(event, Event::Failed(_))
+            })
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        events.extend(engine.events());
+        assert_eq!(events, []);
+        assert_eq!((engine.computer(), names_on_disk(&engine)), (None, vec![]));
+    };
+    turned_away(other.ask(&engine));
 
-    // While that one's number is showing, the other tries again. The phone doesn't show a second
-    // number, and turns it away.
+    // It asks again while the number of the computer that was tapped is showing. The phone
+    // doesn't show a second number, and its yes stays with the one that was tapped.
+    tap(&engine, &found);
     let (at_phone, name) = number_at_phone(&engine);
     assert_eq!(
         (&*at_phone, &*name),
         (&*number_at_computer(&waiting), "Wanted")
     );
-    let asking = other.ask(&engine);
-    asking.answer(true);
-    let mut events = Vec::new();
-    wait_for(|| {
-        events.extend(engine.events());
-        asking.events().find(|event| {
-            assert!(!matches!(event, Event::Paired(_)));
-            matches!(event, Event::Failed(_))
-        })
-    });
-    events.extend(engine.events());
-    assert_eq!(events, []);
+    turned_away(other.ask(&engine));
 
-    // The yes goes to the one that's on the screen.
     waiting.answer(true);
-    engine.answer_number(at_phone, true);
     let paired = wait_for(|| {
         engine.events().into_iter().find_map(|event| match event {
             EngineEvent::Paired { computer } => Some(computer),
@@ -618,64 +672,52 @@ fn names_on_disk(engine: &Engine) -> Vec<String> {
     names.collect()
 }
 
+/// Another computer is tapped between two looks at the screen.
 #[test]
-fn a_no_after_a_yes_hangs_up() {
-    let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let folder = Folder::new("mobile-changed-mind");
-    let engine = phone(&folder.0.join("phone"));
-    let computer = TestComputer::new(&folder, "Test Mac");
-    engine.look().unwrap();
-    let asking = computer.ask(&engine);
-    let (number, _) = number_at_phone(&engine);
-    number_at_computer(&asking);
-    engine.answer_number(number.clone(), true);
-    std::thread::sleep(Duration::from_millis(50));
-    engine.answer_number(number, false);
-    asking.answer(true);
-    failed_at_computer(&asking);
-    assert_eq!(engine.events(), []);
-    assert_eq!((engine.computer(), names_on_disk(&engine)), (None, vec![]));
-    // It can still be found.
-    computer.find(&engine);
-}
-
-/// One computer takes the place of another between two looks at the screen.
-#[test]
-fn a_yes_only_counts_for_the_number_that_was_seen() {
+fn a_no_only_counts_for_the_number_that_was_seen() {
     let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = Folder::new("mobile-unseen");
     let engine = phone(&folder.0.join("phone"));
+    let (first, second) = (
+        TestComputer::new(&folder, "First"),
+        TestComputer::new(&folder, "Second"),
+    );
+    let ((at_first, first_found), (at_second, second_found)) = (first.wait(), second.wait());
     engine.look().unwrap();
-    let mac = TestComputer::new(&folder, "Test Mac").ask(&engine);
+    tap(&engine, &first_found);
     let (seen, _) = number_at_phone(&engine);
-    let stranger = TestComputer::new(&folder, "Stranger").ask(&engine);
-    drop(mac);
-    stranger.answer(true);
-    number_at_computer(&stranger);
-    stranger.answer(true);
-    // The engine knows already, and the person doesn't.
-    let (unseen, name) = wait_for(|| {
-        engine.events().into_iter().find_map(|event| match event {
-            EngineEvent::Number { number, name } => Some((number, name)),
-            _ => None,
-        })
-    });
-    assert_eq!(name, "Stranger");
-    engine.answer_number(seen.clone(), true);
-    engine.answer_number(seen.clone(), false);
+    number_at_computer(&at_first);
+
+    // Tapping the second one ends it with the first, also when the first says yes after that.
+    tap(&engine, &second_found);
+    at_first.answer(true);
+    failed_at_computer(&at_first);
+    let (unseen, name) = number_at_phone(&engine);
+    assert_eq!(
+        (&*name, &*unseen),
+        ("Second", &*number_at_computer(&at_second))
+    );
+
+    // The no was for the number that isn't there any more, so nothing happens.
+    engine.answer_number(seen, false);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!((engine.events(), engine.computer()), (vec![], None));
+    at_second.answer(true);
+    paired_at_computer(&at_second);
+    wait_for(|| {
+        engine
+            .events()
+            .into_iter()
+            .find(|event| matches!(event, EngineEvent::Paired { .. }))
+    });
+    assert_eq!(names_on_disk(&engine), ["Second"]);
+    assert!(Paired::load(&first.list()).unwrap().devices().is_empty());
 
-    // It was the number that was wrong, not the stranger.
-    engine.answer_number(unseen, true);
-    paired_at_computer(&stranger);
+    // With no number at all, a late answer does nothing either.
     engine.disconnect().unwrap();
-    // A yes when there's no number at all takes the old one off the screen.
-    engine.answer_number(seen, true);
-    assert!(matches!(
-        engine.events()[..],
-        [EngineEvent::PairingFailed { .. }]
-    ));
+    engine.answer_number(unseen.clone(), true);
+    engine.answer_number(unseen, false);
+    assert_eq!(engine.events(), []);
 }
 
 /// The computer says that they're paired, and the app does something else before it has heard.
@@ -702,14 +744,15 @@ fn pairing_that_just_worked_counts() {
     ];
     for (name, act) in acts {
         let engine = phone(&folder.0.join(name));
+        let (waiting, found) = computer.wait();
         engine.look().unwrap();
-        let asking = computer.ask(&engine);
+        tap(&engine, &found);
         let (number, _) = number_at_phone(&engine);
-        number_at_computer(&asking);
-        asking.answer(true);
-        engine.answer_number(number.clone(), true);
-        paired_at_computer(&asking);
-        // `Paired` is waiting at the phone too, and nobody has read it.
+        number_at_computer(&waiting);
+        waiting.answer(true);
+        paired_at_computer(&waiting);
+        // The phone's session has saved it too, and `Paired` is waiting there, unread.
+        wait_for(|| (!names_on_disk(&engine).is_empty()).then_some(()));
         act(&engine, &number);
         let is_paired = name != "disconnects";
         let mut events = engine.events().into_iter();
@@ -767,7 +810,6 @@ fn looking_can_stop_and_start_often() {
     let _ports = PORTS.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = Folder::new("mobile-often");
     let engine = phone(&folder.0.join("phone"));
-    let computer = TestComputer::new(&folder, "Test Mac");
     let start = Instant::now();
     for _ in 0..20 {
         engine.look().unwrap();
@@ -778,23 +820,12 @@ fn looking_can_stop_and_start_often() {
     assert!(start.elapsed() < Duration::from_secs(1));
     assert_eq!(engine.events(), []);
 
-    // A computer is asking when the app leaves. That ends on both sides.
+    // It answers computers each time the app looks, and not in between.
     engine.look().unwrap();
-    let asking = computer.ask(&engine);
-    let (number, _) = number_at_phone(&engine);
-    number_at_computer(&asking);
-    asking.answer(true);
+    assert!(engine.lock().findable.is_some());
     engine.stop_looking();
-    failed_at_computer(&asking);
-    assert!(matches!(
-        engine.events()[..],
-        [EngineEvent::PairingFailed { .. }]
-    ));
-    engine.answer_number(number, false);
+    assert!(engine.lock().findable.is_none());
     assert_eq!(engine.events(), []);
-
-    engine.look().unwrap();
-    computer.find(&engine);
 }
 
 #[test]

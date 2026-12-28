@@ -11,12 +11,12 @@ use crate::permissions::Permission;
 use crate::theme::{Theme, role};
 use crate::ui::{
     Shape, Type, behind_code, button, button_with_icon, flat_handset, on, pressed_button,
-    primary_button, shaped, turning, window_drag_area,
+    primary_button, shaped, spinning, turning, window_drag_area,
 };
 
 /// How big the code is here, and the shape around its white card.
-const CODE: f32 = 208.;
-const AROUND_CODE: f32 = 320.;
+const CODE: f32 = 196.;
+const AROUND_CODE: f32 = 300.;
 /// The phone in its shape while a number is compared.
 const PHONE: f32 = 120.;
 
@@ -59,7 +59,7 @@ impl ConnectScreen {
         let [title, _, _] = self.text(is_blocked);
         let body = match says.step {
             Some(step) => self.number_page(theme, roles, says, step, window, cx),
-            None => self.code_page(theme, roles, says, title, cx),
+            None => self.code_page(theme, roles, says, title, window, cx),
         };
         let name = div()
             .flex_none()
@@ -100,15 +100,22 @@ impl ConnectScreen {
         screen
     }
 
-    /// The code, and beside it what to do with it.
+    /// The code alone, as round 17 has it, in the shape that the first start's drawing had:
+    /// beside it the title, one line about how a phone connects without scanning, with the
+    /// small shape that turns while this computer can be found, and "Copy link". No phones
+    /// are listed. Where something has to be said, it's under the title. Where the local
+    /// network isn't allowed, that's the title, the code is faint, and the one button opens
+    /// the settings.
     fn code_page(
         &self,
         theme: &'static Theme,
         roles: &'static Roles,
         says: Pairing,
         title: String,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let is_refused = says.opens_settings;
         // The card is white in every look, because the code is on it.
         let card = div()
             .flex_none()
@@ -116,46 +123,63 @@ impl ConnectScreen {
             .p(px(16.))
             .rounded(px(28.))
             .bg(behind_code())
+            .when(is_refused, |card| card.opacity(0.25))
             .children(self.code(CODE));
         let code = shaped(Shape::Cookie12, AROUND_CODE, role(roles.primary_container)).child(card);
 
-        let copy = says.link.map(|is_copied| {
-            let words = if is_copied { "Copied" } else { "Copy link" };
-            on(theme.pane, theme, button_with_icon(theme, "copy", words))
-                .id("copy link")
-                .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx)))
-        });
-        let under = if says.opens_settings {
-            let settings = on(theme.pane, theme, button(theme, "Open settings"))
+        let beside = div().w(px(310.)).min_w_0();
+        let beside = if is_refused {
+            // What's wrong, where it is, and the button that opens it.
+            let (wrong, where_it_is) = match says.caption.split_once(". ") {
+                Some((wrong, where_it_is)) => (wrong.to_owned(), Some(where_it_is.to_owned())),
+                None => (says.caption.clone(), None),
+            };
+            let settings = on(theme.pane, theme, primary_button(theme, "Open settings"))
                 .on_click(|_, _, cx| Permission::LocalNetwork.open_settings(cx));
-            div().mt(px(12.)).flex().child(settings)
-        } else if let Some(way) = says.other_way {
-            // Where the phones nearby were listed: how the other way works. The mark turns
-            // beside it, because this computer listens for a phone for as long as it says so.
-            div()
-                .mt(px(20.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .text_color(theme.muted)
-                .child(waiting_mark(theme))
-                .child(div().min_w_0().child(way))
+            beside
+                .child(Type::HeadlineSmall.of(wrong))
+                .children(where_it_is.map(|where_it_is| {
+                    Type::BodyLarge
+                        .of(where_it_is)
+                        .mt(px(8.))
+                        .text_color(theme.muted)
+                }))
+                .child(div().mt(px(20.)).flex().child(settings))
         } else {
-            div()
+            let copy = says.link.map(|is_copied| {
+                let words = if is_copied { "Copied" } else { "Copy link" };
+                on(theme.pane, theme, button_with_icon(theme, "copy", words))
+                    .id("copy link")
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx)))
+            });
+            // The sentence that only says what the line under it says is left out.
+            let sentence = Some(says.caption).filter(|_| !says.is_plain);
+            // The shape turns only here, while this computer can be found by a phone, and
+            // stands still under "Reduce motion".
+            let way = says.other_way.map(|way| {
+                div()
+                    .mt(px(12.))
+                    .flex()
+                    .gap(px(10.))
+                    .child(div().pt(px(2.)).child(spinning(
+                        Shape::Cookie6,
+                        20.,
+                        theme.accent,
+                        window,
+                    )))
+                    .child(Type::BodyLarge.of(way).min_w_0().text_color(theme.muted))
+            });
+            beside
+                .child(Type::HeadlineLarge.of(title))
+                .children(sentence.map(|sentence| {
+                    Type::BodyLarge
+                        .of(sentence)
+                        .mt(px(8.))
+                        .text_color(theme.muted)
+                }))
+                .children(way)
+                .child(div().mt(px(24.)).flex().children(copy))
         };
-        let beside = div()
-            .w(px(320.))
-            .min_w_0()
-            .child(Type::HeadlineLarge.of(title))
-            .child(
-                Type::BodyLarge
-                    .of(says.caption)
-                    .mt(px(8.))
-                    .mb(px(20.))
-                    .text_color(theme.muted),
-            )
-            .child(div().flex().children(copy))
-            .child(under);
         // In a window too narrow for both, the words go under the code.
         let page = div()
             .flex()

@@ -34,8 +34,8 @@ pub use line::{
     bare_line, compact_line, compact_way_to, fit, group, line, line_with, list, stands, way_to,
 };
 pub use material::{
-    RowKind, Shape, Type, empty_shelf, flat_handset, in_groups, shaped, small_alert, small_devices,
-    small_note, spinning, turning, two_devices, wavy_line,
+    RowKind, Shape, Type, empty_shelf, flat_handset, flat_laptop, in_groups, shaped, small_alert,
+    small_devices, small_note, spinning, turning, two_devices, wavy_line,
 };
 pub use motion::{Glide, Motion, Spring, between, during, follow_reduce_motion, motion_is_reduced};
 pub use progress_line::progress_line;

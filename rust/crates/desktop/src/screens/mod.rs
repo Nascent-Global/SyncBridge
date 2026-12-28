@@ -3,6 +3,7 @@
 mod clipboard;
 pub(crate) mod connect;
 mod files;
+mod first;
 mod notifications;
 pub(crate) mod permissions;
 pub(crate) mod problem;
@@ -34,6 +35,7 @@ pub use files::{
     Whereabouts, WhereaboutsChanged, file_art, host_of, how_much, may_it_control, may_it_open,
     opens_there, readable, saved_in, show_file, waiting_text,
 };
+pub use first::{SceneSize, first_title, scene};
 pub use notifications::{AskForAlerts, CloseAlert, NotificationsScreen, SWITCH as ALERTS_SWITCH};
 pub use remote::{
     RemoteScreen, control_line, control_switch, permission_line, screen_with_pointer,

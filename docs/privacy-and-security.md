@@ -65,7 +65,7 @@ The notification filter (`link/AlertListener.kt`) leaves out SyncBridge's own no
 |---|---|---|
 | Identity: certificate and private key | `identity` in the data folder, readable only by the user | Until the file is deleted |
 | The paired phone: fingerprint, last address, name, model | `paired` in the data folder | Until "Disconnect" |
-| The switches, whether macOS was already asked about the remote, and whether Permissions came up after the first pairing | `settings` in the data folder | Until changed. "Take files without asking" and the remote's switch are kept for each phone, under its fingerprint. Another phone starts with everything on: its files are taken without a question, and it may use the remote |
+| The switches, whether macOS was already asked about the remote, and whether the first start was shown | `settings` in the data folder | Until changed. "Take files without asking" and the remote's switch are kept for each phone, under its fingerprint. Another phone starts with everything on: its files are taken without a question, and it may use the remote |
 | Received files | `Downloads/SyncBridge` | Until the person deletes them |
 | Copied text, from both devices | Memory only, at most 50 | Three hours each, or until the app quits |
 | Copied pictures, from both devices, each with a small preview | Memory only, in the same list, at most 64 MB together. The newest always stays | Three hours each, or until the app quits |
@@ -127,7 +127,7 @@ What the receiving device asks its person about, and what arrives without a ques
 
 The app asks for Accessibility for the remote, because macOS wants that for moving the pointer. Flipping the remote's switch doesn't make macOS ask. The line under the switch says that macOS hasn't allowed it yet, and "Continue" there asks. Media keys for the phone are posted the same way as the pointer's movements and clicks, and only in an open remote. The volume is read and set through the system's audio interface, which asks for no permission. It's used for nothing else. To notice Esc pressed twice, it asks macOS whether that one key is down, a hundred times a second and only while the phone is in control. It never reads what is typed.
 
-On a Mac, Settings has a Permissions page with a line for the local network, notifications, controlling this computer and the Share menu. Each says how it stands and has one button. The page comes up once by itself after the first phone was connected, and nothing on it asks by itself.
+On a Mac, Settings has a Permissions page with a line for the local network, notifications, controlling this computer and the Share menu. Each says how it stands and has one button. The same lines come up once at the first start, before the code to scan, and nothing on them asks by itself: the app doesn't use the network until "Continue" on the Local network line or "Done" was pressed, so macOS's question about the local network follows a click.
 
 To notice a new copy, the app asks macOS how often the clipboard has changed, which does not read the clipboard. It reads the text, or a picture if there is no text, only when that number moved, and only while sync is on.
 

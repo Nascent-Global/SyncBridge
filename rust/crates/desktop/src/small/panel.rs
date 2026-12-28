@@ -331,6 +331,8 @@ fn shows(
             // A phone that asks can only be answered there, so that comes before Settings.
             (true, _) => Shows::Number,
             (false, Page::Settings) => Shows::Settings,
+            // The first start comes before the code.
+            (false, Page::Parts) if wants_first => Shows::FirstPermissions,
             (false, Page::Parts) => Shows::Code,
         };
     }
@@ -614,6 +616,8 @@ pub struct Panel {
     /// On Windows: the page it opened on or turned to, and how tall the window is for it. It
     /// keeps that until the page turns or it closes.
     kept: Option<(Shows, f32)>,
+    /// The line of the first start that someone opened by clicking it.
+    opened_line: Option<crate::permissions::Permission>,
     /// The window of SyncBridge that had the keyboard when the panel opened, and whether
     /// someone closed the panel by hand.
     came_from: Option<AnyWindowHandle>,
@@ -686,6 +690,7 @@ impl Panel {
             foot_moved: None,
             changed: Motion::new(true, GROWING),
             kept: None,
+            opened_line: None,
             came_from: None,
             closed_by_hand: false,
             focus: cx.focus_handle(),
@@ -890,6 +895,7 @@ impl Panel {
         self.measured = None;
         self.foot_moved = None;
         self.kept = None;
+        self.opened_line = None;
         self.came_from = None;
         self.closed_by_hand = false;
         self.page = Page::Parts;
@@ -1142,7 +1148,7 @@ impl Panel {
             self.connect.read(cx).is_asking(),
             self.files.read(cx).whereabouts(),
             false,
-            app.wants_welcome(),
+            app.first(cx).is_some(),
         );
         self.counted(shows, matches!(place, PanelPlace::Above(_)), cx)
     }
@@ -1269,7 +1275,7 @@ impl Render for Panel {
             self.own_width = own_width(window.viewport_size().width / px(1.));
         }
         let app = self.app.read(cx);
-        let (phone, wants_first) = (app.phone.clone(), app.wants_welcome());
+        let (phone, wants_first) = (app.phone.clone(), app.first(cx).is_some());
         let said = said_above_foot(self.quit_hint, app.problem_said());
         let whereabouts = self.files.read(cx).whereabouts();
         let is_number_asked = self.connect.read(cx).is_asking();
@@ -2328,8 +2334,14 @@ mod tests {
             assert_eq!(alone(Page::Settings, false), Shows::Settings);
             assert_eq!(alone(Page::Settings, true), Shows::Number);
             // Nobody is there to disconnect, whatever was pressed before.
-            let pressed = shows(Page::Parts, false, false, whereabouts, true, true);
+            let pressed = shows(Page::Parts, false, false, whereabouts, true, false);
             assert_eq!(pressed, Shows::Code);
+            // The first start comes before the code. A phone that asks comes before that,
+            // which can happen once the network is used, and Settings can still be opened.
+            let first = |page, asks| shows(page, false, asks, whereabouts, false, true);
+            assert_eq!(first(Page::Parts, false), Shows::FirstPermissions);
+            assert_eq!(first(Page::Parts, true), Shows::Number);
+            assert_eq!(first(Page::Settings, false), Shows::Settings);
         }
 
         // The phone is here, or still being looked for: nothing is taken away for that.
@@ -2353,7 +2365,8 @@ mod tests {
             }
         }
 
-        // A first phone was just connected: what this computer has to allow, once.
+        // Someone had SyncBridge before the first start: what this computer doesn't allow
+        // yet, once, in the place of the row and the part.
         for whereabouts in [Here, Looking, Away] {
             for page in [Page::Parts, Page::Settings] {
                 let first = shows(page, true, false, whereabouts, false, true);

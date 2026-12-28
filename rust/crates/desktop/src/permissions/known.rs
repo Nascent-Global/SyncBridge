@@ -36,6 +36,9 @@ pub struct Known {
     opens_at_start: bool,
     /// Why that couldn't be changed the last time.
     problem: Option<String>,
+    /// The system has answered at least once. Before that nothing is known, which isn't the
+    /// same as "not allowed".
+    has_looked: bool,
     /// macOS showed its question about controlling this computer.
     has_asked_for_control: bool,
     /// "Show me one" was pressed, about the phone with this name, and macOS hasn't let anything
@@ -129,6 +132,7 @@ impl Known {
             seen: Seen::nothing(),
             opens_at_start: startup::is_on(),
             problem: None,
+            has_looked: false,
             has_asked_for_control: Settings::load().asked_for_control,
             example: None,
             looking: None,
@@ -150,6 +154,11 @@ impl Known {
 
     pub fn opens_at_start(&self) -> bool {
         self.opens_at_start
+    }
+
+    /// Whether the system has said how things stand at least once since the app started.
+    pub fn has_looked(&self) -> bool {
+        self.has_looked
     }
 
     pub fn problem(&self) -> Option<&str> {
@@ -201,7 +210,8 @@ impl Known {
                 });
                 let (asked, opens_at_start) = look.await;
                 let told = this.update(cx, |this, cx| {
-                    if (asked, opens_at_start) != (this.asked, this.opens_at_start) {
+                    let is_first = !std::mem::replace(&mut this.has_looked, true);
+                    if is_first || (asked, opens_at_start) != (this.asked, this.opens_at_start) {
                         (this.asked, this.opens_at_start) = (asked, opens_at_start);
                         cx.notify();
                     }

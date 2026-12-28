@@ -1,6 +1,11 @@
 //! What a Mac has to allow, one line for each: what it's for, how it stands, and the one button that
-//! asks or opens the exact page of System Settings. It's a page of Settings, and it's shown once over
-//! the window after the first pairing. Nothing on it asks by itself.
+//! asks or opens the exact page of System Settings. It's a page of Settings. Nothing on it asks
+//! by itself.
+//!
+//! The same lines are the first start (`first_rows`): the page that comes once before the code
+//! to scan, in the window and in the panel under the icon, as round 17 drew it. There a line
+//! that's allowed folds to its name and "Allowed", one that was refused is in the colour for
+//! what needs someone, and the first that was never asked has the one filled button.
 //!
 //! Windows has two of them: its firewall, which asks once by itself, and notifications, which are
 //! on until someone switches them off. It tells SyncBridge about neither, so each line says what
@@ -8,14 +13,20 @@
 //!
 //! Linux has nothing like it, so there's no such page there.
 
-use gpui::{AnyElement, App, Entity, FocusHandle, Hsla, SharedString, Window, div, prelude::*, px};
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Div, Entity, FocusHandle, FontWeight, Hsla, Role, SharedString, Window, div,
+    prelude::*, px,
+};
 
 use crate::alerts;
+use crate::material::Roles;
 use crate::permissions::{Known, Permission, State};
-use crate::theme::Theme;
+use crate::theme::{Theme, role};
 use crate::ui::{
-    bare_line, button, compact_line, fit, focus_of, line_with, on, primary_button, stands,
-    switch_in,
+    Type, artwork, bare_line, button, compact_line, fit, focus_of, icon, line_with, on,
+    primary_button, stands, switch_in,
 };
 
 /// What the system says when it says nothing.
@@ -44,8 +55,8 @@ const LOCAL_NETWORK_IS_IN: &str = "It’s in Privacy & Security, then Local Netw
 const NETWORK_HAS_TO_BE_PRIVATE: &str =
     "If your phone isn’t found: under the network’s properties, choose Private network";
 /// What the local network is for, and what Windows does about it by itself.
-const NETWORK_IS_FOR: &str = "SyncBridge finds your phone on this network and moves files, copied \
-                              text and alerts between them.";
+const NETWORK_IS_FOR: &str = "SyncBridge uses this Wi-Fi to reach your phone.";
+const NOTHING_LEAVES: &str = "Nothing leaves this network.";
 const FIREWALL_ASKS: &str = "Windows’ firewall asks about it once, when SyncBridge first looks \
                              for your phone.";
 /// Why the remote needs macOS's trust.
@@ -189,7 +200,10 @@ fn words_for(
         Permission::LocalNetwork if is_windows => {
             ("Local network", format!("{NETWORK_IS_FOR} {FIREWALL_ASKS}"))
         }
-        Permission::LocalNetwork => ("Local network", NETWORK_IS_FOR.into()),
+        Permission::LocalNetwork => (
+            "Local network",
+            format!("{NETWORK_IS_FOR} {NOTHING_LEAVES}"),
+        ),
         Permission::Accessibility => ("Accessibility, for the remote", TRUST.into()),
         Permission::ShareMenu => (
             "“SyncBridge” in the Share menu",
@@ -336,6 +350,398 @@ fn starts_with(is_windows: bool) -> &'static str {
 /// A line, and the focus of what's in it, so that a list can scroll along with the keyboard.
 pub type Row = (AnyElement, FocusHandle);
 
+/// How a line of the first start stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stood {
+    /// Nobody was asked yet, so there's nothing to say about it.
+    NotAsked,
+    Allowed,
+    /// Not allowed, in these words. It isn't asked again: its button opens the settings.
+    Refused(&'static str),
+    /// The system doesn't tell.
+    Unknown,
+}
+
+/// The one thing to do on a line of the first start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// "Continue" on the local network: SyncBridge uses the network for the first time, and
+    /// the system asks about it.
+    UseNetwork,
+    Does(Does),
+}
+
+impl Act {
+    fn label(self) -> &'static str {
+        match self {
+            Act::UseNetwork | Act::Does(Does::Continue) => "Continue",
+            Act::Does(Does::ShowMeOne) => "Show me one",
+            Act::Does(Does::OpenSettings(_)) => "Open settings",
+        }
+    }
+}
+
+/// How a line of the first start stands and what its button does, from what the Permissions
+/// page says about it. `uses_network` is false until someone said "Continue" on the local
+/// network or "Done": before that SyncBridge hasn't touched the network, so nothing is known
+/// and nothing was asked.
+fn first_line(
+    permission: Permission,
+    says: Says,
+    does: Option<Does>,
+    uses_network: bool,
+    is_windows: bool,
+) -> (Stood, Option<Act>) {
+    if permission == Permission::LocalNetwork && !uses_network {
+        return (Stood::NotAsked, Some(Act::UseNetwork));
+    }
+    let act = does.map(Act::Does);
+    match (says, does) {
+        (Says::Allowed, _) => (Stood::Allowed, None),
+        // The system's own question is still to come.
+        (Says::Nothing, _) | (_, Some(Does::Continue | Does::ShowMeOne)) => (Stood::NotAsked, act),
+        (Says::BannersOff, _) => (Stood::Refused("Banners are off"), act),
+        (Says::NotYet, _) => (Stood::Refused("Not allowed yet"), act),
+        // Nobody is ever asked about the Share menu: it's switched on in its list. And
+        // Windows asks nobody about notifications: they're on until someone switches them
+        // off. So there's nothing to say about either, and the button opens its page.
+        (Says::CannotKnow, _) if never_asks(permission, is_windows) => (Stood::NotAsked, act),
+        (Says::CannotKnow, _) => (Stood::Unknown, act),
+    }
+}
+
+/// Whether the system never asks anyone about this, and never says how it stands.
+fn never_asks(permission: Permission, is_windows: bool) -> bool {
+    permission == Permission::ShareMenu || is_windows && permission == Permission::Notifications
+}
+
+/// One line of the first start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirstLine {
+    pub permission: Permission,
+    pub name: &'static str,
+    pub why: String,
+    pub stood: Stood,
+    pub act: Option<Act>,
+}
+
+/// The lines of the first start on this system, in their order. Linux has none of its own:
+/// the line for its remote belongs to the Remote screen.
+pub fn first_lines(known: &Known, phone: &str, uses_network: bool) -> Vec<FirstLine> {
+    if !has_page() {
+        return Vec::new();
+    }
+    let is_windows = cfg!(windows);
+    let lines = all(known).into_iter().map(|(permission, says, does)| {
+        let (name, why) = words_for(permission, phone, says, is_windows);
+        let (stood, act) = first_line(permission, says, does, uses_network, is_windows);
+        FirstLine {
+            permission,
+            name,
+            why,
+            stood,
+            act,
+        }
+    });
+    lines.collect()
+}
+
+/// The line to do next: the first that was never asked. It has the one filled button, and the
+/// drawing shows what it's for.
+pub fn next_line(lines: &[FirstLine]) -> Option<Permission> {
+    let next = lines.iter().find(|line| line.stood == Stood::NotAsked);
+    next.map(|line| line.permission)
+}
+
+/// How many of them are allowed, and how many there are.
+pub fn allowed_of(lines: &[FirstLine]) -> (usize, usize) {
+    let allowed = lines.iter().filter(|line| line.stood == Stood::Allowed);
+    (allowed.count(), lines.len())
+}
+
+/// The icon in front of a line.
+fn icon_of(permission: Permission) -> &'static str {
+    match permission {
+        Permission::LocalNetwork => "wifi",
+        Permission::Accessibility => "trackpad",
+        Permission::ShareMenu => "up",
+        Permission::Notifications | Permission::Banners | Permission::OpenAtLogin => {
+            "notifications"
+        }
+    }
+}
+
+/// How the lines of the first start are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FirstLook {
+    /// In the panel under the icon: one line is open at a time, and everything is smaller.
+    pub is_compact: bool,
+    /// Only what isn't allowed yet: for someone who had SyncBridge before the first start.
+    pub only_missing: bool,
+    pub uses_network: bool,
+    /// The line that someone opened in the panel, besides the next one.
+    pub opened: Option<Permission>,
+    /// The switch that starts SyncBridge with the computer, as it stands on the page. It's
+    /// only applied with "Done". `None` leaves the line out.
+    pub starts: Option<bool>,
+}
+
+/// What someone did on a line of the first start, for whoever shows the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    /// "Continue" on the local network.
+    UseNetwork,
+    /// A folded line in the panel, to open it.
+    Open(Permission),
+    /// The switch that starts SyncBridge with the computer.
+    Starts(bool),
+    /// The pointer came to the line that's next, so its drawing plays once more.
+    Pointed,
+}
+
+/// What a page does about that.
+pub type OnPressed = Rc<dyn Fn(Pressed, &mut Window, &mut App)>;
+
+/// The corners of a line in its group: big outside, small between two lines.
+fn corners(place: usize, of: usize) -> (f32, f32) {
+    let round = |is_end: bool| if is_end { 20. } else { 4. };
+    (round(place == 0), round(place + 1 == of))
+}
+
+/// The lines of the first start, as round 17 drew them. Each is a row of one group.
+pub fn first_rows(
+    theme: &Theme,
+    roles: &Roles,
+    known: &Entity<Known>,
+    phone: &str,
+    look: FirstLook,
+    pressed: OnPressed,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Row> {
+    let all = first_lines(known.read(cx), phone, look.uses_network);
+    let next = next_line(&all);
+    let shown: Vec<FirstLine> = all
+        .into_iter()
+        .filter(|line| !look.only_missing || line.stood != Stood::Allowed)
+        .collect();
+    let count = shown.len() + usize::from(look.starts.is_some());
+    let mut rows: Vec<Row> = Vec::new();
+    for (place, line) in shown.into_iter().enumerate() {
+        let focus = focus_of(
+            SharedString::from(format!("first {}", line.name)),
+            window,
+            cx,
+        );
+        let is_next = next == Some(line.permission);
+        let is_refused = matches!(line.stood, Stood::Refused(_));
+        let (ink, soft, ground) = if is_refused {
+            let ink = role(roles.on_tertiary_container);
+            (ink, ink, role(roles.tertiary_container))
+        } else {
+            (theme.text, theme.muted, theme.frame)
+        };
+        let small = look.is_compact;
+        let stand = match line.stood {
+            Stood::NotAsked => None,
+            Stood::Allowed => Some((Some(("check", theme.accent)), "Allowed")),
+            Stood::Refused(words) => Some((Some(("close", ink)), words)),
+            Stood::Unknown => Some((None, CANNOT_KNOW)),
+        };
+        let stand =
+            stand.map(|(sign, words)| {
+                let words = if small {
+                    Type::LabelMedium.of(words)
+                } else {
+                    Type::LabelLarge.of(words)
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_color(ink)
+                    .children(sign.map(|(sign, color)| {
+                        icon(sign, color).size(px(if small { 16. } else { 18. }))
+                    }))
+                    .child(words.min_w_0())
+            });
+        // The one button of the line. It's the filled one on the line that's next.
+        let does = line
+            .act
+            .filter(|_| line.stood != Stood::Allowed)
+            .map(|act| {
+                let label = act.label();
+                let button = if is_next {
+                    primary_button(theme, label)
+                } else {
+                    button(theme, label)
+                };
+                let (known, about, on_press) = (known.clone(), phone.to_string(), pressed.clone());
+                on(ground, theme, button)
+                    .id(SharedString::from(format!("{label}: first {}", line.name)))
+                    .aria_label(format!("{label}: {}", line.name))
+                    .when(small, |button| button.h(px(32.)).px(px(12.)))
+                    .on_click(move |_, window, cx| match act {
+                        Act::UseNetwork => on_press(Pressed::UseNetwork, window, cx),
+                        Act::Does(Does::ShowMeOne) => {
+                            known.update(cx, |known, cx| known.show_example(about.clone(), cx));
+                        }
+                        Act::Does(Does::Continue) => {
+                            known.update(cx, |known, cx| known.ask_for_control(cx));
+                        }
+                        Act::Does(Does::OpenSettings(permission)) => permission.open_settings(cx),
+                    })
+            });
+        let (top, bottom) = corners(place, count);
+        let row = div()
+            .id(SharedString::from(format!("first line {}", line.name)))
+            .role(Role::Group)
+            .aria_label(format!("{}. {}", line.name, line.why))
+            .track_focus(&focus)
+            .flex_none()
+            .when(place > 0, |row| row.mt(px(2.)))
+            .rounded_t(px(top))
+            .rounded_b(px(bottom))
+            .bg(ground)
+            .when(is_next, |row| {
+                let on_point = pressed.clone();
+                row.on_hover(move |is_over, window, cx| {
+                    if *is_over {
+                        on_point(Pressed::Pointed, window, cx);
+                    }
+                })
+            });
+        let sign = icon(icon_of(line.permission), soft);
+        let row = if small {
+            // The next line is open, and one that was refused keeps how it stands and its
+            // button in sight. Another one opens when it's clicked.
+            let is_open = is_next || look.opened == Some(line.permission);
+            let is_folded = line.stood != Stood::Allowed && !is_open && !is_refused;
+            let asks = |stand: Option<Div>, does| {
+                div()
+                    .mt(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().flex_1().min_w_0().children(stand))
+                    .children(does)
+            };
+            let why = Type::LabelMedium
+                .of(line.why.clone())
+                .font_weight(FontWeight::NORMAL)
+                .text_color(soft);
+            let inside = match line.stood {
+                Stood::Allowed => div().children(stand),
+                _ if is_refused && !is_open => asks(stand, does),
+                _ if is_open => div().child(why).child(asks(stand, does)),
+                _ => div(),
+            };
+            let on_open = pressed.clone();
+            let permission = line.permission;
+            let top = div()
+                .id(SharedString::from(format!("open {}", line.name)))
+                .min_h(px(20.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(sign.size(px(18.)))
+                .child(
+                    Type::LabelLarge
+                        .of(line.name)
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink),
+                )
+                .when(is_folded || (is_refused && !is_open), |top| {
+                    top.cursor_pointer().on_click(move |_, window, cx| {
+                        on_open(Pressed::Open(permission), window, cx);
+                    })
+                })
+                .when(is_folded, |top| {
+                    top.child(icon("caret", soft).size(px(16.)))
+                });
+            row.px(px(10.))
+                .py(px(7.))
+                .child(top)
+                .child(inside.ml(px(26.)))
+        } else {
+            let shows_why = line.stood != Stood::Allowed;
+            let words = div()
+                .flex_1()
+                .min_w(px(160.))
+                .child(Type::BodyLarge.of(line.name).text_color(ink))
+                .children(shows_why.then(|| Type::BodyMedium.of(line.why.clone()).text_color(soft)))
+                .children(stand.map(|stand| stand.mt(px(2.))));
+            // In a window too narrow for both, the button goes under its sentence.
+            row.min_h(px(56.))
+                .px(px(16.))
+                .py(px(10.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(12.))
+                .child(sign.size(px(22.)))
+                .child(words)
+                .children(does)
+        };
+        rows.push((row.into_any_element(), focus));
+    }
+    if let Some(starts) = look.starts {
+        let focus = focus_of("first start with the computer", window, cx);
+        let (top, bottom) = corners(count - 1, count);
+        let drawing = artwork(
+            "laptop",
+            if look.is_compact { 18. } else { 22. },
+            theme.muted,
+        );
+        let on_flip = pressed.clone();
+        let set = move |on: &bool, window: &mut Window, cx: &mut App| {
+            on_flip(Pressed::Starts(*on), window, cx);
+        };
+        let row = div()
+            .flex_none()
+            .when(count > 1, |row| row.mt(px(2.)))
+            .rounded_t(px(top))
+            .rounded_b(px(bottom))
+            .bg(theme.frame)
+            .flex()
+            .gap(px(if look.is_compact { 8. } else { 12. }))
+            .child(drawing)
+            .map(|row| {
+                if look.is_compact {
+                    let why = Type::LabelMedium
+                        .of(AT_START_MEANS)
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(theme.muted);
+                    row.px(px(10.)).py(px(7.)).items_start().child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Type::LabelLarge.of(AT_START))
+                            .child(why),
+                    )
+                } else {
+                    row.min_h(px(56.))
+                        .px(px(16.))
+                        .py(px(10.))
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Type::BodyLarge.of(AT_START))
+                                .child(Type::BodyMedium.of(AT_START_MEANS).text_color(theme.muted)),
+                        )
+                }
+            });
+        let row = switch_in(theme, row, AT_START, starts, &focus, window, set);
+        rows.push((row.into_any_element(), focus));
+    }
+    rows
+}
+
 /// All of them. `behind` is the colour they're on.
 pub fn lines(
     theme: &Theme,
@@ -427,11 +833,6 @@ pub fn at_start(
 fn missing_at_start(is_on: bool, state: State) -> Option<Does> {
     let is_missing = is_on && state == State::Refused;
     is_missing.then_some(Does::OpenSettings(Permission::OpenAtLogin))
-}
-
-/// Whether the page comes up by itself: once, right after someone connected their first phone.
-pub fn comes_by_itself(has_seen: bool) -> bool {
-    has_page() && !has_seen
 }
 
 #[cfg(test)]
@@ -532,12 +933,140 @@ mod tests {
     }
 
     #[test]
-    fn the_page_comes_up_once() {
+    fn at_the_first_start_nothing_is_asked_before_its_line_is_pressed() {
+        use Permission::{Accessibility, LocalNetwork, Notifications, ShareMenu};
+        let page = |permission| Some(Does::OpenSettings(permission));
+        // SyncBridge hasn't touched the network: nothing is known, and "Continue" is what
+        // lets it. Whatever the search would say doesn't count yet.
+        for (says, does) in [
+            (Says::CannotKnow, page(LocalNetwork)),
+            (Says::NotYet, page(LocalNetwork)),
+            (Says::Allowed, None),
+        ] {
+            let line = first_line(LocalNetwork, says, does, false, false);
+            assert_eq!(line, (Stood::NotAsked, Some(Act::UseNetwork)), "{says:?}");
+        }
+        // After that it stands as the system says: allowed, refused, or not telling.
+        let network = |says, does| first_line(LocalNetwork, says, does, true, false);
+        assert_eq!(network(Says::Allowed, None), (Stood::Allowed, None));
         assert_eq!(
-            comes_by_itself(false),
-            cfg!(any(target_os = "macos", windows))
+            network(Says::NotYet, page(LocalNetwork)),
+            (
+                Stood::Refused("Not allowed yet"),
+                page(LocalNetwork).map(Act::Does)
+            )
         );
-        assert!(!comes_by_itself(true));
+        assert_eq!(
+            network(Says::CannotKnow, page(LocalNetwork)).0,
+            Stood::Unknown
+        );
+
+        // The system's own question is still to come: the line was never asked.
+        let ask = first_line(
+            Notifications,
+            Says::Nothing,
+            Some(Does::ShowMeOne),
+            true,
+            false,
+        );
+        assert_eq!(ask, (Stood::NotAsked, Some(Act::Does(Does::ShowMeOne))));
+        let trust = first_line(
+            Accessibility,
+            Says::NotYet,
+            Some(Does::Continue),
+            true,
+            false,
+        );
+        assert_eq!(trust, (Stood::NotAsked, Some(Act::Does(Does::Continue))));
+        // It was asked and refused: it isn't asked again, and its button opens the page.
+        let refused = first_line(
+            Accessibility,
+            Says::NotYet,
+            page(Accessibility),
+            true,
+            false,
+        );
+        assert_eq!(refused.0, Stood::Refused("Not allowed yet"));
+        assert_eq!(refused.1.map(Act::label), Some("Open settings"));
+        let banners = first_line(
+            Notifications,
+            Says::BannersOff,
+            page(Notifications),
+            true,
+            false,
+        );
+        assert_eq!(banners.0, Stood::Refused("Banners are off"));
+        // Nobody is ever asked about the Share menu: it's switched on in its list.
+        let share = first_line(ShareMenu, Says::CannotKnow, page(ShareMenu), true, false);
+        assert_eq!(share.0, Stood::NotAsked);
+        assert_eq!(share.1.map(Act::label), Some("Open settings"));
+        // Windows asks nobody about notifications, so there the line has nothing to say
+        // either. On a Mac the same answer means that macOS doesn't tell.
+        let quiet = |is_windows| {
+            let page = page(Notifications);
+            first_line(Notifications, Says::CannotKnow, page, true, is_windows).0
+        };
+        assert_eq!(
+            (quiet(true), quiet(false)),
+            (Stood::NotAsked, Stood::Unknown)
+        );
+        // The two buttons that make the system ask both say "Continue".
+        assert_eq!(Act::UseNetwork.label(), "Continue");
+        assert_eq!(Act::Does(Does::ShowMeOne).label(), "Show me one");
+    }
+
+    #[test]
+    fn the_next_line_is_the_first_that_was_never_asked() {
+        let line = |permission, stood| FirstLine {
+            permission,
+            name: "",
+            why: String::new(),
+            stood,
+            act: None,
+        };
+        use Permission::{Accessibility, LocalNetwork, Notifications, ShareMenu};
+        let refused = Stood::Refused("Not allowed yet");
+        // Nothing allowed yet: the first line.
+        let none = [LocalNetwork, Notifications, Accessibility, ShareMenu]
+            .map(|permission| line(permission, Stood::NotAsked));
+        assert_eq!(next_line(&none), Some(LocalNetwork));
+        assert_eq!(allowed_of(&none), (0, 4));
+        // Some allowed, and one refused: the filled button passes those by.
+        let some = [
+            line(LocalNetwork, Stood::Allowed),
+            line(Notifications, Stood::Allowed),
+            line(Accessibility, refused),
+            line(ShareMenu, Stood::NotAsked),
+        ];
+        assert_eq!(next_line(&some), Some(ShareMenu));
+        assert_eq!(allowed_of(&some), (2, 4));
+        // All allowed: no line is next, and "Done" is the filled button.
+        let all = [LocalNetwork, Notifications].map(|permission| line(permission, Stood::Allowed));
+        assert_eq!(next_line(&all), None);
+        assert_eq!(allowed_of(&all), (2, 2));
+    }
+
+    #[test]
+    fn the_lines_of_the_first_start_are_one_group() {
+        // Big corners outside, small ones between two lines.
+        assert_eq!(corners(0, 5), (20., 4.));
+        assert_eq!(corners(2, 5), (4., 4.));
+        assert_eq!(corners(4, 5), (4., 20.));
+        // The switch alone, where the system has nothing to allow.
+        assert_eq!(corners(0, 1), (20., 20.));
+    }
+
+    #[test]
+    fn the_local_network_says_what_it_is_for_in_the_phones_own_words() {
+        let (name, why) = words_for(Permission::LocalNetwork, "your phone", Says::Nothing, false);
+        assert_eq!(name, "Local network");
+        assert_eq!(
+            why,
+            "SyncBridge uses this Wi-Fi to reach your phone. Nothing leaves this network."
+        );
+        // Windows' firewall asks by itself, and the line says so.
+        let (_, why) = words_for(Permission::LocalNetwork, "your phone", Says::Nothing, true);
+        assert!(why.starts_with("SyncBridge uses this Wi-Fi to reach your phone. Windows’"));
     }
 
     #[test]

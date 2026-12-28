@@ -329,7 +329,7 @@ The ring shows only while the keyboard is used, and only the keyboard moves the 
 
 `Known` (`permissions/known.rs`) keeps the answers for every screen that shows them. While the big window is open it asks again every 2 seconds, and at once when the window comes to the front.
 
-The page has a line for each, with what it's for, how it stands and one button. It's in Settings, and it comes up once by itself over the window, right after the first phone was connected, with "Done". The settings file remembers that. Nothing on it asks by itself.
+The page has a line for each, with what it's for, how it stands and one button. It's in Settings. Nothing on it asks by itself. Where SyncBridge never ran, the first start comes before the code, in the window and in the panel (`screens/first.rs`): "Let SyncBridge work on this Mac" ("this computer" elsewhere), a drawing that shows once what the next line is for, every line with its sentence, state and button, "Start with this Mac" as a switch that's on, and "Done". A line that's allowed folds to its name and "Allowed"; a refused one says "Not allowed yet" with "Open settings"; the first line nobody answered has the one filled button. SyncBridge doesn't use the network before "Continue" on the Local network line or "Done" (`SyncBridge::start_connecting`), so the system's own question never comes with nothing said first. "Done" registers starting with the computer only if the switch is still on. Where SyncBridge ran before, only the lines that aren't allowed yet come up, once. The settings file remembers that (`saw-first-start`).
 
 `accessibility::ask` makes macOS show its question. `accessibility::watch` looks once a second and tells when it was allowed or taken away, while the app runs.
 
@@ -620,7 +620,8 @@ A text file named `settings` in the data folder, beside the identity. One choice
 | `show-alerts yes` or `no` | `yes` | Whether the phone's notifications are shown and listed |
 | `allowed (fingerprint)`, then `take-without-asking` and `phone-control-off` where they apply | No such line | One line for each of the last five phones that differ from what every phone starts with: its files are taken without a question, and the remote is on. The words mean what they always meant: a line with `take-without-asking` is a phone whose files are taken without a question, and a line without it is one whose files ask first, so that's how a phone is written down that someone switched it off for. `phone-control-off` means someone switched the remote off for it. A sixth such phone pushes the oldest out, and that one starts anew, with everything on. Older files' `take-without-asking (fingerprint)` still counts, and a plain `yes` counts for no phone |
 | `asked-for-control yes` or `no` | `no` | Whether macOS already showed its question about controlling this computer |
-| `saw-permissions yes` or `no` | `no` | Whether Permissions came up after the first pairing |
+| `saw-permissions yes` or `no` | `no` | Whether Permissions came up after the first pairing, in versions before the first start. Only read now, to tell that SyncBridge ran here before |
+| `saw-first-start yes` or `no` | `no` | Whether the first start, or what's left of it for someone who updated, was shown and closed with "Done" |
 | `saw-start-hint yes` or `no` | `no` | Whether the bubble, or on Windows the icon, said once that SyncBridge started with the computer |
 | `saw-close-hint yes` or `no` | `no` | Whether it said once that SyncBridge is still running after its window was closed |
 

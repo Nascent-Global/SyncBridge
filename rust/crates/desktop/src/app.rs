@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter,
@@ -11,7 +12,9 @@ use syncbridge_core::{Phone, user};
 use crate::about;
 use crate::alerts::{self, LowBattery};
 use crate::permissions::{Known, Seen};
-use crate::screens::permissions::{comes_by_itself, lines as permission_lines};
+use crate::screens::permissions::{
+    FirstLook, OnPressed, Pressed, allowed_of, first_lines, first_rows, has_page,
+};
 use crate::screens::{
     AddressAnswered, Again, AlertArrived, AlertGone, AlertsAnswered, AskForAlerts, AskToDisconnect,
     CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipNotSent, ClipReached, ClipboardScreen,
@@ -24,9 +27,9 @@ use crate::settings::Settings;
 use crate::sidebar::{Highlight, TURNING, row_top};
 use crate::theme::{self, EXPANDED, Theme};
 use crate::ui::{
-    Follows, Motion, NextControl, PreviousControl, RowKind, Spring, Type, between, card_to_phone,
-    danger_button, during, follow_reduce_motion, follow_tab, follow_window, in_groups, on,
-    primary_button, room, stay_inside, title_bar,
+    Follows, Motion, NextControl, PreviousControl, Spring, Type, between, button, card_to_phone,
+    danger_button, during, follow_reduce_motion, follow_tab, follow_window, on, primary_button,
+    room, stay_inside, title_bar,
 };
 
 /// The hint after pressing the quit shortcut once.
@@ -97,10 +100,20 @@ pub struct SyncBridge {
     turned: Motion,
     /// The question before disconnecting.
     question: Motion,
-    /// Permissions, over the window, once after the first pairing.
+    /// What isn't allowed yet, over the window, once: for someone who had SyncBridge before
+    /// the first start.
     welcome: Motion,
-    /// That's due, and waits for the phone to have arrived in the sidebar, or for a window.
-    wants_welcome: bool,
+    /// The first start, while it's due: see `First`.
+    first: Option<First>,
+    /// The switch on its page for starting with the computer. It's on, and only applied with
+    /// "Done": someone who switches it off first never has anything registered.
+    first_starts: bool,
+    /// Whether SyncBridge may use the network. Not before "Continue" on the local network's
+    /// line or "Done" at the first start, so that the system's own question never comes
+    /// before anything was said.
+    uses_network: bool,
+    /// The drawing of the first start: which line it's about, and since when it plays.
+    first_scene: Option<(Option<crate::permissions::Permission>, Instant)>,
     quit_hint: Motion,
     /// A few words over the bottom of the window, for a moment: what went wrong with remembering
     /// the phone, or that it controls this computer.
@@ -144,7 +157,6 @@ impl SyncBridge {
         .detach();
         cx.subscribe(&connect, |this, _, why: &PhoneChanged, cx| {
             this.update_phone(*why, cx);
-            this.welcome_or_not(*why, cx);
         })
         .detach();
         cx.subscribe(&connect, |this, _, problem: &NotSaved, cx| {
@@ -316,6 +328,9 @@ impl SyncBridge {
             this.files.update(cx, |files, cx| files.add(&[file], cx));
         })
         .detach();
+        let chosen = Settings::load();
+        let had_before = crate::screens::connect::was_paired() || chosen.saw_permissions;
+        let first = first_due(chosen.saw_first_start, had_before, has_page());
         let mut this = Self {
             screen: Screen::Files,
             stage: Stage::showing(Screen::Files),
@@ -340,7 +355,10 @@ impl SyncBridge {
             turned: Motion::new(false, TURNING),
             question: Motion::new(false, FADE),
             welcome: Motion::new(false, FADE),
-            wants_welcome: false,
+            first,
+            first_starts: true,
+            uses_network: first != Some(First::Whole),
+            first_scene: None,
             quit_hint: Motion::new(false, FADE),
             said: String::new(),
             said_shown: Motion::new(false, FADE),
@@ -378,10 +396,7 @@ impl SyncBridge {
         })
         .detach();
         self.known.update(cx, |known, cx| known.keep_looking(cx));
-        if self.wants_welcome {
-            self.welcome.jump(true);
-        }
-        self.connect.update(cx, |connect, cx| connect.start(cx));
+        self.start_connecting(cx);
         self.files.update(cx, |files, cx| {
             files.opened();
             files.expect_phone(cx);
@@ -418,8 +433,17 @@ impl SyncBridge {
             return self.nobody_looks_or_not(cx);
         }
         self.known.update(cx, |known, cx| known.keep_looking(cx));
-        self.connect.update(cx, |connect, cx| connect.start(cx));
+        self.start_connecting(cx);
         self.files.update(cx, |files, cx| files.expect_phone(cx));
+    }
+
+    /// Shows the code, lets this computer be found and listens for phones, as whenever someone
+    /// looks at the window or the panel. Not at the first start before someone said "Continue"
+    /// on the local network's line or "Done": until then SyncBridge doesn't touch the network.
+    fn start_connecting(&mut self, cx: &mut Context<Self>) {
+        if self.uses_network {
+            self.connect.update(cx, |connect, cx| connect.start(cx));
+        }
     }
 
     /// Whether someone has the window or the panel open.
@@ -510,31 +534,88 @@ impl SyncBridge {
         self.phone.is_none() && self.screen == Screen::Settings
     }
 
-    /// Permissions come up once by themselves, when someone just connected their first phone. That
-    /// waits until the phone has arrived in the sidebar, which is the one long movement there is.
-    fn welcome_or_not(&mut self, why: PhoneChanged, cx: &mut Context<Self>) {
-        let has_seen = Settings::load().saw_permissions;
-        self.wants_welcome = why == PhoneChanged::Connected && comes_by_itself(has_seen);
-        if !self.wants_welcome {
-            self.welcome.set(false);
-            return cx.notify();
+    /// The first start, if it's due and has something to show right now. For someone who had
+    /// SyncBridge before, that's only what isn't allowed yet, and only once the system has
+    /// said how things stand: before that nothing is known, which would look like nothing
+    /// being allowed.
+    pub fn first(&self, cx: &App) -> Option<First> {
+        match self.first? {
+            First::Whole => Some(First::Whole),
+            First::Missing => {
+                let known = self.known.read(cx);
+                let is_missing = known.has_looked() && self.missing(cx) > 0;
+                is_missing.then_some(First::Missing)
+            }
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CONNECTING).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.wants_welcome && this.window.is_some() {
-                    this.welcome.set(true);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
-    /// Whether Permissions are due to come up by themselves: a first phone was just connected,
-    /// and nobody has said "Done" yet. The panel under the icon shows them then, like the window.
-    pub fn wants_welcome(&self) -> bool {
-        self.wants_welcome
+    /// How many of the system's permissions aren't allowed yet.
+    fn missing(&self, cx: &App) -> usize {
+        let lines = first_lines(self.known.read(cx), YOUR_PHONE, true);
+        let (allowed, all) = allowed_of(&lines);
+        all - allowed
+    }
+
+    /// Whether SyncBridge uses the network yet: see `start_connecting`.
+    pub fn uses_network(&self) -> bool {
+        self.uses_network
+    }
+
+    /// How the switch for starting with the computer stands on the page of the first start.
+    pub fn first_starts(&self) -> bool {
+        self.first_starts
+    }
+
+    /// Something was pressed on a line of the first start, in the window or in the panel.
+    pub fn first_pressed(&mut self, pressed: Pressed, cx: &mut Context<Self>) {
+        match pressed {
+            // From now on SyncBridge uses the network, and the system asks about it.
+            Pressed::UseNetwork => self.use_network(cx),
+            Pressed::Starts(on) => self.first_starts = on,
+            // The drawing plays once more.
+            Pressed::Pointed => self.first_scene = None,
+            // Only the panel folds its lines, and it keeps that itself.
+            Pressed::Open(_) => {}
+        }
+        cx.notify();
+    }
+
+    fn use_network(&mut self, cx: &mut Context<Self>) {
+        self.uses_network = true;
+        if self.is_looked_at() {
+            self.start_connecting(cx);
+        }
+    }
+
+    /// What the lines of the first start call when something on them is pressed.
+    pub fn on_first_pressed(cx: &mut Context<Self>) -> OnPressed {
+        let app = cx.weak_entity();
+        Rc::new(move |pressed, _, cx| {
+            let _ = app.update(cx, |app, cx| app.first_pressed(pressed, cx));
+        })
+    }
+
+    /// How far the drawing of the first start has played, from 0 to 1, and how clear it is.
+    /// It plays once when another line becomes the next one, and then rests. Under "Reduce
+    /// motion" it's at its end at once, and fades in.
+    pub fn first_scene(
+        &mut self,
+        next: Option<crate::permissions::Permission>,
+        window: &Window,
+    ) -> (f32, f32) {
+        let started = match self.first_scene {
+            Some((line, started)) if line == next => started,
+            _ => {
+                let now = Instant::now();
+                self.first_scene = Some((next, now));
+                now
+            }
+        };
+        let (played, clear) = scene_plays(started.elapsed(), crate::ui::motion_is_reduced());
+        if played < 1. || clear < 1. {
+            window.request_animation_frame();
+        }
+        (played, clear)
     }
 
     /// A few words about something that went wrong with remembering the phone, while they're
@@ -544,14 +625,21 @@ impl SyncBridge {
         is_said.then_some(self.said.as_str())
     }
 
-    /// "Done". It's in Settings from now on.
+    /// "Done" on the first start. It's in Settings from now on. On the whole page, the
+    /// switch for starting with the computer is applied now, if it's still on, and from now
+    /// on SyncBridge uses the network: the code comes next.
     pub fn welcomed(&mut self, cx: &mut Context<Self>) {
-        self.wants_welcome = false;
+        let was = self.first.take();
         self.welcome.set(false);
         let mut settings = Settings::load();
-        settings.saw_permissions = true;
-        // If it can't be saved, it comes up once more with the next phone.
+        (settings.saw_first_start, settings.saw_permissions) = (true, true);
+        // If it can't be saved, it comes up once more after the next start.
         let _ = settings.save();
+        if applies_start(was, self.first_starts) {
+            self.known
+                .update(cx, |known, cx| known.open_at_start(true, cx));
+        }
+        self.use_network(cx);
         cx.notify();
     }
 
@@ -585,6 +673,12 @@ impl SyncBridge {
         self.connected.set(self.phone.is_some());
         self.away.set(false);
         self.turned.set(false);
+        // A phone was connected while the first start's page was still up, which can happen
+        // once the network is used. The page gave way to the phone, so what's left of it is
+        // what isn't allowed yet, once. Nothing was registered for starting with the computer.
+        if self.phone.is_some() && self.first == Some(First::Whole) {
+            self.first = Some(First::Missing);
+        }
         self.whereabouts_changed(cx);
     }
 
@@ -789,6 +883,21 @@ impl Render for SyncBridge {
         // Under "Reduce motion" the shape is the other one at once.
         let turned = self.turned.follow(window, cx);
         let question = self.question.follow(window, cx);
+        // The first start. For someone who had SyncBridge before, what isn't allowed yet
+        // comes up over the window. If nothing is, there's nothing to show, and it's done.
+        if self.first == Some(First::Missing)
+            && self.known.read(cx).has_looked()
+            && self.missing(cx) == 0
+        {
+            self.welcomed(cx);
+        }
+        let first = self.first(cx);
+        self.welcome.set(first == Some(First::Missing));
+        // The whole page is in the place of the code. It gives way to a phone that asks,
+        // which can happen once the network is used.
+        let shows_first = first == Some(First::Whole)
+            && self.phone.is_none()
+            && !self.connect.read(cx).is_asking();
         let welcome = self.welcome.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
         let said = self.said_shown.follow(window, cx);
@@ -838,6 +947,9 @@ impl Render for SyncBridge {
             // Nothing behind Settings can be reached with Tab, because it isn't there.
             .when(connected < 1. && alone < 1., |parent| {
                 parent.children(self.connecting(connected, window, cx))
+            })
+            .when_some(theme.material.filter(|_| shows_first), |parent, roles| {
+                parent.child(self.first_page(theme, roles, window, cx))
             })
             .when(alone > 0., |parent| {
                 parent.child(self.settings_alone(theme, alone))
@@ -1030,8 +1142,9 @@ impl SyncBridge {
         )
     }
 
-    /// What this Mac has to allow, right after the first phone was connected. Nothing on it asks by
-    /// itself, and "Done" is there from the first moment.
+    /// For someone who had SyncBridge before the first start: what this computer doesn't allow
+    /// yet, once, over whatever the window shows. Nothing on it asks by itself, and "Done" is
+    /// there from the first moment.
     fn first_permissions(
         &mut self,
         theme: &Theme,
@@ -1040,17 +1153,26 @@ impl SyncBridge {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         const TITLE: &str = "Permissions";
+        let roles = theme.material.unwrap_or(&crate::material::SETS[1][0]);
         let phone = self.files.read(cx).phone_in_text();
-        let lines = permission_lines(theme, &self.known, &phone, theme.raised, window, cx);
+        let look = FirstLook {
+            is_compact: false,
+            only_missing: true,
+            uses_network: true,
+            opened: None,
+            starts: None,
+        };
+        let pressed = Self::on_first_pressed(cx);
+        let lines = first_rows(theme, roles, &self.known, &phone, look, pressed, window, cx);
         let focused = lines
             .iter()
             .position(|(_, focus)| focus.contains_focused(window, cx));
         self.welcome_list.keep_in_sight(focused, window);
-        // In Material they're one group.
-        let lines = lines.into_iter().map(|(line, _)| (line, RowKind::Row));
-        let lines = in_groups(theme, lines.collect());
+        let lines = lines.into_iter().map(|(line, _)| line);
+        let (allowed, all) = allowed_of(&first_lines(self.known.read(cx), &phone, true));
         let tallest = room(window).height - px(32.);
-        let done = on(theme.raised, theme, primary_button(theme, "Done"))
+        let done = on(theme.raised, theme, button(theme, "Done"))
+            .min_w(px(96.))
             .on_click(cx.listener(|this, _, _, cx| this.welcomed(cx)));
         over_window(
             theme,
@@ -1069,12 +1191,18 @@ impl SyncBridge {
                 .child(headline(theme).flex_none().child(TITLE))
                 .child(
                     div()
+                        .flex_none()
+                        .pb(px(12.))
+                        .text_color(theme.muted)
+                        .child(format!("{allowed} of {all} allowed")),
+                )
+                .child(
+                    div()
                         .id("first lines")
                         .track_scroll(&self.welcome_list.scroll)
                         // Or the list shrinks them, and nothing is there to scroll to.
                         .flex()
                         .flex_col()
-                        .mt(px(4.))
                         .min_h_0()
                         .overflow_y_scroll()
                         .children(lines),
@@ -1082,10 +1210,10 @@ impl SyncBridge {
                 .child(
                     div()
                         .flex_none()
-                        .mt(px(16.))
+                        .mt(px(14.))
                         .flex()
                         .items_center()
-                        .gap(px(16.))
+                        .gap(px(12.))
                         .child(
                             div()
                                 .flex_1()
@@ -1096,6 +1224,54 @@ impl SyncBridge {
                         .child(done),
                 ),
         )
+    }
+}
+
+/// What the sentences of the first start call the phone, because there's none yet.
+pub const YOUR_PHONE: &str = "your phone";
+
+/// The first start: what this computer has to allow, asked for up front, once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum First {
+    /// SyncBridge never ran here: every line, before the code to scan, and nothing uses the
+    /// network before someone said so.
+    Whole,
+    /// It ran here before there was a first start: only what isn't allowed yet.
+    Missing,
+}
+
+/// Which first start is due when the app starts. `has_seen` says that "Done" was pressed on
+/// it once, and `had_before` that SyncBridge was used here before it existed: a phone was
+/// paired, or the old page of permissions was seen. `has_page` is false where the system has
+/// nothing to allow, so there's nothing to show to someone who updates.
+fn first_due(has_seen: bool, had_before: bool, has_page: bool) -> Option<First> {
+    match (has_seen, had_before) {
+        (true, _) => None,
+        (false, false) => Some(First::Whole),
+        (false, true) => has_page.then_some(First::Missing),
+    }
+}
+
+/// Whether "Done" registers SyncBridge to start with the computer: on the whole page, with
+/// its switch still on. Someone who switched it off first, or who only saw what wasn't
+/// allowed yet, has nothing registered.
+fn applies_start(was: Option<First>, switch_is_on: bool) -> bool {
+    was == Some(First::Whole) && switch_is_on
+}
+
+/// How long the drawing of the first start plays, and how long it fades in under "Reduce
+/// motion".
+const SCENE: Duration = Duration::from_millis(400);
+const SCENE_FADE: Duration = Duration::from_millis(150);
+
+/// How far the drawing has played this long after it started, from 0 to 1, and how clear it
+/// is. Under "Reduce motion" nothing moves: it's the last frame, faded in.
+fn scene_plays(since: Duration, is_still: bool) -> (f32, f32) {
+    let share = |of: Duration| (since.as_secs_f32() / of.as_secs_f32()).min(1.);
+    if is_still {
+        (1., share(SCENE_FADE))
+    } else {
+        (share(SCENE), 1.)
     }
 }
 
@@ -1367,6 +1543,47 @@ pub mod tests {
     fn disconnect(app: &Entity<SyncBridge>, cx: &mut App) {
         let connect = app.read(cx).connect.clone();
         connect.update(cx, |connect, cx| connect.disconnect(cx));
+    }
+
+    #[test]
+    fn the_first_start_comes_once_and_whole_only_where_syncbridge_never_ran() {
+        // Never here: every line, before the code. Also where the system has nothing to
+        // allow, because the page has the switch for starting with the computer.
+        assert_eq!(first_due(false, false, true), Some(First::Whole));
+        assert_eq!(first_due(false, false, false), Some(First::Whole));
+        // A phone was paired here, or the old page of permissions was seen: only what isn't
+        // allowed yet, and nothing where the system has nothing to allow.
+        assert_eq!(first_due(false, true, true), Some(First::Missing));
+        assert_eq!(first_due(false, true, false), None);
+        // "Done" was pressed once: never again.
+        for had_before in [false, true] {
+            assert_eq!(first_due(true, had_before, true), None);
+        }
+    }
+
+    #[test]
+    fn starting_with_the_computer_is_only_registered_with_done_and_the_switch_on() {
+        // The whole page, with its switch as it came: on.
+        assert!(applies_start(Some(First::Whole), true));
+        // Someone switched it off first: nothing is registered.
+        assert!(!applies_start(Some(First::Whole), false));
+        // Someone who had SyncBridge before keeps what they had, whatever that was.
+        assert!(!applies_start(Some(First::Missing), true));
+        assert!(!applies_start(None, true));
+    }
+
+    #[test]
+    fn the_drawing_plays_once_and_rests() {
+        let millis = Duration::from_millis;
+        assert_eq!(scene_plays(millis(0), false), (0., 1.));
+        assert_eq!(scene_plays(millis(200), false), (0.5, 1.));
+        // It rests on its last frame, and nothing moves after that.
+        assert_eq!(scene_plays(SCENE, false), (1., 1.));
+        assert_eq!(scene_plays(millis(9000), false), (1., 1.));
+        // Under "Reduce motion" it's the last frame at once, faded in over 150 ms.
+        assert_eq!(scene_plays(millis(0), true), (1., 0.));
+        assert_eq!(scene_plays(millis(75), true), (1., 0.5));
+        assert_eq!(scene_plays(SCENE_FADE, true), (1., 1.));
     }
 
     #[test]

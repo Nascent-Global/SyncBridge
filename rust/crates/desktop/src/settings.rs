@@ -55,8 +55,11 @@ pub struct Settings {
     phones: Vec<(Fingerprint, Allowed)>,
     /// macOS was asked to let SyncBridge control this computer. It only shows its question once.
     pub asked_for_control: bool,
-    /// Permissions was shown over the window after the first pairing.
+    /// Permissions was shown over the window after the first pairing, as it used to be.
     pub saw_permissions: bool,
+    /// Someone said "Done" to the first start: the page with everything this computer has to
+    /// allow, which comes once before the code to scan.
+    pub saw_first_start: bool,
     /// Whether it was said once that SyncBridge started with the computer, and once that it's
     /// still running after its window was closed.
     pub saw_start_hint: bool,
@@ -76,6 +79,7 @@ impl Default for Settings {
             phones: Vec::new(),
             asked_for_control: false,
             saw_permissions: false,
+            saw_first_start: false,
             saw_start_hint: false,
             saw_close_hint: false,
             look: None,
@@ -164,6 +168,7 @@ impl Settings {
                 Some(("asked-for-control", "no")) => settings.asked_for_control = false,
                 Some(("saw-permissions", "yes")) => settings.saw_permissions = true,
                 Some(("saw-permissions", "no")) => settings.saw_permissions = false,
+                Some(("saw-first-start", answer)) => settings.saw_first_start = answer == "yes",
                 Some(("saw-start-hint", answer)) => settings.saw_start_hint = answer == "yes",
                 Some(("saw-close-hint", answer)) => settings.saw_close_hint = answer == "yes",
                 // A word that isn't known leaves what was there.
@@ -188,11 +193,12 @@ impl Settings {
         let look = self.look.map(|look| format!("theme {}\n", look.word()));
         format!(
             "sync-clipboard {}\nshow-alerts {}\nasked-for-control {}\nsaw-permissions {}\n\
-             saw-start-hint {}\nsaw-close-hint {}\n{}colour {}\n{phones}",
+             saw-first-start {}\nsaw-start-hint {}\nsaw-close-hint {}\n{}colour {}\n{phones}",
             answer(self.sync_clipboard),
             answer(self.show_alerts),
             answer(self.asked_for_control),
             answer(self.saw_permissions),
+            answer(self.saw_first_start),
             answer(self.saw_start_hint),
             answer(self.saw_close_hint),
             look.unwrap_or_default(),
@@ -411,6 +417,7 @@ mod tests {
             phones: Vec::new(),
             asked_for_control: true,
             saw_permissions: true,
+            saw_first_start: true,
             saw_start_hint: true,
             saw_close_hint: false,
             look: Some(Look::Material),

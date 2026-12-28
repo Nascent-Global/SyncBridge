@@ -30,6 +30,7 @@ files![
     "icons/back.svg",
     "icons/caret.svg",
     "icons/circle-notch.svg",
+    "icons/wifi.svg",
     // From Phosphor Icons, see assets/art/LICENSE.
     "art/device-mobile.svg",
     "art/file-text.svg",
@@ -37,6 +38,7 @@ files![
     "art/film-strip.svg",
     "art/folder.svg",
     "art/image.svg",
+    "art/laptop.svg",
     "art/link.svg",
     "art/music-notes.svg",
     "art/text-aa.svg",

@@ -22,13 +22,16 @@ use syncbridge_core::Phone;
 use super::{HeadSays, Panel, Part, Shows, cannot_ring, cover_says, head_says, more_wait};
 use crate::alerts::battery_says;
 use crate::app::before_disconnecting;
+use crate::app::{First, YOUR_PHONE};
 use crate::background;
 use crate::material::Roles;
-use crate::screens::permissions::lines as permission_lines;
+use crate::screens::permissions::{
+    FirstLook, OnPressed, Pressed, allowed_of, first_lines, first_rows,
+};
 use crate::screens::{
-    ALERTS_SWITCH, ForPanel, Nothing, Question, RingButton, Whereabouts, control_line,
-    control_switch, file_art, how_much, may_it_control, may_it_open, permission_line, readable,
-    screen_with_pointer,
+    ALERTS_SWITCH, ForPanel, Nothing, Question, RingButton, SceneSize, Whereabouts, control_line,
+    control_switch, file_art, first_title, how_much, may_it_control, may_it_open, permission_line,
+    readable, scene, screen_with_pointer,
 };
 use crate::sidebar::shape_of_phone;
 use crate::theme::{HOVERED, PRESSED, Theme, role};
@@ -245,11 +248,7 @@ impl Panel {
                 ))
             }
             (Shows::FirstPermissions, _) => {
-                let (top, rows, focused, under) = self.material_first(theme, window, cx);
-                column
-                    .child(top)
-                    .child(self.region("first", rows, focused, (0., PAGE_MOST), window, cx))
-                    .child(under)
+                column.child(self.material_first(theme, roles, phone, window, cx))
             }
             // Without a phone: the code, or the number.
             _ => {
@@ -1150,24 +1149,102 @@ impl Panel {
         (top, page.title, lines, focused)
     }
 
-    /// What this computer has to allow, right after a first phone was connected, as the window
-    /// shows it once: its title, its lines for the place that scrolls, and "Done" under them.
-    /// Nothing on it asks by itself, and "Done" is there from the first moment.
+    /// The first start inside the panel, for someone who never opens the window: the same
+    /// page with the same lines in the same order. On top is the window's drawing, small, and
+    /// what the page is called. There's room for one sentence at a time, so one line is open:
+    /// the next to do, or the one that was clicked. For someone who had SyncBridge before, it's
+    /// only what isn't allowed yet, under the phone if there's one. Nothing on it asks by
+    /// itself, and "Done" is there from the first moment.
     pub(super) fn material_first(
         &mut self,
         theme: &'static Theme,
+        roles: &'static Roles,
+        phone: Option<&Phone>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Div, Vec<AnyElement>, Option<usize>, Div) {
-        let phone = self.files.read(cx).phone_in_text();
-        let rows = permission_lines(theme, &self.known, &phone, theme.raised, window, cx);
+    ) -> Stateful<Div> {
+        let app = self.app.clone();
+        let is_whole = app.read(cx).first(cx) == Some(First::Whole);
+        let (kind, played, clear, is_done) = app.update(cx, |app, cx| app.first_now(window, cx));
+        let (uses_network, starts) = {
+            let app = app.read(cx);
+            (app.uses_network(), app.first_starts())
+        };
+        let look = FirstLook {
+            is_compact: true,
+            only_missing: !is_whole,
+            uses_network,
+            opened: self.opened_line,
+            starts: is_whole.then_some(starts),
+        };
+        // A line that's clicked opens here. Everything else is the app's to do.
+        let panel = cx.weak_entity();
+        let pressed: OnPressed = Rc::new(move |pressed, _, cx| match pressed {
+            Pressed::Open(line) => {
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.opened_line = Some(line);
+                    cx.notify();
+                });
+            }
+            pressed => app.update(cx, |app, cx| app.first_pressed(pressed, cx)),
+        });
+        let about = match phone {
+            Some(_) => self.files.read(cx).phone_in_text(),
+            None => YOUR_PHONE.to_owned(),
+        };
+        let rows = first_rows(theme, roles, &self.known, &about, look, pressed, window, cx);
         let focused = rows
             .iter()
             .position(|(_, focus)| focus.contains_focused(window, cx));
-        // They're one group, as over the window.
-        let rows = rows.into_iter().map(|(row, _)| (row, RowKind::Row));
-        let rows = in_groups(theme, rows.collect());
-        let done = small(on(theme.raised, theme, primary_button(theme, "Done")))
+        let rows: Vec<AnyElement> = rows.into_iter().map(|(row, _)| row).collect();
+
+        let (title, top) = if is_whole {
+            let strip = div()
+                .flex_none()
+                .py(px(6.))
+                .flex()
+                .justify_center()
+                .rounded(px(20.))
+                .bg(role(roles.primary_container))
+                .child(scene(theme, roles, kind, played, SceneSize::PANEL).opacity(clear));
+            let title = first_title();
+            let named = Type::TitleMedium
+                .of(title)
+                .flex_none()
+                .mx(px(4.))
+                .mt(px(8.))
+                .mb(px(6.));
+            (title, div().flex_none().child(strip).child(named))
+        } else {
+            let lines = first_lines(self.known.read(cx), &about, true);
+            let (allowed, all) = allowed_of(&lines);
+            let line = div()
+                .flex_none()
+                .mt(px(8.))
+                .h(px(TITLE.1))
+                .pl(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    Type::LabelLarge
+                        .of("Permissions")
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(theme.accent),
+                )
+                .child(second(theme).child(format!("{allowed} of {all} allowed")));
+            let head = phone.map(|phone| self.material_head(theme, roles, phone, window, cx));
+            ("Permissions", div().flex_none().children(head).child(line))
+        };
+        // The filled button is the next line's. Once everything is allowed, it's this one.
+        let done = if is_done && is_whole {
+            primary_button(theme, "Done")
+        } else {
+            button(theme, "Done")
+        };
+        let done = small(on(theme.raised, theme, done))
+            .min_w(px(80.))
             .on_click(cx.listener(|this, _, _, cx| this.done_with_permissions(cx)));
         let under = div()
             .flex_none()
@@ -1182,7 +1259,18 @@ impl Panel {
                     .child("You’ll find this in Settings"),
             )
             .child(done);
-        (Self::page_top("Permissions", None), rows, focused, under)
+        let lines = self.region("first", rows, focused, (0., PAGE_MOST), window, cx);
+        div()
+            .id("first permissions")
+            .role(Role::Dialog)
+            .aria_label(title)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(lines)
+            .child(under)
     }
 
     /// The bottom row: "Settings" and "Quit", two equal buttons. They move when the pane

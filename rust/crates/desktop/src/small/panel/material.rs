@@ -1166,16 +1166,16 @@ impl Panel {
         let app = self.app.clone();
         let is_whole = app.read(cx).first(cx) == Some(First::Whole);
         let (kind, played, clear, is_done) = app.update(cx, |app, cx| app.first_now(window, cx));
-        let (uses_network, starts) = {
+        let look = {
             let app = app.read(cx);
-            (app.uses_network(), app.first_starts())
-        };
-        let look = FirstLook {
-            is_compact: true,
-            only_missing: !is_whole,
-            uses_network,
-            opened: self.opened_line,
-            starts: is_whole.then_some(starts),
+            FirstLook {
+                is_compact: true,
+                only: app.first_only(),
+                pressed: app.first_asked().to_vec(),
+                uses_network: app.uses_network(),
+                opened: self.opened_line,
+                starts: is_whole.then_some(app.first_starts()),
+            }
         };
         // A line that's clicked opens here. Everything else is the app's to do.
         let panel = cx.weak_entity();

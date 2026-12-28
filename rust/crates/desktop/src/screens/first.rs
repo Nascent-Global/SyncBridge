@@ -16,7 +16,7 @@ use std::f32::consts::PI;
 
 use gpui::{Context, Div, Hsla, Rgba, Role, Window, div, prelude::*, px, svg};
 
-use super::permissions::{FirstLook, Stood, allowed_of, first_lines, first_rows, next_line};
+use super::permissions::{FirstLook, allowed_of, first_lines, first_rows, next_line};
 use crate::app::{SyncBridge, YOUR_PHONE};
 use crate::material::Roles;
 use crate::permissions::Permission;
@@ -284,8 +284,8 @@ pub fn scene(theme: &Theme, roles: &Roles, kind: Scene, played: f32, stage: Scen
 
 impl SyncBridge {
     /// The lines of the first start with what the page needs to know about them: which
-    /// drawing goes with them, how far it has played and how clear it is, and whether
-    /// everything is allowed, which makes "Done" the one filled button.
+    /// drawing goes with them, how far it has played and how clear it is, and whether no
+    /// line is left that nobody answered, which makes "Done" the one filled button.
     pub fn first_now(
         &mut self,
         window: &Window,
@@ -293,11 +293,11 @@ impl SyncBridge {
     ) -> (Scene, f32, f32, bool) {
         let uses_network = self.uses_network();
         let lines = first_lines(self.known().read(cx), YOUR_PHONE, uses_network);
-        let next = next_line(&lines);
-        let (allowed, all) = allowed_of(&lines);
+        let next = next_line(&lines, self.first_asked());
+        let (_, all) = allowed_of(&lines);
         let kind = scene_for(next, all > 0);
         let (played, clear) = self.first_scene(next, window);
-        (kind, played, clear, all_allowed(allowed, all, &lines))
+        (kind, played, clear, next.is_none())
     }
 
     /// The first start in the window: every line, before the code to scan.
@@ -311,7 +311,8 @@ impl SyncBridge {
         let (kind, played, clear, is_done) = self.first_now(window, cx);
         let look = FirstLook {
             is_compact: false,
-            only_missing: false,
+            only: None,
+            pressed: self.first_asked().to_vec(),
             uses_network: self.uses_network(),
             opened: None,
             starts: Some(self.first_starts()),
@@ -435,12 +436,6 @@ pub fn first_title() -> &'static str {
     } else {
         "Let SyncBridge work on this computer"
     }
-}
-
-/// Whether everything the system has to allow is allowed. Where it has nothing to allow,
-/// there's nothing left to do either.
-fn all_allowed(allowed: usize, all: usize, lines: &[super::permissions::FirstLine]) -> bool {
-    allowed == all && lines.iter().all(|line| line.stood == Stood::Allowed)
 }
 
 #[cfg(test)]

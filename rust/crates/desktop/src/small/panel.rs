@@ -64,7 +64,7 @@ use super::bubble::{
 };
 use super::{ROW, file_row, wide};
 use crate::alerts::{battery_says, is_low};
-use crate::app::{PRESS_AGAIN, SyncBridge, before_disconnecting, wake_pointer};
+use crate::app::{First, PRESS_AGAIN, SyncBridge, before_disconnecting, wake_pointer};
 use crate::background;
 use crate::permissions::Known;
 use crate::screens::{
@@ -385,11 +385,16 @@ enum Escape {
     Done,
 }
 
-fn on_escape(shows: Option<Shows>) -> Escape {
+/// `first_is_whole` says that the first start on the panel is the whole page. "Done" there
+/// registers SyncBridge to start with the computer and lets it use the network, which Esc
+/// must never do: it puts the panel away and changes nothing, and the page is there again
+/// next time. For someone who had SyncBridge before, "Done" only marks the page as seen,
+/// and Esc means that.
+fn on_escape(shows: Option<Shows>, first_is_whole: bool) -> Escape {
     match shows {
         Some(Shows::Leaving) => Escape::Stay,
         Some(Shows::Settings) => Escape::Back,
-        Some(Shows::FirstPermissions) => Escape::Done,
+        Some(Shows::FirstPermissions) if !first_is_whole => Escape::Done,
         _ => Escape::Close,
     }
 }
@@ -979,7 +984,11 @@ impl Panel {
     }
 
     fn escape(&mut self, cx: &mut Context<Self>) {
-        match on_escape(self.showed.as_ref().map(|(shows, _)| *shows)) {
+        let first_is_whole = self.app.read(cx).first(cx) == Some(First::Whole);
+        match on_escape(
+            self.showed.as_ref().map(|(shows, _)| *shows),
+            first_is_whole,
+        ) {
             Escape::Close => self.close_by_hand(cx),
             Escape::Stay => self.leave(false, cx),
             Escape::Back => self.back(cx),
@@ -2559,15 +2568,25 @@ mod tests {
 
     #[test]
     fn esc_goes_back_before_it_closes() {
-        assert_eq!(on_escape(Some(Shows::Leaving)), Escape::Stay);
-        assert_eq!(on_escape(Some(Shows::Settings)), Escape::Back);
-        assert_eq!(on_escape(Some(Shows::FirstPermissions)), Escape::Done);
-        // Never "No" to a number, and never an answer to the phone: there it closes the panel,
-        // and the question waits.
-        for shows in [Shows::Code, Shows::Number, Shows::Parts, Shows::Away] {
-            assert_eq!(on_escape(Some(shows)), Escape::Close, "{shows:?}");
+        for first_is_whole in [false, true] {
+            let esc = |shows| on_escape(shows, first_is_whole);
+            assert_eq!(esc(Some(Shows::Leaving)), Escape::Stay);
+            assert_eq!(esc(Some(Shows::Settings)), Escape::Back);
+            // Never "No" to a number, and never an answer to the phone: there it closes the
+            // panel, and the question waits.
+            for shows in [Shows::Code, Shows::Number, Shows::Parts, Shows::Away] {
+                assert_eq!(esc(Some(shows)), Escape::Close, "{shows:?}");
+            }
+            assert_eq!(esc(None), Escape::Close);
         }
-        assert_eq!(on_escape(None), Escape::Close);
+        // The whole first start: "Done" there registers SyncBridge to start with the
+        // computer and lets it use the network. Esc is never that: it puts the panel away
+        // and changes nothing, so the page is there again next time.
+        let first = Some(Shows::FirstPermissions);
+        assert_eq!(on_escape(first, true), Escape::Close);
+        // For someone who had SyncBridge before, "Done" only marks the page as seen, and
+        // Esc means that.
+        assert_eq!(on_escape(first, false), Escape::Done);
     }
 
     #[test]

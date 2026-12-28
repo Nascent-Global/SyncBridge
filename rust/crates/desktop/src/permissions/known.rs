@@ -37,8 +37,9 @@ pub struct Known {
     /// Why that couldn't be changed the last time.
     problem: Option<String>,
     /// The system has answered at least once. Before that nothing is known, which isn't the
-    /// same as "not allowed".
+    /// same as "not allowed". The Share menu is asked by itself, because that takes longer.
     has_looked: bool,
+    share_menu_looked: bool,
     /// macOS showed its question about controlling this computer.
     has_asked_for_control: bool,
     /// "Show me one" was pressed, about the phone with this name, and macOS hasn't let anything
@@ -133,6 +134,8 @@ impl Known {
             opens_at_start: startup::is_on(),
             problem: None,
             has_looked: false,
+            // Only macOS has one to ask about.
+            share_menu_looked: !cfg!(target_os = "macos"),
             has_asked_for_control: Settings::load().asked_for_control,
             example: None,
             looking: None,
@@ -156,9 +159,11 @@ impl Known {
         self.opens_at_start
     }
 
-    /// Whether the system has said how things stand at least once since the app started.
-    pub fn has_looked(&self) -> bool {
-        self.has_looked
+    /// Whether every question to the system has come back at least once since the app
+    /// started, the slower one about the Share menu too. Before that, what isn't known yet
+    /// would look like something that isn't allowed.
+    pub fn has_answers(&self) -> bool {
+        self.has_looked && self.share_menu_looked
     }
 
     pub fn problem(&self) -> Option<&str> {
@@ -226,7 +231,8 @@ impl Known {
                     let ask = async { Permission::ShareMenu.state() };
                     let says = cx.background_executor().spawn(ask).await;
                     let _ = this.update(cx, |this, cx| {
-                        if this.share_menu != says {
+                        let is_first = !std::mem::replace(&mut this.share_menu_looked, true);
+                        if is_first || this.share_menu != says {
                             this.share_menu = says;
                             cx.notify();
                         }

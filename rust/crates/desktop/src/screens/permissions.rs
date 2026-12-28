@@ -446,11 +446,31 @@ pub fn first_lines(known: &Known, phone: &str, uses_network: bool) -> Vec<FirstL
     lines.collect()
 }
 
-/// The line to do next: the first that was never asked. It has the one filled button, and the
-/// drawing shows what it's for.
-pub fn next_line(lines: &[FirstLine]) -> Option<Permission> {
-    let next = lines.iter().find(|line| line.stood == Stood::NotAsked);
-    next.map(|line| line.permission)
+/// The line to do next: the first that nobody has answered. It has the one filled button,
+/// and the drawing shows what it's for. `pressed` are the lines whose button was pressed on
+/// this page: they count as answered, also where the system never says how they stand, as
+/// with the local network after "Continue" and the Share menu after "Open settings". So
+/// nothing waits on a line that can't change, and once none is left, "Done" is the filled
+/// button.
+pub fn next_line(lines: &[FirstLine], pressed: &[Permission]) -> Option<Permission> {
+    let is_open =
+        |line: &&FirstLine| line.stood == Stood::NotAsked && !pressed.contains(&line.permission);
+    lines.iter().find(is_open).map(|line| line.permission)
+}
+
+/// What's known not to be allowed, for someone who had SyncBridge before the first start.
+/// What the system doesn't tell isn't among them: that it can't be known is no reason to
+/// ask someone for whom everything works.
+pub fn known_missing(known: &Known) -> Vec<Permission> {
+    let all = all(known).into_iter();
+    all.filter(|(_, says, _)| is_known_missing(*says))
+        .map(|(permission, ..)| permission)
+        .collect()
+}
+
+/// Whether what a line says means that the system is known not to allow it.
+fn is_known_missing(says: Says) -> bool {
+    matches!(says, Says::NotYet | Says::BannersOff | Says::Nothing)
 }
 
 /// How many of them are allowed, and how many there are.
@@ -472,12 +492,15 @@ fn icon_of(permission: Permission) -> &'static str {
 }
 
 /// How the lines of the first start are drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstLook {
     /// In the panel under the icon: one line is open at a time, and everything is smaller.
     pub is_compact: bool,
-    /// Only what isn't allowed yet: for someone who had SyncBridge before the first start.
-    pub only_missing: bool,
+    /// Only these lines: what wasn't allowed when the page came up, for someone who had
+    /// SyncBridge before the first start. One that's allowed since stays, with its tick.
+    pub only: Option<Vec<Permission>>,
+    /// The lines whose button was pressed on this page: see `next_line`.
+    pub pressed: Vec<Permission>,
     pub uses_network: bool,
     /// The line that someone opened in the panel, besides the next one.
     pub opened: Option<Permission>,
@@ -497,6 +520,8 @@ pub enum Pressed {
     Starts(bool),
     /// The pointer came to the line that's next, so its drawing plays once more.
     Pointed,
+    /// The button of this line was pressed, whatever it does.
+    Asked(Permission),
 }
 
 /// What a page does about that.
@@ -520,11 +545,12 @@ pub fn first_rows(
     cx: &mut App,
 ) -> Vec<Row> {
     let all = first_lines(known.read(cx), phone, look.uses_network);
-    let next = next_line(&all);
-    let shown: Vec<FirstLine> = all
-        .into_iter()
-        .filter(|line| !look.only_missing || line.stood != Stood::Allowed)
-        .collect();
+    let next = next_line(&all, &look.pressed);
+    let is_shown = |line: &FirstLine| {
+        let only = look.only.as_ref();
+        only.is_none_or(|only| only.contains(&line.permission))
+    };
+    let shown: Vec<FirstLine> = all.into_iter().filter(is_shown).collect();
     let count = shown.len() + usize::from(look.starts.is_some());
     let mut rows: Vec<Row> = Vec::new();
     for (place, line) in shown.into_iter().enumerate() {
@@ -577,19 +603,24 @@ pub fn first_rows(
                     button(theme, label)
                 };
                 let (known, about, on_press) = (known.clone(), phone.to_string(), pressed.clone());
+                let permission = line.permission;
                 on(ground, theme, button)
                     .id(SharedString::from(format!("{label}: first {}", line.name)))
                     .aria_label(format!("{label}: {}", line.name))
                     .when(small, |button| button.h(px(32.)).px(px(12.)))
-                    .on_click(move |_, window, cx| match act {
-                        Act::UseNetwork => on_press(Pressed::UseNetwork, window, cx),
-                        Act::Does(Does::ShowMeOne) => {
-                            known.update(cx, |known, cx| known.show_example(about.clone(), cx));
+                    .on_click(move |_, window, cx| {
+                        // From now on this line counts as answered, and the next one is next.
+                        on_press(Pressed::Asked(permission), window, cx);
+                        match act {
+                            Act::UseNetwork => on_press(Pressed::UseNetwork, window, cx),
+                            Act::Does(Does::ShowMeOne) => {
+                                known.update(cx, |known, cx| known.show_example(about.clone(), cx));
+                            }
+                            Act::Does(Does::Continue) => {
+                                known.update(cx, |known, cx| known.ask_for_control(cx));
+                            }
+                            Act::Does(Does::OpenSettings(page)) => page.open_settings(cx),
                         }
-                        Act::Does(Does::Continue) => {
-                            known.update(cx, |known, cx| known.ask_for_control(cx));
-                        }
-                        Act::Does(Does::OpenSettings(permission)) => permission.open_settings(cx),
                     })
             });
         let (top, bottom) = corners(place, count);
@@ -1029,7 +1060,10 @@ mod tests {
         // Nothing allowed yet: the first line.
         let none = [LocalNetwork, Notifications, Accessibility, ShareMenu]
             .map(|permission| line(permission, Stood::NotAsked));
-        assert_eq!(next_line(&none), Some(LocalNetwork));
+        assert_eq!(next_line(&none, &[]), Some(LocalNetwork));
+        // "Continue" on the local network: macOS never says how that stands, so nothing
+        // waits on it. The line counts as answered, and the next one is next.
+        assert_eq!(next_line(&none, &[LocalNetwork]), Some(Notifications));
         assert_eq!(allowed_of(&none), (0, 4));
         // Some allowed, and one refused: the filled button passes those by.
         let some = [
@@ -1038,12 +1072,28 @@ mod tests {
             line(Accessibility, refused),
             line(ShareMenu, Stood::NotAsked),
         ];
-        assert_eq!(next_line(&some), Some(ShareMenu));
+        assert_eq!(next_line(&some, &[]), Some(ShareMenu));
+        // "Open settings" on the Share menu was pressed: nobody is left to answer, so "Done"
+        // is the filled button, though not everything is allowed.
+        assert_eq!(next_line(&some, &[ShareMenu]), None);
         assert_eq!(allowed_of(&some), (2, 4));
         // All allowed: no line is next, and "Done" is the filled button.
         let all = [LocalNetwork, Notifications].map(|permission| line(permission, Stood::Allowed));
-        assert_eq!(next_line(&all), None);
+        assert_eq!(next_line(&all, &[]), None);
         assert_eq!(allowed_of(&all), (2, 2));
+    }
+
+    #[test]
+    fn someone_who_updates_is_only_asked_about_what_is_known_to_be_missing() {
+        // Not allowed, banners off, or never asked though the system would say: missing.
+        for says in [Says::NotYet, Says::BannersOff, Says::Nothing] {
+            assert!(is_known_missing(says), "{says:?}");
+        }
+        // Allowed is allowed. And what the system doesn't tell is no reason to ask someone
+        // for whom everything works: the local network on a Mac whose phone isn't here
+        // right now, and the Share menu.
+        assert!(!is_known_missing(Says::Allowed));
+        assert!(!is_known_missing(Says::CannotKnow));
     }
 
     #[test]

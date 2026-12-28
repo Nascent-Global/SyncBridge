@@ -2,26 +2,27 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, BoxShadow, Context, Div, DragMoveEvent, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, KeyDownEvent, PlatformInput, Role, Task, Window,
-    WindowId, div, point, prelude::*, px,
+    AnyWindowHandle, App, BoxShadow, Context, DispatchPhase, Div, DragMoveEvent, Entity,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent,
+    PlatformInput, Role, Task, Window, WindowId, canvas, div, point, prelude::*, px,
 };
 use syncbridge_core::net::Answer;
 use syncbridge_core::{Phone, user};
 
 use crate::about;
 use crate::alerts::{self, LowBattery};
-use crate::permissions::{Known, Seen};
+use crate::permissions::{Known, Permission, Seen};
 use crate::screens::permissions::{
-    FirstLook, OnPressed, Pressed, allowed_of, first_lines, first_rows, has_page,
+    FirstLook, OnPressed, Pressed, allowed_of, first_lines, first_rows, has_page, known_missing,
+    next_line,
 };
 use crate::screens::{
     AddressAnswered, Again, AlertArrived, AlertGone, AlertsAnswered, AskForAlerts, AskToDisconnect,
     CARD, CARD_MIDDLE, CONTENT, ClipArrived, ClipCopied, ClipNotSent, ClipReached, ClipboardScreen,
     CloseAlert, ConnectScreen, FilesScreen, GoTo, NotSaved, NotificationsScreen, OpenOnPhone,
     PhoneChanged, PhoneDetails, PhoneForgot, PhoneSeen, PictureArrived, PictureCopied,
-    ReachChanged, RemoteChanged, RemoteScreen, RingChanged, Screen, SendAsFile, SettingsScreen,
-    Stage, SyncChanged, Whereabouts, WhereaboutsChanged,
+    READABLE_AFTER, ReachChanged, RemoteChanged, RemoteScreen, RingChanged, Screen, SendAsFile,
+    SettingsScreen, Stage, SyncChanged, Whereabouts, WhereaboutsChanged,
 };
 use crate::settings::Settings;
 use crate::sidebar::{Highlight, TURNING, row_top};
@@ -113,7 +114,17 @@ pub struct SyncBridge {
     /// before anything was said.
     uses_network: bool,
     /// The drawing of the first start: which line it's about, and since when it plays.
-    first_scene: Option<(Option<crate::permissions::Permission>, Instant)>,
+    first_scene: Option<(Option<Permission>, Instant)>,
+    /// For someone who had SyncBridge before: what was known not to be allowed when every
+    /// answer of the system's had come. The page lists exactly these until "Done", so a line
+    /// that's allowed since stays with its tick, and nothing leaves under the pointer.
+    first_settled: Option<Vec<Permission>>,
+    /// The lines whose button was pressed on the page. They count as answered.
+    first_asked: Vec<Permission>,
+    /// Since when the page of the first start is up in the window, and whether it was when
+    /// the window was last drawn. It takes no press right after it appeared or came back.
+    first_since: Option<Instant>,
+    first_was_up: bool,
     quit_hint: Motion,
     /// A few words over the bottom of the window, for a moment: what went wrong with remembering
     /// the phone, or that it controls this computer.
@@ -289,7 +300,13 @@ impl SyncBridge {
         cx.subscribe(&settings, |this, _, go: &GoTo, cx| this.open(go.0, cx))
             .detach();
         // Permissions over the window follow what's known.
-        cx.observe(&known, |_, _, cx| cx.notify()).detach();
+        cx.observe(&known, |this, _, cx| {
+            // The system answered: for someone who had SyncBridge before, that decides
+            // whether there's anything to show, whoever is looking, the panel too.
+            this.settle_first(cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&settings, |this, _, _: &AskToDisconnect, cx| {
             this.ask_to_disconnect(true, cx)
         })
@@ -359,6 +376,10 @@ impl SyncBridge {
             first_starts: true,
             uses_network: first != Some(First::Whole),
             first_scene: None,
+            first_settled: None,
+            first_asked: Vec::new(),
+            first_since: None,
+            first_was_up: false,
             quit_hint: Motion::new(false, FADE),
             said: String::new(),
             said_shown: Motion::new(false, FADE),
@@ -419,6 +440,8 @@ impl SyncBridge {
         self.quit_hint.jump(false);
         self.question.jump(false);
         self.welcome.jump(false);
+        // The page of the first start isn't up in a window that's gone.
+        (self.first_was_up, self.first_since) = (false, None);
         self.connected.jump(self.phone.is_some());
         self.nobody_looks_or_not(cx);
         cx.notify();
@@ -534,26 +557,60 @@ impl SyncBridge {
         self.phone.is_none() && self.screen == Screen::Settings
     }
 
-    /// The first start, if it's due and has something to show right now. For someone who had
-    /// SyncBridge before, that's only what isn't allowed yet, and only once the system has
-    /// said how things stand: before that nothing is known, which would look like nothing
-    /// being allowed.
-    pub fn first(&self, cx: &App) -> Option<First> {
+    /// The first start, if it's due and has something to show right now. The whole page is
+    /// due until "Done", whatever happens in between. For someone who had SyncBridge before,
+    /// it's only there once it's settled what isn't allowed: see `settle_first`.
+    pub fn first(&self, _: &App) -> Option<First> {
         match self.first? {
             First::Whole => Some(First::Whole),
-            First::Missing => {
-                let known = self.known.read(cx);
-                let is_missing = known.has_looked() && self.missing(cx) > 0;
-                is_missing.then_some(First::Missing)
-            }
+            First::Missing => self.first_settled.as_ref().map(|_| First::Missing),
         }
     }
 
-    /// How many of the system's permissions aren't allowed yet.
-    fn missing(&self, cx: &App) -> usize {
-        let lines = first_lines(self.known.read(cx), YOUR_PHONE, true);
-        let (allowed, all) = allowed_of(&lines);
-        all - allowed
+    /// For someone who had SyncBridge before the first start: decides once what the page
+    /// lists, as soon as every question to the system has come back. Before that, what
+    /// isn't known yet would look like something that isn't allowed. With nothing missing
+    /// there's nothing to show, and that's remembered, so the page never comes for a moment.
+    fn settle_first(&mut self, cx: &mut Context<Self>) {
+        if self.first != Some(First::Missing) || self.first_settled.is_some() {
+            return;
+        }
+        let known = self.known.read(cx);
+        if !known.has_answers() {
+            return;
+        }
+        match settled(known_missing(known)) {
+            Some(missing) => self.first_settled = Some(missing),
+            None => self.first_seen(),
+        }
+    }
+
+    /// The first start is over, and that's remembered. It's in Settings from now on.
+    fn first_seen(&mut self) {
+        self.first = None;
+        self.first_settled = None;
+        self.welcome.set(false);
+        let mut settings = Settings::load();
+        (settings.saw_first_start, settings.saw_permissions) = (true, true);
+        // If it can't be saved, it comes up once more after the next start.
+        let _ = settings.save();
+    }
+
+    /// The lines that the page for someone who had SyncBridge before lists, and the lines
+    /// whose button was pressed on the page, which count as answered.
+    pub fn first_only(&self) -> Option<Vec<Permission>> {
+        let is_whole = self.first == Some(First::Whole);
+        self.first_settled.clone().filter(|_| !is_whole)
+    }
+
+    pub fn first_asked(&self) -> &[Permission] {
+        &self.first_asked
+    }
+
+    /// Whether the page of the first start takes a press: not in the first half second
+    /// after it appeared or came back in the window.
+    fn first_takes_presses(&self) -> bool {
+        page_takes_presses(self.first_since.map(|since| since.elapsed()))
     }
 
     /// Whether SyncBridge uses the network yet: see `start_connecting`.
@@ -569,13 +626,20 @@ impl SyncBridge {
     /// Something was pressed on a line of the first start, in the window or in the panel.
     pub fn first_pressed(&mut self, pressed: Pressed, cx: &mut Context<Self>) {
         match pressed {
-            // From now on SyncBridge uses the network, and the system asks about it.
-            Pressed::UseNetwork => self.use_network(cx),
-            Pressed::Starts(on) => self.first_starts = on,
             // The drawing plays once more.
             Pressed::Pointed => self.first_scene = None,
             // Only the panel folds its lines, and it keeps that itself.
             Pressed::Open(_) => {}
+            // The keyboard gets here too, which the window's own guard doesn't see.
+            _ if !self.first_takes_presses() => {}
+            // From now on SyncBridge uses the network, and the system asks about it.
+            Pressed::UseNetwork => self.use_network(cx),
+            Pressed::Starts(on) => self.first_starts = on,
+            Pressed::Asked(line) => {
+                if !self.first_asked.contains(&line) {
+                    self.first_asked.push(line);
+                }
+            }
         }
         cx.notify();
     }
@@ -598,11 +662,7 @@ impl SyncBridge {
     /// How far the drawing of the first start has played, from 0 to 1, and how clear it is.
     /// It plays once when another line becomes the next one, and then rests. Under "Reduce
     /// motion" it's at its end at once, and fades in.
-    pub fn first_scene(
-        &mut self,
-        next: Option<crate::permissions::Permission>,
-        window: &Window,
-    ) -> (f32, f32) {
+    pub fn first_scene(&mut self, next: Option<Permission>, window: &Window) -> (f32, f32) {
         let started = match self.first_scene {
             Some((line, started)) if line == next => started,
             _ => {
@@ -629,13 +689,16 @@ impl SyncBridge {
     /// switch for starting with the computer is applied now, if it's still on, and from now
     /// on SyncBridge uses the network: the code comes next.
     pub fn welcomed(&mut self, cx: &mut Context<Self>) {
-        let was = self.first.take();
-        self.welcome.set(false);
-        let mut settings = Settings::load();
-        (settings.saw_first_start, settings.saw_permissions) = (true, true);
-        // If it can't be saved, it comes up once more after the next start.
-        let _ = settings.save();
-        if applies_start(was, self.first_starts) {
+        // A click or a key that was on its way to something else when the page came up.
+        if !self.first_takes_presses() {
+            return;
+        }
+        let was = self.first;
+        self.first_seen();
+        // A build that's being worked on registers nothing, as `startup::catch_up` leaves
+        // the entry alone there: trying the page must not make the system start a debug
+        // binary with the computer.
+        if applies_start(was, self.first_starts, cfg!(debug_assertions)) {
             self.known
                 .update(cx, |known, cx| known.open_at_start(true, cx));
         }
@@ -673,12 +736,6 @@ impl SyncBridge {
         self.connected.set(self.phone.is_some());
         self.away.set(false);
         self.turned.set(false);
-        // A phone was connected while the first start's page was still up, which can happen
-        // once the network is used. The page gave way to the phone, so what's left of it is
-        // what isn't allowed yet, once. Nothing was registered for starting with the computer.
-        if self.phone.is_some() && self.first == Some(First::Whole) {
-            self.first = Some(First::Missing);
-        }
         self.whereabouts_changed(cx);
     }
 
@@ -883,21 +940,38 @@ impl Render for SyncBridge {
         // Under "Reduce motion" the shape is the other one at once.
         let turned = self.turned.follow(window, cx);
         let question = self.question.follow(window, cx);
-        // The first start. For someone who had SyncBridge before, what isn't allowed yet
-        // comes up over the window. If nothing is, there's nothing to show, and it's done.
-        if self.first == Some(First::Missing)
-            && self.known.read(cx).has_looked()
-            && self.missing(cx) == 0
-        {
-            self.welcomed(cx);
-        }
+        // The first start. Without a phone the whole page is in the place of the code. It
+        // makes way for a phone that asks, which can happen once the network is used, and
+        // comes back after that, over the window once there's a phone, with its lines, its
+        // switch and "Done". For someone who had SyncBridge before, what isn't allowed yet
+        // comes up over the window.
         let first = self.first(cx);
-        self.welcome.set(first == Some(First::Missing));
-        // The whole page is in the place of the code. It gives way to a phone that asks,
-        // which can happen once the network is used.
-        let shows_first = first == Some(First::Whole)
-            && self.phone.is_none()
-            && !self.connect.read(cx).is_asking();
+        let (has_phone, is_asked) = (self.phone.is_some(), self.connect.read(cx).is_asking());
+        let (shows_first, is_over) = first_is(first, has_phone, is_asked);
+        self.welcome.set(is_over);
+        // It takes no press right after it appeared or came back: a click meant for "Yes,
+        // they match" or "No" can't land on "Done".
+        let is_up = shows_first || is_over;
+        if is_up && !self.first_was_up {
+            self.first_since = Some(Instant::now());
+        }
+        self.first_was_up = is_up;
+        let since = self.first_since;
+        let guard = is_up.then(|| {
+            canvas(
+                |_, _, _| (),
+                move |_, (), window, _| {
+                    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                        let shown = since.map(|since| since.elapsed());
+                        if phase == DispatchPhase::Capture && !page_takes_presses(shown) {
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+        });
         let welcome = self.welcome.follow(window, cx);
         let quit_hint = self.quit_hint.follow(window, cx);
         let said = self.said_shown.follow(window, cx);
@@ -923,7 +997,10 @@ impl Render for SyncBridge {
                 if event.keystroke.key != "escape" {
                     return;
                 }
-                if this.welcome.is_on() && !this.question.is_on() {
+                // Esc on what isn't allowed yet means "Done", which only marks it as seen. On
+                // the whole first start "Done" registers and uses the network, so there Esc
+                // is nothing.
+                if escape_is_done(this.welcome.is_on(), this.question.is_on(), this.first) {
                     this.welcomed(cx);
                 }
                 this.ask_to_disconnect(false, cx);
@@ -948,6 +1025,7 @@ impl Render for SyncBridge {
             .when(connected < 1. && alone < 1., |parent| {
                 parent.children(self.connecting(connected, window, cx))
             })
+            .children(guard)
             .when_some(theme.material.filter(|_| shows_first), |parent, roles| {
                 parent.child(self.first_page(theme, roles, window, cx))
             })
@@ -1142,9 +1220,11 @@ impl SyncBridge {
         )
     }
 
-    /// For someone who had SyncBridge before the first start: what this computer doesn't allow
-    /// yet, once, over whatever the window shows. Nothing on it asks by itself, and "Done" is
-    /// there from the first moment.
+    /// The first start over whatever the window shows. For someone who had SyncBridge before,
+    /// it's what this computer didn't allow when the page came up. And it's the whole page
+    /// once there's a phone: a phone can ask while the page is up, and after it was
+    /// connected the page is back with its lines, its switch and "Done". Nothing on it asks
+    /// by itself, and "Done" is there from the first moment.
     fn first_permissions(
         &mut self,
         theme: &Theme,
@@ -1152,15 +1232,21 @@ impl SyncBridge {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        const TITLE: &str = "Permissions";
+        let is_whole = self.first == Some(First::Whole);
+        let title = if is_whole {
+            crate::screens::first_title()
+        } else {
+            "Permissions"
+        };
         let roles = theme.material.unwrap_or(&crate::material::SETS[1][0]);
         let phone = self.files.read(cx).phone_in_text();
         let look = FirstLook {
             is_compact: false,
-            only_missing: true,
-            uses_network: true,
+            only: self.first_only(),
+            pressed: self.first_asked.clone(),
+            uses_network: self.uses_network,
             opened: None,
-            starts: None,
+            starts: is_whole.then_some(self.first_starts),
         };
         let pressed = Self::on_first_pressed(cx);
         let lines = first_rows(theme, roles, &self.known, &phone, look, pressed, window, cx);
@@ -1169,9 +1255,23 @@ impl SyncBridge {
             .position(|(_, focus)| focus.contains_focused(window, cx));
         self.welcome_list.keep_in_sight(focused, window);
         let lines = lines.into_iter().map(|(line, _)| line);
-        let (allowed, all) = allowed_of(&first_lines(self.known.read(cx), &phone, true));
+        let all = first_lines(self.known.read(cx), &phone, self.uses_network);
+        let under_title = if is_whole {
+            "Everything is on from the start. You can go on without any of these.".to_owned()
+        } else {
+            let (allowed, all) = allowed_of(&all);
+            format!("{allowed} of {all} allowed")
+        };
+        // On the whole page the filled button is the next line's, and this one once no
+        // line is left that nobody answered.
+        let is_done = is_whole && next_line(&all, &self.first_asked).is_none();
         let tallest = room(window).height - px(32.);
-        let done = on(theme.raised, theme, button(theme, "Done"))
+        let done = if is_done {
+            primary_button(theme, "Done")
+        } else {
+            button(theme, "Done")
+        };
+        let done = on(theme.raised, theme, done)
             .min_w(px(96.))
             .on_click(cx.listener(|this, _, _, cx| this.welcomed(cx)));
         over_window(
@@ -1180,7 +1280,7 @@ impl SyncBridge {
             question_card(theme, progress, 520.)
                 .id("first permissions")
                 .role(Role::Dialog)
-                .aria_label(TITLE)
+                .aria_label(title)
                 .track_focus(&self.welcoming)
                 .max_h(tallest)
                 .px(px(24.))
@@ -1188,13 +1288,13 @@ impl SyncBridge {
                 .pb(px(20.))
                 .flex()
                 .flex_col()
-                .child(headline(theme).flex_none().child(TITLE))
+                .child(headline(theme).flex_none().child(title))
                 .child(
                     div()
                         .flex_none()
                         .pb(px(12.))
                         .text_color(theme.muted)
-                        .child(format!("{allowed} of {all} allowed")),
+                        .child(under_title),
                 )
                 .child(
                     div()
@@ -1254,9 +1354,45 @@ fn first_due(has_seen: bool, had_before: bool, has_page: bool) -> Option<First> 
 
 /// Whether "Done" registers SyncBridge to start with the computer: on the whole page, with
 /// its switch still on. Someone who switched it off first, or who only saw what wasn't
-/// allowed yet, has nothing registered.
-fn applies_start(was: Option<First>, switch_is_on: bool) -> bool {
-    was == Some(First::Whole) && switch_is_on
+/// allowed yet, has nothing registered. Neither has a build that's being worked on, which
+/// is no program to start with the computer.
+fn applies_start(was: Option<First>, switch_is_on: bool, is_debug: bool) -> bool {
+    was == Some(First::Whole) && switch_is_on && !is_debug
+}
+
+/// Whether Esc in the window means "Done" on the first start: only on the page for someone
+/// who had SyncBridge before, which is over the window, and not while the question before
+/// disconnecting is over that. "Done" on the whole page registers SyncBridge to start with
+/// the computer and lets it use the network, which Esc must never do.
+fn escape_is_done(page_is_over: bool, is_asked_to_disconnect: bool, first: Option<First>) -> bool {
+    page_is_over && !is_asked_to_disconnect && first == Some(First::Missing)
+}
+
+/// Where the first start shows in the window: as a page in the place of the code, or over
+/// whatever the window shows. The whole page is in the place of the code while there's no
+/// phone, makes way for a phone that asks, and is over the window once a phone is
+/// connected. What isn't allowed yet, for someone who had SyncBridge before, is always
+/// over the window.
+fn first_is(first: Option<First>, has_phone: bool, is_asked: bool) -> (bool, bool) {
+    match first {
+        Some(First::Whole) if has_phone => (false, true),
+        Some(First::Whole) => (!is_asked, false),
+        Some(First::Missing) => (false, !is_asked || has_phone),
+        None => (false, false),
+    }
+}
+
+/// What the page for someone who had SyncBridge before lists: what's missing, if anything
+/// is. With nothing missing there's no page.
+fn settled(missing: Vec<Permission>) -> Option<Vec<Permission>> {
+    Some(missing).filter(|missing| !missing.is_empty())
+}
+
+/// Whether the page of the first start takes a press, this long after it appeared or came
+/// back in the window. A press right then was meant for what was there before, like the
+/// answers about a phone's number. `None`: it isn't up in the window.
+fn page_takes_presses(since_shown: Option<Duration>) -> bool {
+    since_shown.is_none_or(|since| since >= READABLE_AFTER)
 }
 
 /// How long the drawing of the first start plays, and how long it fades in under "Reduce
@@ -1564,12 +1700,72 @@ pub mod tests {
     #[test]
     fn starting_with_the_computer_is_only_registered_with_done_and_the_switch_on() {
         // The whole page, with its switch as it came: on.
-        assert!(applies_start(Some(First::Whole), true));
+        assert!(applies_start(Some(First::Whole), true, false));
         // Someone switched it off first: nothing is registered.
-        assert!(!applies_start(Some(First::Whole), false));
+        assert!(!applies_start(Some(First::Whole), false, false));
         // Someone who had SyncBridge before keeps what they had, whatever that was.
-        assert!(!applies_start(Some(First::Missing), true));
-        assert!(!applies_start(None, true));
+        assert!(!applies_start(Some(First::Missing), true, false));
+        assert!(!applies_start(None, true, false));
+        // A build that's being worked on never registers itself.
+        assert!(!applies_start(Some(First::Whole), true, true));
+    }
+
+    #[test]
+    fn the_whole_page_stays_the_whole_page_until_done() {
+        let whole = Some(First::Whole);
+        // No phone: it's in the place of the code.
+        assert_eq!(first_is(whole, false, false), (true, false));
+        // A phone asks, once the network is used: the page makes way for the number.
+        assert_eq!(first_is(whole, false, true), (false, false));
+        // It was connected: the page is back, over the window, with its switch and "Done".
+        assert_eq!(first_is(whole, true, false), (false, true));
+        // Someone who had SyncBridge before: over the window, with or without a phone, and
+        // not over a number that's asked about.
+        let missing = Some(First::Missing);
+        assert_eq!(first_is(missing, true, false), (false, true));
+        assert_eq!(first_is(missing, false, false), (false, true));
+        assert_eq!(first_is(missing, false, true), (false, false));
+        // "Done" was pressed.
+        for has_phone in [false, true] {
+            assert_eq!(first_is(None, has_phone, false), (false, false));
+        }
+    }
+
+    #[test]
+    fn esc_in_the_window_is_never_done_on_the_whole_first_start() {
+        // What isn't allowed yet, over the window: Esc puts it away, as "Done" does.
+        assert!(escape_is_done(true, false, Some(First::Missing)));
+        // The whole page over the window, once there's a phone: Esc is nothing.
+        assert!(!escape_is_done(true, false, Some(First::Whole)));
+        // The question before disconnecting is over it, and Esc is its "Stay connected".
+        assert!(!escape_is_done(true, true, Some(First::Missing)));
+        // Nothing is over the window.
+        assert!(!escape_is_done(false, false, Some(First::Missing)));
+        assert!(!escape_is_done(false, false, None));
+    }
+
+    #[test]
+    fn someone_who_updated_sees_the_page_only_when_something_is_missing() {
+        use Permission::{Accessibility, Notifications};
+        // Everything that can be known is allowed: no page, and that's remembered.
+        assert_eq!(settled(Vec::new()), None);
+        // Otherwise the page lists what's missing, and keeps that list until "Done".
+        let missing = vec![Notifications, Accessibility];
+        assert_eq!(settled(missing.clone()), Some(missing));
+    }
+
+    #[test]
+    fn the_first_start_takes_no_press_right_after_it_appeared() {
+        let millis = Duration::from_millis;
+        // It came up, or came back when a phone's question gave way to it: a click that
+        // was on its way to "Yes, they match" or "No" can't land on "Done".
+        for since in [0, 120, 499] {
+            assert!(!page_takes_presses(Some(millis(since))), "{since}");
+        }
+        assert!(page_takes_presses(Some(READABLE_AFTER)));
+        assert!(page_takes_presses(Some(millis(9000))));
+        // It isn't up in the window: "Done" in the panel has the panel's own guard.
+        assert!(page_takes_presses(None));
     }
 
     #[test]

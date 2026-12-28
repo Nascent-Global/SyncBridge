@@ -595,15 +595,25 @@ fn they_hear_of_each_other_on_the_network() {
     let folder = Folder::new("mobile-heard");
     let engine = phone(&folder.0.join("phone"));
     let computer = TestComputer::new(&folder, "Test Mac");
-    let (_waiting, found) = computer.wait();
+    // On every address, as the desktop app waits: the search finds it at the network's address.
+    let anywhere = ([0, 0, 0, 0], 0).into();
+    let waiting =
+        Session::be_found(computer.me(), Side::Computer, anywhere, computer.list()).unwrap();
     engine.look().unwrap();
     computer.find(&engine);
-    let id = found.fingerprint.to_string();
+    let id = computer.me().identity.fingerprint().to_string();
     let heard = wait_for(|| engine.nearby().into_iter().find(|found| found.id == id));
     assert_eq!(heard.name, "Test Mac");
-    // The tap, the way the app does it.
+    // The tap, the way the app does it, and the computer's yes.
     engine.connect(id).unwrap();
-    number_at_phone(&engine);
+    let (at_phone, _) = number_at_phone(&engine);
+    assert_eq!(at_phone, number_at_computer(&waiting));
+    waiting.answer(true);
+    paired_at_computer(&waiting);
+    wait_for(|| {
+        let mut events = engine.events().into_iter();
+        events.find(|event| matches!(event, EngineEvent::Paired { .. }))
+    });
 }
 
 /// Nothing on the network can make the phone pair: only a tap on the phone starts it. A computer

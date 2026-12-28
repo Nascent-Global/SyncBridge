@@ -7,15 +7,32 @@
 //! - GNOME and KDE on Wayland have a door of their own for this, the "RemoteDesktop" portal, and
 //!   ask the person themselves before they open it.
 //!
-//! Only what can be tried on any computer is here so far: which way a desktop gets, the numbers
-//! Linux has for buttons and keys, the keyboard that's made up for typing, and how far scrolling
-//! goes. Talking to the desktops needs libraries that aren't in the build yet, so `WORKS_HERE`
-//! still says no on Linux. None of this ran on Linux.
+//! This file has what the three have in common and what can be tried on any computer: which way
+//! a desktop gets, the numbers Linux has for buttons and keys, the keyboard that's made up for
+//! typing, and how far scrolling goes. The ways themselves are in `linux/`, one file each, and
+//! `linux/computer.rs` is what the rest of the remote talks to.
+//!
+//! None of this ran on Linux. The ways are built for the tests on a Mac too, where their
+//! libraries are there for that, so at least what they say to those libraries is checked.
 
-// Nothing calls these yet, except the tests.
-#![allow(dead_code)]
+// Only Linux uses what's in here. The tests elsewhere don't reach all of it.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod computer;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod lock;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod portal;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod wlroots;
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+mod x11;
 
 use syncbridge_core::net::MediaKey;
+
+#[cfg(target_os = "linux")]
+pub(super) use computer::{Linux, double_click_time, escape_is_down, is_asleep, is_locked};
 
 use super::{Button, Key, TypingKey};
 
@@ -174,56 +191,100 @@ pub(super) fn letter_sym(letter: char) -> Option<u32> {
     }
 }
 
-/// The keys that the made-up keyboard keeps for letters: Linux's numbers between Enter's and
-/// the arrows', where none of the named keys is.
-const FIRST_LETTER: u32 = 29;
-const LAST_LETTER: u32 = 104;
-const ROOM: usize = (LAST_LETTER - FIRST_LETTER + 1) as usize;
+/// How long a desktop gets to answer over D-Bus. It answers within a moment, or something is
+/// wrong with it, and then nothing here waits for it any longer than this.
+pub(super) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The number for a letter that a keyboard's layout calls it by. Linux has the table of the older
+/// numbers, and elsewhere there's none to ask, which only the tests notice.
+pub(super) fn known_sym(letter: char) -> Option<u32> {
+    let own = letter_sym(letter)?;
+    #[cfg(target_os = "linux")]
+    let own = match xkbcommon::xkb::utf32_to_keysym(u32::from(letter)).raw() {
+        0 => own,
+        known => known,
+    };
+    Some(own)
+}
+
+/// The last number that a key in a layout can have, counted Linux's way.
+const LAST_KEY: u32 = 247;
 /// A layout counts keys eight higher than Linux does, for an old reason.
 const LAYOUT_COUNTS_FROM: u32 = 8;
+/// Linux's numbers for Esc, the keys that are held with others (Ctrl, Shift, Alt and the one
+/// with the logo, on both sides) and the three locks. No letter gets one of these: a program
+/// that goes by a key's number, not by what it means, would take the letter for that key.
+const NOT_FOR_LETTERS: [u32; 12] = [1, 29, 42, 54, 56, 58, 69, 70, 97, 100, 125, 126];
+/// The letters that the made-up keyboard always has: everything on an English keyboard, from
+/// the space to the tilde.
+const ALWAYS: std::ops::RangeInclusive<char> = ' '..='~';
+const ALWAYS_COUNT: usize = 95;
+
+/// Linux's number for the key in this place among the letters' keys. They're the numbers from
+/// 2 on that aren't a named key's and aren't kept free.
+fn letter_code(place: usize) -> Option<u32> {
+    let is_free = |code: &u32| {
+        !NOT_FOR_LETTERS.contains(code) && Named::ALL.iter().all(|key| key.code() != *code)
+    };
+    (2..=LAST_KEY).filter(is_free).nth(place)
+}
+
+/// How many letters can have a key besides the ones that always do.
+fn room() -> usize {
+    (0..).map_while(letter_code).count() - ALWAYS_COUNT
+}
 
 /// The letters that the made-up keyboard has keys for. A made-up keyboard brings its own
 /// layout, so every letter of every language can get a key of its own, whatever layout the real
 /// keyboard has.
+///
+/// A desktop hands the layout to every program that listens to a keyboard, not only to the one
+/// that's typed into. So the layout mustn't tell what was typed: the English letters, digits
+/// and signs are always all there, in a fixed order, and the others are kept sorted, not in the
+/// order they came. Which other letters were typed lately can still be read from it.
 #[derive(Default)]
 pub(super) struct Letters {
-    keys: Vec<char>,
+    /// The ones that aren't always there, sorted.
+    more: Vec<char>,
 }
 
 impl Letters {
     /// Gives every letter of `text` a key, and says yes if the desktop has to be told the
     /// layout again. When the keys run out it starts over with only these letters. More
-    /// different letters at once than there are keys can't all get one: text comes in pieces
-    /// far shorter than that.
+    /// different letters at once than there are keys can't all get one.
     pub fn make_room(&mut self, text: &[char]) -> bool {
+        let needs_key = |letter: &char| letter_sym(*letter).is_some() && !ALWAYS.contains(letter);
         let mut new: Vec<char> = Vec::new();
-        for letter in text {
-            let is_typed = letter_sym(*letter).is_some();
-            if is_typed && !self.keys.contains(letter) && !new.contains(letter) {
+        for letter in text.iter().filter(|letter| needs_key(*letter)) {
+            if !self.more.contains(letter) && !new.contains(letter) {
                 new.push(*letter);
             }
         }
         if new.is_empty() {
             return false;
         }
-        if self.keys.len() + new.len() > ROOM {
-            self.keys.clear();
-            for letter in text {
-                let is_typed = letter_sym(*letter).is_some();
-                if is_typed && !self.keys.contains(letter) && self.keys.len() < ROOM {
-                    self.keys.push(*letter);
+        let room = room();
+        if self.more.len() + new.len() > room {
+            self.more.clear();
+            for letter in text.iter().filter(|letter| needs_key(*letter)) {
+                if !self.more.contains(letter) && self.more.len() < room {
+                    self.more.push(*letter);
                 }
             }
         } else {
-            self.keys.append(&mut new);
+            self.more.append(&mut new);
         }
+        self.more.sort_unstable();
         true
     }
 
     /// Linux's number for the key that types this letter.
     pub fn code(&self, letter: char) -> Option<u32> {
-        let place = self.keys.iter().position(|key| *key == letter)?;
-        Some(FIRST_LETTER + place as u32)
+        if ALWAYS.contains(&letter) {
+            return letter_code((u32::from(letter) - u32::from(*ALWAYS.start())) as usize);
+        }
+        let place = self.more.binary_search(&letter).ok()?;
+        letter_code(ALWAYS_COUNT + place)
     }
 
     /// The layout as a desktop reads it: the named keys under Linux's own numbers for them, and
@@ -231,10 +292,10 @@ impl Letters {
     /// that the text asks to "include" are on every computer that has a desktop.
     pub fn layout(&self) -> String {
         let named = Named::ALL.map(|key| (key.code(), key.name().to_owned()));
-        let letters = self.keys.iter().enumerate().map(|(place, letter)| {
+        let letters = ALWAYS.chain(self.more.iter().copied());
+        let letters = letters.filter_map(|letter| {
             // A "U" and the letter's number in Unicode is a name that every layout knows.
-            let name = format!("U{:04X}", u32::from(*letter));
-            (FIRST_LETTER + place as u32, name)
+            Some((self.code(letter)?, format!("U{:04X}", u32::from(letter))))
         });
         let keys: Vec<(u32, String)> = named.into_iter().chain(letters).collect();
 
@@ -350,10 +411,21 @@ mod tests {
                 assert_ne!(key.sym(), other.sym(), "{key:?} and {other:?}");
                 assert_ne!(key.name(), other.name(), "{key:?} and {other:?}");
             }
-            // The letters' keys are somewhere else, and a layout has room for all of them.
-            assert!(!(FIRST_LETTER..=LAST_LETTER).contains(&key.code()));
             assert!(key.code() + LAYOUT_COUNTS_FROM <= 255);
         }
+        // The letters' keys are all different, none is a named key's or one that's kept free,
+        // and a layout has room for all of them.
+        let letters: Vec<u32> = (0..).map_while(letter_code).collect();
+        assert_eq!(letters.len(), ALWAYS_COUNT + room());
+        assert!(room() >= 100);
+        assert_eq!(letter_code(letters.len()), None);
+        for (place, code) in letters.iter().enumerate() {
+            assert!(!letters[place + 1..].contains(code));
+            assert!(Named::ALL.iter().all(|key| key.code() != *code));
+            assert!(!NOT_FOR_LETTERS.contains(code));
+            assert!((2..=LAST_KEY).contains(code));
+        }
+        assert_eq!(ALWAYS.count(), ALWAYS_COUNT);
         assert_ne!(button_code(Button::Left), button_code(Button::Right));
         assert_ne!(x11_button(Button::Left), x11_button(Button::Right));
     }
@@ -376,17 +448,31 @@ mod tests {
     }
 
     #[test]
-    fn every_letter_gets_a_key_and_keeps_it() {
+    fn ordinary_typing_never_changes_the_layout() {
+        let mut keyboard = Letters::default();
+        let before = keyboard.layout();
+        assert!(!keyboard.make_room(&letters("Hunter2 is ~not~ my {password}!")));
+        assert_eq!(keyboard.layout(), before);
+        // Every one of them has a key from the start, and always the same one.
+        assert_eq!(keyboard.code(' '), letter_code(0));
+        assert_eq!(keyboard.code('~'), letter_code(ALWAYS_COUNT - 1));
+        assert!(ALWAYS.clone().all(|letter| keyboard.code(letter).is_some()));
+    }
+
+    #[test]
+    fn other_letters_get_a_key_and_the_layout_does_not_say_in_which_order() {
         let mut keyboard = Letters::default();
         assert!(keyboard.make_room(&letters("Zoë’s 📷")));
-        assert_eq!(keyboard.code('Z'), Some(FIRST_LETTER));
-        assert_eq!(keyboard.code('📷'), Some(FIRST_LETTER + 6));
-        assert_eq!(keyboard.code('x'), None);
-        // The same letters again need no new layout, and new ones leave the old where they are.
-        assert!(!keyboard.make_room(&letters("soso")));
-        assert!(keyboard.make_room(&letters("Zax")));
-        assert_eq!(keyboard.code('Z'), Some(FIRST_LETTER));
-        assert_eq!(keyboard.code('x'), Some(FIRST_LETTER + 8));
+        let one_way = keyboard.layout();
+        assert!(keyboard.code('ë').is_some() && keyboard.code('📷').is_some());
+        assert_eq!(keyboard.code('ü'), None);
+        // The same letters again need no new layout.
+        assert!(!keyboard.make_room(&letters("📷’ë")));
+        // Typed the other way round, the layout is the same.
+        let mut other = Letters::default();
+        assert!(other.make_room(&letters("📷")));
+        assert!(other.make_room(&letters("’ë")));
+        assert_eq!(other.layout(), one_way);
         // What isn't a letter gets no key.
         assert!(!keyboard.make_room(&['\n']));
         assert_eq!(keyboard.code('\n'), None);
@@ -395,34 +481,48 @@ mod tests {
     #[test]
     fn the_keyboard_starts_over_when_its_keys_run_out() {
         let mut keyboard = Letters::default();
-        let many: Vec<char> = ('\u{4e00}'..).take(ROOM).collect();
+        let room = room();
+        let many: Vec<char> = ('\u{4e00}'..).take(room).collect();
         assert!(keyboard.make_room(&many));
-        assert_eq!(keyboard.code(many[ROOM - 1]), Some(LAST_LETTER));
-        assert!(keyboard.make_room(&letters("ab")));
-        assert_eq!(keyboard.code('a'), Some(FIRST_LETTER));
-        assert_eq!(keyboard.code('b'), Some(FIRST_LETTER + 1));
+        assert_eq!(
+            keyboard.code(many[room - 1]),
+            letter_code(ALWAYS_COUNT + room - 1)
+        );
+        assert!(keyboard.make_room(&letters("éü")));
+        assert_eq!(keyboard.code('é'), letter_code(ALWAYS_COUNT));
+        assert_eq!(keyboard.code('ü'), letter_code(ALWAYS_COUNT + 1));
         assert_eq!(keyboard.code(many[0]), None);
+        // The English ones are still there.
+        assert_eq!(
+            keyboard.code('a'),
+            letter_code(('a' as usize) - (' ' as usize))
+        );
         // More than there's room for: what fits gets a key, and no number goes past the last.
-        let too_many: Vec<char> = ('\u{4e00}'..).take(ROOM + 5).collect();
+        let too_many: Vec<char> = ('\u{4e00}'..).take(room + 5).collect();
         assert!(keyboard.make_room(&too_many));
-        assert_eq!(keyboard.code(too_many[ROOM - 1]), Some(LAST_LETTER));
-        assert_eq!(keyboard.code(too_many[ROOM]), None);
+        assert!(keyboard.code(too_many[room - 1]).is_some());
+        assert_eq!(keyboard.code(too_many[room]), None);
+        assert!(keyboard.layout().matches("key <").count() <= 247);
     }
 
     #[test]
     fn the_layout_names_every_key_once() {
         let mut keyboard = Letters::default();
-        keyboard.make_room(&letters("a📷"));
+        keyboard.make_room(&letters("é📷"));
         let layout = keyboard.layout();
         // Enter is 28 for Linux, and a layout counts eight higher.
         assert!(layout.contains("<K28> = 36;\n"));
         assert!(layout.contains("key <K28> { [ Return ] };\n"));
         assert!(layout.contains("key <K164> { [ XF86AudioPlay ] };\n"));
-        assert!(layout.contains("<K29> = 37;\n"));
-        assert!(layout.contains("key <K29> { [ U0061 ] };\n"));
-        assert!(layout.contains("key <K30> { [ U1F4F7 ] };\n"));
+        // The space is the first letter, on the first key that's free.
+        assert!(layout.contains("<K2> = 10;\n"));
+        assert!(layout.contains("key <K2> { [ U0020 ] };\n"));
+        let key = |letter| keyboard.code(letter).unwrap();
+        assert!(layout.contains(&format!("key <K{}> {{ [ U0061 ] }};\n", key('a'))));
+        assert!(layout.contains(&format!("key <K{}> {{ [ U00E9 ] }};\n", key('é'))));
+        assert!(layout.contains(&format!("key <K{}> {{ [ U1F4F7 ] }};\n", key('📷'))));
         let keys = layout.matches("key <").count();
-        assert_eq!(keys, Named::ALL.len() + 2);
+        assert_eq!(keys, Named::ALL.len() + ALWAYS_COUNT + 2);
         assert_eq!(layout.matches("> = ").count(), keys);
         // As many braces close as open, and the text ends where the layout does.
         assert_eq!(layout.matches('{').count(), layout.matches('}').count());

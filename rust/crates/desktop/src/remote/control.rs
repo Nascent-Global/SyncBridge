@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 use futures_channel::oneshot;
 use syncbridge_core::net;
 
+#[cfg(target_os = "linux")]
+use super::linux::{self as system, Linux as Computer};
 #[cfg(target_os = "macos")]
 use super::mac::{self as system, Mac as Computer};
 #[cfg(windows)]
@@ -35,7 +37,7 @@ impl Control {
     /// Does what `phone` says from now on. What comes back hears when that's over, with yes if the
     /// guard ended it, and then the phone doesn't know it yet. `None` if it can't be done here, and
     /// then the phone hears that it's over.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     pub fn start(phone: net::Remote) -> Option<(Self, oneshot::Receiver<bool>)> {
         // The system is asked here, because AppKit wants to be asked on the main thread.
         let hand = Hand::new(system::double_click_time());
@@ -69,7 +71,7 @@ impl Control {
     }
 
     /// Nothing to control yet.
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     pub fn start(_: net::Remote) -> Option<(Self, oneshot::Receiver<bool>)> {
         None
     }
@@ -111,7 +113,7 @@ impl Drop for Control {
 }
 
 /// Stops the remote as soon as there's a reason, and says yes then. No once someone else did.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn watch(remote: &Remote<Computer>) -> bool {
     let mut guard = Guard::new(system::escape_is_down());
     let mut is_shut = false;
@@ -199,17 +201,17 @@ impl Guard {
 
 /// Whether the login window or the lock is in front. Nobody controls anything then.
 pub fn is_locked() -> bool {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     return system::is_locked();
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     true
 }
 
 /// Stands in for a computer that can't be controlled.
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 struct Computer;
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 impl super::System for Computer {
     fn is_allowed(&mut self) -> bool {
         false

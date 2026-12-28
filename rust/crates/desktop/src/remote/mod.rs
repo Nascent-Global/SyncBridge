@@ -9,9 +9,10 @@
 //!
 //! macOS only lets SyncBridge do this with the Accessibility permission (`permissions/`). Without
 //! it nothing happens, and what's held is still let go. Windows asks nobody, and `windows.rs`
-//! tells it. Linux can't do it yet.
+//! tells it. Linux has three ways in, one for each kind of desktop (`linux.rs`). They're built
+//! and never ran, and nothing switches them on yet: `WORKS_HERE` still says no there.
 
-// What decides is the same everywhere, but Linux has nothing to tell.
+// Nothing switches it on on Linux yet, so not all of it is reached there.
 #![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 mod control;
@@ -177,15 +178,17 @@ impl<S: System> Remote<S> {
         self.goes_on(locked)
     }
 
-    /// No if someone ended it through the system itself, as a Linux desktop lets them, or said no
-    /// when the desktop asked. That counts like Esc twice: the phone can't just start again.
+    /// No if the system can't go on. If someone at the computer ended it there, that counts like
+    /// Esc twice: the phone can't just start again. If the way in is gone, it's only over.
     fn goes_on(&self, mut locked: MutexGuard<'_, (Hand, S)>) -> bool {
-        let was_ended = locked.1.was_ended();
+        let ended = locked.1.ended();
         drop(locked);
-        if was_ended {
-            self.refuse();
+        match ended {
+            Some(Ended::ByPerson) => self.refuse(),
+            Some(Ended::NoWayIn) => self.stop(),
+            None => return true,
         }
-        !was_ended
+        false
     }
 
     /// Does what the phone said, whatever it was. False once it's stopped.
@@ -306,6 +309,16 @@ fn sane(dx: f32, dy: f32) -> Point {
     }
 }
 
+/// Why a system can't go on. Only Linux ever says so.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    /// Someone at the computer ended it through the desktop itself, or said no when it asked.
+    ByPerson,
+    /// The desktop has no way in for this, or the one it had is gone.
+    NoWayIn,
+}
+
 /// What the system is told.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
@@ -349,10 +362,10 @@ trait System {
     fn knows_the_place(&mut self) -> bool {
         true
     }
-    /// Whether someone at the computer ended it through the system itself. Only some Linux
-    /// desktops have a way for that.
-    fn was_ended(&mut self) -> bool {
-        false
+    /// Whether it can't go on, and why. Then the phone hears that it's over, and nothing looks
+    /// as if the phone were in control while nothing happens.
+    fn ended(&mut self) -> Option<Ended> {
+        None
     }
     fn pointer(&mut self) -> Option<Point>;
     fn screens(&mut self) -> Vec<Screen>;
@@ -627,7 +640,7 @@ mod tests {
     struct Pretend {
         is_allowed: bool,
         knows_the_place: bool,
-        was_ended: bool,
+        ended: Option<Ended>,
         pointer: Option<Point>,
         screens: Vec<Screen>,
         told: Vec<Event>,
@@ -645,8 +658,8 @@ mod tests {
             self.knows_the_place
         }
 
-        fn was_ended(&mut self) -> bool {
-            self.was_ended
+        fn ended(&mut self) -> Option<Ended> {
+            self.ended
         }
 
         fn pointer(&mut self) -> Option<Point> {
@@ -682,7 +695,7 @@ mod tests {
         let system = Pretend {
             is_allowed: true,
             knows_the_place: true,
-            was_ended: false,
+            ended: None,
             pointer: Some(at(100., 100.)),
             screens: vec![LAPTOP, BIG],
             told: Vec::new(),
@@ -950,7 +963,7 @@ mod tests {
         let (hand, system, _) = start();
         let remote = Remote::new(hand, system);
         assert!(remote.act(PRESS));
-        remote.hand.lock().unwrap().1.was_ended = true;
+        remote.hand.lock().unwrap().1.ended = Some(Ended::ByPerson);
         // Whatever the phone does next is the last thing, and it hears that it's over.
         assert!(!remote.take(&RemoteInput::Move { dx: 1., dy: 0. }));
         assert!(remote.is_stopped() && remote.is_refused.load(Ordering::SeqCst));
@@ -962,11 +975,22 @@ mod tests {
         // Typing and the volume notice it too.
         for input in [text("no"), RemoteInput::Volume { level: 40 }] {
             let (hand, mut system, _) = start();
-            system.was_ended = true;
+            system.ended = Some(Ended::ByPerson);
             let remote = Remote::new(hand, system);
             assert!(!remote.take(&input));
             assert!(remote.is_refused.load(Ordering::SeqCst));
         }
+    }
+
+    #[test]
+    fn a_way_in_that_is_gone_ends_it_and_is_nobodys_no() {
+        let (hand, mut system, _) = start();
+        system.ended = Some(Ended::NoWayIn);
+        let remote = Remote::new(hand, system);
+        // The phone hears that it's over, and may start again later.
+        assert!(!remote.take(&RemoteInput::Move { dx: 1., dy: 0. }));
+        assert!(remote.is_stopped());
+        assert!(!remote.is_refused.load(Ordering::SeqCst));
     }
 
     #[test]

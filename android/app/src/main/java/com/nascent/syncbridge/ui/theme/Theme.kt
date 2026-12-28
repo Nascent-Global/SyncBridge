@@ -60,10 +60,23 @@ enum class ThemeChoice { System, Light, Dark }
 enum class Theme { Classic, Material }
 
 /**
- * The theme a phone has. [written] is what was written down before, and it always holds. Without
- * it, this is the app's first start since it has two themes: a phone that already had SyncBridge,
- * which shows in saved settings or in the engine's files, keeps the classic theme until someone
- * changes it. A fresh one starts in Material.
+ * Whether the classic theme can be chosen. The owner switched it off for now: every phone is drawn
+ * in Material whatever was saved, and Settings has no "Theme", only "Colour" and "Look". What was
+ * chosen before stays saved, so with `true` here it's back. Classic's code stays as it is.
+ */
+const val CLASSIC_IS_OFFERED = false
+
+/** The themes someone can choose between in Settings. With one there's nothing to choose. */
+fun themesOffered(classicIsOffered: Boolean): List<Theme> = if (classicIsOffered) Theme.entries else listOf(Theme.Material)
+
+/** The theme a phone is drawn in when [kept] is what was chosen for it. */
+fun drawn(kept: Theme, classicIsOffered: Boolean): Theme = if (classicIsOffered) kept else Theme.Material
+
+/**
+ * The theme that's kept for a phone. [written] is what was written down before, and it always
+ * holds. Without it, this is the app's first start since it has two themes: a phone that already
+ * had SyncBridge, which shows in saved settings or in the engine's files, has the classic theme
+ * until someone changes it. A fresh one starts in Material. It's [drawn] that says what shows.
  */
 fun themeToStartWith(written: String?, hasSettings: Boolean, hasEngine: Boolean): Theme =
   Theme.entries.firstOrNull { it.name == written } ?: if (hasSettings || hasEngine) Theme.Classic else Theme.Material
@@ -74,16 +87,18 @@ fun coloursToStartWith(written: String?): Colours = Colours.entries.firstOrNull 
 /**
  * Writes the theme down the first time the app starts, so that it never changes by itself later.
  * Call it before anything else is saved: what's saved is how an earlier SyncBridge is told from none.
+ * While Classic isn't offered, nobody starts in it: Material is what's written down for a phone
+ * where nobody chose. What was written down before is left as it is.
  */
 fun settleTheme(context: Context) {
   val settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
   if (settings.contains(KIND_SETTING)) return
-  val theme = themeToStartWith(null, settings.all.isNotEmpty(), File(context.filesDir, ENGINE_FOLDER).exists())
+  val theme = drawn(themeToStartWith(null, settings.all.isNotEmpty(), File(context.filesDir, ENGINE_FOLDER).exists()), CLASSIC_IS_OFFERED)
   // At once, not later: the next thing that's saved must not be taken for an earlier SyncBridge.
   settings.edit().putString(KIND_SETTING, theme.name).putString(COLOURS_SETTING, coloursToStartWith(null).name).commit()
 }
 
-/** The theme that's chosen. Before [settleTheme] has run there's none, and that reads as the classic one. */
+/** The theme that's kept. Before [settleTheme] has run there's none, and that reads as the classic one. It isn't the one that's drawn while Classic isn't offered: see [drawn]. */
 fun SharedPreferences.theme(): Theme = themeToStartWith(getString(KIND_SETTING, null), hasSettings = true, hasEngine = true)
 
 fun SharedPreferences.colours(): Colours = coloursToStartWith(getString(COLOURS_SETTING, null))
@@ -158,7 +173,8 @@ val nightLook: Look
 
 /**
  * Wallpaper colours stay off, so SyncBridge always looks like itself. Without [theme] and
- * [colours], it shows what was chosen in Settings when this screen started.
+ * [colours], it shows what was chosen in Settings when this screen started. Every screen of the
+ * app comes through here, so this is where a kept Classic is drawn in Material while Classic isn't offered.
  */
 @Composable
 fun SyncbridgeTheme(
@@ -166,7 +182,7 @@ fun SyncbridgeTheme(
   theme: Theme = chosenTheme(),
   colours: Colours = chosenColours(),
   content: @Composable () -> Unit,
-) = Showing(colours.takeIf { theme == Theme.Material }, isDark, content)
+) = Showing(colours.takeIf { drawn(theme, CLASSIC_IS_OFFERED) == Theme.Material }, isDark, content)
 
 /**
  * The screens that are dark whatever was chosen: scanning, and the remote, so that it doesn't light

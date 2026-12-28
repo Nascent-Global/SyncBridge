@@ -251,9 +251,9 @@ On Linux and Windows, "Open With" starts a second SyncBridge if one is already r
 
 ## Two themes
 
-Both apps can be shown in two themes, chosen in Settings under "Theme": **Classic**, the look the apps started with, and **Material**, which follows Material Design 3. Under Material, "Colour" offers four sets of colours: Violet (the classic violet at full strength), Soft violet, Indigo and Plum. In the last three the surfaces are close to grey. A choice shows at once in the whole app and is remembered. Each device has its own choice.
+Both apps hold two themes: **Classic**, the look the apps started with, and **Material**, which follows Material Design 3. Classic is switched off for now: every phone and computer is drawn in Material, and Settings has no "Theme" to choose. One constant in each app decides that (`CLASSIC_IS_OFFERED` in `ui/theme/Theme.kt` on the phone and in `src/theme.rs` on the computer). A choice of Classic that was saved before stays saved, and counts again when Classic is offered again. Under Material, "Colour" offers four sets of colours: Violet (the classic violet at full strength), Soft violet, Indigo and Plum. In the last three the surfaces are close to grey. A choice shows at once in the whole app and is remembered. Each device has its own choice.
 
-A device that never had SyncBridge starts in Material with Soft violet. One that already had it stays in Classic until someone chooses.
+A device where nothing was ever chosen starts in Material with Soft violet.
 
 Light and dark hold for both themes. On the phone that is "Look" in Settings (System, Light, Dark); the computer follows the system. Material's dark surfaces are lighter than Material's own, so dark is never near-black. The colours come from the classic violet by Material's tonal palettes (`ui/theme/MaterialColours.kt` on the phone, `src/material.rs` on the computer, the same numbers), and tests work out the contrast of every pair that carries words, in all four sets, light and dark.
 

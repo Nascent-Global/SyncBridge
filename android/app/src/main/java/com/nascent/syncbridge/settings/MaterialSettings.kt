@@ -57,8 +57,10 @@ import com.nascent.syncbridge.ui.SwitchLine
 import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.Colours
+import com.nascent.syncbridge.ui.theme.CLASSIC_IS_OFFERED
 import com.nascent.syncbridge.ui.theme.Theme
 import com.nascent.syncbridge.ui.theme.ThemeChoice
+import com.nascent.syncbridge.ui.theme.themesOffered
 
 /**
  * Settings in the Material theme. It holds what the classic page holds, in Material's parts: lines
@@ -105,8 +107,10 @@ internal fun MaterialSettings(
 
       Label(stringResource(R.string.setting_looks), named, isName = true)
       Group {
-        Named(R.string.setting_kind) {
-          Segments(listOf(Theme.Classic to R.string.theme_classic, Theme.Material to R.string.theme_material), theme, onPick = onTheme)
+        // Only while there's more than one theme to choose between.
+        val themes = themesOffered(CLASSIC_IS_OFFERED)
+        if (themes.size > 1) Named(R.string.setting_kind) {
+          Segments(themes.map { it to if (it == Theme.Classic) R.string.theme_classic else R.string.theme_material }, theme, onPick = onTheme)
         }
         // The colours belong to Material. With the classic theme chosen, this whole page is the classic one, which doesn't offer them.
         Named(R.string.setting_colours) { ColourChoice(colours, onColours) }

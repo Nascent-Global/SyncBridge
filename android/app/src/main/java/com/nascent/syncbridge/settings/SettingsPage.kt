@@ -60,8 +60,10 @@ import com.nascent.syncbridge.ui.inWords
 import com.nascent.syncbridge.ui.isTextLarge
 import com.nascent.syncbridge.ui.theme.Colours
 import com.nascent.syncbridge.ui.theme.LocalLook
+import com.nascent.syncbridge.ui.theme.CLASSIC_IS_OFFERED
 import com.nascent.syncbridge.ui.theme.Theme
 import com.nascent.syncbridge.ui.theme.ThemeChoice
+import com.nascent.syncbridge.ui.theme.themesOffered
 import com.nascent.syncbridge.ui.theme.isMaterial
 
 /** Everything about the computer this phone belongs to. Reached from the settings icon on any screen. */
@@ -116,9 +118,12 @@ fun SettingsPage(
         bridge.connectsByItself,
         bridge::setConnectsByItself,
       )
-      // The way to the other theme. Its colours belong to Material, so they're only offered there.
-      Text(stringResource(R.string.setting_kind), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodyLarge)
-      Choice(listOf(Theme.Classic to R.string.theme_classic, Theme.Material to R.string.theme_material), kind, onKind)
+      // The way to the other theme, while there is one to choose. Its colours belong to Material, so they're only offered there.
+      val themes = themesOffered(CLASSIC_IS_OFFERED)
+      if (themes.size > 1) {
+        Text(stringResource(R.string.setting_kind), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodyLarge)
+        Choice(themes.map { it to if (it == Theme.Classic) R.string.theme_classic else R.string.theme_material }, kind, onKind)
+      }
       Text(stringResource(R.string.setting_theme), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodyLarge)
       Choice(
         listOf(ThemeChoice.System to R.string.theme_system, ThemeChoice.Light to R.string.theme_light, ThemeChoice.Dark to R.string.theme_dark),

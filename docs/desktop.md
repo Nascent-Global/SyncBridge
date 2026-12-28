@@ -81,7 +81,7 @@ Changing screens takes 180 ms. The screens move 10 points in the direction of th
 
 A phone finds this computer and asks, and this screen answers. It lists no phones and asks none. The waiting runs in a `Session` from `core`, and a search runs beside it only to tell whether the local network may be used. Under the code a line says "Or open SyncBridge on your phone and tap (this computer's name)", with a mark that turns while a phone can ask.
 
-- An answer goes to the number that was on the screen when its button was drawn (`answer_to`). If another one took its place, nothing happens.
+- An answer goes to the number that was on the screen when its button was drawn (`answer_to`). If another one took its place, nothing happens. And it only counts once that number has stood for half a second (`may_answer`), in the window as in the panel, so a click that was on its way when one phone's question gave way to another's doesn't answer the new one.
 - A session is let go away from the screen with `finish` (`let_go` in `mod.rs`). If it turns out that the phone said yes just then, the two are paired and that counts. It doesn't when someone here pressed "No", disconnected since, or another phone was quicker. Then the phone is taken off the list again (`late`).
 - When too many devices asked to pair, `core` makes the next ones wait, and the screen suggests scanning the code.
 

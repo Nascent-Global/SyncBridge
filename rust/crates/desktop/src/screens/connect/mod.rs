@@ -22,6 +22,7 @@ use syncbridge_core::net::{
 };
 use syncbridge_core::{folders, user};
 
+use super::READABLE_AFTER;
 use super::problem::{self, During};
 use crate::permissions::Known;
 use crate::sidebar::TURNING;
@@ -139,6 +140,15 @@ fn is_about(seen: &str, asked: Option<&str>) -> bool {
     asked == Some(seen)
 }
 
+/// Whether an answer counts: only for the number that's asked about, and only once that has
+/// stood there long enough to be read. `asked` is that number, with how long ago it came up. When
+/// one phone's visit ends just before a click, the next phone's number comes up under the
+/// pointer, and that click was meant for what was there before. The panel under the icon takes
+/// no press for as long after what it asks has changed. The keyboard gets here too.
+fn may_answer(seen: &str, asked: Option<(&str, Duration)>) -> bool {
+    asked.is_some_and(|(number, stood)| is_about(seen, Some(number)) && stood >= READABLE_AFTER)
+}
+
 /// How the other way of connecting works, under the code: the phone finds this computer, and one
 /// tap there asks. `name` is what this computer tells phones it's called.
 fn other_way(name: Option<&str>) -> String {
@@ -152,6 +162,8 @@ struct Asking {
     name: String,
     /// To compare with the phone.
     number: String,
+    /// When that number came up here. An answer right then doesn't count: see `may_answer`.
+    since: Instant,
     /// We said yes, and now it's up to the phone.
     we_agree: bool,
 }
@@ -166,6 +178,11 @@ pub enum Step {
 }
 
 impl Asking {
+    /// The number that's asked about, and how long it has stood here.
+    fn asked(&self) -> (&str, Duration) {
+        (&self.number, self.since.elapsed())
+    }
+
     fn step(&self) -> Step {
         if self.we_agree {
             Step::Waiting
@@ -352,12 +369,15 @@ impl ConnectScreen {
         });
     }
 
-    /// As when a phone found this computer and asks to connect.
+    /// As when a phone found this computer and asks to connect, long enough ago for an answer to
+    /// count.
     #[cfg(test)]
     pub fn is_asked(&mut self, name: &str, cx: &mut Context<Self>) {
+        let since = Instant::now().checked_sub(READABLE_AFTER);
         self.asking = Some(Asking {
             name: name.into(),
             number: "123 456".into(),
+            since: since.expect("the computer runs for longer than that"),
             we_agree: false,
         });
         cx.notify();
@@ -393,6 +413,7 @@ impl ConnectScreen {
                         self.asking = Some(Asking {
                             name,
                             number,
+                            since: Instant::now(),
                             we_agree: false,
                         });
                     } else if let Some(findable) = &self.findable {
@@ -450,10 +471,10 @@ impl ConnectScreen {
     }
 
     /// Yes, the phone shows `number` too: the one that was there when the button was drawn. By now
-    /// there can be another one, which nobody compared.
+    /// there can be another one, which nobody compared, or this one has only just come up.
     pub fn agree(&mut self, number: &str, cx: &mut Context<Self>) {
         if let Some(asking) = &mut self.asking
-            && is_about(number, Some(&asking.number))
+            && may_answer(number, Some(asking.asked()))
         {
             if let Some(session) = &self.findable {
                 session.answer_to(number, true);
@@ -465,10 +486,10 @@ impl ConnectScreen {
         }
     }
 
-    /// Someone pressed "No". `number` is the one that was on the screen.
+    /// Someone pressed "No". `number` is the one that was on the screen. It counts when "Yes,
+    /// they match" would.
     pub fn refuse(&mut self, number: &str, cx: &mut Context<Self>) {
-        let asked = self.asking.as_ref().map(|asking| asking.number.as_str());
-        if is_about(number, asked) {
+        if may_answer(number, self.asking.as_ref().map(Asking::asked)) {
             self.end_asking(cx);
         }
     }
@@ -802,6 +823,23 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_does_not_count_for_a_number_that_only_just_came_up() {
+        let millis = Duration::from_millis;
+        let asked = |stood| Some(("123 456", millis(stood)));
+        // One phone's visit ended just before the click, and the next phone's number came up
+        // under the pointer: neither "Yes, they match" nor "No" was meant for it.
+        for stood in [0, 1, 120, 300, 499] {
+            assert!(!may_answer("123 456", asked(stood)), "{stood}");
+        }
+        // Once it could be read, an answer counts.
+        assert!(may_answer("123 456", Some(("123 456", READABLE_AFTER))));
+        assert!(may_answer("123 456", asked(9000)));
+        // Never for another number, however long that has stood, and not when nobody asks.
+        assert!(!may_answer("123 456", Some(("654 321", millis(9000)))));
+        assert!(!may_answer("123 456", None));
+    }
+
+    #[test]
     fn the_other_way_names_this_computer() {
         assert_eq!(
             other_way(Some("Zoë’s MacBook")),
@@ -839,6 +877,7 @@ mod tests {
         let mut asking = Asking {
             name: "Zoë’s phone".into(),
             number: "123 456".into(),
+            since: Instant::now(),
             we_agree: false,
         };
         assert_eq!(asking.step(), Step::Comparing);

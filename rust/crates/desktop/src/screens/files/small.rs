@@ -9,7 +9,7 @@ use syncbridge_core::{Direction, Status, Transfer};
 use super::item::Listed;
 use super::receive::{CANNOT_RECEIVE, DID_NOT_WORK};
 use super::{FilesScreen, Whereabouts};
-use crate::screens::{ForPanel, nothing_here};
+use crate::screens::{ForPanel, Nothing, nothing_here};
 use crate::theme::Theme;
 use crate::ui::{button, on};
 
@@ -65,7 +65,9 @@ impl FilesScreen {
         }
         let above = rows.len();
         let (items, focused) = self.items(theme, Listed::Both, asked, window, cx);
-        if rows.is_empty() && items.is_empty() {
+        // In Material's compact panel the empty shelf says it, and no sentence.
+        let nothing = (rows.is_empty() && items.is_empty()).then_some(Nothing::Yet);
+        if nothing.is_some() && !theme.is_material() {
             let (title, hint) = self.receiving_says();
             rows.push(nothing_here(theme, title, hint.into()).into_any_element());
         }
@@ -80,6 +82,7 @@ impl FilesScreen {
             rows,
             focused,
             can_clear: self.transfers.iter().any(Transfer::is_over),
+            nothing,
         }
     }
 

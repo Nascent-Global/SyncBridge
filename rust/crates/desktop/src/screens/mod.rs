@@ -35,7 +35,9 @@ pub use files::{
     opens_there, readable, saved_in, show_file, waiting_text,
 };
 pub use notifications::{AskForAlerts, CloseAlert, NotificationsScreen, SWITCH as ALERTS_SWITCH};
-pub use remote::{RemoteScreen, control_line, permission_line, screen_with_pointer};
+pub use remote::{
+    RemoteScreen, control_line, control_switch, permission_line, screen_with_pointer,
+};
 pub use settings::{AskToDisconnect, GoTo, GoToPart, SettingsScreen, short};
 
 /// What a screen gives the panel under the icon for its part: the rows of its own list, made
@@ -48,6 +50,18 @@ pub struct ForPanel {
     pub focused: Option<usize>,
     /// Whether there's something for "Clear" to take away.
     pub can_clear: bool,
+    /// In Material's compact panel a part with nothing to list has a drawing, not a sentence:
+    /// which one. Then no row says so.
+    pub nothing: Option<Nothing>,
+}
+
+/// Why a part of the panel has nothing to list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nothing {
+    /// Nothing has come or gone yet.
+    Yet,
+    /// The part is switched off.
+    SwitchedOff,
 }
 
 /// What a part of the panel says while it has nothing to list: the words of the window's empty

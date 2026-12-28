@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use super::motion::motion_is_reduced;
+use crate::material::Roles;
 use crate::theme::{Theme, role};
 
 /// Material's type scale, in the system's font. Four of them carry almost everything.
@@ -301,6 +302,108 @@ pub fn flat_laptop(width: f32, body: Hsla, screen: Hsla, sign: Option<Hsla>) -> 
                 .rounded_full()
                 .bg(body),
         )
+}
+
+/// The same two devices small, for the panel under the icon: nothing here yet, in the app's
+/// own drawings. `between` is the one thing that would pass between them. Not lit, there's
+/// nothing between them: the part is switched off.
+pub fn small_devices(theme: &Theme, between: Option<Div>, is_lit: bool) -> Div {
+    let Some(roles) = theme.material else {
+        return div();
+    };
+    let (body, screen, sign) = if is_lit {
+        let body = role(roles.on_primary_container);
+        (body, theme.accent, Some(theme.on_accent))
+    } else {
+        (theme.muted, theme.line, None)
+    };
+    let between = between.unwrap_or_else(|| div().flex_none().w(px(30.)));
+    div()
+        .flex_none()
+        .px(px(26.))
+        .py(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .rounded_full()
+        .bg(theme.frame)
+        .child(flat_handset(44., body, screen))
+        .child(between)
+        .child(flat_laptop(70., body, screen, sign))
+}
+
+/// What stands between the two small devices: something copied, as a note with two lines.
+pub fn small_note(roles: &Roles) -> Div {
+    let ink = role(roles.on_tertiary_container).opacity(0.5);
+    let line = |width: f32| div().w(px(width)).h(px(3.)).rounded_full().bg(ink);
+    div()
+        .flex_none()
+        .w(px(34.))
+        .h(px(26.))
+        .px(px(7.))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(4.))
+        .rounded(px(7.))
+        .bg(role(roles.tertiary_container))
+        .child(line(20.))
+        .child(line(12.))
+}
+
+/// The same for a notification: the bell, and a line of what it says.
+pub fn small_alert(roles: &Roles) -> Div {
+    let ink = role(roles.on_tertiary_container);
+    div()
+        .flex_none()
+        .h(px(24.))
+        .pl(px(6.))
+        .pr(px(9.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .rounded_full()
+        .bg(role(roles.tertiary_container))
+        .child(super::icon("notifications", ink).size(px(14.)))
+        .child(
+            div()
+                .w(px(18.))
+                .h(px(3.))
+                .rounded_full()
+                .bg(ink.opacity(0.5)),
+        )
+}
+
+/// Nothing here yet: an empty shelf with one bookend, in its scalloped shape, `size` across.
+/// It's the phone's drawing of an empty Files screen (`design/m3.py`, `shelf`).
+pub fn empty_shelf(theme: &Theme, size: f32) -> Div {
+    let by = size / 208.;
+    let at = |x: f32, y: f32, width: f32, height: f32| {
+        div()
+            .absolute()
+            .left(px(x * by))
+            .top(px(y * by))
+            .w(px(width * by))
+            .h(px(height * by))
+            .rounded_full()
+    };
+    let board = |y: f32| {
+        [
+            at(38., y, 132., 9.).bg(theme.off),
+            at(53., y + 9., 6., 18.).bg(theme.line),
+            at(149., y + 9., 6., 18.).bg(theme.line),
+        ]
+    };
+    let stage = div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .children(board(72.))
+        .children(board(122.))
+        // The bookend: its upright, and its foot along the board.
+        .child(at(62., 91., 8., 30.).bg(theme.accent))
+        .child(at(58., 117., 30., 5.).bg(theme.accent));
+    shaped(Shape::Cookie12, size, theme.frame).child(stage)
 }
 
 /// The two devices side by side on a long round ground, with something on its way between

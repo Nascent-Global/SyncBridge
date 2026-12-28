@@ -26,7 +26,7 @@ use syncbridge_core::net::{Alert, Answer};
 use super::permissions::{
     Does, Says, about_notifications, does_button, does_main_button, like_its_own,
 };
-use super::{ForPanel, Screen, Whereabouts, nothing_here, pane_header};
+use super::{ForPanel, Nothing, Screen, Whereabouts, nothing_here, pane_header};
 use crate::alerts;
 use crate::material::Roles;
 use crate::permissions::{Known, Permission, State};
@@ -401,6 +401,15 @@ impl NotificationsScreen {
         cx.notify();
     }
 
+    /// How many notifications are listed, for whoever has to know how tall the list is.
+    pub fn listed(&self) -> usize {
+        if self.shows {
+            self.arrived.all.len()
+        } else {
+            0
+        }
+    }
+
     /// How many are listed that nobody has seen, for the number in the sidebar.
     pub fn unseen(&self) -> usize {
         self.arrived.unseen()
@@ -462,7 +471,11 @@ impl NotificationsScreen {
         let mut rows: Vec<AnyElement> = Vec::new();
         let is_silent = self.phone_shows() == PhoneShows::Nothing;
         let has_any = !self.arrived.all.is_empty();
+        // In Material's compact panel a drawing says that there's nothing, and no sentence.
+        let is_compact = theme.is_material();
+        let mut nothing = None;
         match in_panel(self.shows, is_silent, has_any) {
+            InPanel::SwitchedOff if is_compact => nothing = Some(Nothing::SwitchedOff),
             InPanel::SwitchedOff => {
                 let off = nothing_here(theme, SWITCHED_OFF.into(), String::new());
                 rows.push(off.into_any_element());
@@ -480,7 +493,9 @@ impl NotificationsScreen {
                 if is_silent {
                     rows.push(self.silent_line(theme, 0., cx).into_any_element());
                 }
-                if !has_any {
+                if !has_any && is_compact {
+                    nothing = Some(Nothing::Yet);
+                } else if !has_any {
                     let phone = self.phone.as_deref().unwrap_or("your phone");
                     let comes = what_comes(phone, self.phone_shows());
                     let nothing = nothing_here(theme, NOTHING_YET.into(), comes);
@@ -495,15 +510,24 @@ impl NotificationsScreen {
             self.crosses.retain(|row, _| ids.contains(row));
             let mut listed = Vec::new();
             for (place, id) in ids.into_iter().enumerate() {
-                let cross = self.cross(theme, id, window, cx);
+                let cross = self.cross(theme, id, is_compact, window, cx);
                 let has_keyboard = |focus: &FocusHandle| focus.is_focused(window);
                 if self.crosses.get(&id).is_some_and(has_keyboard) {
                     focused = Some(above + place);
                 }
                 let arrived = &self.arrived.all[place];
-                listed.push((row(theme, arrived, cross).into_any_element(), RowKind::Row));
+                let row = match theme.material {
+                    Some(roles) => compact_row(theme, roles, arrived, cross).into_any_element(),
+                    None => row(theme, arrived, cross).into_any_element(),
+                };
+                listed.push((row, RowKind::Row));
             }
-            rows.extend(in_groups(theme, listed));
+            if is_compact {
+                // Each on its own line of the pane, with no group around them.
+                rows.extend(listed.into_iter().map(|(row, _)| row));
+            } else {
+                rows.extend(in_groups(theme, listed));
+            }
             let phone = self.phone.clone().unwrap_or("Your phone".into());
             let under = div()
                 .flex_none()
@@ -518,6 +542,7 @@ impl NotificationsScreen {
             rows,
             focused,
             can_clear: self.can_clear(),
+            nothing,
         }
     }
 
@@ -859,6 +884,7 @@ impl NotificationsScreen {
         &mut self,
         theme: &Theme,
         row: u64,
+        is_compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -900,6 +926,8 @@ impl NotificationsScreen {
             deferred(tip).with_priority(1)
         });
         let cross = row_button(("close", row), "close", name, theme.text)
+            // In Material's panel under the icon it's 28 across.
+            .when(is_compact, |cross| cross.size(px(28.)))
             .track_focus(focus)
             .relative()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -914,6 +942,55 @@ impl NotificationsScreen {
             .children(tip);
         Some(cross.into_any_element())
     }
+}
+
+/// One notification in Material's panel under the icon, as round 17 has it: 44 high, the
+/// app's letter in a circle of 32, its two lines on one line each, when, and the cross.
+fn compact_row(
+    theme: &Theme,
+    roles: &Roles,
+    arrived: &Arrived,
+    cross: Option<AnyElement>,
+) -> impl IntoElement + use<> {
+    let (headline, text) = alerts::words(&arrived.alert);
+    let letter: String = arrived.alert.app.chars().take(1).collect();
+    let when = format::ago(arrived.at, SystemTime::now());
+    let second = || {
+        Type::LabelMedium
+            .on(div())
+            .font_weight(gpui::FontWeight::NORMAL)
+            .text_color(theme.muted)
+    };
+    div()
+        .id(("alert", arrived.id))
+        .flex_none()
+        .min_h(px(44.))
+        .pl(px(2.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            Type::LabelLarge
+                .on(div())
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(theme.control)
+                .text_color(role(roles.on_secondary_container))
+                .child(letter.to_uppercase()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Type::BodyMedium.of(headline).truncate())
+                .child(second().truncate().child(text.replace('\n', " "))),
+        )
+        .child(second().flex_none().child(when.to_lowercase()))
+        .children(cross)
 }
 
 fn row(theme: &Theme, arrived: &Arrived, cross: Option<AnyElement>) -> impl IntoElement + use<> {
@@ -1042,7 +1119,7 @@ impl Render for NotificationsScreen {
         self.crosses.retain(|row, _| ids.contains(row));
         let mut crosses = Vec::new();
         for id in ids {
-            crosses.push(self.cross(theme, id, window, cx));
+            crosses.push(self.cross(theme, id, false, window, cx));
         }
         let rows = self.arrived.all.iter().zip(crosses);
         let rows: Vec<_> = rows

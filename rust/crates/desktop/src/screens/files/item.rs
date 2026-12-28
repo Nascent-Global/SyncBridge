@@ -16,10 +16,13 @@ use crate::screens::short;
 use crate::theme::{Theme, role};
 use crate::ui::{
     Shape, Type, artwork, button, focus_of, icon, on, row_button, shaped, text_button, wavy_line,
+    with_tip,
 };
 
 /// How much room there is at least for what's said about a saved file: "Downloads/SyncBridge".
 const WORDS: f32 = 124.;
+/// How high everything to press is in a row of Material's panel under the icon.
+const COMPACT: f32 = 32.;
 
 /// Which files a list has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,7 +151,7 @@ impl FilesScreen {
                                     .child(detail(transfer)),
                             ),
                     )
-                    .children(self.actions(theme, transfer, text, base, cx)),
+                    .children(self.actions(theme, transfer, text, base, false, cx)),
             );
         // The list keeps an eye on what's in here, for the keyboard.
         self.arriving_row(id, div().flex_none().track_focus(focus).child(row))
@@ -195,17 +198,41 @@ impl FilesScreen {
                 theme.frame,
             )
         };
-        // In the panel under the icon the row is smaller: there's less room across.
-        let (across, drawing, name, about, tall) = if listed == Listed::Both {
-            (36., 20., Type::BodyMedium, Type::LabelMedium, 48.)
+        // In the panel under the icon the row is compact, as round 17 has it: 44 high, the
+        // kind in a shape of 32, 8 to the words, and each of the two lines on one line.
+        let is_compact = listed == Listed::Both;
+        let (across, drawing, name, about, tall, gap) = if is_compact {
+            (32., 18., Type::BodyMedium, Type::LabelMedium, 44., 8.)
         } else {
-            (40., 22., Type::BodyLarge, Type::BodyMedium, 56.)
+            (40., 22., Type::BodyLarge, Type::BodyMedium, 56., 12.)
         };
         let moving = matches!(transfer.status, Status::Active { .. }).then(|| {
             div()
-                .mt(px(6.))
+                .mt(px(if is_compact { 2. } else { 6. }))
                 .child(wavy_line(theme.accent, track, transfer.progress(), window))
         });
+        let has_failed = matches!(transfer.status, Status::Failed { .. });
+        let says = detail(transfer);
+        let about = about
+            .on(div())
+            .id(("about", transfer.id))
+            // What's said about a file is never heavier than its name.
+            .font_weight(gpui::FontWeight::NORMAL)
+            .text_color(soft);
+        let about = if is_compact {
+            // One line. Why a file failed says what to do next, so all of it is in the
+            // tooltip, and a screen reader reads all of it anyway.
+            let about = about
+                .truncate()
+                .when(has_failed, |about| about.text_color(theme.danger));
+            if has_failed {
+                with_tip(theme, about, says.clone())
+            } else {
+                about
+            }
+        } else {
+            about.line_clamp(3).text_ellipsis()
+        };
         // In a card too narrow for both, "Show" goes under the words, or they'd have no room.
         // The words keep less beside it than in Classic: as much as they have in the two even
         // cards of a window at its smallest size, so only a narrower card has "Show" under
@@ -218,7 +245,7 @@ impl FilesScreen {
             .flex()
             .when(has_show, |row| row.flex_wrap())
             .items_center()
-            .gap(px(12.))
+            .gap(px(gap))
             .child(shaped(Shape::Cookie4, across, square).child(artwork(
                 file_art(transfer),
                 drawing,
@@ -229,28 +256,21 @@ impl FilesScreen {
                     .flex_1()
                     .min_w(px(if has_show { BESIDE_SHOW } else { 0. }))
                     .child(name.of(transfer.name.clone()).truncate().text_color(ink))
-                    .child(
-                        about
-                            .on(div())
-                            // What's said about a file is never heavier than its name.
-                            .font_weight(gpui::FontWeight::NORMAL)
-                            .line_clamp(3)
-                            .text_ellipsis()
-                            .text_color(soft)
-                            .child(detail(transfer)),
-                    )
+                    .child(about.child(says))
                     .children(moving),
             )
-            .children(self.actions(theme, transfer, ink, behind, cx))
+            .children(self.actions(theme, transfer, ink, behind, is_compact, cx))
     }
 
-    /// `behind` is the colour of the row.
+    /// `behind` is the colour of the row. `is_compact` is for Material's panel under the icon,
+    /// where everything to press is 32 high and "Try again" has its words.
     fn actions(
         &self,
         theme: &Theme,
         transfer: &Transfer,
         color: Hsla,
         behind: Hsla,
+        is_compact: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let id = transfer.id;
@@ -261,6 +281,7 @@ impl FilesScreen {
             format!("Stop {name}")
         };
         let remove = row_button(("remove", id), "close", does, color)
+            .when(is_compact, |remove| remove.size(px(COMPACT)))
             .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx)))
             .into_any_element();
         match transfer.status {
@@ -277,6 +298,7 @@ impl FilesScreen {
                     .id(("show", id))
                     .aria_label(format!("Show {name}"))
                     .px(px(10.))
+                    .when(is_compact, |show| show.h(px(COMPACT)).px(px(8.)))
                     .ml_auto()
                     .on_click(move |_, _, cx| show_file(path.as_deref(), cx));
                 vec![show.into_any_element()]
@@ -285,7 +307,7 @@ impl FilesScreen {
             Status::Finished { .. } if theme.is_material() => vec![
                 div()
                     .flex_none()
-                    .size(px(40.))
+                    .size(px(if is_compact { COMPACT } else { 40. }))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -293,6 +315,16 @@ impl FilesScreen {
                     .into_any_element(),
             ],
             Status::Finished { .. } => vec![icon("check", color).size(px(16.)).into_any_element()],
+            // In the compact panel "Try again" has its words, and "Clear" takes the row away.
+            Status::Failed { .. } if transfer.direction == Direction::ToPhone && is_compact => {
+                let again = on(behind, theme, text_button(theme, "Try again"))
+                    .id(("retry", id))
+                    .aria_label(format!("Try {name} again"))
+                    .h(px(COMPACT))
+                    .px(px(8.))
+                    .on_click(cx.listener(move |this, _, _, cx| this.retry(id, cx)));
+                vec![again.into_any_element()]
+            }
             Status::Failed { .. } if transfer.direction == Direction::ToPhone => {
                 let again = format!("Try {name} again");
                 let retry = row_button(("retry", id), "retry", again, color)

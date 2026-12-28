@@ -32,7 +32,7 @@ use syncbridge_core::net::{Answer, Can, MAX_PICTURE, Picture, WebAddress};
 use syncbridge_core::{Clip, Direction, format};
 
 use super::problem::{self, During};
-use super::{ForPanel, Whereabouts, nothing_here, opens_there, pane_header};
+use super::{ForPanel, Nothing, Whereabouts, nothing_here, opens_there, pane_header};
 use crate::settings::Settings;
 use crate::theme::{self, Theme, role};
 use crate::ui::{
@@ -317,6 +317,11 @@ impl ClipboardScreen {
             empty: cx.new(|_| Empty::new(first_name)),
             list: Follows::default(),
         }
+    }
+
+    /// How many things are listed, for whoever has to know how tall the list is.
+    pub fn listed(&self) -> usize {
+        self.clips.len()
     }
 
     pub fn is_syncing(&self) -> bool {
@@ -854,11 +859,23 @@ impl ClipboardScreen {
         cx: &mut Context<Self>,
     ) -> ForPanel {
         if self.clips.is_empty() {
-            let (title, sentence) = self.empty.read(cx).words_at_rest();
+            // In Material's compact panel the two devices say it, and no sentence.
+            let rows = if theme.is_material() {
+                Vec::new()
+            } else {
+                let (title, sentence) = self.empty.read(cx).words_at_rest();
+                vec![nothing_here(theme, title, sentence).into_any_element()]
+            };
+            let nothing = if self.syncs {
+                Nothing::Yet
+            } else {
+                Nothing::SwitchedOff
+            };
             return ForPanel {
-                rows: vec![nothing_here(theme, title, sentence).into_any_element()],
+                rows,
                 focused: None,
                 can_clear: false,
+                nothing: Some(nothing),
             };
         }
         let note = nothing_is_sent(self.phone_name(), self.syncs, self.whereabouts);
@@ -878,6 +895,7 @@ impl ClipboardScreen {
             rows,
             focused: focused.map(|card| card + above),
             can_clear: true,
+            nothing: None,
         }
     }
 
@@ -972,8 +990,32 @@ impl ClipboardScreen {
             }
             Stands::AsText => Some(self.usual_button(theme, clip, cx)),
         };
-        let words: Vec<_> = [open, there, as_file].into_iter().flatten().collect();
-        let (under, beside) = words_go(is_narrow, words);
+        // In Material's panel under the icon the card is compact, as round 17 has it: 44
+        // high, everything to press 32 high, and what was copied on one line. "Open" stays
+        // beside it, and the longer words go under it.
+        let is_compact = is_narrow && theme.is_material();
+        let small = |word: gpui::Stateful<gpui::Div>| {
+            if is_compact {
+                word.h(px(COMPACT)).px(px(8.))
+            } else {
+                word
+            }
+        };
+        let (open, there, as_file) = (open.map(small), there.map(small), as_file.map(small));
+        let end = end.map(|end| {
+            if is_compact {
+                end.size(px(COMPACT))
+            } else {
+                end
+            }
+        });
+        let (under, beside) = if is_compact {
+            let under: Vec<_> = [there, as_file].into_iter().flatten().collect();
+            (under, open.into_iter().collect())
+        } else {
+            let words: Vec<_> = [open, there, as_file].into_iter().flatten().collect();
+            words_go(is_narrow, words)
+        };
         let under = (!under.is_empty()).then(|| {
             div()
                 .mt(px(8.))
@@ -992,6 +1034,44 @@ impl ClipboardScreen {
                 let ink = role(roles.on_primary_container);
                 (ink, ink)
             };
+            if is_compact {
+                let second = Type::LabelMedium
+                    .on(div())
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .truncate()
+                    .text_color(soft);
+                return div()
+                    .flex_none()
+                    .min_h(px(44.))
+                    .py(px(4.))
+                    .pl(px(if shot.is_some() { 6. } else { 12. }))
+                    .pr(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(12.))
+                    .bg(color)
+                    .text_color(ink)
+                    .track_focus(focus)
+                    .children(shot.map(|shot| {
+                        img(shot.preview.clone())
+                            .flex_none()
+                            .size(px(36.))
+                            .mr(px(4.))
+                            .rounded(px(8.))
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Type::BodyMedium.on(div()).truncate().child(title))
+                            .child(second.child(about))
+                            .children(under),
+                    )
+                    .children(beside)
+                    .children(end)
+                    .into_any_element();
+            }
             return div()
                 .flex_none()
                 .py(px(10.))
@@ -1014,7 +1094,13 @@ impl ClipboardScreen {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(Type::BodyLarge.on(div()).line_clamp(3).child(title))
+                        .child(
+                            Type::BodyLarge
+                                .on(div())
+                                .line_clamp(3)
+                                .text_ellipsis()
+                                .child(title),
+                        )
                         .child(Type::BodyMedium.on(div()).text_color(soft).child(about))
                         .children(under),
                 )
@@ -1162,6 +1248,9 @@ const WIDEST: f32 = 640. + 2. * 20.;
 
 /// How long what's listed stays, under the list.
 const FORGOTTEN: &str = "What’s copied is forgotten after 3 hours";
+
+/// How high everything to press is on a card in Material's panel under the icon.
+const COMPACT: f32 = 32.;
 
 /// A pane narrower than this has its cards' buttons that are words under what was copied, as
 /// the panel under the icon has them: beside it they'd leave it no room. The window at its

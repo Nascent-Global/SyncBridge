@@ -7,8 +7,13 @@
 //! Each part is its screen's whole list, made by that screen for this narrower place, and it
 //! scrolls inside the part (`panel/parts.rs`). So nothing is only in the window.
 //!
-//! In Material the same pages are drawn with Material's parts (`panel/material.rs`), and are a
-//! little taller where its buttons are: `Sizes` has what differs. What a page does is here, once.
+//! In Material it's the compact panel of round 17 (`panel/material.rs`): 330 wide, the phone on
+//! one line with "Disconnect" as a small button and "Ring my phone" as a round one, the four
+//! parts as icons, the chosen part's name once on the first line of its pane, and "Settings"
+//! and "Quit" as two equal buttons. Its pane is as tall as what it holds, so the window
+//! follows what was measured, and the bottom row takes no press for half a second after that
+//! moved it. "Open SyncBridge" is the first line of its Settings. What a page does is here,
+//! once, for both looks.
 //!
 //! It's the bubble that already hangs from the icon, grown. Unlike the bubble it takes the
 //! keyboard, because someone opened it: it closes on Esc and on a click anywhere else, and the
@@ -54,7 +59,9 @@ use gpui::{
 };
 use syncbridge_core::Phone;
 
-use super::bubble::{PADDING, TAIL, corners_now, count_lines, hangs, plain_window, under_with};
+use super::bubble::{
+    TAIL, corners_now, count_lines, hangs_with, plain_window_this_wide, under_this_wide,
+};
 use super::{ROW, file_row, wide};
 use crate::alerts::{battery_says, is_low};
 use crate::app::{PRESS_AGAIN, SyncBridge, before_disconnecting, wake_pointer};
@@ -69,14 +76,19 @@ use crate::theme::{self, COVER, Theme};
 use crate::tray::{IconPlace, TrayPlace};
 use crate::ui::Type;
 use crate::ui::{
-    Follows, artwork, button, danger_button, drawn_battery, focus_of, follow_reduce_motion,
-    follow_tab, follow_window, icon, on, primary_button, ring_inside, row_button, switch_in,
-    window_drag_area,
+    Follows, Glide, Motion, artwork, button, danger_button, drawn_battery, focus_of,
+    follow_reduce_motion, follow_tab, follow_window, icon, on, primary_button, ring_inside,
+    row_button, switch_in, window_drag_area,
 };
 
-/// How wide it is under the icon, like the bubble, and as a window of its own.
-const WIDTH: f32 = 320.;
+/// How wide it is under the icon, and as a window of its own.
+const WIDTH: f32 = 330.;
 const OWN_WIDTH: f32 = 348.;
+/// The room inside it all round.
+const PADDING: f32 = 12.;
+/// How long the panel takes to get to another height, and what's in its pane to fade in under
+/// "Reduce motion", where the height changes at once.
+const GROWING: Duration = Duration::from_millis(200);
 /// The narrowest it counts itself as, however narrow a tiling window manager makes it.
 const NARROWEST: f32 = 200.;
 /// The bar that the app draws on a window of its own, with the line under it.
@@ -92,8 +104,8 @@ const FOOT: f32 = 12. + 1. + 12. + 28.;
 /// How much of the row of parts still shows while the phone is away.
 const GHOST: f32 = 0.28;
 
-/// How tall the pieces of the panel are that aren't the same in both looks: Material's
-/// buttons are taller, its row of parts has its pills, and it has no line above the bottom.
+/// How tall the pieces of Classic's panel are. Material's is the compact one, which is as
+/// tall as what it holds: `panel/material.rs`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Sizes {
     /// "Ring my phone" and "Disconnect", with the room above them.
@@ -115,22 +127,6 @@ impl Sizes {
         foot: FOOT,
         button: 32.,
     };
-    const MATERIAL: Self = Self {
-        actions: 12. + 40.,
-        row_of_parts: 14. + 32. + 4. + 16.,
-        above_parts: 14.,
-        foot: 12. + 40.,
-        button: 40.,
-    };
-
-    fn of(theme: &Theme) -> Self {
-        if theme.is_material() {
-            Self::MATERIAL
-        } else {
-            Self::CLASSIC
-        }
-    }
-
     /// Everything above the bottom row with a phone. A page of Settings is as tall, so the
     /// bottom stays where it is when someone goes there and back.
     fn body(self) -> f32 {
@@ -140,15 +136,6 @@ impl Sizes {
     /// Everything in the panel with a phone. `question` is how tall the phone's question is.
     fn with_phone(self, question: Option<f32>) -> f32 {
         self.body() + question.unwrap_or(0.) + self.foot
-    }
-}
-
-/// The sizes of the look that's chosen, for whoever opens the panel and has no window to ask
-/// yet.
-fn sizes_now() -> Sizes {
-    match theme::chosen().0 {
-        theme::Look::Classic => Sizes::CLASSIC,
-        theme::Look::Material => Sizes::MATERIAL,
     }
 }
 
@@ -541,6 +528,24 @@ fn own_width(window: f32) -> f32 {
     window.max(NARROWEST)
 }
 
+/// How tall the panel's window is at this place for this much inside it: the room inside it
+/// all round and its line, and the tail under the icon or the bar of a window of its own.
+fn height_of_window(place: PanelPlace, inside: f32) -> f32 {
+    let around = inside + PADDING * 2. + 2.;
+    match place {
+        PanelPlace::Under(_) => TAIL.1 + around,
+        PanelPlace::Above(_) => around,
+        PanelPlace::Window => BAR + around,
+    }
+}
+
+/// Whether the bottom row has moved: the compact panel was measured to want another height
+/// than the one it had. `before` is `None` the first time a page is measured, which is no
+/// change that anyone saw.
+fn moves_the_bottom(before: Option<f32>, now: f32) -> bool {
+    before.is_some_and(|before| before != now)
+}
+
 /// Whether a click on the icon opens the panel. Not when that same click just closed it.
 fn may_open(closed_ago: Option<Duration>) -> bool {
     closed_ago.is_none_or(|ago| ago >= SAME_CLICK)
@@ -599,6 +604,16 @@ pub struct Panel {
     shape: Option<Shape>,
     showed: Option<Showed>,
     moved: Option<Instant>,
+    /// The compact panel: how tall its window is on its way to being, how tall the page
+    /// that's drawn was measured to want it, and when that last moved the bottom row.
+    tall: Glide,
+    measured: Option<f32>,
+    foot_moved: Option<Instant>,
+    /// Another part was chosen: what's in the pane fades in under "Reduce motion".
+    changed: Motion,
+    /// On Windows: the page it opened on or turned to, and how tall the window is for it. It
+    /// keeps that until the page turns or it closes.
+    kept: Option<(Shows, f32)>,
     /// The window of SyncBridge that had the keyboard when the panel opened, and whether
     /// someone closed the panel by hand.
     came_from: Option<AnyWindowHandle>,
@@ -666,6 +681,11 @@ impl Panel {
             shape: None,
             showed: None,
             moved: None,
+            tall: Glide::new(0., GROWING),
+            measured: None,
+            foot_moved: None,
+            changed: Motion::new(true, GROWING),
+            kept: None,
             came_from: None,
             closed_by_hand: false,
             focus: cx.focus_handle(),
@@ -720,7 +740,7 @@ impl Panel {
             (PanelPlace::Above(_), None) => PanelPlace::Window,
             (place, _) => place,
         };
-        self.height = self.height_around(place, sizes_now().with_phone(None));
+        self.height = self.height_around(place, self.opens_tall(place, cx));
         let (bounds, display, kind) = match place {
             PanelPlace::Above(_) => {
                 let Some((bounds, screen)) = on_windows else {
@@ -736,7 +756,7 @@ impl Panel {
                     return background::open_window(cx);
                 };
                 let wide = screen.bounds().size.width / px(1.);
-                let (left, tail) = under_with(icon.middle, wide, corners_now());
+                let (left, tail) = under_this_wide(icon.middle, wide, corners_now(), WIDTH);
                 self.tail = tail;
                 let corner = point(px(left), px(icon.bottom + 2.));
                 let bounds = Bounds::new(corner, size(px(WIDTH), px(self.height)));
@@ -775,7 +795,7 @@ impl Panel {
         let panel = cx.entity();
         let opening = cx.open_window(options, move |window, cx| {
             if has_tail {
-                plain_window();
+                plain_window_this_wide(WIDTH);
             }
             panel.update(cx, |panel, cx| {
                 panel.window = Some(window.window_handle());
@@ -867,6 +887,9 @@ impl Panel {
         self.shape = None;
         self.showed = None;
         self.moved = None;
+        self.measured = None;
+        self.foot_moved = None;
+        self.kept = None;
         self.came_from = None;
         self.closed_by_hand = false;
         self.page = Page::Parts;
@@ -1040,6 +1063,10 @@ impl Panel {
     }
 
     fn choose(&mut self, part: Part, cx: &mut Context<Self>) {
+        if self.part != part {
+            self.changed.jump(false);
+            self.changed.set(true);
+        }
         self.part = part;
         self.looked_at(cx);
         cx.notify();
@@ -1075,12 +1102,7 @@ impl Panel {
 
     /// How tall the window is for this much inside it.
     fn height_around(&self, place: PanelPlace, inside: f32) -> f32 {
-        let around = inside + PADDING * 2. + 2.;
-        match place {
-            PanelPlace::Under(_) => TAIL.1 + around,
-            PanelPlace::Above(_) => around,
-            PanelPlace::Window => BAR + around,
-        }
+        height_of_window(place, inside)
     }
 
     /// Where the panel opens on Windows, and on which screen: above the icon, as tall as it's
@@ -1096,7 +1118,8 @@ impl Panel {
         // GPUI counts a screen in points, and Windows in pixels.
         let pixels = tray.whole[2].saturating_sub(tray.whole[0]) as f32;
         self.scale = pixels / (screen.bounds().size.width / px(1.));
-        let height = self.height_around(PanelPlace::Above(tray), sizes_now().with_phone(None));
+        let place = PanelPlace::Above(tray);
+        let height = self.height_around(place, self.opens_tall(place, cx));
         let [left, top, _, _] = above(tray, self.scale, WIDTH, height)?;
         let corner = point(px(left as f32 / self.scale), px(top as f32 / self.scale));
         Some((
@@ -1105,9 +1128,109 @@ impl Panel {
         ))
     }
 
+    /// How tall everything in the panel is when it opens at this place, before anything was
+    /// drawn. Classic's is as tall with a phone whatever it shows. The compact one counts
+    /// what it will show, and is measured once it's drawn.
+    fn opens_tall(&self, place: PanelPlace, cx: &App) -> f32 {
+        if theme::chosen().0 == theme::Look::Classic {
+            return Sizes::CLASSIC.with_phone(None);
+        }
+        let app = self.app.read(cx);
+        let shows = shows(
+            self.page,
+            app.phone.is_some(),
+            self.connect.read(cx).is_asking(),
+            self.files.read(cx).whereabouts(),
+            false,
+            app.wants_welcome(),
+        );
+        self.counted(shows, matches!(place, PanelPlace::Above(_)), cx)
+    }
+
+    /// The compact panel was drawn, and for everything on its page to show, its window would
+    /// have to be this tall. It goes there over 200 ms, or at once under "Reduce motion" and
+    /// the first time a page is measured, which is no change that anyone saw. On Windows it
+    /// keeps the height it opened with, so the row of icons never moves from under the
+    /// pointer.
+    pub(super) fn wants(&mut self, window_tall: f32, cx: &mut Context<Self>) {
+        let Some(place) = self.place else { return };
+        if matches!(place, PanelPlace::Above(_)) {
+            return;
+        }
+        let window_tall = window_tall.round();
+        if self.measured == Some(window_tall) {
+            return;
+        }
+        let before = self.measured.replace(window_tall);
+        if material::jumps(before.is_none()) {
+            self.tall.jump(window_tall);
+        } else {
+            self.tall.go(window_tall);
+        }
+        // The bottom row moves with it, so a press on its way there doesn't count.
+        if moves_the_bottom(before, window_tall) {
+            self.foot_moved = Some(Instant::now());
+        }
+        cx.notify();
+    }
+
+    /// Whether "Settings" and "Quit" take a press: not in the half second after a change of
+    /// the pane's height moved them.
+    pub(super) fn foot_takes_presses(&self) -> bool {
+        takes_presses(self.foot_moved.map(|moved| moved.elapsed()))
+    }
+
+    /// How clear what's in the pane is: it fades in after another part was chosen, under
+    /// "Reduce motion" only, where the height changes at once.
+    pub(super) fn pane_shows(&self, window: &Window) -> f32 {
+        if crate::ui::motion_is_reduced() {
+            self.changed.fade(window)
+        } else {
+            1.
+        }
+    }
+
+    /// How tall the compact panel's window is right now, for what it shows. When the page
+    /// turned it starts from what's counted, and then follows what's measured.
+    fn compact_tall(&mut self, shows: Shows, window: &mut Window, cx: &mut Context<Self>) -> f32 {
+        let Some(place) = self.place else {
+            return self.height;
+        };
+        let is_above = matches!(place, PanelPlace::Above(_));
+        if is_above {
+            // On Windows it opens upwards, so a height that followed the part would move the
+            // row of icons from under the pointer. It has the height of its fullest part
+            // from when it opened or the page turned, and keeps it.
+            let kept = self.kept.filter(|(page, _)| *page == shows);
+            let (_, tall) = *self.kept.insert(kept.unwrap_or_else(|| {
+                (
+                    shows,
+                    self.height_around(place, self.counted(shows, true, cx)),
+                )
+            }));
+            return tall;
+        }
+        let counted = self.height_around(place, self.counted(shows, false, cx));
+        let before = self.showed.as_ref().map(|(shows, _)| *shows);
+        if before != Some(shows) {
+            self.measured = None;
+            self.tall.jump(counted);
+        }
+        if !self.tall.is_there() {
+            window.request_animation_frame();
+        }
+        self.tall.position()
+    }
+
     fn fit(&mut self, inside: f32, window: &mut Window) {
         let Some(place) = self.place else { return };
         let height = self.height_around(place, inside);
+        self.fit_window(height, window);
+    }
+
+    /// Makes the window this tall, if it isn't.
+    fn fit_window(&mut self, height: f32, window: &mut Window) {
+        let Some(place) = self.place else { return };
         if height != self.height {
             self.height = height;
             let width = match place {
@@ -1163,15 +1286,17 @@ impl Render for Panel {
             self.is_leaving,
             wants_first,
         );
+        if let Some(roles) = theme.material {
+            return self
+                .render_compact(theme, roles, shows, phone.as_ref(), said, window, cx)
+                .into_any_element();
+        }
         let (mut asked, mut number) = (None, None);
-        let sizes = Sizes::of(theme);
+        let sizes = Sizes::CLASSIC;
         let (inside, height) = match (shows, &phone) {
             (Shows::Leaving, Some(phone)) => {
-                let head = self.head_of(theme, phone, sizes, window, cx);
-                let (question, tall) = match theme.material {
-                    Some(_) => self.material_leaving(theme, &phone.name, sizes, window, cx),
-                    None => self.leaving(theme, &phone.name, window, cx),
-                };
+                let head = self.head(theme, phone, cx);
+                let (question, tall) = self.leaving(theme, &phone.name, window, cx);
                 let inside = div().child(head).child(question);
                 (inside, HEAD + sizes.actions + tall + sizes.foot)
             }
@@ -1180,22 +1305,13 @@ impl Render for Panel {
                 let files = self.files.read(cx);
                 asked = files.question().filter(|_| question.is_some());
                 let (question, tall) = question.unzip();
-                let head = self.head_of(theme, phone, sizes, window, cx);
+                let head = self.head(theme, phone, cx);
                 let inside = div().child(head).children(question);
-                let inside = match (shows.offers_parts(), theme.material) {
-                    (true, Some(roles)) => {
-                        let part = self.chosen_part(theme, window, cx);
-                        let row = self.material_parts(theme, roles, sizes, window, cx);
-                        inside.child(row).child(part)
-                    }
-                    (true, None) => {
-                        let part = self.chosen_part(theme, window, cx);
-                        inside.child(self.parts(theme, window, cx)).child(part)
-                    }
-                    (false, Some(roles)) => {
-                        inside.child(self.material_away(theme, roles, &phone.name, sizes, cx))
-                    }
-                    (false, None) => inside.child(self.away(theme, &phone.name, cx)),
+                let inside = if shows.offers_parts() {
+                    let part = self.chosen_part(theme, window, cx);
+                    inside.child(self.parts(theme, window, cx)).child(part)
+                } else {
+                    inside.child(self.away(theme, &phone.name, cx))
                 };
                 (inside, sizes.with_phone(tall))
             }
@@ -1230,9 +1346,7 @@ impl Render for Panel {
             })
             .unzip();
         let height = height + said_tall.unwrap_or(0.);
-        let inside = inside
-            .children(said)
-            .child(self.foot(theme, shows, sizes, cx));
+        let inside = inside.children(said).child(self.foot(theme, shows, cx));
 
         let now = (shows, number);
         let before = self.showed.as_ref().map(|(shows, _)| *shows);
@@ -1246,8 +1360,66 @@ impl Render for Panel {
         }
         self.shape = Some((asked, height));
         self.showed = Some(now);
-        // It's the first to hear of a mouse button going down, before anything in the panel.
         let moved = self.moved;
+        self.fit(height, window);
+        let around = height + PADDING * 2. + 2.;
+        self.shell(theme, inside, around, moved, false, cx)
+            .into_any_element()
+    }
+}
+
+impl Panel {
+    /// The compact panel: what it shows, as tall as that wants to be.
+    fn render_compact(
+        &mut self,
+        theme: &'static Theme,
+        roles: &'static crate::material::Roles,
+        shows: Shows,
+        phone: Option<&Phone>,
+        said: Option<(String, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let (inside, asked, number) = self.compact(theme, roles, shows, phone, said, window, cx);
+        let tall = self.compact_tall(shows, window, cx);
+        // A question that came, left or made room for the next one moves what's under it,
+        // and so does another page: then nothing takes a press for a moment.
+        let waiting = self.files.read(cx).more_questions() as f32;
+        let now = (shows, number);
+        let before = self.showed.as_ref().map(|(shows, _)| *shows);
+        if has_moved(self.shape, (asked, waiting)) || has_turned(self.showed.as_ref(), &now) {
+            self.moved = Some(Instant::now());
+        }
+        match keyboard_after(before, shows) {
+            Some(Keyboard::StayConnected) => window.focus(&self.stays, cx),
+            Some(Keyboard::Disconnect) => window.focus(&self.leaves, cx),
+            None => {}
+        }
+        self.shape = Some((asked, waiting));
+        self.showed = Some(now);
+        self.fit_window(tall, window);
+        // What the window has under its tail, or under its own bar.
+        let around = match self.place {
+            Some(PanelPlace::Window) => tall - BAR,
+            Some(PanelPlace::Above(_)) => tall,
+            _ => tall - TAIL.1,
+        };
+        self.shell(theme, inside, around, self.moved, true, cx)
+    }
+
+    /// What's around everything in the panel, in both looks: the keys, the guard that takes
+    /// no press right after something moved, files dropped on it, and its shape for where it
+    /// is. `fills` says that what's inside fills the window, as the compact panel does.
+    fn shell(
+        &mut self,
+        theme: &'static Theme,
+        inside: Div,
+        around: f32,
+        moved: Option<Instant>,
+        fills: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        // It's the first to hear of a mouse button going down, before anything in the panel.
         let guard = canvas(
             |_, _, _| (),
             move |_, (), window, _| {
@@ -1261,8 +1433,6 @@ impl Render for Panel {
         )
         .absolute()
         .size_0();
-        self.fit(height, window);
-        let around = height + PADDING * 2. + 2.;
         let is_hanging = matches!(self.place, Some(PanelPlace::Under(_)) | None);
         let is_above = matches!(self.place, Some(PanelPlace::Above(_)));
 
@@ -1299,11 +1469,11 @@ impl Render for Panel {
             }))
             .map(|panel| {
                 if is_above {
-                    panel.child(flyout(theme, inside))
+                    panel.child(flyout(theme, inside, fills))
                 } else if is_hanging {
-                    panel.child(hangs(theme, inside, around, self.tail))
+                    panel.child(hangs_with(theme, inside, around, self.tail, PADDING))
                 } else {
-                    panel.child(self.own_window(theme, inside, cx))
+                    panel.child(self.own_window(theme, inside, fills, cx))
                 }
             })
     }
@@ -1323,22 +1493,26 @@ fn move_window(_: f32, _: [i32; 4]) -> bool {
 
 /// The panel above the icon on Windows: the same card, without a tail, with the corners that
 /// Windows gives what opens from its taskbar.
-fn flyout(theme: &Theme, inside: Div) -> Div {
+fn flyout(theme: &Theme, inside: Div, fills: bool) -> Div {
     div()
         .size_full()
-        // Windows' own corners for what opens from its taskbar, and Material's in Material.
-        .rounded(px(if theme.is_material() { 24. } else { 8. }))
+        // Windows' own corners for what opens from its taskbar.
+        .rounded(px(8.))
         .border_1()
         .border_color(theme.line)
         .bg(theme.raised)
         .overflow_hidden()
-        .child(inside.p(px(PADDING)))
+        .child(
+            inside
+                .when(fills, |inside| inside.size_full())
+                .p(px(PADDING)),
+        )
 }
 
 impl Panel {
     /// The panel as a window of its own: a bar on top with the app's name and a cross, which
     /// the window is moved by.
-    fn own_window(&self, theme: &Theme, inside: Div, cx: &mut Context<Self>) -> Div {
+    fn own_window(&self, theme: &Theme, inside: Div, fills: bool, cx: &mut Context<Self>) -> Div {
         let bar = window_drag_area()
             .flex_none()
             .h(px(BAR - 1.))
@@ -1361,38 +1535,30 @@ impl Panel {
             .size_full()
             .flex()
             .flex_col()
-            .rounded(px(if theme.is_material() { 24. } else { 12. }))
+            .rounded(px(if theme.is_material() { 16. } else { 12. }))
             .border_1()
             .border_color(theme.line)
             .bg(theme.raised)
             .overflow_hidden()
             .child(bar)
-            // In a window lower than what's in it, everything can still be scrolled to, down
-            // to "Settings" and "Quit". The window asks for the height it needs, and a tiling
-            // window manager may give it less.
-            .child(
-                div()
-                    .id("panel in its window")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(inside.p(px(PADDING))),
-            )
-    }
-
-    /// The phone on top, in the look that's chosen.
-    fn head_of(
-        &self,
-        theme: &Theme,
-        phone: &Phone,
-        sizes: Sizes,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        match theme.material {
-            Some(roles) => self.material_head(theme, roles, phone, sizes, window, cx),
-            None => self.head(theme, phone, cx),
-        }
+            // The window asks for the height it needs, and a tiling window manager may give
+            // it any other. The compact panel fills what it's given: its list takes what's
+            // left and scrolls, and the bottom row stays at the bottom. Classic's is as tall
+            // as it is, so there all of it scrolls, down to "Settings" and "Quit".
+            .map(|window| {
+                if fills {
+                    let inside = inside.size_full().p(px(PADDING));
+                    return window.child(div().flex_1().min_h_0().child(inside));
+                }
+                window.child(
+                    div()
+                        .id("panel in its window")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(inside.p(px(PADDING))),
+                )
+            })
     }
 
     /// Which phone, and how things stand with it, in the sidebar's words. Under that, what's
@@ -1676,15 +1842,12 @@ impl Panel {
 
     /// "Open SyncBridge" opens the big window on what's shown here: the chosen part, Settings,
     /// or without a phone the code. "Settings" is the page inside the panel.
-    fn foot(&self, theme: &Theme, shows: Shows, sizes: Sizes, cx: &mut Context<Self>) -> Div {
+    fn foot(&self, theme: &Theme, shows: Shows, cx: &mut Context<Self>) -> Div {
         let screen = match shows {
             Shows::Code | Shows::Number => None,
             Shows::Settings | Shows::FirstPermissions => Some(Screen::Settings),
             Shows::Parts | Shows::Away | Shows::Leaving => Some(self.part.screen()),
         };
-        if theme.is_material() {
-            return self.material_foot(theme, screen, sizes, cx);
-        }
         let quiet = |label: &'static str| on(theme.raised, theme, button(theme, label));
         div()
             .flex_none()
@@ -2086,7 +2249,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_moves_when_the_part_changes_and_a_question_makes_room() {
+    fn in_classic_nothing_moves_when_the_part_changes_and_a_question_makes_room() {
         // The phone with its two buttons, the row, the part and the bottom are always as tall,
         // whatever is chosen.
         let plain = height_with_phone(None);
@@ -2098,11 +2261,56 @@ mod tests {
         // In Classic the sizes are the ones it always had.
         assert_eq!(Sizes::CLASSIC.with_phone(None), plain);
         assert_eq!(Sizes::CLASSIC.with_phone(Some(116.)), plain + 116.);
-        // Material's buttons are 40 high, its row of parts has a pill and a name, and there's
-        // no line above its bottom row.
-        let material = Sizes::MATERIAL;
-        assert_eq!(material.with_phone(None), 44. + 52. + 66. + 232. + 52.);
-        assert_eq!(material.body() + material.foot, material.with_phone(None));
+    }
+
+    #[test]
+    fn the_compact_panel_is_as_tall_as_what_its_part_holds() {
+        use material::{PANE_MOST, pane_tall, with_phone};
+        // Round 17's panel, 330 wide with 12 of room inside all round.
+        assert_eq!((WIDTH, PADDING), (330., 12.));
+        // With nothing in the part it's 306 inside, where Classic's is 474 whatever it holds,
+        // and all four parts are as tall then, so the bottom row stays where it is.
+        let empty = Part::ALL.map(|part| with_phone(pane_tall(part, 0)));
+        assert_eq!(empty, [306.; 4]);
+        assert!(empty[0] < height_with_phone(None));
+        // Three files: the row to send with, and each file 44 with 4 above it.
+        assert_eq!(with_phone(pane_tall(Part::Files, 3)), 306. + 56.);
+        // More than fit: the pane stops at 240 and scrolls inside, so the panel never gets
+        // taller than this without a question.
+        let most = with_phone(PANE_MOST);
+        assert_eq!(most, 414.);
+        for rows in [6, 20, 500] {
+            assert_eq!(with_phone(pane_tall(Part::Files, rows)), most, "{rows}");
+            assert_eq!(with_phone(pane_tall(Part::Alerts, rows)), most, "{rows}");
+        }
+        // Under the icon the window has the tail, the room inside and its line around that.
+        let icon = IconPlace {
+            screen: 1,
+            middle: 1217.,
+            bottom: 33.,
+        };
+        let around = |place| height_of_window(place, 306.) - 306.;
+        assert_eq!(around(PanelPlace::Under(icon)), 8. + 24. + 2.);
+        assert_eq!(around(PanelPlace::Above(TRAY)), 24. + 2.);
+        assert_eq!(around(PanelPlace::Window), 37. + 24. + 2.);
+    }
+
+    #[test]
+    fn settings_and_quit_take_no_press_right_after_the_pane_moved_them() {
+        // The first time a page is measured nothing moved that anyone saw.
+        assert!(!moves_the_bottom(None, 340.));
+        // Another part was chosen, or a file came: the pane is taller or lower, and the
+        // bottom row with it.
+        assert!(moves_the_bottom(Some(340.), 396.));
+        assert!(moves_the_bottom(Some(396.), 340.));
+        // Measured again, and as tall: they're where they were.
+        assert!(!moves_the_bottom(Some(340.), 340.));
+        // For half a second after that, a press on them doesn't count.
+        let millis = Duration::from_millis;
+        for since in [0, 120, 499] {
+            assert!(!takes_presses(Some(millis(since))), "{since}");
+        }
+        assert!(takes_presses(Some(READABLE_AFTER)) && takes_presses(None));
     }
 
     #[test]

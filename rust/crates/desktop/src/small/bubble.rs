@@ -823,6 +823,11 @@ impl Render for Bubble {
 /// What hangs from the icon: a raised card with a line around it, `height` tall, and its point at
 /// the top, `tail` from the left. The panel under the icon has the same shape.
 pub(super) fn hangs(theme: &Theme, inside: Div, height: f32, tail: f32) -> Div {
+    hangs_with(theme, inside, height, tail, PADDING)
+}
+
+/// The same with this much room inside it all round: the panel's is its own.
+pub(super) fn hangs_with(theme: &Theme, inside: Div, height: f32, tail: f32, room: f32) -> Div {
     // The line around it keeps it apart from a white window behind it.
     let round = if theme.is_material() {
         ROUND_IN_MATERIAL
@@ -831,7 +836,7 @@ pub(super) fn hangs(theme: &Theme, inside: Div, height: f32, tail: f32) -> Div {
     };
     let card = inside
         .h(px(height))
-        .p(px(PADDING))
+        .p(px(room))
         .rounded(px(round))
         .border_1()
         .border_color(theme.line)
@@ -910,8 +915,14 @@ fn not_about_a_file(question: &Question) -> bool {
 /// of its own around it, so the system's is turned off.
 #[cfg(target_os = "macos")]
 pub(super) fn plain_window() {
+    plain_window_this_wide(WIDTH);
+}
+
+/// The same for the app's window that's this wide: the panel, which is wider than the bubble.
+#[cfg(target_os = "macos")]
+pub(super) fn plain_window_this_wide(width: f32) {
     super::with_native_windows(
-        |window| super::is_wide(window, WIDTH),
+        move |window| super::is_wide(window, width),
         |window| {
             // SAFETY: `setHasShadow:` takes yes or no.
             let _: () = unsafe { objc2::msg_send![window, setHasShadow: false] };
@@ -921,6 +932,9 @@ pub(super) fn plain_window() {
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn plain_window() {}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn plain_window_this_wide(_: f32) {}
 
 /// Where the bubble goes on a screen that's `screen` wide, for an icon whose middle is at
 /// `icon`: its left edge, and where its tail points, from that edge. The bubble hangs in the
@@ -941,12 +955,17 @@ pub(super) fn corners_now() -> f32 {
 
 /// The same for what has corners this round: the tail stays clear of them.
 pub(super) fn under_with(icon: f32, screen: f32, round: f32) -> (f32, f32) {
-    let left = (icon - WIDTH / 2.)
-        .min(screen - WIDTH - FROM_EDGE)
+    under_this_wide(icon, screen, round, WIDTH)
+}
+
+/// The same for what's this wide: the panel, which is wider than the bubble.
+pub(super) fn under_this_wide(icon: f32, screen: f32, round: f32, width: f32) -> (f32, f32) {
+    let left = (icon - width / 2.)
+        .min(screen - width - FROM_EDGE)
         .max(FROM_EDGE);
     // Not into the round corners.
     let reach = round + TAIL.0 / 2.;
-    (left, (icon - left).clamp(reach, WIDTH - reach))
+    (left, (icon - left).clamp(reach, width - reach))
 }
 
 /// How many lines this takes in so much room.

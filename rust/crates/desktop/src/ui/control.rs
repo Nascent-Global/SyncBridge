@@ -25,6 +25,44 @@ pub fn control(id: impl Into<ElementId>, name: impl Into<SharedString>) -> State
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+/// The name of something that shows only an icon, or the whole of words that were cut: it
+/// comes up beside the pointer when that rests on it.
+struct Tip {
+    words: SharedString,
+    ground: Hsla,
+    ink: Hsla,
+}
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(280.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .bg(self.ground)
+            .text_color(self.ink)
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .child(self.words.clone())
+    }
+}
+
+/// Gives something its name, or all of its words, in a tooltip.
+pub fn with_tip(
+    theme: &Theme,
+    element: Stateful<Div>,
+    words: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let words = words.into();
+    // Dark on light and light on dark, so it stands out from whatever it's over.
+    let (ground, ink) = (theme.text, theme.pane);
+    element.tooltip(move |_, cx| {
+        let words = words.clone();
+        cx.new(|_| Tip { words, ground, ink }).into()
+    })
+}
+
 /// The ring for the keyboard, with some air between it and the control. `behind` is the colour
 /// around the control.
 pub fn ring(color: Hsla, behind: Hsla) -> Vec<BoxShadow> {

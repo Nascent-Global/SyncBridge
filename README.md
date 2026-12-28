@@ -58,6 +58,18 @@ That's done once. After that they find each other by themselves, and each app as
 - A firewall has to let SyncBridge receive on UDP ports 48368 and 48371.
 - Quit and reopen the desktop app.
 
+### Nix on Linux
+
+On x86-64 Linux, Nix can install the prebuilt release and its libraries. With flakes enabled:
+
+```bash
+nix profile install github:Nascent-Global/Syncbridge
+```
+
+Or add `github:Nascent-Global/Syncbridge` as a flake input named `syncbridge` and add
+`inputs.syncbridge.packages.${pkgs.stdenv.hostPlatform.system}.default` to
+`environment.systemPackages`.
+
 ## Build from source
 
 ```bash

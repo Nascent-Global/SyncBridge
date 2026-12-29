@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds rust/target/SyncBridge.app. Pass --release for an optimised build.
+# Builds rust/target/SyncBridge.app. Pass --release for an optimised build. Set
+# SYNCBRIDGE_FOR_RELEASE=1 for a build that's handed on: then macOS isn't told about the app.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -111,6 +112,12 @@ codesign --force --sign - --entitlements "$here/share-extension/sandbox.entitlem
 codesign --force --sign - "$app"
 
 touch "$app"
+# A build that's made to be handed on, as for a release, isn't this Mac's own app. With
+# SYNCBRIDGE_FOR_RELEASE set, macOS isn't told about it.
+if [ -n "${SYNCBRIDGE_FOR_RELEASE:-}" ]; then
+    echo "Built $app, and left macOS as it was"
+    exit 0
+fi
 # Tells macOS about the app again, so that "Open With", "Send to phone" and the Share menu know
 # it's there. The Share menu only shows it once it's switched on, see design/desktop/BUILD.md.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || true

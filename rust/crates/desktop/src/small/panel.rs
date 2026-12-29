@@ -572,8 +572,8 @@ fn asked_tall(wanted: f32, room: Option<f32>) -> Option<f32> {
 /// How tall the card under the icon is: what the window has under its tail. It's the
 /// window's own height that counts, and not the one the panel is on its way to: the window
 /// follows a frame later, and the place that scrolls measures itself against the window
-/// (`material::window_for`). A card that was drawn for another height than the window's
-/// got a wrong answer there, asked for that, and so the height chased itself.
+/// (`material::window_for`). A card that's drawn for another height than the window's gets
+/// an answer there that's off by the difference, and the height goes after it.
 fn card_tall(window: f32) -> f32 {
     (window - TAIL.1).max(0.)
 }
@@ -2380,10 +2380,10 @@ mod tests {
         assert_eq!(asked_tall(340., Some(50.)), Some(LOWEST));
     }
 
-    /// The panel's height once chased itself: its card was drawn for the height it was on its
-    /// way to, the window still had the height of the frame before, and the place that
-    /// scrolls measured itself against the window. Here are the frames of a part that gets
-    /// taller, with the window always one frame behind.
+    /// The window is always a frame behind the height the panel is on its way to, and the
+    /// place that scrolls measures itself against the window. So the card is as tall as the
+    /// window, and what's measured stays the same all the way. Here are the frames of a part
+    /// that gets taller.
     #[test]
     fn what_a_page_wants_does_not_depend_on_how_tall_the_window_is_right_now() {
         use material::{PANE_MOST, window_for};
@@ -2414,9 +2414,9 @@ mod tests {
             );
         }
         assert_eq!((glide.position(), glide.is_there()), (right, true));
-        // What went wrong: the card drawn for where the glide is, measured against a window
-        // that's still lower, wants less than the page needs, and the other way round. Off
-        // by as much as the window is behind, in every frame.
+        // A card drawn for where the glide is, measured against a window that's still
+        // lower, would want less than the page needs, and the other way round: off by as
+        // much as the window is behind, in every frame.
         let (card_for, behind) = (right, right - 122.);
         let pane = card_tall(card_for) - (around - TAIL.1);
         assert_eq!(window_for(behind, pane, holds, PANE_MOST), right - 122.);

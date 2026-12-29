@@ -362,7 +362,11 @@ impl Panel {
             },
             |_, (), _, _| {},
         )
+        // Over the whole place, from its top. Without a corner to start from, it would sit
+        // where the next thing in the place would go: under the list.
         .absolute()
+        .top_0()
+        .left_0()
         .size_full();
         let list = div()
             .id(page)

@@ -36,7 +36,7 @@ All paths are under `rust/crates/desktop/src/`.
 | `settings.rs` | The choices remembered between runs, in a small text file |
 | `startup.rs` | Opening SyncBridge when the computer starts |
 | `updates.rs` | "Check for updates": asks GitHub for the newest release, through the system's own `curl`, only when its button in Settings is pressed |
-| `permissions/` | What macOS has to allow: whether it does, and the page of System Settings for each. See [Permissions](#permissions) |
+| `permissions/` | What macOS has to allow: whether it does, and the page of System Settings for each. `firewall.rs` is Linux's part: whether a firewall is on, and asking it to let SyncBridge through. See [Permissions](#permissions) |
 | `remote/` | Moving the pointer, clicking, scrolling, turning slides, the keys for what's playing and how loud it is. `mac.rs` tells macOS, `sound.rs` asks CoreAudio, and `windows.rs` tells Windows. See [The remote](#the-remote) |
 | `outside/` | Files handed in from outside the app. `mod.rs` turns every way in into paths on one channel. `service.rs` is the macOS Service |
 | `tray/` | The icon in the menu bar or system tray. `mac.rs`, `linux.rs` and `windows.rs` |
@@ -337,6 +337,29 @@ The addresses of the pages are those of macOS 27.3. One exception: macOS 27.3 ha
 
 macOS remembers Accessibility for one exact build, because the app is signed without a certificate. After building again, the switch still looks on and doesn't count.
 
+### On Linux
+
+Linux has no such permissions. What keeps the phone out there is a firewall, and a firewall on Linux asks nobody. So the page has one line, "Local network", and the switch for starting with the computer (`firewall_line` in `screens/permissions.rs`, `permissions/firewall.rs`). It's the first line of the first start too, as round 18 drew it.
+
+`firewall::look` finds out how it stands. It needs no password and changes nothing: `firewall-cmd --list-ports` answers only while firewalld runs and lists what its usual zone lets in, and `/etc/ufw/ufw.conf` says whether ufw is switched on. `Known` looks when the window or the panel opens, every ten seconds while one is open, and right after the firewall was asked.
+
+`firewall::ask` is only called by the line's button. It starts `pkexec`, so the desktop asks for the password in its own window and SyncBridge never sees it. For ufw it runs `/usr/sbin/ufw allow 48368,48371,28373,28374/udp`. For firewalld it runs one shell that adds the four ports twice, for now and for after a restart, because firewalld's tool does one of the two at a time and two programs would ask for the password twice. What's run is written in the code and made of SyncBridge's own port numbers only (`computer_ports`).
+
+| What was found | What the line shows | Its button |
+|---|---|---|
+| No firewall that SyncBridge knows is on | "Allowed" | None |
+| firewalld runs and lists the four ports | "Allowed" | None |
+| firewalld runs and a port is missing | Why, and that a password is asked for once | "Continue" |
+| ufw is on, and never said yes to SyncBridge | The same. ufw only tells an administrator what it lets in | "Continue". After a yes the line says "Allowed", and that's remembered (`firewall-lets-in`). A phone that's connected counts too |
+| The password window is open | "Waiting for your password, in the window that opened" | None |
+| It was closed without a yes, or the password was wrong | "Not allowed yet. Your phone can't reach this computer", in the colour for what needs someone | "Try again" |
+| The desktop has nothing that shows a password window: `pkexec` ends at once, or says so | The command to run once in a terminal | "Copy", which says "Copied" after |
+| The firewall lets SyncBridge in, and another program has one of its pairing ports | "Another program is in SyncBridge's way, so your phone can't get through" | "Try again": Connect asks for the usual ports once more (`ConnectScreen::take_ports_again`) |
+
+That a pairing port was taken comes from the engine (`Event::PortTaken`). Connect keeps it for each way of pairing (`OwnPort`) and tells `Known`, and it stays said until a new session got its usual port. Without a firewall nothing is said: the phone is told the other port, and pairing works.
+
+While a firewall is known to keep the phone out (firewalld with a port missing, or a port that's taken behind a firewall), Connect says "Your phone can't reach this computer yet" and its button opens Settings on Permissions (`background::show_permissions`). With ufw before a yes nobody knows, so Connect says nothing. For someone who had SyncBridge before the first start, the line only comes up over the window when the phone is known to be kept out.
+
 ### On Windows
 
 Windows asks about less, and tells an app less, so the page has two lines there and the switch for opening with the computer (`there_are` in `screens/permissions.rs`). The line in Settings that leads to it has no count, because one that can never be known would always look missing.
@@ -624,6 +647,7 @@ A text file named `settings` in the data folder, beside the identity. One choice
 | `saw-first-start yes` or `no` | `no` | Whether the first start, or what's left of it for someone who updated, was shown and closed with "Done" |
 | `saw-start-hint yes` or `no` | `no` | Whether the bubble, or on Windows the icon, said once that SyncBridge started with the computer |
 | `saw-close-hint yes` or `no` | `no` | Whether it said once that SyncBridge is still running after its window was closed |
+| `firewall-lets-in yes` or `no` | `no` | On Linux: ufw was asked to let SyncBridge through and said that it did. ufw doesn't tell what it lets in, so this is what its line goes by |
 
 Lines the app does not know are skipped, such as `show-in-dock` from an earlier version. The file is written by making a new file and renaming it over the old one.
 
@@ -707,6 +731,8 @@ Most tests are about one decision and need no app. Two follow the real app witho
 ## Trying it without a phone
 
 In debug builds, the Connect screen has a button "Debug: connect a pretend phone". The pretend phone (`pretend.rs`) has a real `Link` of its own, as the phone, on this computer. The files really go over QUIC but never leave the computer. It says yes to everything, also to "Ask Pretend phone" on Alerts, and the Files screen gets a debug button that makes it send something. Its files live in a folder named `syncbridge-pretend` in the system's temporary folder. Nothing about it is saved, so it is gone after a restart.
+
+A firewall can be pretended too, in debug builds on any system, so that Linux's Local network line can be seen and its buttons pressed without a firewall: start the app with `SYNCBRIDGE_PRETEND_FIREWALL=firewalld` or `ufw`. Its password window is two seconds of waiting and then a yes. With `:no` after the name it's a no, and with `:nowindow` the desktop has no password window. No real firewall is asked or changed, and a pretended yes isn't remembered.
 
 The CLI can play the phone too. See [architecture.md](architecture.md#the-cli).
 

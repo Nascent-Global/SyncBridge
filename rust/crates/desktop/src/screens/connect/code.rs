@@ -48,6 +48,7 @@ impl ConnectScreen {
                 session,
                 code: None,
             });
+            self.code_port.starts();
         } else {
             // There's nothing to scan, and an empty card would say nothing. The code stands there in
             // grey, and what's in it is that there's no network.

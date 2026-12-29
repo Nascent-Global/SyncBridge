@@ -56,6 +56,7 @@ That's done once. After that they find each other by themselves, and each app as
 - Check that both are on the same network, and that the computer isn't on a VPN that hides it.
 - On a Mac, allow SyncBridge under System Settings, Privacy & Security, Local Network.
 - A firewall on the computer has to let SyncBridge receive on UDP ports 48368, 48371, 28373 and 28374. There's no need to switch the firewall off.
+  - On Linux with firewalld or ufw, SyncBridge asks for that itself: press "Continue" on its "Local network" line, on the first start or in Settings under Permissions, and give your password in the window that opens. Or do it by hand:
   - With firewalld: `sudo firewall-cmd --permanent --add-port=48368/udp --add-port=48371/udp --add-port=28373/udp --add-port=28374/udp`, then `sudo firewall-cmd --reload`.
   - With ufw: `sudo ufw allow 48368,48371,28373,28374/udp`.
 - Quit and reopen the desktop app.

@@ -6,13 +6,15 @@
 //! What it tells an app without a library of its own is less still, so there this mostly knows the
 //! page of Windows' Settings for each.
 //!
-//! Linux has no such permissions, so there's nothing to ask or to know there.
+//! Linux has no such permissions. What can keep the phone out there is a firewall, which asks
+//! nobody: `firewall` looks whether one is on and asks it to let SyncBridge through.
 
 // Elsewhere nothing has to be allowed, so nobody asks.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
 pub mod accessibility;
+pub mod firewall;
 mod known;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -21,7 +23,7 @@ mod share_menu;
 
 use gpui::App;
 
-pub use known::{Known, share_menu_works};
+pub use known::{Known, TryPorts, share_menu_works};
 #[cfg(target_os = "macos")]
 pub use mac::is_in_bundle;
 
@@ -111,8 +113,14 @@ impl Permission {
         }
     }
 
-    /// Only for a Mac and for Windows. Elsewhere there's no such page.
-    pub fn open_settings(self, cx: &App) {
+    /// The system's page for it, on a Mac and on Windows. Linux has no such page: what stands
+    /// in the way there is a firewall, and SyncBridge's own page of permissions asks it.
+    pub fn open_settings(self, cx: &mut App) {
+        if firewall::is_here() {
+            // After whatever was pressed is done with, because this opens a window.
+            cx.defer(crate::background::show_permissions);
+            return;
+        }
         let page = if cfg!(target_os = "macos") {
             Some(self.settings())
         } else if cfg!(windows) {

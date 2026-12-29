@@ -137,6 +137,8 @@ The menu of the menu bar icon reads the clipboard's text when it is opened, to o
 
 The desktop app shows notifications through the desktop's notification service and writes an autostart entry if the login switch is on. The remote is not built for Linux, so nothing there moves the pointer.
 
+A firewall on Linux asks nobody, so the app looks whether firewalld or ufw is on, which anyone logged in may read. It changes the firewall only after "Continue" on its Local network line: the desktop's own password window opens (polkit, through `pkexec`), and the password goes to the system, never to SyncBridge. After a yes, UDP ports 48368, 48371, 28373 and 28374 are let in, now and after a restart, in the firewall's usual zone. Nothing else in the firewall is touched and nothing is switched off. What is run as an administrator is written in the app and made of those four numbers only: for ufw its own tool, for firewalld a shell that calls firewalld's tool twice. Taking SyncBridge off the computer leaves the four ports open; `sudo ufw delete allow 48368,48371,28373,28374/udp`, or `sudo firewall-cmd --permanent --remove-port=…/udp` for each port and a reload, closes them.
+
 ### Windows
 
 Windows' firewall asks once, when SyncBridge first listens on the network. Notifications show until someone switches them off in Windows' Settings. Windows lets a program move the pointer and type without asking, so for the remote the switch in SyncBridge alone decides. The remote can't reach a window that runs as administrator, the sign-in screen or the lock screen. Starting with the computer writes one value under the person's own Run key.

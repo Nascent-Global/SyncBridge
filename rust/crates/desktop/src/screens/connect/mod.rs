@@ -39,11 +39,15 @@ const CHECK_EVERY: Duration = Duration::from_millis(150);
 const CHECK_NETWORK_EVERY: Duration = Duration::from_secs(2);
 
 /// When the network can't be searched. On a Mac that's a permission, and `nearby.rs` has a button
-/// for it. It can't get further than Privacy & Security, so the rest of the way is said here. Linux
-/// has no such permission, so nobody knows why.
+/// for it. It can't get further than Privacy & Security, so the rest of the way is said here. On
+/// Linux it's a firewall that's known to keep the phone out, and the button goes to SyncBridge's
+/// own page of permissions, which says what's in the way and asks the firewall. Windows has no
+/// page that helps, so nobody knows why.
 pub(super) const BLOCKED: &str = if cfg!(target_os = "macos") {
     "SyncBridge isn’t allowed to use the local network yet. It’s in Privacy & Security, then Local \
      Network"
+} else if cfg!(target_os = "linux") {
+    "Your phone can’t reach this computer yet. Settings says what’s in the way"
 } else {
     "SyncBridge can’t look for phones on this network. Scanning the code may still work"
 };
@@ -115,6 +119,38 @@ pub struct ConnectScreen {
     /// How often a phone was disconnected. A session from before that has nothing to say any more.
     disconnected: usize,
     checking: Option<Task<()>>,
+    /// Whether pairing by number, and by code, got SyncBridge's own port.
+    number_port: OwnPort,
+    code_port: OwnPort,
+}
+
+/// Whether one way of pairing waits on SyncBridge's own port. If another program has that port,
+/// the engine takes a free one and says so (`Event::PortTaken`). A firewall only lets the own
+/// ports in, so Permissions says it on Linux while one is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct OwnPort {
+    /// It was taken the last time anyone knew. This stays while a new session is starting, so
+    /// that nothing says for a moment that all is well.
+    is_taken: bool,
+    /// The session that's running now said so.
+    said_now: bool,
+}
+
+impl OwnPort {
+    /// A new session starts. It hasn't said anything yet.
+    pub(super) fn starts(&mut self) {
+        self.said_now = false;
+    }
+
+    /// The session had to take another port.
+    fn was_taken(&mut self) {
+        (self.is_taken, self.said_now) = (true, true);
+    }
+
+    /// The session is up. If it had to move, it said so before this.
+    pub(super) fn is_up(&mut self) {
+        self.is_taken = self.said_now;
+    }
 }
 
 /// What to do about a phone that turns out to be paired just as its session was let go.
@@ -253,6 +289,8 @@ impl ConnectScreen {
             phone,
             disconnected: 0,
             checking: None,
+            number_port: OwnPort::default(),
+            code_port: OwnPort::default(),
         }
     }
 
@@ -289,6 +327,22 @@ impl ConnectScreen {
         }
         self.is_paused = false;
         self.hide_code(cx);
+        // Nothing waits on a port any more, so none is in anyone's way.
+        (self.number_port, self.code_port) = Default::default();
+        self.known
+            .update(cx, |known, cx| known.port_taken(false, cx));
+        cx.notify();
+    }
+
+    /// Asks for SyncBridge's own ports once more, after another program had one of them: "Try
+    /// again" on the Local network line. Not while a phone is being connected, which would
+    /// end that.
+    pub fn take_ports_again(&mut self, cx: &mut Context<Self>) {
+        if self.checking.is_none() || self.asking.is_some() {
+            return;
+        }
+        self.be_findable(cx);
+        self.show_code(cx);
         cx.notify();
     }
 
@@ -351,6 +405,7 @@ impl ConnectScreen {
             Ok((session, name)) => {
                 self.findable = Some(session);
                 self.name = Some(name);
+                self.number_port.starts();
             }
             Err(error) => self.went_wrong(error, None),
         }
@@ -367,9 +422,11 @@ impl ConnectScreen {
         // Without a search there's nothing to ask with, which is the same as a no.
         let is_blocked = self.search.as_ref().is_none_or(Search::is_blocked);
         let (has_network, has_found) = (self.has_network, self.has_found);
+        let port_taken = self.number_port.is_taken || self.code_port.is_taken;
         self.known.update(cx, |known, cx| {
             let seen = known.seen().searched(has_network, is_blocked, has_found);
             known.network(seen, cx);
+            known.port_taken(port_taken, cx);
         });
     }
 
@@ -406,11 +463,17 @@ impl ConnectScreen {
             self.network_checked = Instant::now();
             self.check_address(cx);
         }
-        self.tell_how_the_search_goes(cx);
-
         let findable: Vec<_> = self.findable.iter().flat_map(Session::events).collect();
         for event in findable {
             match event {
+                Event::PortTaken => {
+                    self.number_port.was_taken();
+                    continue;
+                }
+                Event::Waiting => {
+                    self.number_port.is_up();
+                    continue;
+                }
                 Event::Number { number, name } => {
                     if self.asking.is_none() {
                         self.problem = None;
@@ -446,7 +509,11 @@ impl ConnectScreen {
         let showing: Vec<_> = showing.collect();
         for event in showing {
             match event {
-                Event::Code(code) => self.draw_code(code),
+                Event::PortTaken => self.code_port.was_taken(),
+                Event::Code(code) => {
+                    self.code_port.is_up();
+                    self.draw_code(code);
+                }
                 Event::Paired(phone) => self.set_phone(phone, cx),
                 Event::Failed(Error::CodeExpired) => self.show_code(cx),
                 Event::Failed(error) => {
@@ -456,6 +523,11 @@ impl ConnectScreen {
                 _ => {}
             }
             cx.notify();
+        }
+        // After the sessions had their say, so that a port that was got back counts at once.
+        // Not once a phone was connected just now: then everything here has stopped.
+        if self.checking.is_some() {
+            self.tell_how_the_search_goes(cx);
         }
     }
 
@@ -637,9 +709,10 @@ fn caption(has_network: bool, is_blocked: bool, is_paused: bool, problem: Option
     }
 }
 
-/// Whether there's a page of settings for the local network, and with it the button.
+/// Whether there's a page for the local network, and with it the button: the system's on a
+/// Mac, and SyncBridge's own on Linux, where it's about the firewall.
 fn has_a_page() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
 impl Render for ConnectScreen {
@@ -894,6 +967,30 @@ mod tests {
         assert!(title.contains("123 456"));
         assert_eq!(waiting, "Waiting for Zoë’s phone");
         assert_eq!(what_to_do, "Tap “Yes, they match” there too");
+    }
+
+    #[test]
+    fn a_taken_port_stays_said_until_the_usual_one_was_got() {
+        let mut port = OwnPort::default();
+        port.starts();
+        port.is_up();
+        assert!(!port.is_taken);
+        // Another program has it: the session says so before it's up.
+        port.starts();
+        port.was_taken();
+        port.is_up();
+        assert!(port.is_taken);
+        // "Try again" starts a new session. Until that's up, nothing has changed.
+        port.starts();
+        assert!(port.is_taken);
+        // It's still taken.
+        port.was_taken();
+        port.is_up();
+        assert!(port.is_taken);
+        // The other program is gone.
+        port.starts();
+        port.is_up();
+        assert!(!port.is_taken);
     }
 
     #[test]

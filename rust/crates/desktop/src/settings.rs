@@ -64,6 +64,9 @@ pub struct Settings {
     /// still running after its window was closed.
     pub saw_start_hint: bool,
     pub saw_close_hint: bool,
+    /// On Linux: ufw was asked to let SyncBridge through, and it said that it did. ufw tells
+    /// nobody but an administrator what it lets in, so this is all there is to go by.
+    pub firewall_lets_in: bool,
     /// Which look the app is drawn in. It's this computer's choice, and no phone's. `None` in a
     /// file from before there was a choice, and without a file: then `theme::start` decides.
     pub look: Option<Look>,
@@ -82,6 +85,7 @@ impl Default for Settings {
             saw_first_start: false,
             saw_start_hint: false,
             saw_close_hint: false,
+            firewall_lets_in: false,
             look: None,
             colour: Colour::SoftViolet,
         }
@@ -171,6 +175,7 @@ impl Settings {
                 Some(("saw-first-start", answer)) => settings.saw_first_start = answer == "yes",
                 Some(("saw-start-hint", answer)) => settings.saw_start_hint = answer == "yes",
                 Some(("saw-close-hint", answer)) => settings.saw_close_hint = answer == "yes",
+                Some(("firewall-lets-in", answer)) => settings.firewall_lets_in = answer == "yes",
                 // A word that isn't known leaves what was there.
                 Some(("theme", look)) => settings.look = Look::from_word(look).or(settings.look),
                 Some(("colour", colour)) => {
@@ -193,7 +198,8 @@ impl Settings {
         let look = self.look.map(|look| format!("theme {}\n", look.word()));
         format!(
             "sync-clipboard {}\nshow-alerts {}\nasked-for-control {}\nsaw-permissions {}\n\
-             saw-first-start {}\nsaw-start-hint {}\nsaw-close-hint {}\n{}colour {}\n{phones}",
+             saw-first-start {}\nsaw-start-hint {}\nsaw-close-hint {}\nfirewall-lets-in {}\n\
+             {}colour {}\n{phones}",
             answer(self.sync_clipboard),
             answer(self.show_alerts),
             answer(self.asked_for_control),
@@ -201,6 +207,7 @@ impl Settings {
             answer(self.saw_first_start),
             answer(self.saw_start_hint),
             answer(self.saw_close_hint),
+            answer(self.firewall_lets_in),
             look.unwrap_or_default(),
             self.colour.word(),
         )
@@ -420,6 +427,7 @@ mod tests {
             saw_first_start: true,
             saw_start_hint: true,
             saw_close_hint: false,
+            firewall_lets_in: true,
             look: Some(Look::Material),
             colour: Colour::Plum,
         };

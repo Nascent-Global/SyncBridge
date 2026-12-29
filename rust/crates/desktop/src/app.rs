@@ -11,7 +11,7 @@ use syncbridge_core::{Phone, user};
 
 use crate::about;
 use crate::alerts::{self, LowBattery};
-use crate::permissions::{Known, Permission, Seen};
+use crate::permissions::{Known, Permission, Seen, TryPorts};
 use crate::screens::permissions::{
     FirstLook, OnPressed, Pressed, allowed_of, first_lines, first_rows, has_page, known_missing,
     next_line,
@@ -305,6 +305,12 @@ impl SyncBridge {
             // whether there's anything to show, whoever is looking, the panel too.
             this.settle_first(cx);
             cx.notify();
+        })
+        .detach();
+        // "Try again" where another program had one of SyncBridge's ports.
+        cx.subscribe(&known, |this, _, _: &TryPorts, cx| {
+            this.connect
+                .update(cx, |connect, cx| connect.take_ports_again(cx));
         })
         .detach();
         cx.subscribe(&settings, |this, _, _: &AskToDisconnect, cx| {

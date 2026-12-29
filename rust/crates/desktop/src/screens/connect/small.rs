@@ -78,7 +78,7 @@ mod tests {
     fn the_way_to_the_settings_is_there_when_it_helps() {
         // Not allowed to use the local network, on a Mac.
         assert!(opens_settings(false, true, true));
-        // Linux has no page for it, and the sentence says so.
+        // Windows has no page for it, and the sentence says so.
         assert!(!opens_settings(false, true, false));
         assert!(!opens_settings(false, false, true));
         // A phone is being connected through the code after all: its answers come first.

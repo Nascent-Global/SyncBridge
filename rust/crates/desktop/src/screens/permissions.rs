@@ -11,17 +11,20 @@
 //! on until someone switches them off. It tells SyncBridge about neither, so each line says what
 //! it's for and opens its page of Windows' Settings.
 //!
-//! Linux has nothing like it, so there's no such page there.
+//! Linux has one line: the local network, which there is about the firewall. A firewall on
+//! Linux asks nobody, so SyncBridge looks whether one is on and asks it itself, as round 18
+//! drew it (`design/desktop/round18.py`): see `firewall_line` and `permissions::firewall`.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, Entity, FocusHandle, FontWeight, Hsla, Role, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClipboardItem, Div, Entity, FocusHandle, FontWeight, Hsla, Role, SharedString,
+    Window, div, prelude::*, px,
 };
 
 use crate::alerts;
 use crate::material::Roles;
+use crate::permissions::firewall::{self, Kind, Stands};
 use crate::permissions::{Known, Permission, State};
 use crate::theme::{Theme, role};
 use crate::ui::{
@@ -59,6 +62,22 @@ const NETWORK_IS_FOR: &str = "SyncBridge uses this Wi-Fi to reach your phone.";
 const NOTHING_LEAVES: &str = "Nothing leaves this network.";
 const FIREWALL_ASKS: &str = "Windows’ firewall asks about it once, when SyncBridge first looks \
                              for your phone.";
+/// On Linux: what has to happen before the phone gets through, and what the desktop does then.
+const FIREWALL_LETS: &str =
+    "This computer’s firewall has to let it through, and asks for your password once.";
+const WAITING_FOR_PASSWORD: &str = "Waiting for your password, in the window that opened";
+const KEPT_OUT: &str = "Not allowed yet. Your phone can’t reach this computer";
+pub const IN_THE_WAY: &str =
+    "Another program is in SyncBridge’s way, so your phone can’t get through";
+/// Where the desktop has nothing that shows a password window. firewalld says by itself when
+/// the command was run. ufw doesn't, so there the line goes by the phone.
+const NO_PASSWORD_WINDOW: &str = "This desktop can’t ask for your password in a window.";
+const RUN_ONCE: &str = "Run this once in a terminal, and this line turns to “Allowed” by itself:";
+const RUN_ONCE_THEN_CONNECT: &str =
+    "Run this once in a terminal. This line turns to “Allowed” once your phone is connected:";
+/// What starting with the computer is for, on Linux's page of permissions.
+const STARTS_WITH_THIS_COMPUTER: &str =
+    "SyncBridge starts with this computer, without a window, so files can arrive.";
 /// Why the remote needs macOS's trust.
 pub const TRUST: &str = "To move the pointer, click and type for you, macOS has to trust SyncBridge. \
                          You switch it on in the list that opens.";
@@ -147,9 +166,10 @@ fn there_are(is_windows: bool) -> &'static [Permission] {
     }
 }
 
-/// Whether this system has such a page at all.
+/// Whether this system has such a page at all. Every one has: on Linux it's about the
+/// firewall.
 pub fn has_page() -> bool {
-    cfg!(any(target_os = "macos", windows))
+    cfg!(any(target_os = "macos", windows, target_os = "linux"))
 }
 
 fn about(permission: Permission, known: &Known) -> (Says, Option<Does>) {
@@ -184,6 +204,10 @@ fn all(known: &Known) -> Vec<(Permission, Says, Option<Does>)> {
 /// "3 of 4 allowed", for the line that leads here. Nothing on Windows, which tells too little to
 /// count: the line would say that something is missing when nothing is.
 pub fn how_many(known: &Known) -> Option<String> {
+    if firewall::is_here() {
+        let allowed = usize::from(known.firewall() == Stands::Allowed);
+        return Some(format!("{allowed} of 1 allowed"));
+    }
     let all = all(known);
     let allowed = all.iter().filter(|(_, says, _)| *says == Says::Allowed);
     (!cfg!(windows)).then(|| format!("{} of {} allowed", allowed.count(), all.len()))
@@ -360,6 +384,10 @@ pub enum Stood {
     Refused(&'static str),
     /// The system doesn't tell.
     Unknown,
+    /// Someone was asked, and the answer is still to come. These words say where.
+    Waiting(&'static str),
+    /// Nothing on this computer can ask, so the line has a command to run by hand.
+    ByHand,
 }
 
 /// The one thing to do on a line of the first start.
@@ -369,15 +397,43 @@ pub enum Act {
     /// the system asks about it.
     UseNetwork,
     Does(Does),
+    /// "Continue" on Linux: the firewall is asked to let SyncBridge through, and the desktop
+    /// asks for the password.
+    LetThrough,
+    /// The same once more, after the password window was closed without a yes.
+    AskAgain,
+    /// Another program had one of SyncBridge's ports: the usual ports are asked for again.
+    TryPorts,
+    /// Puts the command for the firewall on the clipboard. True once it's there.
+    Copy(bool),
 }
 
 impl Act {
     fn label(self) -> &'static str {
         match self {
-            Act::UseNetwork | Act::Does(Does::Continue) => "Continue",
+            Act::UseNetwork | Act::LetThrough | Act::Does(Does::Continue) => "Continue",
             Act::Does(Does::ShowMeOne) => "Show me one",
             Act::Does(Does::OpenSettings(_)) => "Open settings",
+            Act::AskAgain | Act::TryPorts => "Try again",
+            Act::Copy(false) => "Copy",
+            Act::Copy(true) => "Copied",
         }
+    }
+}
+
+/// What the buttons of Linux's line do. Nothing is asked of the firewall before one of them
+/// was pressed.
+fn about_firewall(act: Act, known: &Entity<Known>, command: Option<&str>, cx: &mut App) {
+    match act {
+        Act::LetThrough | Act::AskAgain => known.update(cx, |known, cx| known.ask_firewall(cx)),
+        Act::TryPorts => known.update(cx, |known, cx| known.try_ports(cx)),
+        Act::Copy(_) => {
+            if let Some(command) = command {
+                cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
+                known.update(cx, |known, cx| known.copied_command(cx));
+            }
+        }
+        Act::UseNetwork | Act::Does(_) => {}
     }
 }
 
@@ -423,11 +479,62 @@ pub struct FirstLine {
     pub why: String,
     pub stood: Stood,
     pub act: Option<Act>,
+    /// Something to run in a terminal, where the line can't do it itself.
+    pub command: Option<String>,
 }
 
-/// The lines of the first start on this system, in their order. Linux has none of its own:
-/// the line for its remote belongs to the Remote screen.
+/// Linux's one line: the local network, which there is about the firewall. It says how the
+/// firewall stands towards SyncBridge and has the one button that puts it right. A line
+/// that isn't allowed says what that means for the person, and no more.
+pub fn firewall_line(stands: Stands, has_copied: bool) -> FirstLine {
+    let plain = format!("{NETWORK_IS_FOR} {NOTHING_LEAVES}");
+    let asks = format!("{NETWORK_IS_FOR} {FIREWALL_LETS}");
+    let (why, stood, act, command) = match stands {
+        Stands::NotLooked => (plain, Stood::NotAsked, None, None),
+        Stands::Allowed => (plain, Stood::Allowed, None, None),
+        Stands::Ask => (asks, Stood::NotAsked, Some(Act::LetThrough), None),
+        Stands::Asking => (asks, Stood::Waiting(WAITING_FOR_PASSWORD), None, None),
+        Stands::Refused => (
+            String::new(),
+            Stood::Refused(KEPT_OUT),
+            Some(Act::AskAgain),
+            None,
+        ),
+        Stands::InTheWay => (
+            String::new(),
+            Stood::Refused(IN_THE_WAY),
+            Some(Act::TryPorts),
+            None,
+        ),
+        Stands::ByHand(kind) => {
+            let run = match kind {
+                Kind::Firewalld => RUN_ONCE,
+                Kind::Ufw => RUN_ONCE_THEN_CONNECT,
+            };
+            (
+                format!("{NO_PASSWORD_WINDOW} {run}"),
+                Stood::ByHand,
+                Some(Act::Copy(has_copied)),
+                Some(firewall::command(kind)),
+            )
+        }
+    };
+    FirstLine {
+        permission: Permission::LocalNetwork,
+        name: "Local network",
+        why,
+        stood,
+        act,
+        command,
+    }
+}
+
+/// The lines of the first start on this system, in their order. Linux has the one about its
+/// firewall: the line for its remote belongs to the Remote screen.
 pub fn first_lines(known: &Known, phone: &str, uses_network: bool) -> Vec<FirstLine> {
+    if firewall::is_here() {
+        return vec![firewall_line(known.firewall(), known.has_copied())];
+    }
     if !has_page() {
         return Vec::new();
     }
@@ -441,6 +548,7 @@ pub fn first_lines(known: &Known, phone: &str, uses_network: bool) -> Vec<FirstL
             why,
             stood,
             act,
+            command: None,
         }
     });
     lines.collect()
@@ -462,6 +570,12 @@ pub fn next_line(lines: &[FirstLine], pressed: &[Permission]) -> Option<Permissi
 /// What the system doesn't tell isn't among them: that it can't be known is no reason to
 /// ask someone for whom everything works.
 pub fn known_missing(known: &Known) -> Vec<Permission> {
+    if firewall::is_here() {
+        // A firewall that's known to keep the phone out. ufw doesn't tell, and someone for
+        // whom everything works may have let SyncBridge through by hand.
+        let line = known.is_blocked().then_some(Permission::LocalNetwork);
+        return line.into_iter().collect();
+    }
     let all = all(known).into_iter();
     all.filter(|(_, says, _)| is_known_missing(*says))
         .map(|(permission, ..)| permission)
@@ -560,7 +674,7 @@ pub fn first_rows(
             cx,
         );
         let is_next = next == Some(line.permission);
-        let is_refused = matches!(line.stood, Stood::Refused(_));
+        let is_refused = matches!(line.stood, Stood::Refused(_) | Stood::ByHand);
         let (ink, soft, ground) = if is_refused {
             let ink = role(roles.on_tertiary_container);
             (ink, ink, role(roles.tertiary_container))
@@ -573,6 +687,8 @@ pub fn first_rows(
             Stood::Allowed => Some((Some(("check", theme.accent)), "Allowed")),
             Stood::Refused(words) => Some((Some(("close", ink)), words)),
             Stood::Unknown => Some((None, CANNOT_KNOW)),
+            Stood::Waiting(words) => Some((None, words)),
+            Stood::ByHand => None,
         };
         let stand =
             stand.map(|(sign, words)| {
@@ -603,7 +719,7 @@ pub fn first_rows(
                     button(theme, label)
                 };
                 let (known, about, on_press) = (known.clone(), phone.to_string(), pressed.clone());
-                let permission = line.permission;
+                let (permission, command) = (line.permission, line.command.clone());
                 on(ground, theme, button)
                     .id(SharedString::from(format!("{label}: first {}", line.name)))
                     .aria_label(format!("{label}: {}", line.name))
@@ -620,9 +736,16 @@ pub fn first_rows(
                                 known.update(cx, |known, cx| known.ask_for_control(cx));
                             }
                             Act::Does(Does::OpenSettings(page)) => page.open_settings(cx),
+                            Act::LetThrough | Act::AskAgain | Act::TryPorts | Act::Copy(_) => {
+                                about_firewall(act, &known, command.as_deref(), cx);
+                            }
                         }
                     })
             });
+        let command = line
+            .command
+            .clone()
+            .map(|command| command_box(theme, command));
         let (top, bottom) = corners(place, count);
         let row = div()
             .id(SharedString::from(format!("first line {}", line.name)))
@@ -646,7 +769,9 @@ pub fn first_rows(
         let row = if small {
             // The next line is open, and one that was refused keeps how it stands and its
             // button in sight. Another one opens when it's clicked.
-            let is_open = is_next || look.opened == Some(line.permission);
+            // So does one that waits for an answer or has something to run: that's all it says.
+            let has_more = matches!(line.stood, Stood::Waiting(_) | Stood::ByHand);
+            let is_open = is_next || has_more || look.opened == Some(line.permission);
             let is_folded = line.stood != Stood::Allowed && !is_open && !is_refused;
             let asks = |stand: Option<Div>, does| {
                 div()
@@ -664,7 +789,11 @@ pub fn first_rows(
             let inside = match line.stood {
                 Stood::Allowed => div().children(stand),
                 _ if is_refused && !is_open => asks(stand, does),
-                _ if is_open => div().child(why).child(asks(stand, does)),
+                _ if is_open => {
+                    let why = (!line.why.is_empty()).then_some(why);
+                    let inside = div().children(why).children(command);
+                    inside.child(asks(stand, does))
+                }
                 _ => div(),
             };
             let on_open = pressed.clone();
@@ -697,12 +826,13 @@ pub fn first_rows(
                 .child(top)
                 .child(inside.ml(px(26.)))
         } else {
-            let shows_why = line.stood != Stood::Allowed;
+            let shows_why = line.stood != Stood::Allowed && !line.why.is_empty();
             let words = div()
                 .flex_1()
                 .min_w(px(160.))
                 .child(Type::BodyLarge.of(line.name).text_color(ink))
                 .children(shows_why.then(|| Type::BodyMedium.of(line.why.clone()).text_color(soft)))
+                .children(command)
                 .children(stand.map(|stand| stand.mt(px(2.))));
             // In a window too narrow for both, the button goes under its sentence.
             row.min_h(px(56.))
@@ -713,6 +843,8 @@ pub fn first_rows(
                 .items_center()
                 .justify_end()
                 .gap(px(12.))
+                // Beside a command of several lines, the icon and the button are at its top.
+                .when(line.stood == Stood::ByHand, |row| row.items_start())
                 .child(sign.size(px(22.)))
                 .child(words)
                 .children(does)
@@ -773,6 +905,60 @@ pub fn first_rows(
     rows
 }
 
+/// The command to run by hand, set apart in a box of its own. It breaks between its words,
+/// so it never runs out of the line.
+fn command_box(theme: &Theme, command: String) -> Div {
+    div()
+        .mt(px(8.))
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(8.))
+        .bg(theme.pane)
+        .text_color(theme.text)
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .child(div().min_w_0().child(command))
+}
+
+/// Linux's line on the page of Settings: the same words and the same button as on the first
+/// start.
+fn firewall_row(
+    theme: &Theme,
+    known: &Entity<Known>,
+    behind: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> Row {
+    let line = {
+        let known = known.read(cx);
+        firewall_line(known.firewall(), known.has_copied())
+    };
+    let focus = focus_of(line.name, window, cx);
+    let stand = match line.stood {
+        Stood::Allowed => Some(stands(theme, Some("check"), "Allowed")),
+        Stood::Refused(words) => Some(stands(theme, Some("close"), words)),
+        Stood::Waiting(words) => Some(stands(theme, None, words)),
+        Stood::NotAsked | Stood::Unknown | Stood::ByHand => None,
+    };
+    let command = line.command.clone();
+    let boxed = command.clone().map(|command| command_box(theme, command));
+    let has_below = stand.is_some() || boxed.is_some();
+    let below = has_below.then(|| div().mt(px(6.)).children(boxed).children(stand));
+    let why = (!line.why.is_empty()).then(|| line.why.clone().into());
+    let does = line.act.map(|act| {
+        let label = act.label();
+        let known = known.clone();
+        on(behind, theme, button(theme, label))
+            .id(SharedString::from(format!("{label}: {}", line.name)))
+            .aria_label(format!("{label}: {}", line.name))
+            .on_click(move |_, _, cx| about_firewall(act, &known, command.as_deref(), cx))
+    });
+    let row = fit(line_with(theme, line.name, why, below))
+        .track_focus(&focus)
+        .children(does);
+    (row.into_any_element(), focus)
+}
+
 /// All of them. `behind` is the colour they're on.
 pub fn lines(
     theme: &Theme,
@@ -782,6 +968,12 @@ pub fn lines(
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<Row> {
+    if firewall::is_here() {
+        let mut rows = vec![firewall_row(theme, known, behind, window, cx)];
+        let starts = Some(STARTS_WITH_THIS_COMPUTER);
+        rows.extend(at_start(theme, known, starts, behind, window, cx));
+        return rows;
+    }
     let is_windows = cfg!(windows);
     let about = all(known.read(cx));
     let mut rows: Vec<Row> = Vec::new();
@@ -1054,6 +1246,7 @@ mod tests {
             why: String::new(),
             stood,
             act: None,
+            command: None,
         };
         use Permission::{Accessibility, LocalNetwork, Notifications, ShareMenu};
         let refused = Stood::Refused("Not allowed yet");
@@ -1117,6 +1310,93 @@ mod tests {
         // Windows' firewall asks by itself, and the line says so.
         let (_, why) = words_for(Permission::LocalNetwork, "your phone", Says::Nothing, true);
         assert!(why.starts_with("SyncBridge uses this Wi-Fi to reach your phone. Windows’"));
+    }
+
+    #[test]
+    fn on_linux_the_line_is_about_the_firewall() {
+        let line = |stands| firewall_line(stands, false);
+        let why = "SyncBridge uses this Wi-Fi to reach your phone. This computer’s firewall has \
+                   to let it through, and asks for your password once.";
+        // A firewall is on, and nobody was asked: why, and the one button.
+        let ask = line(Stands::Ask);
+        assert_eq!((ask.name, ask.why.as_str()), ("Local network", why));
+        assert_eq!(
+            (ask.stood, ask.act),
+            (Stood::NotAsked, Some(Act::LetThrough))
+        );
+        assert_eq!(Act::LetThrough.label(), "Continue");
+        // The desktop's password window is open: nothing to press here.
+        let asking = line(Stands::Asking);
+        assert_eq!(asking.why, why);
+        let waits = Stood::Waiting("Waiting for your password, in the window that opened");
+        assert_eq!((asking.stood, asking.act), (waits, None));
+        // Allowed, also where no firewall is on: its name and "Allowed".
+        let allowed = line(Stands::Allowed);
+        assert_eq!((allowed.stood, allowed.act), (Stood::Allowed, None));
+        assert!(!allowed.why.contains("firewall"));
+        // Closed without a yes: what that means for the person, and the way to ask again.
+        let refused = line(Stands::Refused);
+        let means = "Not allowed yet. Your phone can’t reach this computer";
+        assert_eq!(refused.stood, Stood::Refused(means));
+        assert_eq!(refused.act.map(Act::label), Some("Try again"));
+        assert!(refused.why.is_empty());
+        // Another program has one of the ports: nothing about ports is said.
+        let way = line(Stands::InTheWay);
+        assert_eq!(way.stood, Stood::Refused(IN_THE_WAY));
+        assert_eq!(way.act, Some(Act::TryPorts));
+        assert_eq!(Act::TryPorts.label(), "Try again");
+        assert!(!IN_THE_WAY.contains("port"));
+        // Before anyone looked, nothing is claimed and nothing can be pressed.
+        let early = line(Stands::NotLooked);
+        assert_eq!((early.stood, early.act), (Stood::NotAsked, None));
+        // None of them but the last has anything to run.
+        for line in [ask, asking, allowed, refused, way, early] {
+            assert_eq!(line.command, None);
+            assert_eq!(line.permission, Permission::LocalNetwork);
+        }
+    }
+
+    #[test]
+    fn where_no_password_window_opens_there_is_a_command_to_copy() {
+        let by_hand = firewall_line(Stands::ByHand(Kind::Firewalld), false);
+        assert_eq!(by_hand.stood, Stood::ByHand);
+        assert_eq!(by_hand.act.map(Act::label), Some("Copy"));
+        assert_eq!(
+            by_hand.why,
+            "This desktop can’t ask for your password in a window. Run this once in a terminal, \
+             and this line turns to “Allowed” by itself:"
+        );
+        let command = by_hand.command.expect("there's something to run");
+        assert!(command.starts_with("sudo firewall-cmd --permanent --add-port=48368/udp"));
+        // It says once that it's on the clipboard.
+        let copied = firewall_line(Stands::ByHand(Kind::Firewalld), true);
+        assert_eq!(copied.act.map(Act::label), Some("Copied"));
+        // ufw doesn't say when the command was run, so nothing is promised about that.
+        let ufw = firewall_line(Stands::ByHand(Kind::Ufw), false);
+        assert!(ufw.why.ends_with("once your phone is connected:"));
+        assert_eq!(
+            ufw.command.as_deref(),
+            Some("sudo ufw allow 48368,48371,28373,28374/udp")
+        );
+    }
+
+    #[test]
+    fn a_line_that_waits_or_was_refused_is_not_the_next_one() {
+        // "Done" is the filled button once nothing is left that nobody answered, also while
+        // the password window is open and after a no.
+        for stands in [
+            Stands::Asking,
+            Stands::Refused,
+            Stands::InTheWay,
+            Stands::Allowed,
+        ] {
+            let lines = [firewall_line(stands, false)];
+            assert_eq!(next_line(&lines, &[]), None, "{stands:?}");
+        }
+        let lines = [firewall_line(Stands::Ask, false)];
+        assert_eq!(next_line(&lines, &[]), Some(Permission::LocalNetwork));
+        assert_eq!(allowed_of(&[firewall_line(Stands::Allowed, false)]), (1, 1));
+        assert_eq!(allowed_of(&lines), (0, 1));
     }
 
     #[test]

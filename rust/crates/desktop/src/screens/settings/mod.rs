@@ -257,6 +257,11 @@ impl SettingsScreen {
         self.turn_to(Page::Choices, cx);
     }
 
+    /// Straight to the page of permissions, for what leads there from outside Settings.
+    pub fn show_permissions(&mut self, cx: &mut Context<Self>) {
+        self.turn_to(Page::Permissions, cx);
+    }
+
     /// The button of "Check for updates" was pressed.
     fn press_for_updates(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
         match (press, &self.check) {

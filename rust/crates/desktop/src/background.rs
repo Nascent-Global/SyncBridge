@@ -801,6 +801,14 @@ pub fn show(screen: Screen, cx: &mut App) {
     open_window(cx);
 }
 
+/// Opens Settings on its page of permissions, in the big window. On Linux that's where the
+/// firewall is asked, and where the page with the code leads while the phone is kept out.
+pub fn show_permissions(cx: &mut App) {
+    show(Screen::Settings, cx);
+    let settings = cx.global::<Running>().app.read(cx).settings.clone();
+    settings.update(cx, |settings, cx| settings.show_permissions(cx));
+}
+
 /// The windows that can ask for a second press of the quit shortcut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Asks {

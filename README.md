@@ -28,7 +28,7 @@ SyncBridge makes an Android phone and a computer feel like one device. One phone
 
 ## Install
 
-Downloads for every system are on the [download page](https://nascent-global.github.io/Syncbridge/) and on the [releases page](https://github.com/Nascent-Global/Syncbridge/releases).
+Downloads for every system are on the [download page](https://syncbridge.nascentlab.dev/) and on the [releases page](https://github.com/Nascent-Global/Syncbridge/releases).
 
 **Mac and Linux.** One line installs the newest release, and updates it when run again:
 

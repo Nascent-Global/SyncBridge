@@ -3,44 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- The page loads its own style and script, and asks for one thing, the list of releases, in
+<!-- The page loads its own style and scripts, and asks for one thing, the list of releases, in
      two places: the copy published next to the page, and GitHub. Anything else is refused by
      the browser. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#FDF8FE" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#2D2B30" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F1ECF3" id="theme-colour">
 <title>Download SyncBridge</title>
 <meta name="description" content="SyncBridge makes an Android phone and a Mac, Linux or Windows computer feel like one device, on the same Wi-Fi, with no account and no server. Download the newest version here.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<!-- Before the style, so the page is never drawn in colours that weren't chosen. -->
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 
-<!-- Icons are Phosphor: regular weight for the small ones, and its duotone drawings for the
-     four systems, as the apps use duotone for their devices. -->
+<!-- The small icons are Phosphor Icons, regular weight (MIT, phosphoricons.com). The four
+     systems' logos are from Material Design Icons (Apache 2.0, pictogrammers.com), and are the
+     marks of their owners. -->
 <svg class="sprite" aria-hidden="true" focusable="false">
   <symbol id="i-down" viewBox="0 0 256 256"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></symbol>
-  <symbol id="i-caret" viewBox="0 0 256 256"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 256 256"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></symbol>
   <symbol id="i-check" viewBox="0 0 256 256"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></symbol>
   <symbol id="i-retry" viewBox="0 0 256 256"><path d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z"/></symbol>
-  <symbol id="l-android" viewBox="0 0 256 256"><path d="M232,160v24a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V161.13C24,103.65,70.15,56.2,127.63,56A104,104,0,0,1,232,160Z" opacity="0.2"/><path d="M176,148a12,12,0,1,1-12-12A12,12,0,0,1,176,148ZM92,136a12,12,0,1,0,12,12A12,12,0,0,0,92,136Zm148,24v24a16,16,0,0,1-16,16H32a16,16,0,0,1-16-16V161.13A113.38,113.38,0,0,1,51.4,78.72L26.34,53.66A8,8,0,0,1,37.66,42.34L63.82,68.5a111.4,111.4,0,0,1,128.55-.18l26-26a8,8,0,0,1,11.32,11.32L204.82,78.5c.75.71,1.5,1.43,2.24,2.17A111.25,111.25,0,0,1,240,160Zm-16,0a96,96,0,0,0-96-96h-.34C74.91,64.18,32,107.75,32,161.13V184H224Z"/></symbol>
-  <symbol id="l-mac" viewBox="0 0 256 256"><path d="M216,73.52Zm0,99.26c-16.79-11.53-24-30.87-24-52.78,0-18.3,11.68-34.81,24-46.48C204.53,62.66,185,56,168,56a63.72,63.72,0,0,0-40,14h0A63.71,63.71,0,0,0,88.88,56C52,55.5,23.06,86.3,24,123.19a119.62,119.62,0,0,0,37.65,84.12A32,32,0,0,0,83.6,216h87.7a31.75,31.75,0,0,0,23.26-10c15.85-17,21.44-33.2,21.44-33.2Z" opacity="0.2"/><path d="M223.3,169.59a8.07,8.07,0,0,0-2.8-3.4C203.53,154.53,200,134.64,200,120c0-17.67,13.47-33.06,21.5-40.67a8,8,0,0,0,0-11.62C208.82,55.74,187.82,48,168,48a72.23,72.23,0,0,0-40,12.13,71.56,71.56,0,0,0-90.71,9.09A74.63,74.63,0,0,0,16,123.4a127,127,0,0,0,40.14,89.73A39.8,39.8,0,0,0,83.59,224h87.68a39.84,39.84,0,0,0,29.12-12.57,125,125,0,0,0,17.82-24.6C225.23,174,224.33,172,223.3,169.59Zm-34.63,30.94a23.76,23.76,0,0,1-17.4,7.47H83.59a23.82,23.82,0,0,1-16.44-6.51A111.14,111.14,0,0,1,32,123,58.5,58.5,0,0,1,48.65,80.47,54.81,54.81,0,0,1,88,64h.78A55.45,55.45,0,0,1,123,76.28a8,8,0,0,0,10,0A55.39,55.39,0,0,1,168,64a70.64,70.64,0,0,1,36,10.35c-13,14.52-20,30.47-20,45.65,0,23.77,7.64,42.73,22.18,55.3A105.52,105.52,0,0,1,188.67,200.53ZM128.23,30A40,40,0,0,1,167,0h1a8,8,0,0,1,0,16h-1a24,24,0,0,0-23.24,18,8,8,0,1,1-15.5-4Z"/></symbol>
-  <symbol id="l-windows" viewBox="0 0 256 256"><path d="M128,144h80v72l-80-14.55ZM32,184l64,11.64V144H32ZM128,54.55V112h80V40ZM32,112H96V60.36L32,72Z" opacity="0.2"/><path d="M208,136H128a8,8,0,0,0-8,8v57.45a8,8,0,0,0,6.57,7.88l80,14.54A7.61,7.61,0,0,0,208,224a8,8,0,0,0,8-8V144A8,8,0,0,0,208,136Zm-8,70.41-64-11.63V152h64ZM96,136H32a8,8,0,0,0-8,8v40a8,8,0,0,0,6.57,7.87l64,11.64a8.54,8.54,0,0,0,1.43.13,8,8,0,0,0,8-8V144A8,8,0,0,0,96,136Zm-8,50.05-48-8.73V152H88ZM213.13,33.86a8,8,0,0,0-6.56-1.73l-80,14.55A8,8,0,0,0,120,54.55V112a8,8,0,0,0,8,8h80a8,8,0,0,0,8-8V40A8,8,0,0,0,213.13,33.86ZM200,104H136V61.22l64-11.63ZM101.13,54.22a8,8,0,0,0-6.56-1.73l-64,11.64A8,8,0,0,0,24,72v40a8,8,0,0,0,8,8H96a8,8,0,0,0,8-8V60.36A8,8,0,0,0,101.13,54.22ZM88,104H40V78.68L88,70Z"/></symbol>
-  <symbol id="l-linux" viewBox="0 0 256 256"><path d="M224,208H168c-8-14.35-22.91-24-40-24s-32,9.65-40,24H32S64,168,64,88a64,64,0,0,1,128,0C192,168,224,208,224,208Z" opacity="0.2"/><path d="M229,214.25A8,8,0,0,1,217.76,213C216.39,211.27,184,169.86,184,88A56,56,0,0,0,72,88c0,81.86-32.37,123.27-33.75,125a8,8,0,0,1-12.51-10c.15-.2,7.69-9.9,15.13-28.74C47.77,156.8,56,127.64,56,88a72,72,0,0,1,144,0c0,39.64,8.23,68.8,15.13,86.28,7.48,18.94,15.06,28.64,15.14,28.74A8,8,0,0,1,229,214.25ZM100,88a12,12,0,1,0,12,12A12,12,0,0,0,100,88Zm68,12a12,12,0,1,0-12,12A12,12,0,0,0,168,100ZM99.58,128.84a8,8,0,0,0-7.15,14.31l32,16a7.94,7.94,0,0,0,7.15,0l32-16a8,8,0,0,0-7.16-14.31L128,143.05ZM128,176a54.07,54.07,0,0,0-47,28.11,8,8,0,1,0,14,7.78,37.35,37.35,0,0,1,66,0,8,8,0,0,0,14-7.78A54.07,54.07,0,0,0,128,176Z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 256 256"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 256 256"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></symbol>
+  <symbol id="i-github" viewBox="0 0 256 256"><path d="M208.31,75.68A59.78,59.78,0,0,0,202.93,28,8,8,0,0,0,196,24a59.75,59.75,0,0,0-48,24H124A59.75,59.75,0,0,0,76,24a8,8,0,0,0-6.93,4,59.78,59.78,0,0,0-5.38,47.68A58.14,58.14,0,0,0,56,104v8a56.06,56.06,0,0,0,48.44,55.47A39.8,39.8,0,0,0,96,192v8H72a24,24,0,0,1-24-24A40,40,0,0,0,8,136a8,8,0,0,0,0,16,24,24,0,0,1,24,24,40,40,0,0,0,40,40H96v16a8,8,0,0,0,16,0V192a24,24,0,0,1,48,0v40a8,8,0,0,0,16,0V192a39.8,39.8,0,0,0-8.44-24.53A56.06,56.06,0,0,0,216,112v-8A58.14,58.14,0,0,0,208.31,75.68ZM200,112a40,40,0,0,1-40,40H112a40,40,0,0,1-40-40v-8a41.74,41.74,0,0,1,6.9-22.48A8,8,0,0,0,80,73.83a43.81,43.81,0,0,1,.79-33.58,43.88,43.88,0,0,1,32.32,20.06A8,8,0,0,0,119.82,64h32.35a8,8,0,0,0,6.74-3.69,43.87,43.87,0,0,1,32.32-20.06A43.81,43.81,0,0,1,192,73.83a8.09,8.09,0,0,0,1,7.65A41.72,41.72,0,0,1,200,104Z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 256 256"><path d="M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z"/></symbol>
+  <symbol id="l-mac" viewBox="0 0 24 24"><path d="M18.71,19.5C17.88,20.74 17,21.95 15.66,21.97C14.32,22 13.89,21.18 12.37,21.18C10.84,21.18 10.37,21.95 9.1,22C7.79,22.05 6.8,20.68 5.96,19.47C4.25,17 2.94,12.45 4.7,9.39C5.57,7.87 7.13,6.91 8.82,6.88C10.1,6.86 11.32,7.75 12.11,7.75C12.89,7.75 14.37,6.68 15.92,6.84C16.57,6.87 18.39,7.1 19.56,8.82C19.47,8.88 17.39,10.1 17.41,12.63C17.44,15.65 20.06,16.66 20.09,16.67C20.06,16.74 19.67,18.11 18.71,19.5M13,3.5C13.73,2.67 14.94,2.04 15.94,2C16.07,3.17 15.6,4.35 14.9,5.19C14.21,6.04 13.07,6.7 11.95,6.61C11.8,5.46 12.36,4.26 13,3.5Z"/></symbol>
+  <symbol id="l-android" viewBox="0 0 24 24"><path d="M16.61 15.15C16.15 15.15 15.77 14.78 15.77 14.32S16.15 13.5 16.61 13.5H16.61C17.07 13.5 17.45 13.86 17.45 14.32C17.45 14.78 17.07 15.15 16.61 15.15M7.41 15.15C6.95 15.15 6.57 14.78 6.57 14.32C6.57 13.86 6.95 13.5 7.41 13.5H7.41C7.87 13.5 8.24 13.86 8.24 14.32C8.24 14.78 7.87 15.15 7.41 15.15M16.91 10.14L18.58 7.26C18.67 7.09 18.61 6.88 18.45 6.79C18.28 6.69 18.07 6.75 18 6.92L16.29 9.83C14.95 9.22 13.5 8.9 12 8.91C10.47 8.91 9 9.24 7.73 9.82L6.04 6.91C5.95 6.74 5.74 6.68 5.57 6.78C5.4 6.87 5.35 7.08 5.44 7.25L7.1 10.13C4.25 11.69 2.29 14.58 2 18H22C21.72 14.59 19.77 11.7 16.91 10.14H16.91Z"/></symbol>
+  <symbol id="l-windows" viewBox="0 0 24 24"><path d="M3,12V6.75L9,5.43V11.91L3,12M20,3V11.75L10,11.9V5.21L20,3M3,13L9,13.09V19.9L3,18.75V13M20,13.25V22L10,20.09V13.1L20,13.25Z"/></symbol>
+  <symbol id="l-linux" viewBox="0 0 24 24"><path d="M14.62,8.35C14.2,8.63 12.87,9.39 12.67,9.54C12.28,9.85 11.92,9.83 11.53,9.53C11.33,9.37 10,8.61 9.58,8.34C9.1,8.03 9.13,7.64 9.66,7.42C11.3,6.73 12.94,6.78 14.57,7.45C15.06,7.66 15.08,8.05 14.62,8.35M21.84,15.63C20.91,13.54 19.64,11.64 18,9.97C17.47,9.42 17.14,8.8 16.94,8.09C16.84,7.76 16.77,7.42 16.7,7.08C16.5,6.2 16.41,5.3 16,4.47C15.27,2.89 14,2.07 12.16,2C10.35,2.05 9,2.81 8.21,4.4C8,4.83 7.85,5.28 7.75,5.74C7.58,6.5 7.43,7.29 7.25,8.06C7.1,8.71 6.8,9.27 6.29,9.77C4.68,11.34 3.39,13.14 2.41,15.12C2.27,15.41 2.13,15.7 2.04,16C1.85,16.66 2.33,17.12 3.03,16.96C3.47,16.87 3.91,16.78 4.33,16.65C4.74,16.5 4.9,16.6 5,17C5.65,19.15 7.07,20.66 9.24,21.5C13.36,23.06 18.17,20.84 19.21,16.92C19.28,16.65 19.38,16.55 19.68,16.65C20.14,16.79 20.61,16.89 21.08,17C21.57,17.09 21.93,16.84 22,16.36C22.03,16.1 21.94,15.87 21.84,15.63"/></symbol>
 </svg>
 
 <a class="skip" href="#download">Skip to the downloads</a>
 
-<header class="top wrap">
+<!-- The page is laid out as the computer's app is: one pane set into the window, with the mark
+     at its top. -->
+<div class="pane">
+
+<header class="bar">
   <a class="brand" href="./" aria-label="SyncBridge">
     <svg viewBox="0 0 627 100" fill="none" width="163" height="26" aria-hidden="true">
       <g transform="translate(-21 -20) scale(1.4)" stroke-width="11">
         <path class="mark-ink" d="M78 26H44L30 40L50 60"/>
-        <path class="mark-violet" d="M22 74H56L70 60L50 40"/>
+        <path class="mark-live" d="M22 74H56L70 60L50 40"/>
       </g>
       <g class="mark-ink" transform="translate(118 25)" stroke-width="9">
         <path d="M38 0H9L0 9V16L9 25H25L34 34V41L25 50H-4"/>
@@ -56,120 +65,133 @@
       </g>
     </svg>
   </a>
-  <nav aria-label="Elsewhere">
-    <a href="https://github.com/Nascent-Global/Syncbridge" rel="noopener">Source on GitHub</a>
-  </nav>
+  <div class="tools">
+    <!-- The same four sets of colours the apps offer under "Colour". -->
+    <fieldset class="hues" id="hues" hidden>
+      <legend class="sr">Colour</legend>
+      <label class="hue hue-today" title="Violet">
+        <input type="radio" name="colour" value="today">
+        <span class="dot"><svg class="tick" width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg></span>
+        <span class="sr">Violet</span>
+      </label>
+      <label class="hue hue-soft" title="Soft violet">
+        <input type="radio" name="colour" value="soft">
+        <span class="dot"><svg class="tick" width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg></span>
+        <span class="sr">Soft violet</span>
+      </label>
+      <label class="hue hue-indigo" title="Indigo">
+        <input type="radio" name="colour" value="indigo">
+        <span class="dot"><svg class="tick" width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg></span>
+        <span class="sr">Indigo</span>
+      </label>
+      <label class="hue hue-plum" title="Plum">
+        <input type="radio" name="colour" value="plum">
+        <span class="dot"><svg class="tick" width="10" height="10" aria-hidden="true"><use href="#i-check"/></svg></span>
+        <span class="sr">Plum</span>
+      </label>
+    </fieldset>
+    <button class="icon-btn" type="button" id="mode" hidden><svg width="22" height="22" aria-hidden="true"><use id="mode-icon" href="#i-moon"/></svg></button>
+    <a class="icon-btn" href="https://github.com/Nascent-Global/Syncbridge" rel="noopener" aria-label="Source on GitHub" title="Source on GitHub"><svg width="22" height="22" aria-hidden="true"><use href="#i-github"/></svg></a>
+  </div>
 </header>
 
-<main>
+<main class="page" id="download">
 
-<section class="hero wrap" id="download">
-  <div class="pitch">
+  <section class="pitch">
+    <!-- The drawing of the apps' first start: a paper leaves the phone and lands on the computer. -->
+    <svg class="scene" viewBox="0 0 100 100" aria-hidden="true">
+      <path class="s-shape" d="M50.00,0.00L51.31,0.11L52.60,0.43L53.86,0.92L55.09,1.56L56.28,2.29L57.44,3.04L58.57,3.76L59.69,4.41L60.82,4.94L61.97,5.33L63.16,5.57L64.40,5.67L65.70,5.67L67.04,5.61L68.42,5.54L69.81,5.51L71.19,5.57L72.54,5.77L73.81,6.14L75.00,6.70L76.08,7.45L77.04,8.37L77.88,9.43L78.63,10.60L79.30,11.82L79.92,13.05L80.54,14.24L81.19,15.36L81.90,16.38L82.70,17.30L83.62,18.10L84.64,18.81L85.76,19.46L86.95,20.08L88.18,20.70L89.40,21.37L90.57,22.12L91.63,22.96L92.55,23.92L93.30,25.00L93.86,26.19L94.23,27.46L94.43,28.81L94.49,30.19L94.46,31.58L94.39,32.96L94.33,34.30L94.33,35.60L94.43,36.84L94.67,38.03L95.06,39.18L95.59,40.31L96.24,41.43L96.96,42.56L97.71,43.72L98.44,44.91L99.08,46.14L99.57,47.40L99.89,48.69L100.00,50.00L99.89,51.31L99.57,52.60L99.08,53.86L98.44,55.09L97.71,56.28L96.96,57.44L96.24,58.57L95.59,59.69L95.06,60.82L94.67,61.97L94.43,63.16L94.33,64.40L94.33,65.70L94.39,67.04L94.46,68.42L94.49,69.81L94.43,71.19L94.23,72.54L93.86,73.81L93.30,75.00L92.55,76.08L91.63,77.04L90.57,77.88L89.40,78.63L88.18,79.30L86.95,79.92L85.76,80.54L84.64,81.19L83.62,81.90L82.70,82.70L81.90,83.62L81.19,84.64L80.54,85.76L79.92,86.95L79.30,88.18L78.63,89.40L77.88,90.57L77.04,91.63L76.08,92.55L75.00,93.30L73.81,93.86L72.54,94.23L71.19,94.43L69.81,94.49L68.42,94.46L67.04,94.39L65.70,94.33L64.40,94.33L63.16,94.43L61.97,94.67L60.82,95.06L59.69,95.59L58.57,96.24L57.44,96.96L56.28,97.71L55.09,98.44L53.86,99.08L52.60,99.57L51.31,99.89L50.00,100.00L48.69,99.89L47.40,99.57L46.14,99.08L44.91,98.44L43.72,97.71L42.56,96.96L41.43,96.24L40.31,95.59L39.18,95.06L38.03,94.67L36.84,94.43L35.60,94.33L34.30,94.33L32.96,94.39L31.58,94.46L30.19,94.49L28.81,94.43L27.46,94.23L26.19,93.86L25.00,93.30L23.92,92.55L22.96,91.63L22.12,90.57L21.37,89.40L20.70,88.18L20.08,86.95L19.46,85.76L18.81,84.64L18.10,83.62L17.30,82.70L16.38,81.90L15.36,81.19L14.24,80.54L13.05,79.92L11.82,79.30L10.60,78.63L9.43,77.88L8.37,77.04L7.45,76.08L6.70,75.00L6.14,73.81L5.77,72.54L5.57,71.19L5.51,69.81L5.54,68.42L5.61,67.04L5.67,65.70L5.67,64.40L5.57,63.16L5.33,61.97L4.94,60.82L4.41,59.69L3.76,58.57L3.04,57.44L2.29,56.28L1.56,55.09L0.92,53.86L0.43,52.60L0.11,51.31L0.00,50.00L0.11,48.69L0.43,47.40L0.92,46.14L1.56,44.91L2.29,43.72L3.04,42.56L3.76,41.43L4.41,40.31L4.94,39.18L5.33,38.03L5.57,36.84L5.67,35.60L5.67,34.30L5.61,32.96L5.54,31.58L5.51,30.19L5.57,28.81L5.77,27.46L6.14,26.19L6.70,25.00L7.45,23.92L8.37,22.96L9.43,22.12L10.60,21.37L11.82,20.70L13.05,20.08L14.24,19.46L15.36,18.81L16.38,18.10L17.30,17.30L18.10,16.38L18.81,15.36L19.46,14.24L20.08,13.05L20.70,11.82L21.37,10.60L22.12,9.43L22.96,8.37L23.92,7.45L25.00,6.70L26.19,6.14L27.46,5.77L28.81,5.57L30.19,5.51L31.58,5.54L32.96,5.61L34.30,5.67L35.60,5.67L36.84,5.57L38.03,5.33L39.18,4.94L40.31,4.41L41.43,3.76L42.56,3.04L43.72,2.29L44.91,1.56L46.14,0.92L47.40,0.43L48.69,0.11Z"/>
+      <g transform="translate(19 33) scale(.39)">
+        <rect class="s-body" x="2" y="2" width="44" height="84" rx="12"/>
+        <rect class="s-screen" x="6" y="6" width="36" height="76" rx="8"/>
+        <rect class="s-body" x="19" y="9" width="10" height="3" rx="1.5"/>
+      </g>
+      <g transform="translate(40 37.5) scale(.36)">
+        <rect class="s-body" x="16" y="4" width="88" height="60" rx="10"/>
+        <rect class="s-screen" x="22" y="10" width="76" height="48" rx="5"/>
+        <rect class="s-body" x="2" y="66" width="116" height="12" rx="6"/>
+        <rect class="s-screen" x="49" y="66" width="22" height="4" rx="2"/>
+      </g>
+      <g class="s-fly">
+        <rect class="s-paper" x="57" y="43.6" width="9.2" height="11.8" rx="1.8"/>
+        <rect class="s-ink" x="59" y="50.2" width="4.6" height="1" rx=".5"/>
+        <rect class="s-ink" x="59" y="52.2" width="3.2" height="1" rx=".5"/>
+      </g>
+    </svg>
     <h1>Your phone and your computer, as one device.</h1>
-    <p class="lead">SyncBridge moves files, copied text and notifications between an Android phone and a computer on the same Wi-Fi. No account, no server. It takes two downloads: one for the phone, one for the computer.</p>
-  </div>
+    <p class="lead">Files, copied text and notifications between an Android phone and a Mac, Windows or Linux computer. Same Wi-Fi, no account, no server.</p>
+  </section>
 
-  <div class="latest" id="latest" data-state="looking">
+  <section class="latest" id="latest" data-state="looking" aria-labelledby="latest-title">
     <div class="latest-head">
-      <div>
-        <h2 id="latest-title">The newest version</h2>
-        <p id="latest-state" role="status">Asking GitHub which version is the newest.</p>
-        <p id="latest-note" hidden>There is no SyncBridge for iPhone. It works with an Android phone.</p>
-        <noscript><p>This page needs JavaScript to ask GitHub for the list. Without it, every version is on <a href="https://github.com/Nascent-Global/Syncbridge/releases">the releases page on GitHub</a>.</p></noscript>
-        <p class="latest-actions" id="latest-actions" hidden>
-          <button class="btn tonal" type="button" id="again"><svg width="20" height="20" aria-hidden="true"><use href="#i-retry"/></svg>Try again</button>
-          <a class="btn text" href="https://github.com/Nascent-Global/Syncbridge/releases" rel="noopener">Open the releases on GitHub</a>
-        </p>
-      </div>
+      <h2 id="latest-title">The newest version</h2>
       <a class="whats-new" id="whats-new" rel="noopener" hidden></a>
+      <p id="latest-state" role="status">Asking GitHub which version is the newest.</p>
+      <p id="latest-note" hidden>There is no SyncBridge for iPhone. It works with an Android phone.</p>
+      <noscript><p>This page needs JavaScript to ask GitHub for the list. Without it, every version is on <a href="https://github.com/Nascent-Global/Syncbridge/releases">the releases page on GitHub</a>.</p></noscript>
+      <p class="latest-actions" id="latest-actions" hidden>
+        <button class="btn tonal" type="button" id="again"><svg width="18" height="18" aria-hidden="true"><use href="#i-retry"/></svg>Try again</button>
+        <a class="btn text" href="https://github.com/Nascent-Global/Syncbridge/releases" rel="noopener">Open the releases on GitHub</a>
+      </p>
     </div>
 
+    <!-- One group of lines, as the apps' settings have them: big corners outside, small ones
+         between two lines. -->
     <div class="feeds" id="feeds">
-      <div class="feed" data-system="android">
-        <div class="slot" aria-hidden="true"></div>
-        <div class="chute">
-          <article class="paper" inert aria-labelledby="android-name">
-            <svg class="logo" aria-hidden="true"><use href="#l-android"/></svg>
-            <div class="what">
-              <h3 id="android-name">Android</h3>
-              <p class="needs">Android 12 or later</p>
-              <p class="size"></p>
-            </div>
-            <a class="btn filled get" hidden><svg width="20" height="20" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
-            <p class="none" hidden></p>
-            <div class="older"></div>
-          </article>
+      <article class="feed paper" data-system="android" inert aria-labelledby="android-name">
+        <span class="tile" aria-hidden="true"><svg class="logo"><use href="#l-android"/></svg></span>
+        <div class="what">
+          <h3 id="android-name">Android</h3>
+          <p class="needs">Android 12 or later</p>
         </div>
-      </div>
-      <div class="feed" data-system="mac">
-        <div class="slot" aria-hidden="true"></div>
-        <div class="chute">
-          <article class="paper" inert aria-labelledby="mac-name">
-            <svg class="logo" aria-hidden="true"><use href="#l-mac"/></svg>
-            <div class="what">
-              <h3 id="mac-name">Mac</h3>
-              <p class="needs">Apple silicon, macOS 13 or later</p>
-              <p class="size"></p>
-            </div>
-            <a class="btn filled get" hidden><svg width="20" height="20" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
-            <p class="none" hidden></p>
-            <div class="older"></div>
-          </article>
+        <a class="btn filled get" hidden><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
+        <p class="none" hidden></p>
+        <div class="older"></div>
+      </article>
+      <article class="feed paper" data-system="mac" inert aria-labelledby="mac-name">
+        <span class="tile" aria-hidden="true"><svg class="logo"><use href="#l-mac"/></svg></span>
+        <div class="what">
+          <h3 id="mac-name">Mac</h3>
+          <p class="needs">Apple silicon, macOS 13 or later</p>
         </div>
-      </div>
-      <div class="feed" data-system="windows">
-        <div class="slot" aria-hidden="true"></div>
-        <div class="chute">
-          <article class="paper" inert aria-labelledby="windows-name">
-            <svg class="logo" aria-hidden="true"><use href="#l-windows"/></svg>
-            <div class="what">
-              <h3 id="windows-name">Windows</h3>
-              <p class="needs">Windows 10 or 11, 64-bit. Untested</p>
-              <p class="size"></p>
-            </div>
-            <a class="btn filled get" hidden><svg width="20" height="20" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
-            <p class="none" hidden></p>
-            <div class="older"></div>
-          </article>
+        <a class="btn filled get" hidden><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
+        <p class="none" hidden></p>
+        <div class="older"></div>
+      </article>
+      <article class="feed paper" data-system="windows" inert aria-labelledby="windows-name">
+        <span class="tile" aria-hidden="true"><svg class="logo"><use href="#l-windows"/></svg></span>
+        <div class="what">
+          <h3 id="windows-name">Windows</h3>
+          <p class="needs">Windows 10 or 11, 64-bit. Untested</p>
+          <p class="then" data-file="SyncBridge-windows-x86_64.exe" hidden>If Windows warns, choose “More info”, then “Run anyway”.</p>
         </div>
-      </div>
-      <div class="feed" data-system="linux">
-        <div class="slot" aria-hidden="true"></div>
-        <div class="chute">
-          <article class="paper" inert aria-labelledby="linux-name">
-            <svg class="logo" aria-hidden="true"><use href="#l-linux"/></svg>
-            <div class="what">
-              <h3 id="linux-name">Linux</h3>
-              <p class="needs">64-bit Intel or AMD. Untested</p>
-              <p class="size"></p>
-            </div>
-            <a class="btn filled get" hidden><svg width="20" height="20" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
-            <p class="none" hidden></p>
-            <div class="older"></div>
-          </article>
+        <a class="btn filled get" hidden><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
+        <p class="none" hidden></p>
+        <div class="older"></div>
+      </article>
+      <article class="feed paper" data-system="linux" inert aria-labelledby="linux-name">
+        <span class="tile" aria-hidden="true"><svg class="logo"><use href="#l-linux"/></svg></span>
+        <div class="what">
+          <h3 id="linux-name">Linux</h3>
+          <p class="needs">64-bit Intel or AMD. Untested</p>
+          <p class="then" data-file="SyncBridge-linux-x86_64" hidden>Then <code>chmod +x SyncBridge-linux-x86_64</code>, and start it.</p>
         </div>
-      </div>
+        <a class="btn filled get" hidden><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span>Download</span></a>
+        <p class="none" hidden></p>
+        <div class="older"></div>
+      </article>
     </div>
-  </div>
 
-  <div class="also">
-    <p class="after" id="after" hidden>
-      <span data-file="SyncBridge-windows-x86_64.exe" hidden>On Windows the download is the program itself: open it. If Windows shows “Windows protected your PC”, choose “More info”, then “Run anyway”.</span>
-      <span data-file="SyncBridge-linux-x86_64" hidden>On Linux the download is the program itself: allow it to run with <code>chmod +x SyncBridge-linux-x86_64</code>, then start it.</span>
-    </p>
-    <p>On a Mac or on Linux, this one line in a terminal installs it instead: the app into Applications on a Mac, the program into <code>~/.local/bin</code> and the app menu on Linux. <a href="https://github.com/Nascent-Global/Syncbridge#install" rel="noopener">How to install and connect</a></p>
-    <div class="line">
+    <div class="line" id="terminal">
+      <p class="line-for">Mac and Linux, from a terminal</p>
       <code id="one-line">curl -fsSL https://raw.githubusercontent.com/Nascent-Global/Syncbridge/main/install.sh | sh</code>
       <button class="btn tonal small" type="button" id="copy" hidden><svg width="18" height="18" aria-hidden="true"><use id="copy-icon" href="#i-copy"/></svg><span id="copy-words">Copy</span></button>
     </div>
-  </div>
-</section>
+  </section>
 
 </main>
 
-<footer class="foot wrap">
-  <p>Free and open source, under the <a href="https://github.com/Nascent-Global/Syncbridge/blob/main/LICENSE" rel="noopener">MIT license</a>. Icons are from <a href="https://phosphoricons.com" rel="noopener">Phosphor Icons</a>.</p>
-</footer>
+</div>
 
 </body>
 </html>

@@ -1,5 +1,5 @@
 // The download page asks GitHub for SyncBridge's releases and shows them: the newest one as a
-// download under each system's logo, and the older ones in a small list under each download.
+// download on each system's line, and the older ones in a small list behind a button there.
 // Until GitHub answers, and when it doesn't, the page shows the list it has: the one this
 // browser remembered, or the one that was published with the page, whichever is newer.
 //
@@ -188,6 +188,9 @@
       button.classList.toggle('tonal', !mine);
     }
     $('latest-note').hidden = thisSystem !== 'iphone';
+    // The one line for a terminal is for a Mac and for Linux. Someone on another system
+    // isn't shown it.
+    $('terminal').hidden = known && thisSystem !== 'mac' && thisSystem !== 'linux';
   }
 
   // ---- The older versions under a download ----------------------------------------------------
@@ -225,7 +228,8 @@
         el('a', { href: file.url }, el('span', { class: 'v' }, version(release.tag)), el('span', { class: 'd' }, [day(release.at, 'short'), size(file.size)].filter(Boolean).join(' · ')))
       )
     );
-    const toggle = el('button', { class: 'older-toggle', type: 'button' }, 'Older versions', icon('caret', 16));
+    const called = 'Older versions for ' + SYSTEMS[system].name;
+    const toggle = el('button', { class: 'icon-btn older-toggle', type: 'button', 'aria-label': called, title: 'Older versions' }, icon('history', 22));
 
     if (floats) {
       menu.setAttribute('popover', '');
@@ -275,22 +279,20 @@
       } else {
         button.removeAttribute('href');
       }
-      paper.querySelector('.size').textContent = file ? size(file.size) : '';
+      // How big it is stands in the button, after its word.
+      button.dataset.size = file ? size(file.size) : '';
       button.hidden = !file;
       none.textContent = newest && !file ? 'Not in version ' + version(newest.tag) : '';
       none.hidden = !newest || Boolean(file);
       olderFor(system);
     }
 
-    // What to do with a download is only said while that file is the download: an older
-    // release's archive is opened another way.
-    const after = $('after');
-    let said = false;
-    for (const words of after.querySelectorAll('[data-file]')) {
-      words.hidden = !got.has(words.dataset.file);
-      said = said || !words.hidden;
+    // What to do with a download is said on the line of the system this visitor is on, and
+    // only while that file is the download: an older release's archive is opened another way.
+    for (const words of document.querySelectorAll('.then[data-file]')) {
+      const system = words.closest('.feed').dataset.system;
+      words.hidden = system !== thisSystem || !got.has(words.dataset.file);
     }
-    after.hidden = !said;
 
     const news = $('whats-new');
     news.hidden = !newest;
@@ -397,6 +399,72 @@
       $('copy-icon').setAttribute('href', '#i-copy');
     }, 2000);
   });
+
+  // ---- The colours, and light or dark -----------------------------------------------------------
+
+  // theme.js has written both on the root before the page was drawn. Here they're changed: the
+  // same four sets the apps offer under "Colour", and light or dark, which starts as the system
+  // has it. A choice is kept in this browser.
+  const root = document.documentElement;
+  const COLOURS = ['today', 'soft', 'indigo', 'plum'];
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  const system = () => (systemDark.matches ? 'dark' : 'light');
+
+  function kept(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function keep(key, value) {
+    try {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    } catch (_) {
+      // A browser that keeps nothing: the choice lasts as long as the page.
+    }
+  }
+
+  // Makes the controls say what the page wears now.
+  function dress() {
+    const dark = root.dataset.mode === 'dark';
+    const words = dark ? 'Switch to light' : 'Switch to dark';
+    $('mode').setAttribute('aria-label', words);
+    $('mode').title = words;
+    $('mode-icon').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+    for (const one of document.querySelectorAll('#hues input')) one.checked = one.value === root.dataset.colour;
+    // The browser's own frame takes the colour around the pane.
+    const around = getComputedStyle(root).getPropertyValue('--container').trim();
+    if (around) $('theme-colour').setAttribute('content', around);
+  }
+
+  $('hues').addEventListener('change', (event) => {
+    const colour = event.target.value;
+    if (!COLOURS.includes(colour)) return;
+    root.dataset.colour = colour;
+    keep('syncbridge.colour', colour);
+    dress();
+  });
+
+  $('mode').addEventListener('click', () => {
+    const to = root.dataset.mode === 'dark' ? 'light' : 'dark';
+    root.dataset.mode = to;
+    // Chosen back to what the system has, the page follows the system again.
+    keep('syncbridge.mode', to === system() ? '' : to);
+    dress();
+  });
+
+  systemDark.addEventListener('change', () => {
+    if (kept('syncbridge.mode')) return;
+    root.dataset.mode = system();
+    dress();
+  });
+
+  $('hues').hidden = false;
+  $('mode').hidden = false;
+  dress();
 
   arrange();
   ask();

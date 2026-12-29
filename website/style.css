@@ -1,80 +1,43 @@
-/* The download page. It wears what the apps wear: Material Design 3 with the "Soft violet" set
-   of colours, the system's own typeface, and SyncBridge's slot with papers coming out of it.
-   Colours are Material's roles. Dark is the apps' dark, which is lighter than Material's own. */
+/* The download page. It wears what the apps wear: Material Design 3, the system's own typeface,
+   and the four sets of colours the apps offer under "Colour". It's laid out as the computer's
+   app is: one pane set into the window, a drawing beside one group of lines.
 
-:root {
-  color-scheme: light dark;
+   Colours are Material's roles, and the same numbers the apps have. Dark is the apps' dark,
+   which is lighter than Material's own. The set and whether it's dark are written on the root
+   by theme.js, from what was chosen here or from the system. */
 
-  --primary: #615690;
-  --on-primary: #ffffff;
-  --secondary-container: #e6dff9;
-  --on-secondary-container: #3d394d;
-  --surface: #fdf8fe;
-  --surface-low: #f7f2f8;
-  --surface-container: #f1ecf3;
-  --surface-high: #ebe6ed;
-  --on-surface: #1c1b1f;
-  --on-surface-variant: #484550;
-  --outline: #797581;
-  --outline-variant: #c9c4d1;
-  --error: #ba1a1a;
-
-  /* The one big shape, and what lies on it. */
-  --ground: #e6deff;
-  --on-ground: #3d336a;
-  --paper: #ffffff;
-  --on-paper: #1c1b1f;
-  --on-paper-soft: #484550;
-  --chosen: #e6dff9;
-  --on-chosen: #3d394d;
-  --slot: #313034;
-
-  /* The mark keeps its own violet. */
-  --mark-violet: #6242d6;
-
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-
-  --out: cubic-bezier(0.16, 1, 0.3, 1);
+:root[data-colour="today"] { --primary: #6242d6; --on-primary: #ffffff; --primary-container: #e6deff; --on-primary-container: #3e08b2; --secondary-container: #e6deff; --on-secondary-container: #3d3755; --tertiary-container: #ffd8e5; --on-tertiary-container: #592d41; --surface: #fdf8ff; --low: #f7f1ff; --container: #f1ebfa; --high: #ece6f5; --highest: #e6e0ef; --on-surface: #1c1a24; --on-surface-variant: #484457; --outline: #797489; --outline-variant: #cac3da; --error: #ba1a1a; --inverse-surface: #312f3a; --inverse-on-surface: #f4eefd; }
+:root { --primary: #615690; --on-primary: #ffffff; --primary-container: #e6deff; --on-primary-container: #3d336a; --secondary-container: #e6dff9; --on-secondary-container: #3d394d; --tertiary-container: #ffd8e5; --on-tertiary-container: #592d41; --surface: #fdf8fe; --low: #f7f2f8; --container: #f1ecf3; --high: #ebe6ed; --highest: #e6e1e7; --on-surface: #1c1b1f; --on-surface-variant: #484550; --outline: #797581; --outline-variant: #c9c4d1; --error: #ba1a1a; --inverse-surface: #313034; --inverse-on-surface: #f4eff6; }
+:root[data-colour="indigo"] { --primary: #4f5a96; --on-primary: #ffffff; --primary-container: #dee1ff; --on-primary-container: #2c3770; --secondary-container: #dfe1f9; --on-secondary-container: #373a4d; --tertiary-container: #ffd7f2; --on-tertiary-container: #542f4c; --surface: #fbf8fe; --low: #f5f2f9; --container: #efedf3; --high: #eae7ed; --highest: #e4e1e7; --on-surface: #1b1b20; --on-surface-variant: #454650; --outline: #767681; --outline-variant: #c6c5d1; --error: #ba1a1a; --inverse-surface: #303035; --inverse-on-surface: #f2f0f6; }
+:root[data-colour="plum"] { --primary: #7a4f7d; --on-primary: #ffffff; --primary-container: #ffd6fd; --on-primary-container: #542d58; --secondary-container: #f4dbf1; --on-secondary-container: #473647; --tertiary-container: #ffdad4; --on-tertiary-container: #5d2e26; --surface: #fff7fa; --low: #fbf1f6; --container: #f5ebf1; --high: #efe5eb; --highest: #eae0e5; --on-surface: #1f1a1e; --on-surface-variant: #4e444d; --outline: #7f747d; --outline-variant: #d1c2cd; --error: #ba1a1a; --inverse-surface: #342f33; --inverse-on-surface: #f8eef4; }
+:root[data-mode="dark"][data-colour="today"] { color-scheme: dark; --primary: #cbbeff; --on-primary: #32009a; --primary-container: #5836cb; --on-primary-container: #ece4ff; --secondary-container: #5b5575; --on-secondary-container: #ece4ff; --tertiary-container: #7b4b5f; --on-tertiary-container: #ffe0ea; --surface: #2d2b36; --low: #34313c; --container: #3a3843; --high: #43414c; --highest: #4d4a56; --on-surface: #eee8f7; --on-surface-variant: #d5cee6; --outline: #a39db4; --outline-variant: #656175; --error: #ffbcb3; --inverse-surface: #ece6f5; --inverse-on-surface: #312f3a; }
+:root[data-mode="dark"] { color-scheme: dark; --primary: #cbbeff; --on-primary: #32285e; --primary-container: #574d86; --on-primary-container: #ece4ff; --secondary-container: #5b576c; --on-secondary-container: #ece4fe; --tertiary-container: #7b4b5f; --on-tertiary-container: #ffe0ea; --surface: #2d2b30; --low: #333237; --container: #3a383d; --high: #434146; --highest: #4d4a50; --on-surface: #eee9f0; --on-surface-variant: #d5cfdc; --outline: #a39eab; --outline-variant: #65626d; --error: #ffbcb3; --inverse-surface: #ebe6ed; --inverse-on-surface: #313034; }
+:root[data-mode="dark"][data-colour="indigo"] { color-scheme: dark; --primary: #bac3ff; --on-primary: #202b64; --primary-container: #46518b; --on-primary-container: #e5e6ff; --secondary-container: #56586d; --on-secondary-container: #e5e6ff; --tertiary-container: #754d6b; --on-tertiary-container: #ffdff3; --surface: #2c2c30; --low: #323237; --container: #39393d; --high: #424247; --highest: #4b4b50; --on-surface: #eceaf0; --on-surface-variant: #d1d0dd; --outline: #a09fab; --outline-variant: #62626d; --error: #ffbcb3; --inverse-surface: #eae7ed; --inverse-on-surface: #303035; }
+:root[data-mode="dark"][data-colour="plum"] { color-scheme: dark; --primary: #e9b6ea; --on-primary: #47224c; --primary-container: #6f4673; --on-primary-container: #ffdefc; --secondary-container: #665466; --on-secondary-container: #fae1f7; --tertiary-container: #814b42; --on-tertiary-container: #ffe2dd; --surface: #302b2f; --low: #363135; --container: #3d383c; --high: #464045; --highest: #504a4e; --on-surface: #f2e8ee; --on-surface-variant: #dccdd8; --outline: #aa9da7; --outline-variant: #6b6069; --error: #ffbcb3; --inverse-surface: #efe5eb; --inverse-on-surface: #342f33; }
+/* Without the script, the system decides, in Soft violet. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode]) { color-scheme: dark; --primary: #cbbeff; --on-primary: #32285e; --primary-container: #574d86; --on-primary-container: #ece4ff; --secondary-container: #5b576c; --on-secondary-container: #ece4fe; --tertiary-container: #7b4b5f; --on-tertiary-container: #ffe0ea; --surface: #2d2b30; --low: #333237; --container: #3a383d; --high: #434146; --highest: #4d4a50; --on-surface: #eee9f0; --on-surface-variant: #d5cfdc; --outline: #a39eab; --outline-variant: #65626d; --error: #ffbcb3; --inverse-surface: #ebe6ed; --inverse-on-surface: #313034; }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --primary: #cbbeff;
-    --on-primary: #32285e;
-    --secondary-container: #5b576c;
-    --on-secondary-container: #ece4fe;
-    --surface: #2d2b30;
-    --surface-low: #333237;
-    --surface-container: #3a383d;
-    --surface-high: #434146;
-    --on-surface: #eee9f0;
-    --on-surface-variant: #d5cfdc;
-    --outline: #a39eab;
-    --outline-variant: #65626d;
-    --error: #ffbcb3;
+.hue-today { --a: #6242d6; --b: #e6deff; }
+.hue-soft { --a: #615690; --b: #e6deff; }
+.hue-indigo { --a: #4f5a96; --b: #dee1ff; }
+.hue-plum { --a: #7a4f7d; --b: #ffd6fd; }
 
-    --ground: #3a383d;
-    --on-ground: #eee9f0;
-    --paper: #574d86;
-    --on-paper: #ece4ff;
-    --on-paper-soft: #ddd6ee;
-    --chosen: #32285e;
-    --on-chosen: #ece4ff;
-    --slot: #1c1b1f;
-
-    --mark-violet: #9b7bff;
-  }
+:root {
+  color-scheme: light;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* How far a line's ends are rounded: big at the ends of its group, small between two lines. */
+  --end: 20px;
+  --between: 4px;
 }
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
-}
-
-[hidden] {
-  display: none !important;
 }
 
 html {
@@ -84,7 +47,9 @@ html {
 
 body {
   margin: 0;
-  background: var(--surface);
+  min-height: 100dvh;
+  display: flex;
+  background: var(--container);
   color: var(--on-surface);
   font: 400 1rem/1.5 var(--sans);
 }
@@ -92,499 +57,444 @@ body {
 h1,
 h2,
 h3,
-h4,
-p,
-ol,
-ul,
-fieldset,
-pre {
+p {
   margin: 0;
-}
-
-ol,
-ul,
-fieldset {
-  padding: 0;
-  border: 0;
 }
 
 a {
   color: var(--primary);
-  text-underline-offset: 0.2em;
-}
-
-a:hover {
-  text-decoration-thickness: 2px;
-}
-
-:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-code {
-  font-family: var(--mono);
-  font-size: 0.9em;
 }
 
 svg {
-  fill: currentColor;
+  display: block;
   flex: none;
+  fill: currentColor;
 }
 
 .sprite {
   position: absolute;
   width: 0;
   height: 0;
-  overflow: hidden;
 }
 
-.quiet {
+[hidden] {
+  display: none !important;
+}
+
+/* For a screen reader only. */
+.sr {
   position: absolute;
   width: 1px;
   height: 1px;
+  margin: -1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
 }
 
-.wrap {
-  width: min(100%, 72rem);
-  margin-inline: auto;
-  padding-inline: clamp(1.25rem, 5vw, 3rem);
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .skip {
   position: absolute;
-  left: 1rem;
-  top: -4rem;
-  z-index: 10;
-  padding: 0.75rem 1rem;
-  border-radius: 0.5rem;
-  background: var(--primary);
-  color: var(--on-primary);
+  left: 16px;
+  top: -64px;
+  z-index: 3;
+  padding: 10px 16px;
+  border-radius: 20px;
+  background: var(--inverse-surface);
+  color: var(--inverse-on-surface);
+  text-decoration: none;
 }
 
 .skip:focus {
-  top: 1rem;
+  top: 16px;
 }
 
-/* ---- The top ---------------------------------------------------------------------------- */
+/* ---- The pane ----------------------------------------------------------------------------- */
 
-.top {
+.pane {
+  flex: 1;
+  min-width: 0;
+  margin: 12px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 28px;
+  background: var(--surface);
+}
+
+.bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  min-height: 4rem;
+  gap: 8px;
+  min-height: 64px;
+  padding: 8px 12px 8px 24px;
 }
 
 .brand {
-  display: inline-flex;
-  padding: 0.5rem 0;
-  border-radius: 0.5rem;
+  display: flex;
+  margin-right: auto;
+  border-radius: 8px;
+  overflow: hidden;
 }
 
 .mark-ink {
   stroke: var(--on-surface);
 }
 
-.mark-violet {
-  stroke: var(--mark-violet);
+/* The lower stroke of the mark is the live colour, as on the lit laptop. */
+.mark-live {
+  stroke: var(--primary);
 }
 
-.top nav {
+.tools {
   display: flex;
-  gap: 0.25rem;
-}
-
-.top nav a {
-  display: inline-flex;
   align-items: center;
-  min-height: 3rem;
-  padding: 0 0.875rem;
-  border-radius: 1.5rem;
-  color: var(--on-surface-variant);
-  font-size: 0.875rem;
-  font-weight: 500;
-  text-decoration: none;
-  white-space: nowrap;
+  gap: 4px;
 }
 
-.top nav a:hover {
-  background: var(--surface-container);
-  color: var(--on-surface);
+/* ---- The colours to choose from, and light or dark ----------------------------------------- */
+
+.hues {
+  display: flex;
+  margin: 0 4px 0 0;
+  padding: 0;
+  border: 0;
 }
 
-/* ---- What it is, and the newest version --------------------------------------------------- */
-
-.hero {
+.hue {
+  position: relative;
   display: grid;
-  gap: clamp(1.5rem, 3vw, 2.25rem);
-  padding-block: clamp(1rem, 3vw, 2rem) clamp(2rem, 5vw, 3.5rem);
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.hue input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Each shows its own colour over its own container, as in the apps. */
+.dot {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(var(--a) 50%, var(--b) 50%);
+  transition: box-shadow 150ms var(--out);
+}
+
+.hue:hover .dot {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--outline-variant);
+}
+
+/* The chosen one has a ring and a tick, so it isn't told by colour alone. */
+.hue input:checked + .dot {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--primary);
+}
+
+.tick {
+  width: 16px;
+  height: 16px;
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--a);
+  color: #fff;
+  opacity: 0;
+}
+
+.hue input:checked + .dot .tick {
+  opacity: 1;
+}
+
+.hue input:focus-visible + .dot {
+  outline: 2px solid var(--on-surface);
+  outline-offset: 5px;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  background: color-mix(in srgb, var(--on-surface) 8%, transparent);
+}
+
+.icon-btn:active {
+  background: color-mix(in srgb, var(--on-surface) 12%, transparent);
+}
+
+/* ---- The page: the drawing and what it's about, beside the downloads ----------------------- */
+
+.page {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 24px 48px;
+  display: grid;
+  gap: 40px;
+  align-content: center;
 }
 
 .pitch {
-  display: grid;
-  gap: 1rem;
+  min-width: 0;
 }
 
-/* Wide: the sentence about what it is stands beside the heading. */
-@media (min-width: 62rem) {
-  .pitch {
-    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-    gap: 3.5rem;
-    align-items: end;
+.scene {
+  width: 148px;
+  height: 148px;
+  margin: 0 0 20px -6px;
+}
+
+.s-shape {
+  fill: var(--primary-container);
+}
+
+.s-body {
+  fill: var(--on-primary-container);
+}
+
+.s-screen {
+  fill: var(--primary);
+}
+
+.s-paper {
+  fill: var(--surface);
+  stroke: var(--on-primary-container);
+  stroke-width: 0.8;
+}
+
+.s-ink {
+  fill: var(--on-primary-container);
+  opacity: 0.45;
+}
+
+/* The paper leaves the phone and lands on the computer's screen, once. It rises a little on
+   its way over. At rest nothing moves. */
+.s-fly {
+  animation: cross 1100ms var(--out) 350ms both;
+}
+
+@keyframes cross {
+  from {
+    transform: translate(-33px, 1px);
+  }
+  45% {
+    transform: translate(-15px, -9px);
+  }
+  to {
+    transform: none;
   }
 }
 
 h1 {
-  font-size: clamp(2rem, 1.3rem + 2.8vw, 3.25rem);
+  max-width: 14em;
+  font-size: clamp(1.75rem, 1.1rem + 2.4vw, 2.75rem);
   font-weight: 400;
-  line-height: 1.12;
-  letter-spacing: -0.02em;
+  line-height: 1.16;
   text-wrap: balance;
 }
 
 .lead {
-  max-width: 34rem;
+  max-width: 34em;
+  margin-top: 16px;
   color: var(--on-surface-variant);
-  font-size: 1.0625rem;
-  line-height: 1.625rem;
   text-wrap: pretty;
 }
 
 .latest {
-  container-type: inline-size;
-  padding: clamp(1.25rem, 4vw, 2rem);
-  border-radius: 1.75rem;
-  background: var(--ground);
-  color: var(--on-ground);
+  min-width: 0;
 }
 
 .latest-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 0.25rem 1.5rem;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 0 16px 12px;
+}
+
+.latest-head > * {
+  grid-column: 1 / -1;
 }
 
 .latest-head h2 {
-  font-size: 1.375rem;
+  grid-column: 1;
+  font-size: 1.5rem;
+  font-weight: 400;
+  line-height: 2rem;
+}
+
+.latest-head .whats-new {
+  grid-column: 2;
+  font-size: 0.875rem;
   font-weight: 500;
-  line-height: 1.75rem;
+  line-height: 1.25rem;
+  text-decoration: none;
 }
 
-.latest-head p {
-  margin-top: 0.25rem;
-  text-wrap: pretty;
+.whats-new:hover {
+  text-decoration: underline;
 }
 
-.latest-head a {
-  color: inherit;
-}
-
-.whats-new {
-  display: inline-flex;
-  align-items: center;
-  min-height: 3rem;
-  font-size: 0.9375rem;
-  font-weight: 500;
-}
-
-/* On the lilac ground a quiet button would vanish, so "Try again" is paper-coloured. */
-.latest-actions .btn.tonal {
-  background: var(--paper);
-  color: var(--on-paper);
+#latest-state,
+#latest-note,
+noscript p {
+  max-width: 44em;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--on-surface-variant);
 }
 
 .latest-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 1rem !important;
+  gap: 8px;
+  margin-top: 10px;
 }
 
-/* One system under the other on a phone, two by two on a tablet, four in a row when wide. */
+/* ---- One group of lines ---------------------------------------------------------------------- */
+
 .feeds {
   display: grid;
-  gap: 1.25rem 0.75rem;
-  margin-top: 1.25rem;
-}
-
-@container (min-width: 30rem) {
-  .feeds {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-@container (min-width: 54rem) {
-  .feeds {
-    grid-template-columns: repeat(4, 1fr);
-  }
+  gap: 2px;
 }
 
 .feed {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-/* The slot is a dark opening. A paper comes out of its middle, in front of its lower lip. */
-.slot {
-  height: 1rem;
-  border-radius: 0.5rem;
-  background: var(--slot);
-}
-
-.chute {
-  display: flex;
-  flex: 1;
-  margin-top: -0.5rem;
-  padding-inline: 0.75rem;
-  overflow: hidden;
-  overflow: clip;
-}
-
-/* A paper holds one system: its logo, what it needs, the download, and the older ones. On a
-   phone the logo stands beside the name, to keep the page short. */
-.paper {
   display: grid;
-  flex: 1;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-content: start;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "tile what get older";
   align-items: center;
-  gap: 0.75rem 1rem;
-  min-width: 0;
-  padding: 1.5rem 1rem 0.5rem;
-  border-radius: 0.125rem 0.125rem 1rem 1rem;
-  background: var(--paper);
-  color: var(--on-paper);
-  transition: transform 620ms var(--out);
+  gap: 4px 12px;
+  min-height: 72px;
+  padding: 12px 8px 12px 16px;
+  border-radius: var(--between);
+  background: var(--container);
+  transition: opacity 300ms var(--out);
 }
 
-.feed:nth-child(2) .paper {
-  transition-delay: 70ms;
+.feed:first-child {
+  border-top-left-radius: var(--end);
+  border-top-right-radius: var(--end);
 }
 
-.feed:nth-child(3) .paper {
-  transition-delay: 140ms;
+.feed:last-child {
+  border-bottom-left-radius: var(--end);
+  border-bottom-right-radius: var(--end);
 }
 
-.feed:nth-child(4) .paper {
-  transition-delay: 210ms;
+/* Until there's a release to offer, the lines wait. */
+[data-state="looking"] .feed {
+  opacity: 0.55;
 }
 
-/* Until GitHub has answered, only the papers' lower edges show. */
-.latest:not([data-state="here"]) .paper {
-  transform: translateY(calc(-100% + 1.125rem));
+.tile {
+  grid-area: tile;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
 }
 
 .logo {
-  width: 3.5rem;
-  height: 3.5rem;
+  width: 28px;
+  height: 28px;
 }
 
-.paper h3 {
-  font-size: 1.25rem;
+.what {
+  grid-area: what;
+  min-width: 0;
+}
+
+h3 {
+  font-size: 1rem;
   font-weight: 500;
-  line-height: 1.75rem;
+  line-height: 1.5rem;
 }
 
-.needs {
-  color: var(--on-paper-soft);
+.needs,
+.then,
+.none {
   font-size: 0.875rem;
   line-height: 1.25rem;
+  color: var(--on-surface-variant);
+}
+
+/* Where it takes two lines, they're about as long as each other. */
+.needs {
   text-wrap: balance;
 }
 
+.then {
+  margin-top: 2px;
+  color: var(--on-surface);
+}
+
+.then code,
+.line code {
+  font: 0.8125rem/1.25rem var(--mono);
+}
+
+.then code {
+  overflow-wrap: anywhere;
+}
+
 .get,
-.none,
-.older {
-  grid-column: 1 / -1;
-}
-
-.size {
-  color: var(--on-paper-soft);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.size:empty {
-  display: none;
+.none {
+  grid-area: get;
+  justify-self: end;
 }
 
 .none {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 3rem;
-  color: var(--on-paper-soft);
-  font-size: 0.875rem;
-  text-align: center;
+  padding-right: 8px;
+  text-align: right;
 }
 
 .older {
-  display: grid;
-  justify-items: center;
-  min-height: 2.75rem;
-  margin-top: -0.5rem;
+  grid-area: older;
+  width: 40px;
+  height: 40px;
 }
 
-@container (min-width: 30rem) {
-  .paper {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    padding-top: 2rem;
-    text-align: center;
-  }
-
-  .logo {
-    width: 5.5rem;
-    height: 5.5rem;
-  }
-
-  .needs {
-    min-height: 2.5rem;
-  }
-
-  .get,
-  .none {
-    width: 100%;
-  }
-}
-
-@container (min-width: 54rem) {
-  .logo {
-    width: 6rem;
-    height: 6rem;
-  }
-}
-
-.paper .btn.tonal {
-  background: var(--chosen);
-  color: var(--on-chosen);
-}
-
-.paper .btn.tonal:hover {
-  background: color-mix(in srgb, var(--chosen) 88%, var(--on-chosen));
-}
-
-/* "Older versions": a small button, and the list it opens. */
-.older-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 2.75rem;
-  padding: 0 0.75rem;
-  border: 0;
-  border-radius: 1.5rem;
-  background: none;
-  color: var(--on-paper-soft);
-  font: 500 0.8125rem/1.25rem var(--sans);
-  cursor: pointer;
-}
-
-.older-toggle:hover {
-  background: color-mix(in srgb, var(--on-paper) 8%, transparent);
-  color: var(--on-paper);
-}
-
-.older-toggle svg {
-  transform: rotate(90deg);
-}
-
-.menu {
-  position: fixed;
-  inset: auto;
-  width: min(16rem, 100vw - 1rem);
-  max-height: min(60vh, 22rem);
-  margin: 0;
-  padding: 0.5rem 0;
-  border: 0;
-  border-radius: 0.75rem;
-  background: var(--surface-container);
-  color: var(--on-surface);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
-  overflow-y: auto;
-  text-align: left;
-}
-
-.menu:popover-open {
-  animation: arrive 150ms var(--out);
-}
-
-@keyframes arrive {
-  from {
-    opacity: 0;
-    transform: translateY(-0.25rem);
-  }
-}
-
-.menu.in-place {
-  position: static;
-  width: 100%;
-  box-shadow: none;
-}
-
-.menu a {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  min-height: 2.5rem;
-  padding: 0 1rem;
-  color: inherit;
-  text-decoration: none;
-}
-
-/* Under a finger a row is as tall as a finger needs. */
-@media (pointer: coarse) {
-  .menu a {
-    min-height: 3rem;
-  }
-}
-
-.menu a:hover,
-.menu a:focus-visible {
-  background: color-mix(in srgb, var(--on-surface) 8%, transparent);
-}
-
-.menu a:focus-visible {
-  outline-offset: -2px;
-}
-
-.menu .v {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.menu .d {
-  color: var(--on-surface-variant);
-  font-size: 0.8125rem;
-  white-space: nowrap;
-}
-
-/* ---- Buttons ------------------------------------------------------------------------------ */
+/* ---- Buttons ----------------------------------------------------------------------------------- */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  min-height: 3rem;
-  padding: 0 1.25rem;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 20px 0 16px;
   border: 0;
-  border-radius: 1.5rem;
-  font: 500 0.9375rem/1.25rem var(--sans);
-  text-align: center;
+  border-radius: 20px;
+  font: 500 0.875rem/1.25rem var(--sans);
+  letter-spacing: 0.006em;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 150ms linear;
+  transition: background-color 150ms var(--out);
 }
 
 .btn.filled {
@@ -593,11 +503,11 @@ h1 {
 }
 
 .btn.filled:hover {
-  background: color-mix(in srgb, var(--primary) 90%, var(--on-primary));
+  background: color-mix(in srgb, var(--primary) 92%, var(--on-primary));
 }
 
 .btn.filled:active {
-  background: color-mix(in srgb, var(--primary) 82%, var(--on-primary));
+  background: color-mix(in srgb, var(--primary) 88%, var(--on-primary));
 }
 
 .btn.tonal {
@@ -606,110 +516,248 @@ h1 {
 }
 
 .btn.tonal:hover {
-  background: color-mix(in srgb, var(--secondary-container) 90%, var(--on-secondary-container));
+  background: color-mix(in srgb, var(--secondary-container) 92%, var(--on-secondary-container));
+}
+
+.btn.tonal:active {
+  background: color-mix(in srgb, var(--secondary-container) 88%, var(--on-secondary-container));
 }
 
 .btn.text {
-  padding-inline: 0.875rem;
+  padding: 0 12px;
   background: none;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+  color: var(--primary);
 }
 
 .btn.text:hover {
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
 }
 
 .btn.small {
-  min-height: 2.5rem;
-  padding-inline: 1rem;
-  font-size: 0.875rem;
+  min-height: 32px;
+  padding: 0 16px 0 12px;
+  gap: 6px;
 }
 
-/* ---- The one line that installs ------------------------------------------------------------- */
-
-.also {
-  display: grid;
-  align-items: center;
-  gap: 0.75rem 2rem;
-  color: var(--on-surface-variant);
-  font-size: 0.9375rem;
+/* How big the file is stands in the button, after its word. A screen reader gets it from the
+   button's own name. */
+.get::after {
+  content: attr(data-size);
+  font-weight: 400;
+  opacity: 0.85;
 }
 
-.also > * {
-  min-width: 0;
+/* ---- The older versions -------------------------------------------------------------------- */
+
+.menu {
+  width: min(256px, 100vw - 16px);
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--high);
+  color: var(--on-surface);
+  box-shadow: 0 2px 6px 2px rgb(0 0 0 / 0.15), 0 1px 2px rgb(0 0 0 / 0.3);
 }
 
-.also p {
-  text-wrap: pretty;
+.menu[popover] {
+  position: fixed;
+  inset: auto;
 }
 
-/* What to do with a download stands over the one line, across both columns. */
-.after {
+/* Where the browser can't open it over the page, it opens under its line. */
+.menu.in-place {
   grid-column: 1 / -1;
-  max-width: 52rem;
+  width: auto;
+  box-shadow: none;
 }
 
-@media (min-width: 62rem) {
-  .also {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  }
+.feed:has(.menu.in-place) .older {
+  display: contents;
 }
+
+.feed:has(.menu.in-place) .older-toggle {
+  grid-area: older;
+}
+
+.menu a {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 40px;
+  padding: 10px 16px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.menu a:hover,
+.menu a:focus-visible {
+  background: color-mix(in srgb, var(--on-surface) 8%, transparent);
+  outline-offset: -2px;
+}
+
+.menu .v {
+  font-weight: 500;
+}
+
+.menu .d {
+  margin-left: auto;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+/* ---- The one line for a terminal ----------------------------------------------------------- */
 
 .line {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.375rem 0.375rem 0.375rem 1rem;
-  border-radius: 0.75rem;
-  background: var(--surface-container);
-  color: var(--on-surface);
+  gap: 0 12px;
+  margin-top: 12px;
+  padding: 10px 12px 10px 16px;
+  border-radius: var(--end);
+  background: var(--container);
 }
 
-.line code {
-  flex: 1;
-  min-width: 0;
-  padding: 0.375rem 0;
-  font-size: 0.8125rem;
+.line-for {
+  grid-column: 1 / -1;
+  font-size: 0.875rem;
   line-height: 1.25rem;
-  /* A command stays on one line and scrolls sideways, so it's never broken inside a word. */
-  white-space: nowrap;
-  overflow-x: auto;
-}
-
-/* ---- The bottom --------------------------------------------------------------------------- */
-
-.foot {
-  padding-block: 1.25rem 2rem;
   color: var(--on-surface-variant);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
 }
 
-.foot p {
-  max-width: 52rem;
-  text-wrap: pretty;
+/* It stays on one line and is moved sideways where it doesn't fit, as a terminal would show it. */
+.line code {
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 6px 0;
+  scrollbar-width: thin;
 }
 
-/* ---- Less motion: the papers fade in where they are instead of sliding out ---------------- */
+/* ---- With room, the two stand side by side, as on the apps' first start --------------------- */
+
+@media (min-width: 920px) {
+  .page {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+    gap: clamp(40px, 5vw, 72px);
+    align-items: center;
+    padding: 24px 40px 64px;
+  }
+
+  .scene {
+    width: 212px;
+    height: 212px;
+    margin: 0 0 28px -8px;
+  }
+}
+
+/* ---- With little room, the pane is the window, and a line folds ------------------------------ */
+
+@media (max-width: 599px) {
+  .pane {
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .bar {
+    padding-left: 16px;
+  }
+
+  .page {
+    padding: 8px 16px 32px;
+    gap: 28px;
+  }
+
+  .scene {
+    width: 116px;
+    height: 116px;
+    margin-bottom: 16px;
+  }
+
+  /* The download goes under what it's for, and takes the line's whole width. */
+  .feed {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "tile what older"
+      "get get get";
+    padding: 12px 8px 12px 12px;
+  }
+
+  .get {
+    justify-self: stretch;
+    margin: 6px 4px 2px 0;
+  }
+
+  .none {
+    justify-self: start;
+    padding: 0 0 0 64px;
+  }
+
+  .latest-head {
+    padding-inline: 4px;
+  }
+}
+
+/* The mark alone, where its name would crowd the colours. */
+@media (max-width: 479px) {
+  .brand {
+    width: 28px;
+  }
+}
+
+/* A finger needs more than a pointer does. */
+@media (pointer: coarse) {
+  .btn {
+    min-height: 48px;
+  }
+
+  .btn.small {
+    min-height: 40px;
+  }
+
+  .icon-btn,
+  .older {
+    width: 48px;
+    height: 48px;
+  }
+
+  .menu a {
+    min-height: 48px;
+    padding-block: 14px;
+  }
+}
+
+/* Changing the colours fades, so it reads as one page changing its dress. */
+@media (prefers-reduced-motion: no-preference) {
+  body,
+  .pane,
+  .feed,
+  .line,
+  .tile,
+  .s-shape,
+  .s-body,
+  .s-screen {
+    transition: background-color 250ms var(--out), fill 250ms var(--out), opacity 300ms var(--out);
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .paper {
-    transition: opacity 200ms linear;
-    transition-delay: 0ms !important;
-  }
-
-  .latest:not([data-state="here"]) .paper {
-    transform: none;
-    opacity: 0;
-  }
-
-  .menu:popover-open {
+  .s-fly {
     animation: none;
   }
 
-  .btn {
-    transition: none;
+  * {
+    transition-duration: 1ms !important;
+  }
+}
+
+/* Where the system asks for more contrast, lines get an edge. */
+@media (prefers-contrast: more) {
+  .feed,
+  .line,
+  .menu {
+    outline: 1px solid var(--outline);
   }
 }

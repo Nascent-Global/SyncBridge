@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page loads its own style and script, and asks one place for one thing: GitHub, for the
+     list of releases. Anything else is refused by the browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FDF8FE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#2D2B30" media="(prefers-color-scheme: dark)">
+<title>Download SyncBridge</title>
+<meta name="description" content="SyncBridge makes an Android phone and a Mac, Linux or Windows computer feel like one device, on the same Wi-Fi, with no account and no server. Download the newest version here.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<!-- Icons are Phosphor, regular weight. The two devices are Phosphor's duotone drawings, the
+     same ones the apps use. -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-down" viewBox="0 0 256 256"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></symbol>
+  <symbol id="i-caret" viewBox="0 0 256 256"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 256 256"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 256 256"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 256 256"><path d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 256 256"><path d="M216,72V176H40V72A16,16,0,0,1,56,56H200A16,16,0,0,1,216,72Z" opacity="0.2"/><path d="M232,168h-8V72a24,24,0,0,0-24-24H56A24,24,0,0,0,32,72v96H24a8,8,0,0,0-8,8v16a24,24,0,0,0,24,24H216a24,24,0,0,0,24-24V176A8,8,0,0,0,232,168ZM48,72a8,8,0,0,1,8-8H200a8,8,0,0,1,8,8v96H48ZM224,192a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8v-8H224ZM152,88a8,8,0,0,1-8,8H112a8,8,0,0,1,0-16h32A8,8,0,0,1,152,88Z"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 256 256"><path d="M192,56V200H64V56Z" opacity="0.2"/><path d="M176,16H80A24,24,0,0,0,56,40V216a24,24,0,0,0,24,24h96a24,24,0,0,0,24-24V40A24,24,0,0,0,176,16ZM72,64H184V192H72Zm8-32h96a8,8,0,0,1,8,8v8H72V40A8,8,0,0,1,80,32Zm96,192H80a8,8,0,0,1-8-8v-8H184v8A8,8,0,0,1,176,224Z"/></symbol>
+</svg>
+
+<a class="skip" href="#download">Skip to the downloads</a>
+
+<header class="top wrap">
+  <a class="brand" href="./" aria-label="SyncBridge">
+    <svg viewBox="0 0 627 100" fill="none" width="163" height="26" aria-hidden="true">
+      <g transform="translate(-21 -20) scale(1.4)" stroke-width="11">
+        <path class="mark-ink" d="M78 26H44L30 40L50 60"/>
+        <path class="mark-violet" d="M22 74H56L70 60L50 40"/>
+      </g>
+      <g class="mark-ink" transform="translate(118 25)" stroke-width="9">
+        <path d="M38 0H9L0 9V16L9 25H25L34 34V41L25 50H-4"/>
+        <path transform="translate(55)" d="M0 -4.5V13L17 28L34 13V-4.5M17 26V54.5"/>
+        <path transform="translate(110)" d="M0 -4.5V54.5M34 -4.5V54.5M0 2L34 48"/>
+        <path transform="translate(165)" d="M38 0H9L0 9V41L9 50H38"/>
+        <path transform="translate(220)" d="M0 -4.5V54.5M0 0H24L32 8V17L24 25H0M24 25L34 35V41L25 50H0"/>
+        <path transform="translate(275)" d="M0 -4.5V54.5M0 0H25L34 9V18L25 27H0M17 27L34 44V54.5"/>
+        <path transform="translate(330)" d="M0 -4.5V54.5"/>
+        <path transform="translate(351)" d="M0 -4.5V54.5M0 0H25L34 9V41L25 50H0"/>
+        <path transform="translate(406)" d="M38 0H9L0 9V41L9 50H34V27H18"/>
+        <path transform="translate(461)" d="M38 0H0V50H38M0 25H31"/>
+      </g>
+    </svg>
+  </a>
+  <nav aria-label="On this page">
+    <a class="nav-in" href="#setup">Set it up</a>
+    <a class="nav-in" href="#versions">Every version</a>
+    <a href="https://github.com/Nascent-Global/Syncbridge" rel="noopener">Source on GitHub</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="hero wrap" id="download">
+  <div class="pitch">
+    <h1>Your phone and your computer, as one device.</h1>
+    <div>
+    <p class="lead">SyncBridge moves files, copied text and notifications between an Android phone and a Mac, Linux or Windows computer on the same Wi-Fi. There is no account and no server, and nothing leaves your network.</p>
+    <p class="aside">It takes two downloads: one for the computer, one for the phone. Both are free and open source.</p>
+    </div>
+  </div>
+
+  <div class="latest" id="latest" data-state="looking">
+    <div class="latest-head">
+      <h2 id="latest-title">The newest version</h2>
+      <p id="latest-state" role="status">Asking GitHub which version is the newest.</p>
+      <noscript><p>This page needs JavaScript to ask GitHub for the list. Without it, every version is on <a href="https://github.com/Nascent-Global/Syncbridge/releases">the releases page on GitHub</a>.</p></noscript>
+      <p class="latest-actions" id="latest-actions" hidden>
+        <button class="btn tonal" type="button" id="again"><svg width="20" height="20" aria-hidden="true"><use href="#i-retry"/></svg>Try again</button>
+        <a class="btn text" href="https://github.com/Nascent-Global/Syncbridge/releases" rel="noopener">Open the releases on GitHub</a>
+      </p>
+    </div>
+
+    <div class="feeds" id="feeds">
+      <div class="feed" id="feed-computer">
+        <div class="slot" aria-hidden="true"></div>
+        <div class="chute">
+          <article class="paper" inert aria-labelledby="computer-title">
+            <div class="paper-top">
+              <h3 id="computer-title">For your computer</h3>
+              <svg class="device" width="32" height="32" aria-hidden="true"><use href="#i-laptop"/></svg>
+            </div>
+            <fieldset class="choose">
+              <legend class="quiet">Which computer</legend>
+              <label><input type="radio" name="computer" value="mac"><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Mac</span></label>
+              <label><input type="radio" name="computer" value="windows"><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Windows</span></label>
+              <label><input type="radio" name="computer" value="linux"><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg><span>Linux</span></label>
+            </fieldset>
+            <p class="needs" id="computer-needs">Open this page on your computer, or choose it here.</p>
+            <div class="get">
+              <a class="btn filled" id="computer-get" hidden><svg width="20" height="20" aria-hidden="true"><use href="#i-down"/></svg><span id="computer-get-words">Download</span></a>
+              <p class="file" id="computer-file"></p>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div class="feed" id="feed-phone">
+        <div class="slot" aria-hidden="true"></div>
+        <div class="chute">
+          <article class="paper" inert aria-labelledby="phone-title">
+            <div class="paper-top">
+              <h3 id="phone-title">For your phone</h3>
+              <svg class="device" width="32" height="32" aria-hidden="true"><use href="#i-phone"/></svg>
+            </div>
+            <p class="needs" id="phone-needs">Android 12 or later</p>
+            <p class="hint" id="phone-hint"></p>
+            <div class="get">
+              <a class="btn filled" id="phone-get" hidden><svg width="20" height="20" aria-hidden="true"><use href="#i-down"/></svg><span>Download for Android</span></a>
+              <p class="file" id="phone-file"></p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="setup wrap" id="setup" aria-labelledby="setup-title">
+  <h2 id="setup-title">Set it up</h2>
+  <ol class="steps">
+    <li>
+      <h3>On your computer</h3>
+      <div class="step-how">
+      <div class="how" data-for="mac">
+        <p><b>Mac.</b> Unzip the download and move SyncBridge into Applications. The first time, open System Settings, then Privacy &amp; Security, and choose “Open Anyway” on the line about SyncBridge.</p>
+      </div>
+      <div class="how" data-for="windows">
+        <p><b>Windows.</b> Unzip the download and run <code>SyncBridge.exe</code>. If Windows shows “Windows protected your PC”, choose “More info”, then “Run anyway”. Allow it on private networks when the firewall asks.</p>
+      </div>
+      <div class="how" data-for="linux">
+        <p><b>Linux.</b> Unpack the download and run <code>./install.sh</code> in the folder. It puts the program in <code>~/.local/bin</code> and adds SyncBridge to your app menu. <code>./install.sh --remove</code> takes it away again.</p>
+      </div>
+      <div class="how" data-for="mac linux">
+        <p>Or skip the download: on a Mac or on Linux, this one line in a terminal installs the newest version, and updates it when it’s run again. It needs no sudo.</p>
+        <div class="line">
+          <code id="one-line">curl -fsSL https://raw.githubusercontent.com/Nascent-Global/Syncbridge/main/install.sh | sh</code>
+          <button class="btn tonal small" type="button" id="copy" hidden><svg width="18" height="18" aria-hidden="true"><use id="copy-icon" href="#i-copy"/></svg><span id="copy-words">Copy</span></button>
+        </div>
+      </div>
+      </div>
+    </li>
+    <li>
+      <h3>On your phone</h3>
+      <div class="step-how"><p>Open the download on the phone. Allow your browser or file app to install it, and choose to install anyway if Play Protect asks.</p></div>
+    </li>
+    <li>
+      <h3>Connect them</h3>
+      <div class="step-how"><p>Put both on the same Wi-Fi. A guest network doesn’t count. Open SyncBridge on both, and on the phone scan the code the computer shows, or pick the computer from the list. That’s done once: after it they find each other by themselves, and each app asks for what it needs with a line about what it’s for.</p></div>
+    </li>
+  </ol>
+</section>
+
+<section class="history wrap" id="versions" aria-labelledby="versions-title">
+  <h2 id="versions-title">Every version</h2>
+  <p class="history-state" id="versions-state">The list comes from GitHub.</p>
+  <div class="versions" id="versions-list"></div>
+  <p class="history-more"><a href="https://github.com/Nascent-Global/Syncbridge/releases" rel="noopener">The same list on GitHub</a></p>
+</section>
+
+</main>
+
+<footer class="foot wrap">
+  <p>SyncBridge is free and open source, under the <a href="https://github.com/Nascent-Global/Syncbridge/blob/main/LICENSE" rel="noopener">MIT license</a>. Its icons are from <a href="https://phosphoricons.com" rel="noopener">Phosphor Icons</a>.</p>
+  <p>This page asks GitHub for the list of versions and remembers the answer in this browser, so it’s there at once next time. It sets no cookies and counts nothing.</p>
+</footer>
+
+</body>
+</html>

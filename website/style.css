@@ -1,0 +1,941 @@
+/* The download page. It wears what the apps wear: Material Design 3 with the "Soft violet" set
+   of colours, the system's own typeface, and SyncBridge's slot with papers coming out of it.
+   Colours are Material's roles. Dark is the apps' dark, which is lighter than Material's own. */
+
+:root {
+  color-scheme: light dark;
+
+  --primary: #615690;
+  --on-primary: #ffffff;
+  --secondary-container: #e6dff9;
+  --on-secondary-container: #3d394d;
+  --surface: #fdf8fe;
+  --surface-low: #f7f2f8;
+  --surface-container: #f1ecf3;
+  --surface-high: #ebe6ed;
+  --on-surface: #1c1b1f;
+  --on-surface-variant: #484550;
+  --outline: #797581;
+  --outline-variant: #c9c4d1;
+  --error: #ba1a1a;
+
+  /* The one big shape, and what lies on it. */
+  --ground: #e6deff;
+  --on-ground: #3d336a;
+  --paper: #ffffff;
+  --on-paper: #1c1b1f;
+  --on-paper-soft: #484550;
+  --paper-line: #797581;
+  --chosen: #e6dff9;
+  --on-chosen: #3d394d;
+  --slot: #313034;
+
+  /* The mark keeps its own violet. */
+  --mark-violet: #6242d6;
+
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primary: #cbbeff;
+    --on-primary: #32285e;
+    --secondary-container: #5b576c;
+    --on-secondary-container: #ece4fe;
+    --surface: #2d2b30;
+    --surface-low: #333237;
+    --surface-container: #3a383d;
+    --surface-high: #434146;
+    --on-surface: #eee9f0;
+    --on-surface-variant: #d5cfdc;
+    --outline: #a39eab;
+    --outline-variant: #65626d;
+    --error: #ffbcb3;
+
+    --ground: #3a383d;
+    --on-ground: #eee9f0;
+    --paper: #574d86;
+    --on-paper: #ece4ff;
+    --on-paper-soft: #ddd6ee;
+    --paper-line: #b9b0d8;
+    --chosen: #32285e;
+    --on-chosen: #ece4ff;
+    --slot: #1c1b1f;
+
+    --mark-violet: #9b7bff;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--on-surface);
+  font: 400 1rem/1.5 var(--sans);
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ol,
+ul,
+fieldset,
+pre {
+  margin: 0;
+}
+
+ol,
+ul,
+fieldset {
+  padding: 0;
+  border: 0;
+}
+
+a {
+  color: var(--primary);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+svg {
+  fill: currentColor;
+  flex: none;
+}
+
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.quiet {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.wrap {
+  width: min(100%, 72rem);
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 5vw, 3rem);
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 10;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+/* ---- The top ---------------------------------------------------------------------------- */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 4.5rem;
+}
+
+.brand {
+  display: inline-flex;
+  padding: 0.5rem 0;
+  border-radius: 0.5rem;
+}
+
+.mark-ink {
+  stroke: var(--on-surface);
+}
+
+.mark-violet {
+  stroke: var(--mark-violet);
+}
+
+.top nav {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.top nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0 0.875rem;
+  border-radius: 1.5rem;
+  color: var(--on-surface-variant);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.top nav a:hover {
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+@media (max-width: 40rem) {
+  .nav-in {
+    display: none !important;
+  }
+}
+
+/* ---- What it is, and the newest version --------------------------------------------------- */
+
+.hero {
+  display: grid;
+  gap: 2.5rem;
+  padding-block: clamp(1.5rem, 4vw, 3rem) clamp(3rem, 8vw, 6rem);
+}
+
+.pitch {
+  display: grid;
+  gap: 1.5rem;
+}
+
+/* Wide: the sentence about what it is stands beside the heading, and the newest version
+   takes the whole width under them, so both papers are side by side. */
+@media (min-width: 62rem) {
+  .pitch {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    gap: 3.5rem;
+    align-items: end;
+  }
+}
+
+h1 {
+  font-size: clamp(2.25rem, 1.35rem + 3.3vw, 3.5rem);
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.lead {
+  max-width: 34rem;
+  color: var(--on-surface-variant);
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  text-wrap: pretty;
+}
+
+.aside {
+  max-width: 34rem;
+  margin-top: 0.75rem;
+  color: var(--on-surface-variant);
+  text-wrap: pretty;
+}
+
+.latest {
+  container-type: inline-size;
+  padding: clamp(1.25rem, 4vw, 2rem);
+  border-radius: 1.75rem;
+  background: var(--ground);
+  color: var(--on-ground);
+}
+
+.latest-head h2 {
+  font-size: 1.375rem;
+  font-weight: 500;
+  line-height: 1.75rem;
+}
+
+.latest-head p {
+  margin-top: 0.25rem;
+  text-wrap: pretty;
+}
+
+.latest-head a {
+  color: inherit;
+}
+
+.latest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem !important;
+}
+
+.feeds {
+  display: grid;
+  gap: 1.5rem 1rem;
+  margin-top: 1.5rem;
+}
+
+@container (min-width: 33rem) {
+  .feeds {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* The visitor is on a phone: its paper comes first. */
+.phone-first #feed-phone {
+  order: -1;
+}
+
+.feed {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The slot is a dark opening. A paper comes out of its middle, in front of its lower lip. */
+.slot {
+  height: 1rem;
+  border-radius: 0.5rem;
+  background: var(--slot);
+}
+
+.chute {
+  display: flex;
+  flex: 1;
+  margin-top: -0.5rem;
+  padding-inline: 0.875rem;
+  overflow: hidden;
+  overflow: clip;
+}
+
+.paper {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1.75rem 1.125rem 1.125rem;
+  border-radius: 0.125rem 0.125rem 1rem 1rem;
+  background: var(--paper);
+  color: var(--on-paper);
+  transition: transform 620ms var(--out);
+}
+
+#feed-phone .paper {
+  transition-delay: 90ms;
+}
+
+/* Until GitHub has answered, only the papers' lower edges show. */
+.latest:not([data-state="here"]) .paper {
+  transform: translateY(calc(-100% + 1.125rem));
+}
+
+.paper-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.paper h3 {
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+}
+
+.device {
+  color: var(--on-paper-soft);
+}
+
+.needs,
+.hint {
+  color: var(--on-paper-soft);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-wrap: pretty;
+}
+
+.hint:empty {
+  display: none;
+}
+
+.get {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+.get .btn {
+  flex: 1 1 13rem;
+  max-width: 100%;
+}
+
+.get .file {
+  flex: 1 1 11rem;
+}
+
+.file {
+  color: var(--on-paper-soft);
+  font: 0.8125rem/1.25rem var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.file:empty {
+  display: none;
+}
+
+/* Which computer: Material's segmented button. The chosen one has a check as well as a fill. */
+.choose {
+  display: flex;
+  min-width: 0;
+  border: 1px solid var(--paper-line);
+  border-radius: 1.5rem;
+}
+
+.choose label {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 0;
+  min-height: 2.5rem;
+  padding: 0 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.choose label + label {
+  border-left: 1px solid var(--paper-line);
+}
+
+.choose label:first-of-type {
+  border-radius: 1.5rem 0 0 1.5rem;
+}
+
+.choose label:last-of-type {
+  border-radius: 0 1.5rem 1.5rem 0;
+}
+
+.choose input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.choose svg {
+  display: none;
+}
+
+.choose label:hover {
+  background: color-mix(in srgb, var(--on-paper) 8%, transparent);
+}
+
+.choose label:has(input:checked) {
+  background: var(--chosen);
+  color: var(--on-chosen);
+}
+
+.choose label:has(input:checked) svg {
+  display: block;
+}
+
+.choose label:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  z-index: 1;
+}
+
+/* ---- Buttons ------------------------------------------------------------------------------ */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0 1.5rem;
+  border: 0;
+  border-radius: 1.5rem;
+  font: 500 0.9375rem/1.25rem var(--sans);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 150ms linear;
+}
+
+.btn[hidden] {
+  display: none;
+}
+
+.btn.filled {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.btn.filled:hover {
+  background: color-mix(in srgb, var(--primary) 90%, var(--on-primary));
+}
+
+.btn.filled:active {
+  background: color-mix(in srgb, var(--primary) 82%, var(--on-primary));
+}
+
+.btn.tonal {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.btn.tonal:hover {
+  background: color-mix(in srgb, var(--secondary-container) 90%, var(--on-secondary-container));
+}
+
+.btn.text {
+  padding-inline: 0.875rem;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.btn.text:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.btn.small {
+  min-height: 2.5rem;
+  padding-inline: 1rem;
+  font-size: 0.875rem;
+}
+
+/* ---- Setting it up ------------------------------------------------------------------------ */
+
+section > h2 {
+  font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
+  font-weight: 400;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.setup {
+  padding-block: 0 clamp(3rem, 8vw, 6rem);
+}
+
+.steps {
+  display: grid;
+  margin-top: 1.5rem;
+  list-style: none;
+  counter-reset: step;
+}
+
+/* A step is its number, what it's about, and how. Wide, the three stand side by side. */
+.steps > li {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  padding-block: 1.5rem;
+  counter-increment: step;
+}
+
+.steps > li + li {
+  border-top: 1px solid var(--outline-variant);
+}
+
+.steps > li::before {
+  content: counter(step);
+  grid-row: 1 / span 2;
+  color: var(--on-surface-variant);
+  font-size: 2rem;
+  line-height: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.steps h3 {
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 2rem;
+}
+
+.step-how {
+  display: grid;
+  gap: 0.75rem;
+  grid-column: 2;
+  max-width: 42rem;
+  min-width: 0;
+}
+
+.step-how > * {
+  min-width: 0;
+}
+
+.steps p {
+  color: var(--on-surface-variant);
+  text-wrap: pretty;
+}
+
+.steps p + .line {
+  margin-top: 0.75rem;
+}
+
+.steps b {
+  color: var(--on-surface);
+  font-weight: 500;
+}
+
+@media (min-width: 52rem) {
+  .steps > li {
+    grid-template-columns: 2.5rem 14rem minmax(0, 1fr);
+    column-gap: 1.5rem;
+  }
+
+  .steps > li::before {
+    grid-row: 1;
+  }
+
+  .step-how {
+    grid-column: 3;
+    padding-top: 0.25rem;
+  }
+}
+
+.steps code,
+.notes code {
+  padding: 0.1em 0.35em;
+  border-radius: 0.25rem;
+  background: var(--surface-high);
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+}
+
+.how[hidden] {
+  display: none;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--surface-container);
+}
+
+.line code {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding: 0.375rem 0;
+  background: none;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  /* A command stays on one line and scrolls sideways, so it's never broken inside a word. */
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+/* ---- Every version ------------------------------------------------------------------------ */
+
+.history {
+  padding-block: 0 clamp(3rem, 8vw, 6rem);
+}
+
+.history-state {
+  margin-top: 0.5rem;
+  color: var(--on-surface-variant);
+}
+
+.history-state:empty {
+  display: none;
+}
+
+.versions {
+  margin-top: 1.5rem;
+  border-radius: 1.5rem;
+  background: var(--surface-low);
+  overflow: hidden;
+}
+
+.versions:empty {
+  display: none;
+}
+
+.version + .version {
+  border-top: 1px solid var(--outline-variant);
+}
+
+.version > summary {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  min-height: 4.5rem;
+  padding: 0.75rem clamp(1rem, 3vw, 1.5rem);
+  list-style: none;
+  cursor: pointer;
+}
+
+.version > summary::-webkit-details-marker {
+  display: none;
+}
+
+.version > summary:hover {
+  background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+}
+
+.version > summary:focus-visible {
+  outline-offset: -2px;
+  border-radius: 0.75rem;
+}
+
+.v-num {
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.v-meta {
+  color: var(--on-surface-variant);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.version > summary svg {
+  color: var(--on-surface-variant);
+  transition: transform 180ms var(--out);
+}
+
+.version[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.v-body {
+  display: grid;
+  gap: 1.5rem;
+  padding: 0.5rem clamp(1rem, 3vw, 1.5rem) 1.75rem;
+}
+
+.v-body > * {
+  min-width: 0;
+}
+
+.v-body h4 {
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+}
+
+.notes {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 46rem;
+  color: var(--on-surface-variant);
+}
+
+.notes > * {
+  min-width: 0;
+}
+
+.notes h4 {
+  margin-top: 0.5rem;
+  color: var(--on-surface);
+}
+
+.notes h4:first-child {
+  margin-top: 0;
+}
+
+.notes ul,
+.notes ol {
+  display: grid;
+  gap: 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.notes strong {
+  color: var(--on-surface);
+  font-weight: 500;
+}
+
+.notes pre {
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--surface-container);
+  color: var(--on-surface);
+  font: 0.8125rem/1.25rem var(--mono);
+  overflow-x: auto;
+}
+
+.table {
+  overflow-x: auto;
+}
+
+.notes table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.notes th,
+.notes td {
+  padding: 0.5rem 1rem 0.5rem 0;
+  border-bottom: 1px solid var(--outline-variant);
+  text-align: left;
+  vertical-align: top;
+}
+
+.notes th {
+  color: var(--on-surface);
+  font-weight: 500;
+}
+
+.files {
+  display: grid;
+  max-width: 46rem;
+  margin-top: 0.5rem;
+  list-style: none;
+}
+
+.files li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 1rem;
+  min-height: 3.5rem;
+  padding-block: 0.5rem;
+}
+
+.files li + li {
+  border-top: 1px solid var(--outline-variant);
+}
+
+.files a {
+  font: 0.875rem/1.25rem var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.files .for {
+  grid-column: 1;
+  color: var(--on-surface-variant);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.files .size {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  color: var(--on-surface-variant);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sums > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 3rem;
+  color: var(--primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sums pre {
+  margin-top: 0.25rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--surface-container);
+  font: 0.75rem/1.25rem var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.v-link {
+  font-size: 0.875rem;
+}
+
+.history-more {
+  margin-top: 1rem;
+  font-size: 0.875rem;
+}
+
+/* ---- The bottom --------------------------------------------------------------------------- */
+
+.foot {
+  display: grid;
+  gap: 0.5rem;
+  padding-block: 2rem 3rem;
+  border-top: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.foot p {
+  max-width: 46rem;
+  text-wrap: pretty;
+}
+
+/* ---- Less motion: the papers fade in where they are instead of sliding out ---------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .paper {
+    transition: opacity 200ms linear;
+    transition-delay: 0ms !important;
+  }
+
+  .latest:not([data-state="here"]) .paper {
+    transform: none;
+    opacity: 0;
+  }
+
+  .version > summary svg,
+  .btn {
+    transition: none;
+  }
+}

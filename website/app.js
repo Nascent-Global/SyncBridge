@@ -1,7 +1,10 @@
 // The download page asks GitHub for SyncBridge's releases and shows them: the newest one as a
 // download under each system's logo, and the older ones in a small list under each download.
+// Until GitHub answers, and when it doesn't, the page shows the list it has: the one this
+// browser remembered, or the one that was published with the page, whichever is newer.
 //
-// What GitHub answers comes from outside, so it's checked before it's shown. A tag and a file's
+// What GitHub answers comes from outside, so it's checked before it's shown. So are the two
+// kept lists. A tag and a file's
 // name may only hold letters, digits, dots, dashes and underscores, and the address of a
 // download is put together here from those two and never taken as it came.
 
@@ -13,6 +16,10 @@
   const ASK = 'https://api.github.com/repos/' + REPO + '/releases?per_page=100';
   // Where the last answer is remembered in this browser, so the page is full at once next time.
   const KEPT = 'syncbridge.releases.1';
+  // The list as GitHub gave it when the page was published. It sits next to the page, so
+  // reading it asks GitHub nothing. It's for a first visit from a network that has used up the
+  // questions GitHub answers in an hour.
+  const SAVED = 'releases.json';
 
   // The file of a release for each system, in the order the page shows them. From 1.0.0 on the
   // download for Windows and for Linux is the program itself; up to 0.4.0 it was an archive.
@@ -112,11 +119,25 @@
     }));
   }
 
+  // A kept list and when GitHub gave it, or nothing if it isn't shaped as expected or is empty.
+  function read(kept) {
+    const releases = kept && checked(kept.list);
+    return releases && releases.length ? { releases, at: Number(kept.at) || 0 } : null;
+  }
+
   function remembered() {
     try {
-      const kept = JSON.parse(localStorage.getItem(KEPT) || 'null');
-      const releases = kept && checked(kept.list);
-      return releases && releases.length ? { releases, at: Number(kept.at) || 0 } : null;
+      return read(JSON.parse(localStorage.getItem(KEPT) || 'null'));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // The list that was published with the page. A page without one just asks GitHub.
+  async function published() {
+    try {
+      const answer = await fetch(SAVED, { credentials: 'omit', cache: 'no-cache' });
+      return answer.ok ? read(await answer.json()) : null;
     } catch (_) {
       return null;
     }
@@ -303,9 +324,15 @@
   }
 
   async function ask() {
-    const kept = remembered();
+    let kept = remembered();
     if (kept) show(kept.releases);
     else setLatest('looking', 'The newest version', 'Asking GitHub which version is the newest.');
+
+    const saved = await published();
+    if (saved && (!kept || saved.at > kept.at)) {
+      kept = saved;
+      show(kept.releases);
+    }
 
     let failure;
     try {

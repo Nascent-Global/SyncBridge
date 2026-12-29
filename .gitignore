@@ -67,3 +67,6 @@ Thumbs.db
 .superdesign/
 .impeccable/
 graphify-out/
+
+# The download page's list of releases, written by the "Download page" workflow when it publishes
+website/releases.json

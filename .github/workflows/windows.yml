@@ -22,6 +22,8 @@ jobs:
     permissions:
       # Writing is only for adding the build to a release.
       contents: write
+      # And this is only for publishing the download page again after that.
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -81,3 +83,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}
         run: gh release upload "$RELEASE" SyncBridge-windows-x86_64.exe --clobber
+
+      # The download page keeps a list of the releases and their files, made when it's published.
+      - name: Publish the download page again, so its list has this file
+        if: inputs.release != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main

@@ -1,10 +1,17 @@
 name: Download page
 
+# Publishes website/ as the download page. With it goes releases.json: the list of releases as
+# GitHub gives it at that moment. The page shows that list to someone whose network has used up
+# the questions GitHub answers in an hour, and who has never seen the page before.
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths: [website/**]
+  # A release that's new, changed or gone changes the list.
+  release:
+    types: [published, edited, deleted]
 
 permissions:
   contents: read
@@ -16,13 +23,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Only main may publish the page, and a release's run stands on the release's tag. So that run
+  # publishes nothing itself: it starts this workflow once more, on main.
+  for-a-release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start this workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   publish:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Only what the page reads: each release's tag, date and files. If GitHub doesn't give the
+      # list, nothing is published and the page that's up stays up.
+      - name: Save the list of releases next to the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '{at: (now * 1000 | floor), list: map({tag_name, draft, prerelease, published_at, assets: [.assets[] | {name, size}]})}' \
+            > website/releases.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

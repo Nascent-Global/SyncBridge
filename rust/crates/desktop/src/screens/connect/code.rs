@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, ClipboardItem, Context, SharedString, Task, ease_out_quint, prelude::*,
 };
-use syncbridge_core::net::{Code, Session, local_address};
+use syncbridge_core::net::{Code, PAIRING_BY_CODE, Session, local_address};
 
 use super::{ConnectScreen, NO_NETWORK, list, me};
 use crate::ui::Qr;
@@ -38,8 +38,9 @@ impl ConnectScreen {
         let address = local_address();
         self.has_network = address.is_ok();
         let session = address.and_then(|address| {
-            // Any free port will do, because the code says which one it is.
-            Session::show_code(me()?, ([0, 0, 0, 0], 0).into(), address, list()?)
+            // The same port every time, so that a firewall can be told to let it in.
+            let port = ([0, 0, 0, 0], PAIRING_BY_CODE).into();
+            Session::show_code(me()?, port, address, list()?)
         });
         // If it's not the network, `be_findable` failed in the same way and said why.
         if let Ok(session) = session {

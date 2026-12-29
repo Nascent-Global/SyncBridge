@@ -74,3 +74,21 @@ impl Side {
         }
     }
 }
+
+/// Where a computer waits for a phone that wants to pair: one port for comparing a number, one for
+/// a code. They're fixed, so that a firewall can be told to let them in. A phone takes any free
+/// port, because nothing on a phone stands in the way.
+pub const PAIRING_BY_NUMBER: u16 = 48373;
+pub const PAIRING_BY_CODE: u16 = 48374;
+
+/// Every UDP port a computer has to be reached on: questions, the link, and the two for pairing.
+/// This is the whole list a firewall has to let in.
+pub fn computer_ports() -> [u16; 4] {
+    let computer = Side::Computer;
+    [
+        computer.question_port(),
+        computer.port(),
+        PAIRING_BY_NUMBER,
+        PAIRING_BY_CODE,
+    ]
+}

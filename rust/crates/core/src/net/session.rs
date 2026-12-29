@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc as inside;
 
@@ -19,10 +19,15 @@ use super::nearby::Beacon;
 use super::node::{BY_CODE, BY_NUMBER};
 use super::number::Visits;
 use super::trust::Guests;
-use super::{Code, Device, Error, Found, Me, Node, Paired, Result, Side, number, pairing};
+use super::{
+    Code, Device, Error, Found, Identity, Me, Node, Paired, Result, Side, number, pairing,
+};
 
 /// How long a pairing code works.
 pub const CODE_LASTS: Duration = Duration::from_secs(5 * 60);
+
+/// How long to wait for a port that the session before this one hasn't let go of yet.
+const PORT_PATIENCE: Duration = Duration::from_secs(2);
 
 /// A yes or no, and which number it's about. The first number is 1.
 type Answer = (u32, bool);
@@ -68,7 +73,7 @@ impl Session {
         let me = Arc::new(me);
         let open = {
             let me = me.clone();
-            move || Node::open_for_pairing(address, &me.identity, Guests::Anyone, BY_CODE)
+            async move || open_for_anyone(address, &me.identity, BY_CODE, PORT_PATIENCE).await
         };
         Self::start(open, async move |node, events, _, _| {
             let address = SocketAddr::new(reachable, node.address()?.port());
@@ -88,7 +93,7 @@ impl Session {
         let open = {
             let (me, from) = (me.clone(), any_port(code.address));
             let guests = Guests::Only(vec![code.fingerprint]);
-            move || Node::open_for_pairing(from, &me.identity, guests, BY_CODE)
+            async move || Node::open_for_pairing(from, &me.identity, guests, BY_CODE)
         };
         Self::start(open, async move |node, events, _, is_settled| {
             let save = |device: &Device| settle(device, &list, events, is_settled);
@@ -104,7 +109,7 @@ impl Session {
             let (me, from) = (me.clone(), any_port(device.address));
             // Anyone could have sent that fingerprint, but at least it must be the same device.
             let guests = Guests::Only(vec![device.fingerprint]);
-            move || Node::open_for_pairing(from, &me.identity, guests, BY_NUMBER)
+            async move || Node::open_for_pairing(from, &me.identity, guests, BY_NUMBER)
         };
         Self::start(open, async move |node, events, answers, is_settled| {
             let connection = node.connect(device.address).await?;
@@ -133,7 +138,7 @@ impl Session {
         let paused = is_paused.clone();
         let open = {
             let me = me.clone();
-            move || Node::open_for_pairing(address, &me.identity, Guests::Anyone, BY_NUMBER)
+            async move || open_for_anyone(address, &me.identity, BY_NUMBER, PORT_PATIENCE).await
         };
         let session = Self::start(open, async move |node, events, answers, is_settled| {
             let port = node.address()?.port();
@@ -227,7 +232,7 @@ impl Session {
     }
 
     fn start(
-        open: impl FnOnce() -> Result<Node> + Send + 'static,
+        open: impl AsyncFnOnce() -> Result<Node> + Send + 'static,
         work: impl AsyncFnOnce(&Node, &mpsc::Sender<Event>, &mut Answers, &Cell<bool>) -> Result<()>
         + Send
         + 'static,
@@ -236,7 +241,7 @@ impl Session {
         let background = Background::start(
             "pairing",
             Event::Failed,
-            async move || open(),
+            open,
             async move |node, events, leaving| {
                 let is_settled = Cell::new(false);
                 let mut work = pin!(work(&node, &events, &mut answers, &is_settled));
@@ -285,6 +290,33 @@ fn show_number(events: &mpsc::Sender<Event>) -> impl FnOnce(&Device, String) {
     }
 }
 
+/// Opens the port where anyone may ask to pair.
+///
+/// A computer asks for the same port every time, so that a firewall can let it in. The session
+/// before this one can take a moment to let go of it, so this waits for `patience`. If something
+/// else keeps the port, any free one has to do: the code or the answer says which one it is, and
+/// only a firewall minds the difference.
+async fn open_for_anyone(
+    address: SocketAddr,
+    me: &Identity,
+    way: &[u8],
+    patience: Duration,
+) -> Result<Node> {
+    let start = Instant::now();
+    loop {
+        match Node::open_for_pairing(address, me, Guests::Anyone, way) {
+            Err(Error::Io(error)) if error.kind() == io::ErrorKind::AddrInUse => {
+                if start.elapsed() >= patience {
+                    let any = SocketAddr::new(address.ip(), 0);
+                    return Node::open_for_pairing(any, me, Guests::Anyone, way);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Any free port, on the same kind of network as the other device.
 fn any_port(other: SocketAddr) -> SocketAddr {
     match other {
@@ -306,10 +338,8 @@ async fn answer_about(number: u32, answers: &mut Answers) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
     use std::{fs, thread};
 
-    use super::super::Identity;
     use super::super::node::tests::HERE;
     use super::*;
 
@@ -380,6 +410,77 @@ mod tests {
             assert_eq!(list.fingerprints(), [other.identity.fingerprint()]);
         }
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A computer's pairing port is the same every time, so a firewall can let it in. The session
+    /// before can still hold it for a moment, and then the next one waits.
+    #[test]
+    fn a_fixed_pairing_port_is_waited_for() {
+        let me = Identity::create().unwrap();
+        let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = held.local_addr().unwrap();
+        let letting_go = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let node = runtime()
+            .block_on(open_for_anyone(
+                address,
+                &me,
+                BY_NUMBER,
+                Duration::from_secs(5),
+            ))
+            .unwrap();
+        assert_eq!(node.address().unwrap(), address);
+        letting_go.join().unwrap();
+    }
+
+    /// If something else keeps the port, pairing still works where no firewall is in the way.
+    #[test]
+    fn a_taken_pairing_port_is_replaced_by_a_free_one() {
+        let me = Identity::create().unwrap();
+        let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = held.local_addr().unwrap();
+        let node = runtime()
+            .block_on(open_for_anyone(
+                address,
+                &me,
+                BY_CODE,
+                Duration::from_millis(200),
+            ))
+            .unwrap();
+        let opened = node.address().unwrap();
+        assert_eq!(opened.ip(), address.ip());
+        assert_ne!(opened.port(), address.port());
+        assert_ne!(opened.port(), 0);
+    }
+
+    /// The Connect screen starts the next session while the one before is still ending. The next
+    /// one waits for the port and doesn't move to another.
+    #[test]
+    fn a_new_code_comes_at_the_same_port() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-port-{}", std::process::id()));
+        let address = free_address();
+        let show = || {
+            let me = Me::test("Laptop");
+            Session::show_code(me, address, address.ip(), folder.join("list")).unwrap()
+        };
+        let shown = |event| match event {
+            Event::Code(code) => Some(code),
+            Event::Failed(error) => panic!("{error}"),
+            _ => None,
+        };
+        let mut showing = show();
+        assert_eq!(wait_for(&showing, shown).address, address);
+        for _ in 0..3 {
+            // The old one still holds the port when the new one asks for it.
+            let next = show();
+            thread::sleep(Duration::from_millis(250));
+            assert!(next.events().next().is_none(), "it took another port");
+            drop(showing);
+            assert_eq!(wait_for(&next, shown).address, address);
+            showing = next;
+        }
     }
 
     #[test]

@@ -150,7 +150,7 @@ The dotted arrows are events, and the answers to `events()`. An event waits in a
 
 | Tool | What it does |
 |---|---|
-| Show pairing code | Plays the computer and shows a code, on port 48370 |
+| Show pairing code | Plays the computer and shows a code, on port 48370, or on any free one if that's taken |
 | Enter pairing code | Plays the phone and uses a pasted code |
 | Be a phone nearby | Plays a phone that the desktop app can find on the network |
 | Find a computer | Plays a phone that looks for a computer and asks it to pair |

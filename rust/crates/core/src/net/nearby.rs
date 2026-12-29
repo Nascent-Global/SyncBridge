@@ -41,7 +41,7 @@ const MAX_TEXT: usize = 60;
 impl Side {
     /// Where this kind of device listens for questions. Two ports, so that a phone and a computer
     /// can both be tried on one machine.
-    fn question_port(self) -> u16 {
+    pub(super) fn question_port(self) -> u16 {
         match self {
             Side::Phone => 48369,
             Side::Computer => 48368,
@@ -484,6 +484,27 @@ mod tests {
 
     fn someone() -> Fingerprint {
         Identity::create().unwrap().fingerprint()
+    }
+
+    /// What a firewall is told to let in is every port a computer listens on, and none of a
+    /// phone's, so both can still be tried on one machine.
+    #[test]
+    fn a_computer_has_four_ports_of_its_own() {
+        use super::super::{PAIRING_BY_CODE, PAIRING_BY_NUMBER, computer_ports};
+        let ports = computer_ports();
+        let (computer, phone) = (Side::Computer, Side::Phone);
+        for port in [
+            computer.question_port(),
+            computer.port(),
+            PAIRING_BY_NUMBER,
+            PAIRING_BY_CODE,
+        ] {
+            assert_eq!(ports.iter().filter(|other| **other == port).count(), 1);
+        }
+        // The CLI shows its code on 48370.
+        for taken in [phone.question_port(), phone.port(), 48370] {
+            assert!(!ports.contains(&taken), "{taken}");
+        }
     }
 
     fn local_socket() -> (UdpSocket, SocketAddr) {

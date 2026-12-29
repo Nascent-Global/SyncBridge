@@ -18,7 +18,8 @@ use gpui::{
     prelude::*, px,
 };
 use syncbridge_core::net::{
-    Device, Error, Event, Fingerprint, Identity, Me, Paired, Search, Session, Side,
+    Device, Error, Event, Fingerprint, Identity, Me, PAIRING_BY_NUMBER, Paired, Search, Session,
+    Side,
 };
 use syncbridge_core::{folders, user};
 
@@ -339,11 +340,11 @@ impl ConnectScreen {
             // It starts over to take back a yes.
             self.let_go(old, true, cx);
         }
-        // Any free port will do, because the answer says which one it is.
-        let anywhere = ([0, 0, 0, 0], 0).into();
+        // The same port every time, so that a firewall can be told to let it in.
+        let port = ([0, 0, 0, 0], PAIRING_BY_NUMBER).into();
         let session = me().and_then(|me| {
             let name = me.name.clone();
-            let session = Session::be_found(me, Side::Computer, anywhere, list()?)?;
+            let session = Session::be_found(me, Side::Computer, port, list()?)?;
             Ok((session, name))
         });
         match session {

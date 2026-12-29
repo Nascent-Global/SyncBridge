@@ -17,10 +17,14 @@ There are three kinds of traffic:
 | Questions to computers | UDP 48368 | `Side::question_port` in `net/nearby.rs` |
 | Questions to phones | UDP 48369 | `Side::question_port` in `net/nearby.rs` |
 | Multicast group for questions | `239.255.83.66` | `GROUP` in `net/nearby.rs` |
-| Pairing, in the apps | Any free UDP port. The code or the answer says which | `net/session.rs` |
+| Pairing by number, on the computer | UDP 48373 | `PAIRING_BY_NUMBER` in `net/mod.rs` |
+| Pairing by code, on the computer | UDP 48374 | `PAIRING_BY_CODE` in `net/mod.rs` |
+| Pairing, on the phone | Any free UDP port. The answer says which | `net/session.rs` |
 | Pairing by code, in the CLI | UDP 48370 | `rust/crates/cli/src/job.rs` |
 
 The phone and the computer use different ports everywhere, so that both can run on one computer for testing.
+
+A computer's ports are fixed, so that a firewall can be told to let them in: UDP 48368, 48371, 48373 and 48374 (`computer_ports` in `net/mod.rs`). A pairing port can still be held for a moment by the pairing session before it, so a new session waits up to 2 seconds for it. If another program keeps the port, the session takes any free one, and the code or the answer says which. Behind a firewall that one can't be reached.
 
 QUIC connections name the protocol they speak (ALPN). The two sides must name the same one, or the connection fails. All three are in `net/node.rs`.
 
@@ -147,7 +151,7 @@ The fingerprint is 32 bytes and the secret is 16 random bytes, both as base64url
 
 Anyone can make a code, and the link calls its address from then on. So a code only works if the address is a local one (`is_local`): `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`, or the device itself. An IPv4 address written as an IPv6 one is judged as the IPv4 address it is. Anything else is `Error::BadCode`. A computer on a network that hands out public addresses still shows a code, but the phone refuses it.
 
-1. The computer opens a pairing node on a free port. It accepts connections from anyone. It makes a code with a new secret.
+1. The computer opens a pairing node on its port for codes. It accepts connections from anyone. It makes a code with a new secret.
 2. The phone reads the code. It opens a node that trusts only the fingerprint in the code, and connects to the address in the code. If something else answers there with another certificate, TLS fails and the secret is never sent.
 3. The phone opens a stream and sends the secret (16 bytes), then its name and its model.
 4. The computer compares the secret with its own, by comparing BLAKE3 hashes of the two so that timing gives no hints. If it is wrong, it answers NO and the phone reports `Error::BadCode`. If it is right, the computer marks the secret as spent, then answers YES and sends its name and model. A second phone with the same code gets a NO, even while the first one is still busy.

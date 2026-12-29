@@ -113,7 +113,7 @@ On Linux the panel is a small window of its own, because a tray icon there can o
 | F-Droid | Not built |
 | The download page in `website/` | Built. Not published anywhere yet |
 
-Builds for every system are on the GitHub releases page. The download page shows the same releases: the newest as a download for each system, and every older one with its files, its checksums and what was new in it. It is plain files with nothing to build, and it asks GitHub for the list when it's opened.
+Builds for every system are on the GitHub releases page. The download page shows the same releases: the newest as a download under each system's logo, and the older ones in a small list under each download. It is plain files with nothing to build, and it asks GitHub for the list when it's opened.
 
 ## Known limits
 

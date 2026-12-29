@@ -65,17 +65,14 @@ jobs:
       - name: Put the download together
         shell: bash
         run: |
-          folder=SyncBridge-windows-x86_64
-          mkdir -p "$folder"
-          cp rust/target/release/syncbridge-desktop.exe "$folder/SyncBridge.exe"
-          cp LICENSE "$folder/"
-          7z a "$folder.zip" "$folder"
-          sha256sum "$folder.zip"
+          # The download is the program itself, named after what it's for.
+          cp rust/target/release/syncbridge-desktop.exe SyncBridge-windows-x86_64.exe
+          sha256sum SyncBridge-windows-x86_64.exe
 
       - uses: actions/upload-artifact@v4
         with:
           name: SyncBridge-windows-x86_64
-          path: SyncBridge-windows-x86_64.zip
+          path: SyncBridge-windows-x86_64.exe
 
       - name: Add it to the release
         if: inputs.release != ''
@@ -83,4 +80,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}
-        run: gh release upload "$RELEASE" SyncBridge-windows-x86_64.zip --clobber
+        run: gh release upload "$RELEASE" SyncBridge-windows-x86_64.exe --clobber

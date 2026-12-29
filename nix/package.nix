@@ -10,24 +10,28 @@ let
     libx11 libxcb libxcursor libxi libxrandr dbus openssl alsa-lib
     stdenv.cc.cc.lib
   ];
+  # The release's download is the program itself. Its menu entry and icons are in this
+  # repository, beside the desktop app.
+  assets = ../rust/crates/desktop/assets/linux;
 in
 stdenv.mkDerivation {
   pname = "syncbridge";
   inherit version;
 
   src = fetchurl {
-    url = "https://github.com/Nascent-Global/Syncbridge/releases/download/v${version}/SyncBridge-linux-x86_64.tar.gz";
-    sha256 = "ab62352aef2867004f6d5a2621cac37f25940dd64862d98c6fd90d1e4c48d14c";
+    url = "https://github.com/Nascent-Global/Syncbridge/releases/download/v${version}/SyncBridge-linux-x86_64";
+    sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
   };
+  dontUnpack = true;
 
   nativeBuildInputs = [ autoPatchelfHook makeWrapper ];
   buildInputs = libraries;
 
   installPhase = ''
     runHook preInstall
-    install -Dm755 syncbridge-desktop "$out/bin/syncbridge-desktop"
-    install -Dm644 com.nascent.syncbridge.desktop "$out/share/applications/com.nascent.syncbridge.desktop"
-    for icon in icons/*.png; do
+    install -Dm755 "$src" "$out/bin/syncbridge-desktop"
+    install -Dm644 ${assets}/com.nascent.syncbridge.desktop "$out/share/applications/com.nascent.syncbridge.desktop"
+    for icon in ${assets}/*.png; do
       size="$(basename "$icon" .png)"
       install -Dm644 "$icon" "$out/share/icons/hicolor/''${size}x''${size}/apps/com.nascent.syncbridge.png"
     done

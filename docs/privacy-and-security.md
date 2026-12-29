@@ -135,7 +135,7 @@ The menu of the menu bar icon reads the clipboard's text when it is opened, to o
 
 ### Linux
 
-The desktop app shows notifications through the desktop's notification service and writes an autostart entry if the login switch is on. The remote is not built for Linux, so nothing there moves the pointer.
+The desktop app shows notifications through the desktop's notification service and writes an autostart entry if the login switch is on. With the remote switched on, the phone moves the pointer and types there too: on X11 and on desktops built on wlroots without a question from the system, on GNOME and KDE under Wayland after the desktop asked once.
 
 A firewall on Linux asks nobody, so the app looks whether firewalld or ufw is on, which anyone logged in may read. It changes the firewall only after "Continue" on its Local network line: the desktop's own password window opens (polkit, through `pkexec`), and the password goes to the system, never to SyncBridge. After a yes, UDP ports 48368, 48371, 28373 and 28374 are let in, now and after a restart, in the firewall's usual zone. Nothing else in the firewall is touched and nothing is switched off. What is run as an administrator is written in the app and made of those four numbers only: for ufw its own tool, for firewalld a shell that calls firewalld's tool twice. Taking SyncBridge off the computer leaves the four ports open; `sudo ufw delete allow 48368,48371,28373,28374/udp`, or `sudo firewall-cmd --permanent --remove-port=…/udp` for each port and a reload, closes them.
 

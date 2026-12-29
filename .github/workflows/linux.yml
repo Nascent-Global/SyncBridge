@@ -1,7 +1,9 @@
 # Builds the desktop app for Linux on one of GitHub's Linux machines, because a Mac can't build
 # it without extra tools. It only runs when someone starts it by hand from the Actions page, for
 # the branch they pick: main gets every change as it's made, and a build for each would be a
-# waste. Run with a release's tag, it also adds the build to that release.
+# waste. Run with a release's tag, it also adds the build to that release. What it makes is the
+# program itself, as one file: its menu entry and icons are in the repository, where install.sh
+# and the Nix package take them from.
 name: Linux build
 
 on:
@@ -69,29 +71,22 @@ jobs:
             rust/target
           key: linux-rust-${{ hashFiles('rust/Cargo.lock') }}-${{ github.run_id }}
 
-      # The same folder build.sh makes on a Linux computer: the program, its menu entry, its
-      # icons, and the script that puts them in place for the person who runs it.
+      # The download is the program itself, named after what it's for.
       - name: Put the download together
         run: |
-          assets=rust/crates/desktop/assets/linux
-          folder=SyncBridge-linux-x86_64
-          mkdir -p "$folder/icons"
-          cp rust/target/release/syncbridge-desktop "$assets/install.sh" \
-            "$assets/com.nascent.syncbridge.desktop" "$folder/"
-          cp "$assets"/*.png "$folder/icons/"
-          strip "$folder/syncbridge-desktop"
-          chmod +x "$folder/install.sh" "$folder/syncbridge-desktop"
-          tar -czf "$folder.tar.gz" "$folder"
-          sha256sum "$folder.tar.gz"
+          cp rust/target/release/syncbridge-desktop SyncBridge-linux-x86_64
+          strip SyncBridge-linux-x86_64
+          chmod +x SyncBridge-linux-x86_64
+          sha256sum SyncBridge-linux-x86_64
 
       - uses: actions/upload-artifact@v4
         with:
           name: SyncBridge-linux-x86_64
-          path: SyncBridge-linux-x86_64.tar.gz
+          path: SyncBridge-linux-x86_64
 
       - name: Add it to the release
         if: inputs.release != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE: ${{ inputs.release }}
-        run: gh release upload "$RELEASE" SyncBridge-linux-x86_64.tar.gz --clobber
+        run: gh release upload "$RELEASE" SyncBridge-linux-x86_64 --clobber

@@ -28,7 +28,7 @@ SyncBridge makes an Android phone and a computer feel like one device. One phone
 
 ## Install
 
-Downloads for every system are on the [releases page](https://github.com/Nascent-Global/Syncbridge/releases).
+Downloads for every system are on the [download page](https://nascent-global.github.io/Syncbridge/) and on the [releases page](https://github.com/Nascent-Global/Syncbridge/releases).
 
 **Mac and Linux.** One line installs the newest release, and updates it when run again:
 
@@ -38,7 +38,11 @@ curl -fsSL https://raw.githubusercontent.com/Nascent-Global/Syncbridge/main/inst
 
 It needs no sudo. On a Mac the app goes into Applications. On Linux the program goes into `~/.local/bin` and SyncBridge is added to the app menu. To install one release in particular, put `SYNCBRIDGE_VERSION=v0.2.0` in front of `sh`.
 
-**Windows.** Unzip `SyncBridge-windows-x86_64.zip` and run `SyncBridge.exe`.
+**Mac, by hand.** Unzip `SyncBridge-mac-arm64.zip` and move SyncBridge into Applications.
+
+**Linux, by hand.** `SyncBridge-linux-x86_64` is the program itself. Allow it to run with `chmod +x SyncBridge-linux-x86_64`, then start it.
+
+**Windows.** `SyncBridge-windows-x86_64.exe` is the program itself. Run it. If Windows shows "Windows protected your PC", choose "More info", then "Run anyway".
 
 **Android.** Open `SyncBridge-android.apk` on the phone, and allow your browser or file app to install it.
 
@@ -46,8 +50,8 @@ It needs no sudo. On a Mac the app goes into Applications. On Linux the program 
 
 1. Put both on the same Wi-Fi. A guest network doesn't count.
 2. Open SyncBridge on the computer and on the phone.
-3. On the phone, scan the code the computer shows, or pick the computer from the list.
-4. Both show a number. If they match, confirm on both.
+3. On the phone, tap the computer when it's found. Both show a number: if they match, choose "Yes, they match" on the computer.
+4. Or scan the code the computer shows, which connects at once.
 
 That's done once. After that they find each other by themselves, and each app asks for the permissions it needs, with a line about what each is for.
 

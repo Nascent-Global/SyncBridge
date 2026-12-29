@@ -305,7 +305,7 @@ The phone is the computer's trackpad and keyboard, turns its slides, and presses
 
 **What it can and can't do.** The phone can send pointer movement, the two mouse buttons, scrolling, "next" and "back", text with Enter and Backspace, six media keys (play or pause, next, previous, louder, quieter, mute), a volume level, mute, and the spot on or off. There is no way to press Cmd, Ctrl or a shortcut. But a pointer can do whatever a mouse can: press buttons, and paste what's on the clipboard. So while the phone is in control, text or a picture copied on the phone is only listed on the computer and not put on its clipboard, and a file or a web address the phone offers waits until the remote is over.
 
-**Limits.** The remote is not built for Linux: the Remote screen there says so, without a switch. On Windows there is nothing to allow, and the remote can't reach a window that runs as administrator or the sign-in screen. The macOS app is signed without a certificate, so macOS remembers the Accessibility permission for one exact build only.
+**Limits.** On Linux the remote is switched on and has never run on a Linux computer. Under its switch a line says who has to allow it: "Nothing to allow on this desktop" on X11, Sway and Hyprland, and "Your desktop asks you the first time" on GNOME and KDE under Wayland. Under Wayland no program can see Esc, so there the remote is stopped with its switch in SyncBridge. On Windows there is nothing to allow, and the remote can't reach a window that runs as administrator or the sign-in screen. The macOS app is signed without a certificate, so macOS remembers the Accessibility permission for one exact build only.
 
 ## Running in the background
 
@@ -356,5 +356,5 @@ Settings in each app has "Check for updates", beside the version. It asks GitHub
 - Closing a notification in the Mac's Notification Centre so that it closes on the phone.
 - A line that fills up while a picture goes across the clipboard.
 - On the computer, "What you can do" doesn't list pictures, web addresses, ringing, closing a notification or the media keys.
-- The remote on Linux. The volume and the pointer spot on Windows.
+- The volume and the pointer spot on Windows.
 - iPhone, transfers over the internet, linking without Wi-Fi, screen mirroring, calls and SMS. These are not planned.

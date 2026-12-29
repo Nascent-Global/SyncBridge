@@ -78,7 +78,7 @@ Transfers over the internet, linking without a local network, screen mirroring, 
 | A picture copied on the computer going to the phone | Built, untested | Built, untested | Built, untested |
 | A picture from the phone landing on the clipboard | Built, untested | Not built | Not built |
 | Skipping what a password manager copied | Built, untested | Not built | Built, untested |
-| The remote: pointer, clicks, scrolling, slides and typing | Works | Not built | Built, untested |
+| The remote: pointer, clicks, scrolling, slides and typing | Works | Built, untested | Built, untested |
 | The remote: media keys | Built, untested | Not built | Built, untested |
 | The remote: the volume and the pointer spot | Built, untested | Not built | Not built |
 | The icon in the menu bar or tray, with its menu | Works | Built, untested | Built, untested |
@@ -112,9 +112,9 @@ On Linux the panel is a small window of its own, because a tray icon there can o
 |---|---|
 | Play Store | Not built |
 | F-Droid | Not built |
-| The download page in `website/` | Built. Not published anywhere yet |
+| The download page in `website/` | Published at https://nascent-global.github.io/Syncbridge/ by the "Download page" workflow, whenever `website/` changes on `main` |
 
-Builds for every system are on the GitHub releases page. The download page shows the same releases: the newest as a download under each system's logo, and the older ones in a small list under each download. It is plain files with nothing to build, and it asks GitHub for the list when it's opened.
+Builds for every system are on the GitHub releases page. From 1.0.0 on a release holds four plain files and a list of checksums: the phone's APK, the Mac app in a zip (an app is a folder, so it can't be one file otherwise), and the program itself for Windows and for Linux. Up to 0.4.0 the Windows and Linux downloads were archives. `install.sh` installs either kind on Linux: with the plain program it takes the menu entry and the icons from the repository as it was at the release's tag. That was tried on a Mac with a stand-in program and the GitHub tool signed in. It hasn't run on Linux, and its other way of fetching, with `curl`, wasn't tried. The Nix package fetches the plain program too, and hasn't been tried since. The download page shows the same releases: the newest as a download under each system's logo, and the older ones in a small list under each download. It is plain files with nothing to build, and it asks GitHub for the list when it's opened.
 
 ## Known limits
 

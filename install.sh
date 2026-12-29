@@ -12,8 +12,13 @@
 #                               pre-release.
 #
 # It needs no sudo and never asks for a password. On a Mac the app goes to /Applications, or to
-# ~/Applications if that can't be written. On Linux the release's own install.sh puts the
-# program in ~/.local/bin and adds it to the app menu.
+# ~/Applications if that can't be written. On Linux the program goes to ~/.local/bin and is
+# added to the app menu.
+#
+# A release's download for Linux is the program itself. Its menu entry, its icons and the small
+# script that puts them in place aren't in the release: they're fetched from the repository as
+# it was at the release's tag, over the same connection this script itself came by. Releases up
+# to v0.4.0 had all of that in one archive, and those still install.
 #
 # While the repository is private, nothing can be fetched without signing in. If the GitHub
 # command line tool `gh` is installed and signed in, this uses it and that works too.
@@ -37,9 +42,28 @@ has() { command -v "$1" >/dev/null 2>&1; }
 file_for() {
     case "$1/$2" in
         Darwin/arm64) echo "SyncBridge-mac-arm64.zip" ;;
-        Linux/x86_64 | Linux/amd64) echo "SyncBridge-linux-x86_64.tar.gz" ;;
+        Linux/x86_64 | Linux/amd64) echo "SyncBridge-linux-x86_64" ;;
         *) echo "" ;;
     esac
+}
+
+# What the same download was called in releases up to v0.4.0, where it was an archive, or
+# nothing if it always had the one name.
+older_file_for() {
+    case "$1" in
+        SyncBridge-linux-x86_64) echo "SyncBridge-linux-x86_64.tar.gz" ;;
+        *) echo "" ;;
+    esac
+}
+
+# Which of the two this release has, going by its list of checksums: the name of today if it's
+# there, else the older one, else nothing.
+file_in_list() {
+    if [ -n "$(expected_sha256 "$1")" ]; then
+        echo "$1"
+    elif [ -n "$2" ] && [ -n "$(expected_sha256 "$2")" ]; then
+        echo "$2"
+    fi
 }
 
 # Why there's nothing for this computer, in words a person can act on.
@@ -95,6 +119,22 @@ fetch() {
         gh release download "$tag" --repo "$repo" --pattern "$1" --dir "$work" >/dev/null
     else
         curl -fsSL --proto '=https' --tlsv1.2 -o "$work/$1" "$web/releases/download/$tag/$1"
+    fi
+}
+
+# Fetches one file of the repository as it was at the release's tag: `$1` is where it is in
+# the repository, `$2` where it goes. The tag was checked to be plain letters, digits, dots,
+# dashes and underscores before it's put into an address.
+fetch_from_repository() {
+    # There are ten of these, one after the other, so one that fails is tried once more.
+    once_from_repository "$1" "$2" || once_from_repository "$1" "$2"
+}
+
+once_from_repository() {
+    if [ "$use_gh" = yes ]; then
+        gh api -H "Accept: application/vnd.github.raw" "repos/$repo/contents/$1?ref=$tag" > "$2" 2>/dev/null
+    else
+        curl -fsSL --proto '=https' --tlsv1.2 -o "$2" "https://raw.githubusercontent.com/$repo/$tag/$1"
     fi
 }
 
@@ -162,13 +202,40 @@ install_on_mac() {
     fi
 }
 
+# The folder that the script for Linux works from: the program, the menu entry, the icons and
+# the script itself. Up to v0.4.0 the download was that folder as an archive. Since then the
+# download is the program, and the rest comes from the repository as it was at the tag.
+unpack_for_linux() {
+    folder="$work/SyncBridge-linux-x86_64-folder"
+    case "$file" in
+        *.tar.gz)
+            has tar || stop "this computer has no tar"
+            tar -xzf "$work/$file" -C "$work"
+            folder="$work/SyncBridge-linux-x86_64"
+            ;;
+        *)
+            parts="rust/crates/desktop/assets/linux"
+            mkdir -p "$folder/icons"
+            cp "$work/$file" "$folder/syncbridge-desktop"
+            for part in install.sh com.nascent.syncbridge.desktop; do
+                fetch_from_repository "$parts/$part" "$folder/$part" ||
+                    stop "couldn't fetch SyncBridge's entry for the app menu. Nothing was changed"
+            done
+            for size in 16 24 32 48 64 128 256 512; do
+                fetch_from_repository "$parts/$size.png" "$folder/icons/$size.png" &&
+                    [ -s "$folder/icons/$size.png" ] ||
+                    stop "couldn't fetch SyncBridge's icons. Nothing was changed"
+            done
+            ;;
+    esac
+}
+
 install_on_linux() {
-    has tar || stop "this computer has no tar"
-    tar -xzf "$work/$file" -C "$work"
-    folder="$work/SyncBridge-linux-x86_64"
-    [ -f "$folder/install.sh" ] && [ -f "$folder/syncbridge-desktop" ] ||
+    unpack_for_linux
+    [ -s "$folder/install.sh" ] && [ -s "$folder/syncbridge-desktop" ] &&
+        [ -s "$folder/com.nascent.syncbridge.desktop" ] ||
         stop "the download doesn't have what was expected in it"
-    # The release's own script: the program into ~/.local/bin, its entry into the app menu.
+    # The program into ~/.local/bin, its entry into the app menu.
     sh "$folder/install.sh"
     say "That was SyncBridge $tag. Running this again later updates it."
 }
@@ -201,8 +268,12 @@ main() {
     trap 'rm -rf "$work"' EXIT INT TERM
 
     say "Fetching SyncBridge $tag for this computer…"
-    fetch "$file" || stop "couldn't fetch $file from release $tag"
     fetch "SHA256SUMS" || stop "release $tag has no list of checksums, so the download can't be checked"
+    # An older release has the same download under an older name.
+    listed=$(file_in_list "$file" "$(older_file_for "$file")")
+    [ -n "$listed" ] || stop "the list of checksums doesn't name $file"
+    file=$listed
+    fetch "$file" || stop "couldn't fetch $file from release $tag"
 
     wanted=$(expected_sha256 "$file")
     got=$(sha256_of "$work/$file")

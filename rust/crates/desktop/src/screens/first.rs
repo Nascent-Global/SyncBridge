@@ -81,13 +81,6 @@ impl SceneSize {
         phone: 52.,
         computer: 80.,
     };
-    /// In the strip on top of the panel.
-    pub const PANEL: Self = Self {
-        width: 170.,
-        height: 52.,
-        phone: 44.,
-        computer: 64.,
-    };
 }
 
 /// A paper small enough to cross the stage.

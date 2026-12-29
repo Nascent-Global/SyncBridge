@@ -4,6 +4,9 @@
 //! the bottom. Without one: the code to scan, and the number to compare when a phone asks
 //! (`panel/pairing.rs`). And Settings are a page inside it (`panel/pages.rs`). `shows` says which of these it is.
 //!
+//! Where SyncBridge never ran, none of that comes yet. The first start is in the window, and
+//! the panel only says so, with the button that opens the window (`Shows::SetUp`).
+//!
 //! Each part is its screen's whole list, made by that screen for this narrower place, and it
 //! scrolls inside the part (`panel/parts.rs`). So nothing is only in the window.
 //!
@@ -306,8 +309,11 @@ enum Shows {
     Leaving,
     /// Settings, or the page of permissions that they lead to.
     Settings,
-    /// What this computer has to allow, once, right after a first phone was connected.
+    /// What this computer doesn't allow yet, once, for someone who had SyncBridge before
+    /// there was a first start.
     FirstPermissions,
+    /// SyncBridge never ran here. Its first start is in the window, and the panel says so.
+    SetUp,
 }
 
 impl Shows {
@@ -321,30 +327,34 @@ impl Shows {
 
 /// Which page it is. `page` is what someone chose, `is_number_asked` says that a phone is being
 /// connected by comparing a number, `is_leaving` that someone pressed "Disconnect", and
-/// `wants_first` that a first phone was just connected and nobody has seen Permissions yet.
+/// `first` which first start is still due. The whole one is done in the window, so the panel
+/// only says where: nothing of the panel's own comes before it but Settings and "Quit".
 fn shows(
     page: Page,
     has_phone: bool,
     is_number_asked: bool,
     whereabouts: Whereabouts,
     is_leaving: bool,
-    wants_first: bool,
+    first: Option<First>,
 ) -> Shows {
     if !has_phone {
-        return match (is_number_asked, page) {
+        return match (is_number_asked, page, first) {
             // A phone that asks can only be answered there, so that comes before Settings.
-            (true, _) => Shows::Number,
-            (false, Page::Settings) => Shows::Settings,
+            (true, _, _) => Shows::Number,
+            (false, Page::Settings, _) => Shows::Settings,
             // The first start comes before the code.
-            (false, Page::Parts) if wants_first => Shows::FirstPermissions,
-            (false, Page::Parts) => Shows::Code,
+            (false, Page::Parts, Some(First::Whole)) => Shows::SetUp,
+            (false, Page::Parts, Some(First::Missing)) => Shows::FirstPermissions,
+            (false, Page::Parts, None) => Shows::Code,
         };
     }
     if is_leaving {
         return Shows::Leaving;
     }
-    if wants_first {
-        return Shows::FirstPermissions;
+    match first {
+        Some(First::Whole) => return Shows::SetUp,
+        Some(First::Missing) => return Shows::FirstPermissions,
+        None => {}
     }
     match (page, whereabouts) {
         (Page::Settings, _) => Shows::Settings,
@@ -389,18 +399,28 @@ enum Escape {
     Done,
 }
 
-/// `first_is_whole` says that the first start on the panel is the whole page. "Done" there
-/// registers SyncBridge to start with the computer and lets it use the network, which Esc
-/// must never do: it puts the panel away and changes nothing, and the page is there again
-/// next time. For someone who had SyncBridge before, "Done" only marks the page as seen,
-/// and Esc means that.
-fn on_escape(shows: Option<Shows>, first_is_whole: bool) -> Escape {
+/// The page for someone who had SyncBridge before only lists what isn't allowed yet: "Done"
+/// there marks it as seen and nothing else, and Esc means that. Where the panel says that
+/// the first start is in the window, Esc puts the panel away and changes nothing.
+fn on_escape(shows: Option<Shows>) -> Escape {
     match shows {
         Some(Shows::Leaving) => Escape::Stay,
         Some(Shows::Settings) => Escape::Back,
-        Some(Shows::FirstPermissions) if !first_is_whole => Escape::Done,
+        Some(Shows::FirstPermissions) => Escape::Done,
         _ => Escape::Close,
     }
+}
+
+/// What the panel says while SyncBridge never ran here: what to do first, and why there.
+/// The first start has every permission with its sentence and its drawing, which the window
+/// has room for.
+fn set_up_says() -> (&'static str, &'static str) {
+    let means = if cfg!(target_os = "macos") {
+        "Open SyncBridge once and allow what it needs on this Mac. After that, everything is here."
+    } else {
+        "Open SyncBridge once and allow what it needs on this computer. After that, everything is here."
+    };
+    ("Set up SyncBridge first", means)
 }
 
 /// What stands over the parts while the phone can't be reached: that it's away, and that
@@ -1025,11 +1045,7 @@ impl Panel {
     }
 
     fn escape(&mut self, cx: &mut Context<Self>) {
-        let first_is_whole = self.app.read(cx).first(cx) == Some(First::Whole);
-        match on_escape(
-            self.showed.as_ref().map(|(shows, _)| *shows),
-            first_is_whole,
-        ) {
+        match on_escape(self.showed.as_ref().map(|(shows, _)| *shows)) {
             Escape::Close => self.close_by_hand(cx),
             Escape::Stay => self.leave(false, cx),
             Escape::Back => self.back(cx),
@@ -1198,7 +1214,7 @@ impl Panel {
             self.connect.read(cx).is_asking(),
             self.files.read(cx).whereabouts(),
             false,
-            app.first(cx).is_some(),
+            app.first(cx),
         );
         self.counted(shows, matches!(place, PanelPlace::Above(_)), cx)
     }
@@ -1329,7 +1345,7 @@ impl Render for Panel {
             self.own_width = own_width(window.viewport_size().width / px(1.));
         }
         let app = self.app.read(cx);
-        let (phone, wants_first) = (app.phone.clone(), app.first(cx).is_some());
+        let (phone, first) = (app.phone.clone(), app.first(cx));
         let said = said_above_foot(self.quit_hint, app.problem_said());
         let whereabouts = self.files.read(cx).whereabouts();
         let is_number_asked = self.connect.read(cx).is_asking();
@@ -1344,7 +1360,7 @@ impl Render for Panel {
             is_number_asked,
             whereabouts,
             self.is_leaving,
-            wants_first,
+            first,
         );
         if let Some(roles) = theme.material {
             return self
@@ -1381,6 +1397,16 @@ impl Render for Panel {
             }
             (Shows::FirstPermissions, _) => {
                 let page = self.first_permissions(theme, sizes, window, cx);
+                (div().child(page), sizes.body() + sizes.foot)
+            }
+            // As tall as the others, with what it says in the middle.
+            (Shows::SetUp, _) => {
+                let page = div()
+                    .h(px(sizes.body()))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(self.set_up(theme, cx));
                 (div().child(page), sizes.body() + sizes.foot)
             }
             // Without a phone: the code, or the number.
@@ -1902,7 +1928,7 @@ impl Panel {
     /// or without a phone the code. "Settings" is the page inside the panel.
     fn foot(&self, theme: &Theme, shows: Shows, cx: &mut Context<Self>) -> Div {
         let screen = match shows {
-            Shows::Code | Shows::Number => None,
+            Shows::Code | Shows::Number | Shows::SetUp => None,
             Shows::Settings | Shows::FirstPermissions => Some(Screen::Settings),
             Shows::Parts | Shows::Away | Shows::Leaving => Some(self.part.screen()),
         };
@@ -2451,11 +2477,11 @@ mod tests {
     #[test]
     fn every_state_has_its_page() {
         use Whereabouts::{Away, Here, Looking};
-        let with_phone = |page, whereabouts| shows(page, true, false, whereabouts, false, false);
+        let with_phone = |page, whereabouts| shows(page, true, false, whereabouts, false, None);
 
         // No phone: the code, and the number once a phone is being connected.
         for whereabouts in [Here, Looking, Away] {
-            let alone = |page, asks| shows(page, false, asks, whereabouts, false, false);
+            let alone = |page, asks| shows(page, false, asks, whereabouts, false, None);
             assert_eq!(alone(Page::Parts, false), Shows::Code);
             assert_eq!(alone(Page::Parts, true), Shows::Number);
             // Settings are about this computer too. A phone that asks comes before them,
@@ -2463,11 +2489,19 @@ mod tests {
             assert_eq!(alone(Page::Settings, false), Shows::Settings);
             assert_eq!(alone(Page::Settings, true), Shows::Number);
             // Nobody is there to disconnect, whatever was pressed before.
-            let pressed = shows(Page::Parts, false, false, whereabouts, true, false);
+            let pressed = shows(Page::Parts, false, false, whereabouts, true, None);
             assert_eq!(pressed, Shows::Code);
-            // The first start comes before the code. A phone that asks comes before that,
-            // which can happen once the network is used, and Settings can still be opened.
-            let first = |page, asks| shows(page, false, asks, whereabouts, false, true);
+            // SyncBridge never ran here: the panel says that the first start is in the
+            // window, and shows none of it. Settings can still be opened, and "Quit" is
+            // under every page.
+            let never =
+                |page, asks| shows(page, false, asks, whereabouts, false, Some(First::Whole));
+            assert_eq!(never(Page::Parts, false), Shows::SetUp);
+            assert_eq!(never(Page::Settings, false), Shows::Settings);
+            // What isn't allowed yet, for someone who had it before, comes before the code.
+            // A phone that asks comes before that, which can happen once the network is used.
+            let first =
+                |page, asks| shows(page, false, asks, whereabouts, false, Some(First::Missing));
             assert_eq!(first(Page::Parts, false), Shows::FirstPermissions);
             assert_eq!(first(Page::Parts, true), Shows::Number);
             assert_eq!(first(Page::Settings, false), Shows::Settings);
@@ -2487,8 +2521,8 @@ mod tests {
         // only way to take a phone off that's gone for good.
         for whereabouts in [Here, Looking, Away] {
             for page in [Page::Parts, Page::Settings] {
-                for wants_first in [false, true] {
-                    let asks = shows(page, true, false, whereabouts, true, wants_first);
+                for first in [None, Some(First::Missing), Some(First::Whole)] {
+                    let asks = shows(page, true, false, whereabouts, true, first);
                     assert_eq!(asks, Shows::Leaving);
                 }
             }
@@ -2498,10 +2532,25 @@ mod tests {
         // yet, once, in the place of the row and the part.
         for whereabouts in [Here, Looking, Away] {
             for page in [Page::Parts, Page::Settings] {
-                let first = shows(page, true, false, whereabouts, false, true);
+                let first = shows(page, true, false, whereabouts, false, Some(First::Missing));
                 assert_eq!(first, Shows::FirstPermissions);
+                // The whole first start stays until "Done" in the window, also when a phone
+                // pairs meanwhile: the panel goes on saying where it is.
+                let never = shows(page, true, false, whereabouts, false, Some(First::Whole));
+                assert_eq!(never, Shows::SetUp);
             }
         }
+    }
+
+    #[test]
+    fn the_panel_says_where_the_first_start_is() {
+        let (title, means) = set_up_says();
+        assert_eq!(title, "Set up SyncBridge first");
+        // What to do, in the words of the button under it, and what comes of it.
+        assert!(means.starts_with("Open SyncBridge once and allow what it needs on this "));
+        assert!(means.ends_with("After that, everything is here."));
+        // Nothing on that page can be dropped onto, and it's no part.
+        assert!(!Shows::SetUp.offers_parts());
     }
 
     #[test]
@@ -2517,6 +2566,7 @@ mod tests {
             Shows::Number,
             Shows::Settings,
             Shows::FirstPermissions,
+            Shows::SetUp,
         ];
         for shows in others {
             assert!(!shows.offers_parts(), "{shows:?}");
@@ -2542,6 +2592,7 @@ mod tests {
             Shows::Leaving,
             Shows::Settings,
             Shows::FirstPermissions,
+            Shows::SetUp,
         ];
         // "Disconnect" was pressed: "Stay connected" has the keyboard, wherever it was pressed.
         for before in [Shows::Parts, Shows::Away] {
@@ -2688,25 +2739,22 @@ mod tests {
 
     #[test]
     fn esc_goes_back_before_it_closes() {
-        for first_is_whole in [false, true] {
-            let esc = |shows| on_escape(shows, first_is_whole);
-            assert_eq!(esc(Some(Shows::Leaving)), Escape::Stay);
-            assert_eq!(esc(Some(Shows::Settings)), Escape::Back);
-            // Never "No" to a number, and never an answer to the phone: there it closes the
-            // panel, and the question waits.
-            for shows in [Shows::Code, Shows::Number, Shows::Parts, Shows::Away] {
-                assert_eq!(esc(Some(shows)), Escape::Close, "{shows:?}");
-            }
-            assert_eq!(esc(None), Escape::Close);
+        let esc = on_escape;
+        assert_eq!(esc(Some(Shows::Leaving)), Escape::Stay);
+        assert_eq!(esc(Some(Shows::Settings)), Escape::Back);
+        // Never "No" to a number, and never an answer to the phone: there it closes the
+        // panel, and the question waits.
+        for shows in [Shows::Code, Shows::Number, Shows::Parts, Shows::Away] {
+            assert_eq!(esc(Some(shows)), Escape::Close, "{shows:?}");
         }
-        // The whole first start: "Done" there registers SyncBridge to start with the
-        // computer and lets it use the network. Esc is never that: it puts the panel away
-        // and changes nothing, so the page is there again next time.
-        let first = Some(Shows::FirstPermissions);
-        assert_eq!(on_escape(first, true), Escape::Close);
+        assert_eq!(esc(None), Escape::Close);
+        // SyncBridge never ran here: "Done" on its first start registers it to start with
+        // the computer and lets it use the network. That's in the window only, and Esc in
+        // the panel is never that: it puts the panel away and changes nothing.
+        assert_eq!(esc(Some(Shows::SetUp)), Escape::Close);
         // For someone who had SyncBridge before, "Done" only marks the page as seen, and
         // Esc means that.
-        assert_eq!(on_escape(first, false), Escape::Done);
+        assert_eq!(esc(Some(Shows::FirstPermissions)), Escape::Done);
     }
 
     #[test]

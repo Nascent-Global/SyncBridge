@@ -20,7 +20,7 @@ stdenv.mkDerivation {
 
   src = fetchurl {
     url = "https://github.com/Nascent-Global/Syncbridge/releases/download/v${version}/SyncBridge-linux-x86_64";
-    sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    sha256 = "1e9bc9e9f131d642c76b9f16facf425af3f17f0eb2c5c2c76e0d83127916e972";
   };
   dontUnpack = true;
 

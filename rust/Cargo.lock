@@ -5937,7 +5937,7 @@ dependencies = [
 
 [[package]]
 name = "syncbridge-cli"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "ratatui",
  "syncbridge-core",
@@ -5945,7 +5945,7 @@ dependencies = [
 
 [[package]]
 name = "syncbridge-core"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "quinn",
@@ -5956,7 +5956,7 @@ dependencies = [
 
 [[package]]
 name = "syncbridge-desktop"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "futures-channel",
  "gpui",
@@ -5977,7 +5977,7 @@ dependencies = [
 
 [[package]]
 name = "syncbridge-mobile"
-version = "0.4.0"
+version = "1.0.0"
 dependencies = [
  "syncbridge-core",
  "uniffi",

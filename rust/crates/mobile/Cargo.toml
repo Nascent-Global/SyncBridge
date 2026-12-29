@@ -1,6 +1,6 @@
 [package]
 name = "syncbridge-mobile"
-version = "0.4.0"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 
@@ -20,5 +20,5 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-syncbridge-core = { version = "0.4.0", path = "../core" }
+syncbridge-core = { version = "1.0.0", path = "../core" }
 uniffi = "0.33.0"

@@ -645,6 +645,12 @@ h1 {
   text-wrap: pretty;
 }
 
+/* What to do with a download stands over the one line, across both columns. */
+.after {
+  grid-column: 1 / -1;
+  max-width: 52rem;
+}
+
 @media (min-width: 62rem) {
   .also {
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);

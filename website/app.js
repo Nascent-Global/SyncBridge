@@ -14,13 +14,24 @@
   // Where the last answer is remembered in this browser, so the page is full at once next time.
   const KEPT = 'syncbridge.releases.1';
 
-  // The file of a release for each system, in the order the page shows them.
+  // The file of a release for each system, in the order the page shows them. From 1.0.0 on the
+  // download for Windows and for Linux is the program itself; up to 0.4.0 it was an archive.
+  // A release is looked through for the first name first. Only these exact names are taken.
   const SYSTEMS = {
-    android: { file: 'SyncBridge-android.apk', name: 'Android' },
-    mac: { file: 'SyncBridge-mac-arm64.zip', name: 'Mac' },
-    windows: { file: 'SyncBridge-windows-x86_64.zip', name: 'Windows' },
-    linux: { file: 'SyncBridge-linux-x86_64.tar.gz', name: 'Linux' },
+    android: { files: ['SyncBridge-android.apk'], name: 'Android' },
+    mac: { files: ['SyncBridge-mac-arm64.zip'], name: 'Mac' },
+    windows: { files: ['SyncBridge-windows-x86_64.exe', 'SyncBridge-windows-x86_64.zip'], name: 'Windows' },
+    linux: { files: ['SyncBridge-linux-x86_64', 'SyncBridge-linux-x86_64.tar.gz'], name: 'Linux' },
   };
+
+  // A release's file for a system, or nothing if it has none.
+  function fileFor(release, system) {
+    for (const name of SYSTEMS[system].files) {
+      const file = release.files.find((one) => one.name === name);
+      if (file) return file;
+    }
+    return undefined;
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -178,7 +189,7 @@
     const spot = paperOf(system).querySelector('.older');
     const older = releases
       .slice(1)
-      .map((release) => ({ release, file: release.files.find((file) => file.name === SYSTEMS[system].file) }))
+      .map((release) => ({ release, file: fileFor(release, system) }))
       .filter((one) => one.file);
     if (!older.length) {
       spot.replaceChildren();
@@ -230,11 +241,13 @@
 
   function draw() {
     const newest = releases[0];
-    for (const [system, { file: name, name: called }] of Object.entries(SYSTEMS)) {
+    const got = new Set();
+    for (const [system, { name: called }] of Object.entries(SYSTEMS)) {
       const paper = paperOf(system);
       const button = paper.querySelector('.get');
       const none = paper.querySelector('.none');
-      const file = newest && newest.files.find((one) => one.name === name);
+      const file = newest && fileFor(newest, system);
+      if (file) got.add(file.name);
       if (file) {
         button.href = file.url;
         button.setAttribute('aria-label', 'Download SyncBridge ' + version(newest.tag) + ' for ' + called + (file.size ? ', ' + size(file.size) : ''));
@@ -247,6 +260,16 @@
       none.hidden = !newest || Boolean(file);
       olderFor(system);
     }
+
+    // What to do with a download is only said while that file is the download: an older
+    // release's archive is opened another way.
+    const after = $('after');
+    let said = false;
+    for (const words of after.querySelectorAll('[data-file]')) {
+      words.hidden = !got.has(words.dataset.file);
+      said = said || !words.hidden;
+    }
+    after.hidden = !said;
 
     const news = $('whats-new');
     news.hidden = !newest;

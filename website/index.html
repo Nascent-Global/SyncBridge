@@ -152,7 +152,11 @@
   </div>
 
   <div class="also">
-    <p>On a Mac or on Linux, this one line in a terminal installs it too. <a href="https://github.com/Nascent-Global/Syncbridge#install" rel="noopener">How to install and connect</a></p>
+    <p class="after" id="after" hidden>
+      <span data-file="SyncBridge-windows-x86_64.exe" hidden>On Windows the download is the program itself: open it. If Windows shows “Windows protected your PC”, choose “More info”, then “Run anyway”.</span>
+      <span data-file="SyncBridge-linux-x86_64" hidden>On Linux the download is the program itself: allow it to run with <code>chmod +x SyncBridge-linux-x86_64</code>, then start it.</span>
+    </p>
+    <p>On a Mac or on Linux, this one line in a terminal installs it instead: the app into Applications on a Mac, the program into <code>~/.local/bin</code> and the app menu on Linux. <a href="https://github.com/Nascent-Global/Syncbridge#install" rel="noopener">How to install and connect</a></p>
     <div class="line">
       <code id="one-line">curl -fsSL https://raw.githubusercontent.com/Nascent-Global/Syncbridge/main/install.sh | sh</code>
       <button class="btn tonal small" type="button" id="copy" hidden><svg width="18" height="18" aria-hidden="true"><use id="copy-icon" href="#i-copy"/></svg><span id="copy-words">Copy</span></button>

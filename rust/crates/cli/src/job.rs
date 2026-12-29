@@ -229,6 +229,10 @@ impl Job {
                 self.code = Some(code.to_string());
                 self.status = "Press C to copy this code. It works once, for 5 minutes".into();
             }
+            Event::PortTaken => {
+                let taken = "Another program has the usual port, so this is on a free one";
+                self.log.push(taken.into());
+            }
             Event::Paired(device) => self.status = format!("Paired with {}", device.name),
             Event::Failed(error) => {
                 self.status = "Stopped".into();

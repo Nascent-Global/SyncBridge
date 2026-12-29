@@ -39,6 +39,9 @@ pub enum Event {
     Waiting,
     /// Show this to the other device. It works once.
     Code(Code),
+    /// Another program has the port this session asked for, so it waits on a different one. The
+    /// other device is told which, but a firewall may only let the usual one in.
+    PortTaken,
     /// Ask if the other device shows the same number. Reply with `Session::answer`.
     Number {
         number: String,
@@ -76,7 +79,9 @@ impl Session {
             async move || open_for_anyone(address, &me.identity, BY_CODE, PORT_PATIENCE).await
         };
         Self::start(open, async move |node, events, _, _| {
-            let address = SocketAddr::new(reachable, node.address()?.port());
+            let port = node.address()?.port();
+            tell_if_taken(address, port, events);
+            let address = SocketAddr::new(reachable, port);
             let code = Code::new(me.identity.fingerprint(), address)?;
             let _ = events.send(Event::Code(code.clone()));
             let device = tokio::time::timeout(CODE_LASTS, pairing::host(node, &code, me)).await;
@@ -142,6 +147,7 @@ impl Session {
         };
         let session = Self::start(open, async move |node, events, answers, is_settled| {
             let port = node.address()?.port();
+            tell_if_taken(address, port, events);
             let _beacon = Beacon::for_everyone(side, &me, port)?;
             let _ = events.send(Event::Waiting);
             // Everyone is heard at the same time, but answered one by one.
@@ -317,6 +323,14 @@ async fn open_for_anyone(
     }
 }
 
+/// Says so when the port that was asked for went to another program. Asking for port 0 means that
+/// any will do, and then there's nothing to say.
+fn tell_if_taken(wanted: SocketAddr, port: u16, events: &mpsc::Sender<Event>) {
+    if wanted.port() != 0 && wanted.port() != port {
+        let _ = events.send(Event::PortTaken);
+    }
+}
+
 /// Any free port, on the same kind of network as the other device.
 fn any_port(other: SocketAddr) -> SocketAddr {
     match other {
@@ -453,6 +467,63 @@ mod tests {
         assert_eq!(opened.ip(), address.ip());
         assert_ne!(opened.port(), address.port());
         assert_ne!(opened.port(), 0);
+    }
+
+    /// A session whose port went to another program says so before it shows its code, so an
+    /// interface can tell someone behind a firewall why their phone doesn't get through.
+    #[test]
+    fn a_session_says_when_its_port_was_taken() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-taken-{}", std::process::id()));
+        let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = held.local_addr().unwrap();
+        let show = |address: SocketAddr| {
+            let me = Me::test("Laptop");
+            Session::show_code(me, address, address.ip(), folder.join("list")).unwrap()
+        };
+        let told = |session: &Session| {
+            let mut was_told = false;
+            let code = wait_for(session, |event| match event {
+                Event::PortTaken => {
+                    was_told = true;
+                    None
+                }
+                Event::Code(code) => Some(code),
+                Event::Failed(error) => panic!("{error}"),
+                _ => None,
+            });
+            (was_told, code.address.port())
+        };
+
+        let (was_told, port) = told(&show(address));
+        assert!(was_told);
+        assert_ne!(port, address.port());
+
+        // Its own port, or any port, is nothing to talk about.
+        drop(held);
+        assert_eq!(told(&show(address)), (false, address.port()));
+        let anywhere = SocketAddr::new(address.ip(), 0);
+        assert!(!told(&show(anywhere)).0);
+    }
+
+    /// The same for a device that lets itself be found: it says so, and then waits as usual.
+    #[test]
+    fn being_found_on_another_port_is_said_too() {
+        let folder = std::env::temp_dir().join(format!("syncbridge-found-{}", std::process::id()));
+        let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = held.local_addr().unwrap();
+        let me = Me::test("Phone");
+        let waiting = Session::be_found(me, Side::Phone, address, folder.join("list")).unwrap();
+        let mut was_told = false;
+        wait_for(&waiting, |event| match event {
+            Event::PortTaken => {
+                was_told = true;
+                None
+            }
+            Event::Waiting => Some(()),
+            Event::Failed(error) => panic!("{error}"),
+            _ => None,
+        });
+        assert!(was_told);
     }
 
     /// The Connect screen starts the next session while the one before is still ending. The next

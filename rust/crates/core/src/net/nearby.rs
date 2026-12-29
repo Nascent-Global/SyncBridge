@@ -501,6 +501,11 @@ mod tests {
         ] {
             assert_eq!(ports.iter().filter(|other| **other == port).count(), 1);
         }
+        // Linux hands out the ports from 32768 on to whoever needs one for a moment.
+        // And below 1024 only an administrator's programs may listen.
+        for port in [PAIRING_BY_NUMBER, PAIRING_BY_CODE] {
+            assert!((1024..32768).contains(&port), "{port}");
+        }
         // The CLI shows its code on 48370.
         for taken in [phone.question_port(), phone.port(), 48370] {
             assert!(!ports.contains(&taken), "{taken}");

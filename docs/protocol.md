@@ -17,14 +17,16 @@ There are three kinds of traffic:
 | Questions to computers | UDP 48368 | `Side::question_port` in `net/nearby.rs` |
 | Questions to phones | UDP 48369 | `Side::question_port` in `net/nearby.rs` |
 | Multicast group for questions | `239.255.83.66` | `GROUP` in `net/nearby.rs` |
-| Pairing by number, on the computer | UDP 48373 | `PAIRING_BY_NUMBER` in `net/mod.rs` |
-| Pairing by code, on the computer | UDP 48374 | `PAIRING_BY_CODE` in `net/mod.rs` |
+| Pairing by number, on the computer | UDP 28373 | `PAIRING_BY_NUMBER` in `net/mod.rs` |
+| Pairing by code, on the computer | UDP 28374 | `PAIRING_BY_CODE` in `net/mod.rs` |
 | Pairing, on the phone | Any free UDP port. The answer says which | `net/session.rs` |
 | Pairing by code, in the CLI | UDP 48370 | `rust/crates/cli/src/job.rs` |
 
 The phone and the computer use different ports everywhere, so that both can run on one computer for testing.
 
-A computer's ports are fixed, so that a firewall can be told to let them in: UDP 48368, 48371, 48373 and 48374 (`computer_ports` in `net/mod.rs`). A pairing port can still be held for a moment by the pairing session before it, so a new session waits up to 2 seconds for it. If another program keeps the port, the session takes any free one, and the code or the answer says which. Behind a firewall that one can't be reached.
+A computer's ports are fixed, so that a firewall can be told to let them in: UDP 48368, 48371, 28373 and 28374 (`computer_ports` in `net/mod.rs`). A pairing port can still be held for a moment by the pairing session before it, so a new session waits up to 2 seconds for it. If another program keeps the port, the session takes any free one, reports `PortTaken`, and the code or the answer says which port it is. Behind a firewall that one can't be reached.
+
+The two pairing ports are below 32768, because from there on up Linux hands out ports to any program that needs one for a moment. The ports for questions and for the link are in that range and stay, because older versions ask for them by number.
 
 QUIC connections name the protocol they speak (ALPN). The two sides must name the same one, or the connection fails. All three are in `net/node.rs`.
 
@@ -131,7 +133,7 @@ Rust's standard library cannot list network interfaces, so `net/networks.rs` cal
 
 ## Pairing
 
-Pairing is how two devices learn each other's fingerprint. There are two ways. `Session` in `net/session.rs` runs either one in the background and reports `Event`s: `Waiting`, `Code`, `Number`, `Paired`, `Failed`.
+Pairing is how two devices learn each other's fingerprint. There are two ways. `Session` in `net/session.rs` runs either one in the background and reports `Event`s: `Waiting`, `Code`, `Number`, `Paired`, `Failed`, and `PortTaken` when another program has the port it asked for.
 
 After pairing, each device has saved the other's fingerprint, last address, name and model in its list of paired devices (`Paired` in `net/paired.rs`). **Only the fingerprint is trusted.** The address is a hint for where to call first. The name is whatever the other device calls itself and is never used to recognise it. Names and models are cleaned on arrival: control characters are removed, they are cut to 60 characters, and an empty name becomes "Unnamed device".
 

@@ -406,7 +406,8 @@ impl Engine {
                     state.number = None;
                     events.push(EngineEvent::pairing_failed(&error));
                 }
-                Event::Waiting | Event::Code(_) => {}
+                // A phone asks for any port, so none can be taken.
+                Event::Waiting | Event::Code(_) | Event::PortTaken => {}
             }
         }
 

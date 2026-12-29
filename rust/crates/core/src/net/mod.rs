@@ -78,8 +78,13 @@ impl Side {
 /// Where a computer waits for a phone that wants to pair: one port for comparing a number, one for
 /// a code. They're fixed, so that a firewall can be told to let them in. A phone takes any free
 /// port, because nothing on a phone stands in the way.
-pub const PAIRING_BY_NUMBER: u16 = 48373;
-pub const PAIRING_BY_CODE: u16 = 48374;
+///
+/// Both are below 32768. From there on up, Linux hands out ports to any program that needs one
+/// for a moment, and one of those could sit on ours by chance. The ports for questions and for
+/// the link (48368 to 48372) are in that range. They stay where they are, because phones with an
+/// older version ask for them by number.
+pub const PAIRING_BY_NUMBER: u16 = 28373;
+pub const PAIRING_BY_CODE: u16 = 28374;
 
 /// Every UDP port a computer has to be reached on: questions, the link, and the two for pairing.
 /// This is the whole list a firewall has to let in.

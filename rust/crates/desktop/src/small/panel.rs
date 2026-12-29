@@ -91,6 +91,10 @@ const PADDING: f32 = 12.;
 const GROWING: Duration = Duration::from_millis(200);
 /// The narrowest it counts itself as, however narrow a tiling window manager makes it.
 const NARROWEST: f32 = 200.;
+/// The lowest its window is ever asked to be, and how far it stays from the bottom of the
+/// screen that it hangs on.
+const LOWEST: f32 = 96.;
+const FROM_BOTTOM: f32 = 12.;
 /// The bar that the app draws on a window of its own, with the line under it.
 const BAR: f32 = 36. + 1.;
 /// The phone on top, the row of icons, the chosen part, and what's at the bottom, each with the
@@ -546,6 +550,34 @@ fn height_of_window(place: PanelPlace, inside: f32) -> f32 {
     }
 }
 
+/// How tall the panel's window may get under the icon: from 2 under the menu bar down to
+/// a little above the bottom of that screen. What doesn't fit then scrolls inside it.
+fn room_under(screen_tall: f32, icon_bottom: f32) -> f32 {
+    screen_tall - (icon_bottom + 2.) - FROM_BOTTOM
+}
+
+/// The height that the window is asked to have, for what was counted or measured: never
+/// under `LOWEST`, and never more than there's `room` for on its screen. `None` for what's
+/// no height at all. macOS answers a height under nothing by putting the window in the
+/// bottom left corner of the screen, where it then stays, and one that's no number by
+/// ending the app. So nothing but this decides what the window is asked.
+fn asked_tall(wanted: f32, room: Option<f32>) -> Option<f32> {
+    if !wanted.is_finite() {
+        return None;
+    }
+    let most = room.filter(|room| room.is_finite()).unwrap_or(f32::MAX);
+    Some(wanted.min(most).max(LOWEST))
+}
+
+/// How tall the card under the icon is: what the window has under its tail. It's the
+/// window's own height that counts, and not the one the panel is on its way to: the window
+/// follows a frame later, and the place that scrolls measures itself against the window
+/// (`material::window_for`). A card that was drawn for another height than the window's
+/// got a wrong answer there, asked for that, and so the height chased itself.
+fn card_tall(window: f32) -> f32 {
+    (window - TAIL.1).max(0.)
+}
+
 /// Whether the bottom row has moved: the compact panel was measured to want another height
 /// than the one it had. `before` is `None` the first time a page is measured, which is no
 /// change that anyone saw.
@@ -594,6 +626,8 @@ pub struct Panel {
     window: Option<AnyWindowHandle>,
     /// How tall the window is. That changes with a question.
     height: f32,
+    /// Under the icon: how tall it may get on that screen.
+    room: Option<f32>,
     /// Where the tail points, from the left of the window.
     tail: f32,
     /// How wide it really is as a window of its own. It asks for `OWN_WIDTH`, and a tiling
@@ -681,6 +715,7 @@ impl Panel {
             place: None,
             window: None,
             height: 0.,
+            room: None,
             own_width: OWN_WIDTH,
             tail: 0.,
             scale: 1.,
@@ -750,6 +785,7 @@ impl Panel {
             (PanelPlace::Above(_), None) => PanelPlace::Window,
             (place, _) => place,
         };
+        self.room = None;
         self.height = self.height_around(place, self.opens_tall(place, cx));
         let (bounds, display, kind) = match place {
             PanelPlace::Above(_) => {
@@ -765,9 +801,13 @@ impl Panel {
                     // The icon is on a screen that's gone. The big window is always there.
                     return background::open_window(cx);
                 };
-                let wide = screen.bounds().size.width / px(1.);
+                let on_screen = screen.bounds().size;
+                let wide = on_screen.width / px(1.);
                 let (left, tail) = under_this_wide(icon.middle, wide, corners_now(), WIDTH);
                 self.tail = tail;
+                // Not taller than the screen has room for under the icon.
+                self.room = Some(room_under(on_screen.height / px(1.), icon.bottom));
+                self.height = asked_tall(self.height, self.room).unwrap_or(self.height);
                 let corner = point(px(left), px(icon.bottom + 2.));
                 let bounds = Bounds::new(corner, size(px(WIDTH), px(self.height)));
                 (bounds, Some(screen.id()), WindowKind::PopUp)
@@ -892,6 +932,7 @@ impl Panel {
     fn forget(&mut self, cx: &mut Context<Self>) {
         self.place = None;
         self.window = None;
+        self.room = None;
         self.releasing = None;
         self.following = None;
         self.shape = None;
@@ -1243,9 +1284,13 @@ impl Panel {
         self.fit_window(height, window);
     }
 
-    /// Makes the window this tall, if it isn't.
+    /// Makes the window this tall, if it isn't, within what a window can be asked
+    /// (`asked_tall`).
     fn fit_window(&mut self, height: f32, window: &mut Window) {
         let Some(place) = self.place else { return };
+        let Some(height) = asked_tall(height, self.room) else {
+            return;
+        };
         if height != self.height {
             self.height = height;
             let width = match place {
@@ -1413,12 +1458,10 @@ impl Panel {
         self.shape = Some((asked, waiting));
         self.showed = Some(now);
         self.fit_window(tall, window);
-        // What the window has under its tail, or under its own bar.
-        let around = match self.place {
-            Some(PanelPlace::Window) => tall - BAR,
-            Some(PanelPlace::Above(_)) => tall,
-            _ => tall - TAIL.1,
-        };
+        // Under the icon the card fills the window as it is right now, as the flyout and a
+        // window of its own do. The window gets to `tall` a frame later, and what's in the
+        // card is measured against the window.
+        let around = card_tall(window.viewport_size().height / px(1.));
         self.shell(theme, inside, around, self.moved, true, cx)
     }
 
@@ -2308,6 +2351,83 @@ mod tests {
         assert_eq!(around(PanelPlace::Under(icon)), 8. + 24. + 2.);
         assert_eq!(around(PanelPlace::Above(TRAY)), 24. + 2.);
         assert_eq!(around(PanelPlace::Window), 37. + 24. + 2.);
+    }
+
+    #[test]
+    fn the_window_is_never_asked_for_a_height_that_moves_it() {
+        // A MacBook's screen, 982 high, with the icon in a menu bar of 33.
+        let room = room_under(982., 33.);
+        assert_eq!(room, 982. - 35. - 12.);
+        // What a page wants is what's asked, while that's sensible.
+        assert_eq!(asked_tall(340., Some(room)), Some(340.));
+        assert_eq!(asked_tall(384.5, None), Some(384.5));
+        // Under nothing: macOS would put the window in the bottom left corner. Nothing at
+        // all, or next to it, is no panel either.
+        for wanted in [-2000., -200., -0.5, 0., 40.] {
+            assert_eq!(asked_tall(wanted, Some(room)), Some(LOWEST), "{wanted}");
+            assert_eq!(asked_tall(wanted, None), Some(LOWEST), "{wanted}");
+        }
+        // No number: macOS would end the app. The window stays as it is.
+        for wanted in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(asked_tall(wanted, Some(room)), None, "{wanted}");
+        }
+        // More than the screen has room for under the icon: it stops there, and scrolls.
+        assert_eq!(asked_tall(1500., Some(room)), Some(room));
+        // A window of its own has no such end, and a screen that says nonsense counts as none.
+        assert_eq!(asked_tall(1500., None), Some(1500.));
+        assert_eq!(asked_tall(340., Some(f32::NAN)), Some(340.));
+        // On a screen with hardly any room it's still the lowest.
+        assert_eq!(asked_tall(340., Some(50.)), Some(LOWEST));
+    }
+
+    /// The panel's height once chased itself: its card was drawn for the height it was on its
+    /// way to, the window still had the height of the frame before, and the place that
+    /// scrolls measured itself against the window. Here are the frames of a part that gets
+    /// taller, with the window always one frame behind.
+    #[test]
+    fn what_a_page_wants_does_not_depend_on_how_tall_the_window_is_right_now() {
+        use material::{PANE_MOST, window_for};
+        // Everything around the pane with a phone, with the tail, and a pane that holds 132.
+        let around = material::with_phone(0.) + PADDING * 2. + 2. + TAIL.1;
+        let (holds, right) = (132., around + 132.);
+        // The page as it's laid out in a card that fills a window this tall: the pane gets
+        // what's left, and nothing if there isn't any.
+        let pane_in = |window: f32| (card_tall(window) - (around - TAIL.1)).max(0.);
+        let wants = |window: f32| window_for(window, pane_in(window), holds, PANE_MOST);
+        // The window as tall as the page, too tall, too low: always the same answer.
+        for window in [right, right + 200., right - 100., around + 1.] {
+            assert_eq!(wants(window), right, "{window}");
+        }
+        // On its way from a part that held 44: every frame says the same, so the way there is
+        // one glide that's never sent somewhere else.
+        let mut glide = Glide::new(right - 88., Duration::from_millis(200));
+        let mut window = glide.position();
+        glide.go(wants(window));
+        for _ in 0..20 {
+            glide.pass(Duration::from_millis(16));
+            let drawn = window;
+            window = asked_tall(glide.position(), None).unwrap();
+            let wanted = wants(drawn);
+            assert!(
+                (wanted - right).abs() < 0.01,
+                "{wanted} in a window {drawn} tall"
+            );
+        }
+        assert_eq!((glide.position(), glide.is_there()), (right, true));
+        // What went wrong: the card drawn for where the glide is, measured against a window
+        // that's still lower, wants less than the page needs, and the other way round. Off
+        // by as much as the window is behind, in every frame.
+        let (card_for, behind) = (right, right - 122.);
+        let pane = card_tall(card_for) - (around - TAIL.1);
+        assert_eq!(window_for(behind, pane, holds, PANE_MOST), right - 122.);
+        // More than the pane may hold: it wants 240 for it and scrolls inside.
+        let full = |window: f32| window_for(window, pane_in(window), 900., PANE_MOST);
+        assert_eq!(full(right), around + PANE_MOST);
+        // A window that's too low even for what's around the pane wants more, and gets
+        // there in a step or two.
+        let low = wants(100.);
+        assert!(low > 100. && low < right, "{low}");
+        assert_eq!(wants(wants(low)), right);
     }
 
     #[test]

@@ -93,6 +93,14 @@ pub(super) fn with_phone(pane: f32) -> f32 {
     HEAD + ICONS.0 + ICONS.1 + TITLE.0 + TITLE.1 + ABOVE_PANE + pane + FOOT.0 + FOOT.1
 }
 
+/// How tall the window would have to be for the place that scrolls to show all it holds, up
+/// to `most`: as tall as it is, less the room that the place has too much, or more by what it
+/// lacks. That's only true while the page is laid out for the window as it is, so everything
+/// around the place fills the window (`super::card_tall`).
+pub(super) fn window_for(window: f32, place: f32, holds: f32, most: f32) -> f32 {
+    window - (place - holds.min(most))
+}
+
 /// A second line: 12 on 16, and not heavier than what it's about.
 fn second(theme: &Theme) -> Div {
     Type::LabelMedium
@@ -342,8 +350,12 @@ impl Panel {
                 // How far the rows reach under the top of this place, scrolled or not.
                 let scrolled = scroll.offset().y / px(1.);
                 let holds = ended.get() - area.origin.y / px(1.) - scrolled;
-                let slack = area.size.height / px(1.) - holds.min(most);
-                let wanted = window.viewport_size().height / px(1.) - slack;
+                let wanted = window_for(
+                    window.viewport_size().height / px(1.),
+                    area.size.height / px(1.),
+                    holds,
+                    most,
+                );
                 cx.defer(move |cx| {
                     let _ = panel.update(cx, |panel, cx| panel.wants(wanted, cx));
                 });

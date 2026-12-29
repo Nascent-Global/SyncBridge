@@ -99,6 +99,7 @@ For the Android app, run `rust/crates/mobile/build-android.sh` once, then open t
 | `rust/crates/cli` | A command line tool for trying the link |
 | `android` | The Android app |
 | `docs` | [How it works](docs/README.md) |
+| `website` | The download page: one static page that asks GitHub for the releases |
 
 ## License
 
